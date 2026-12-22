@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 280" width="1200" height="280" role="img" aria-label="StageRig push-first system architecture diagram">
+  <rect width="1200" height="280" fill="#111214"/>
+  <rect x="0.5" y="0.5" width="1199" height="279" fill="none" stroke="#2D3138"/>
+
+  <text x="28" y="34" fill="#A6ACB5" font-family="ui-monospace, Consolas, monospace" font-size="12" font-weight="600">SIGNAL &amp; CONTROL ARCHITECTURE  |  ZERO POLLING STARVATION</text>
+  <line x1="0" y1="48" x2="1200" y2="48" stroke="#2D3138"/>
+
+  <!-- Node 1: MIDI Rig -->
+  <g transform="translate(28, 76)">
+    <rect width="230" height="172" fill="#181A1D" stroke="#2D3138"/>
+    <rect width="230" height="4" fill="#A6ACB5"/>
+    <text x="16" y="30" fill="#A6ACB5" font-family="ui-monospace, Consolas, monospace" font-size="11">01  STAGE INPUTS</text>
+    <text x="16" y="58" fill="#F3F2EE" font-family="'Space Grotesk', sans-serif" font-size="18" font-weight="700">Any MIDI Rig</text>
+    <text x="16" y="88" fill="#A6ACB5" font-family="'Space Grotesk', sans-serif" font-size="13">1 to N keyboards</text>
+    <text x="16" y="110" fill="#A6ACB5" font-family="'Space Grotesk', sans-serif" font-size="13">Multi-channel splits</text>
+    <text x="16" y="132" fill="#A6ACB5" font-family="'Space Grotesk', sans-serif" font-size="13">Zero hardcoded gear</text>
+    <text x="16" y="156" fill="#F5B700" font-family="ui-monospace, Consolas, monospace" font-size="11">USB-MIDI -> Live</text>
+  </g>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="258" y1="162" x2="310" y2="162" stroke="#464C56" stroke-width="2"/>
+  <polygon points="310,157 320,162 310,167" fill="#F5B700"/>
+
+  <!-- Node 2: Ableton Live -->
+  <g transform="translate(320, 76)">
+    <rect width="250" height="172" fill="#181A1D" stroke="#2D3138"/>
+    <rect width="250" height="4" fill="#22C55E"/>
+    <text x="16" y="30" fill="#A6ACB5" font-family="ui-monospace, Consolas, monospace" font-size="11">02  DAW HOST</text>
+    <text x="16" y="58" fill="#F3F2EE" font-family="'Space Grotesk', sans-serif" font-size="18" font-weight="700">Ableton Live</text>
+    <text x="16" y="88" fill="#A6ACB5" font-family="'Space Grotesk', sans-serif" font-size="13">AbletonOSC Remote Script</text>
+    <text x="16" y="110" fill="#A6ACB5" font-family="'Space Grotesk', sans-serif" font-size="13">Native property listeners</text>
+    <text x="16" y="132" fill="#A6ACB5" font-family="'Space Grotesk', sans-serif" font-size="13">Error &amp; rack macro telemetry</text>
+    <text x="16" y="156" fill="#22C55E" font-family="ui-monospace, Consolas, monospace" font-size="11">UDP 11000 TX / 11001 RX</text>
+  </g>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="570" y1="162" x2="622" y2="162" stroke="#464C56" stroke-width="2"/>
+  <polygon points="622,157 632,162 622,167" fill="#F5B700"/>
+
+  <!-- Node 3: StageRig Core -->
+  <g transform="translate(632, 76)">
+    <rect width="260" height="172" fill="#181A1D" stroke="#F5B700"/>
+    <rect width="260" height="4" fill="#F5B700"/>
+    <text x="16" y="30" fill="#F5B700" font-family="ui-monospace, Consolas, monospace" font-size="11">03  PORTABLE BRIDGE</text>
+    <text x="16" y="58" fill="#F3F2EE" font-family="'Space Grotesk', sans-serif" font-size="18" font-weight="700">StageRig.exe</text>
+    <text x="16" y="88" fill="#A6ACB5" font-family="'Space Grotesk', sans-serif" font-size="13">Background UDP reader thread</text>
+    <text x="16" y="110" fill="#A6ACB5" font-family="'Space Grotesk', sans-serif" font-size="13">Auto .als set remap (~3s)</text>
+    <text x="16" y="132" fill="#A6ACB5" font-family="'Space Grotesk', sans-serif" font-size="13">SSE broadcaster + JSONL logs</text>
+    <text x="16" y="156" fill="#F5B700" font-family="ui-monospace, Consolas, monospace" font-size="11">HTTP :8765  |  &lt; 2 ms reads</text>
+  </g>
+
+  <!-- Arrow 3 -> 4 -->
+  <line x1="892" y1="162" x2="944" y2="162" stroke="#464C56" stroke-width="2"/>
+  <polygon points="944,157 954,162 944,167" fill="#F5B700"/>
+
+  <!-- Node 4: Phone PWA -->
+  <g transform="translate(954, 76)">
+    <rect width="218" height="172" fill="#181A1D" stroke="#2D3138"/>
+    <rect width="218" height="4" fill="#FF6B2C"/>
+    <text x="16" y="30" fill="#A6ACB5" font-family="ui-monospace, Consolas, monospace" font-size="11">04  TOUCH SURFACE</text>
+    <text x="16" y="58" fill="#F3F2EE" font-family="'Space Grotesk', sans-serif" font-size="18" font-weight="700">Any Phone PWA</text>
+    <text x="16" y="88" fill="#A6ACB5" font-family="'Space Grotesk', sans-serif" font-size="13">BT PAN / Hotspot / USB</text>
+    <text x="16" y="110" fill="#A6ACB5" font-family="'Space Grotesk', sans-serif" font-size="13">ES2017 iOS &amp; Android</text>
+    <text x="16" y="132" fill="#A6ACB5" font-family="'Space Grotesk', sans-serif" font-size="13">Wake Lock + QR pairing</text>
+    <text x="16" y="156" fill="#FF6B2C" font-family="ui-monospace, Consolas, monospace" font-size="11">Zero app-store install</text>
+  </g>
+</svg>

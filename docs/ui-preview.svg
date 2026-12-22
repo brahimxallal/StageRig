@@ -1,0 +1,165 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420" width="1200" height="420" role="img" aria-label="StageRig Dark Console and Daylight Aluminum views">
+  <rect width="1200" height="420" fill="#111214"/>
+  <rect x="0.5" y="0.5" width="1199" height="419" fill="none" stroke="#2D3138"/>
+
+  <!-- LEFT PANEL: Dark Console Mixer & Macros -->
+  <g transform="translate(24, 24)">
+    <text x="0" y="16" fill="#A6ACB5" font-family="ui-monospace, Consolas, monospace" font-size="12" font-weight="600">DARK CONSOLE  |  MIXER &amp; AUTO-DISCOVERED RACK MACROS</text>
+    <g transform="translate(0, 28)">
+      <rect width="564" height="344" fill="#111214" stroke="#464C56"/>
+      <!-- Header rail -->
+      <rect width="564" height="38" fill="#181A1D"/>
+      <line x1="0" y1="38" x2="564" y2="38" stroke="#2D3138"/>
+      <circle cx="18" cy="19" r="4" fill="#22C55E"/>
+      <text x="30" y="23" fill="#F3F2EE" font-family="ui-monospace, Consolas, monospace" font-size="12" font-weight="600">101 BPM</text>
+      <text x="148" y="23" fill="#A6ACB5" font-family="'Space Grotesk', sans-serif" font-size="12" font-weight="600">Perform</text>
+      <text x="224" y="23" fill="#F3F2EE" font-family="'Space Grotesk', sans-serif" font-size="12" font-weight="700">Mixer</text>
+      <rect x="208" y="35" width="64" height="3" fill="#F5B700"/>
+      <text x="298" y="23" fill="#A6ACB5" font-family="'Space Grotesk', sans-serif" font-size="12" font-weight="600">Setlist</text>
+      <rect x="498" y="0" width="66" height="38" fill="#C62828"/>
+      <text x="531" y="23" text-anchor="middle" fill="#FFFFFF" font-family="'Space Grotesk', sans-serif" font-size="12" font-weight="700">Panic</text>
+
+      <!-- 3 Channel Strips -->
+      <line x1="112" y1="38" x2="112" y2="344" stroke="#2D3138"/>
+      <line x1="224" y1="38" x2="224" y2="344" stroke="#2D3138"/>
+      <line x1="336" y1="38" x2="336" y2="344" stroke="#2D3138"/>
+
+      <!-- Strip 1 -->
+      <rect x="1" y="39" width="110" height="4" fill="#F5B700"/>
+      <text x="56" y="60" text-anchor="middle" fill="#F3F2EE" font-family="'Space Grotesk', sans-serif" font-size="12" font-weight="700">Rhodes</text>
+      <text x="56" y="75" text-anchor="middle" fill="#A6ACB5" font-family="'Space Grotesk', sans-serif" font-size="10">Lower Bus</text>
+      <line x1="56" y1="98" x2="56" y2="262" stroke="#2D3138" stroke-width="4"/>
+      <line x1="42" y1="124" x2="70" y2="124" stroke="#464C56" stroke-width="1"/>
+      <line x1="56" y1="124" x2="56" y2="262" stroke="#F5B700" stroke-width="4"/>
+      <rect x="38" y="114" width="36" height="20" fill="#22252A" stroke="#464C56"/>
+      <line x1="44" y1="124" x2="68" y2="124" stroke="#F3F2EE" stroke-width="2"/>
+      <text x="56" y="284" text-anchor="middle" fill="#A6ACB5" font-family="ui-monospace, Consolas, monospace" font-size="11">0.0 dB</text>
+      <rect x="10" y="298" width="44" height="26" fill="#C62828"/>
+      <text x="32" y="315" text-anchor="middle" fill="#FFFFFF" font-family="'Space Grotesk', sans-serif" font-size="10" font-weight="700">Arm</text>
+      <rect x="58" y="298" width="44" height="26" fill="#181A1D" stroke="#2D3138"/>
+      <text x="80" y="315" text-anchor="middle" fill="#A6ACB5" font-family="'Space Grotesk', sans-serif" font-size="10" font-weight="700">Mute</text>
+
+      <!-- Strip 2 -->
+      <rect x="113" y="39" width="110" height="4" fill="#22C55E"/>
+      <text x="168" y="60" text-anchor="middle" fill="#F3F2EE" font-family="'Space Grotesk', sans-serif" font-size="12" font-weight="700">Piano V2</text>
+      <text x="168" y="75" text-anchor="middle" fill="#A6ACB5" font-family="'Space Grotesk', sans-serif" font-size="10">Lower Bus</text>
+      <line x1="168" y1="98" x2="168" y2="262" stroke="#2D3138" stroke-width="4"/>
+      <line x1="154" y1="124" x2="182" y2="124" stroke="#464C56" stroke-width="1"/>
+      <line x1="168" y1="146" x2="168" y2="262" stroke="#22C55E" stroke-width="4"/>
+      <rect x="150" y="136" width="36" height="20" fill="#22252A" stroke="#464C56"/>
+      <line x1="156" y1="146" x2="180" y2="146" stroke="#F3F2EE" stroke-width="2"/>
+      <text x="168" y="284" text-anchor="middle" fill="#A6ACB5" font-family="ui-monospace, Consolas, monospace" font-size="11">-2.4 dB</text>
+      <rect x="122" y="298" width="44" height="26" fill="#181A1D" stroke="#2D3138"/>
+      <text x="144" y="315" text-anchor="middle" fill="#A6ACB5" font-family="'Space Grotesk', sans-serif" font-size="10" font-weight="700">Arm</text>
+      <rect x="170" y="298" width="44" height="26" fill="#181A1D" stroke="#2D3138"/>
+      <text x="192" y="315" text-anchor="middle" fill="#A6ACB5" font-family="'Space Grotesk', sans-serif" font-size="10" font-weight="700">Mute</text>
+
+      <!-- Strip 3 -->
+      <rect x="225" y="39" width="110" height="4" fill="#FF6B2C"/>
+      <text x="280" y="60" text-anchor="middle" fill="#F3F2EE" font-family="'Space Grotesk', sans-serif" font-size="12" font-weight="700">Slap Bass</text>
+      <text x="280" y="75" text-anchor="middle" fill="#A6ACB5" font-family="'Space Grotesk', sans-serif" font-size="10">Upper Bus</text>
+      <line x1="280" y1="98" x2="280" y2="262" stroke="#2D3138" stroke-width="4"/>
+      <line x1="266" y1="124" x2="294" y2="124" stroke="#464C56" stroke-width="1"/>
+      <line x1="280" y1="112" x2="280" y2="262" stroke="#FF6B2C" stroke-width="4"/>
+      <rect x="262" y="102" width="36" height="20" fill="#22252A" stroke="#464C56"/>
+      <line x1="268" y1="112" x2="292" y2="112" stroke="#F3F2EE" stroke-width="2"/>
+      <text x="280" y="284" text-anchor="middle" fill="#A6ACB5" font-family="ui-monospace, Consolas, monospace" font-size="11">+1.2 dB</text>
+      <rect x="234" y="298" width="44" height="26" fill="#C62828"/>
+      <text x="256" y="315" text-anchor="middle" fill="#FFFFFF" font-family="'Space Grotesk', sans-serif" font-size="10" font-weight="700">Arm</text>
+      <rect x="282" y="298" width="44" height="26" fill="#181A1D" stroke="#2D3138"/>
+      <text x="304" y="315" text-anchor="middle" fill="#A6ACB5" font-family="'Space Grotesk', sans-serif" font-size="10" font-weight="700">Mute</text>
+
+      <!-- Macros Pane -->
+      <rect x="337" y="39" width="226" height="32" fill="#181A1D"/>
+      <line x1="337" y1="71" x2="564" y2="71" stroke="#2D3138"/>
+      <text x="350" y="59" fill="#F3F2EE" font-family="'Space Grotesk', sans-serif" font-size="12" font-weight="700">Rack Parameters</text>
+
+      <g transform="translate(350, 90)" font-family="'Space Grotesk', sans-serif" font-size="11">
+        <text x="0" y="0" fill="#F3F2EE" font-weight="600">Tremolo Depth</text>
+        <text x="198" y="0" text-anchor="end" fill="#A6ACB5" font-family="ui-monospace, Consolas, monospace">64%</text>
+        <rect x="0" y="8" width="198" height="8" fill="#181A1D" stroke="#2D3138"/>
+        <rect x="0" y="8" width="126" height="8" fill="#F5B700"/>
+
+        <text x="0" y="48" fill="#F3F2EE" font-weight="600">Bark / Drive</text>
+        <text x="198" y="48" text-anchor="end" fill="#A6ACB5" font-family="ui-monospace, Consolas, monospace">38%</text>
+        <rect x="0" y="56" width="198" height="8" fill="#181A1D" stroke="#2D3138"/>
+        <rect x="0" y="56" width="75" height="8" fill="#F5B700"/>
+
+        <text x="0" y="96" fill="#F3F2EE" font-weight="600">Chorus Mix</text>
+        <text x="198" y="96" text-anchor="end" fill="#A6ACB5" font-family="ui-monospace, Consolas, monospace">24%</text>
+        <rect x="0" y="104" width="198" height="8" fill="#181A1D" stroke="#2D3138"/>
+        <rect x="0" y="104" width="48" height="8" fill="#F5B700"/>
+
+        <text x="0" y="144" fill="#F3F2EE" font-weight="600">Hall Reverb</text>
+        <text x="198" y="144" text-anchor="end" fill="#A6ACB5" font-family="ui-monospace, Consolas, monospace">52%</text>
+        <rect x="0" y="152" width="198" height="8" fill="#181A1D" stroke="#2D3138"/>
+        <rect x="0" y="152" width="102" height="8" fill="#F5B700"/>
+
+        <text x="0" y="192" fill="#F3F2EE" font-weight="600">Chain Selector</text>
+        <text x="198" y="192" text-anchor="end" fill="#A6ACB5" font-family="ui-monospace, Consolas, monospace">32</text>
+        <rect x="0" y="200" width="198" height="8" fill="#181A1D" stroke="#2D3138"/>
+        <rect x="0" y="200" width="52" height="8" fill="#F5B700"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- RIGHT PANEL: Daylight Aluminum Setlist Polarity -->
+  <g transform="translate(612, 24)">
+    <text x="0" y="16" fill="#A6ACB5" font-family="ui-monospace, Consolas, monospace" font-size="12" font-weight="600">DAYLIGHT ALUMINUM  |  OUTDOOR GIG POLARITY (SETLIST)</text>
+    <g transform="translate(0, 28)">
+      <rect width="564" height="344" fill="#E6E4DE" stroke="#464C56"/>
+      <rect width="564" height="38" fill="#F2F0EB"/>
+      <line x1="0" y1="38" x2="564" y2="38" stroke="#C8C4BA"/>
+      <circle cx="18" cy="19" r="4" fill="#15803D"/>
+      <text x="30" y="23" fill="#141517" font-family="ui-monospace, Consolas, monospace" font-size="12" font-weight="600">108 BPM</text>
+      <text x="148" y="23" fill="#52514C" font-family="'Space Grotesk', sans-serif" font-size="12" font-weight="600">Perform</text>
+      <text x="224" y="23" fill="#52514C" font-family="'Space Grotesk', sans-serif" font-size="12" font-weight="600">Mixer</text>
+      <text x="298" y="23" fill="#141517" font-family="'Space Grotesk', sans-serif" font-size="12" font-weight="700">Setlist</text>
+      <rect x="280" y="35" width="72" height="3" fill="#C23E0A"/>
+      <rect x="498" y="0" width="66" height="38" fill="#C62828"/>
+      <text x="531" y="23" text-anchor="middle" fill="#FFFFFF" font-family="'Space Grotesk', sans-serif" font-size="12" font-weight="700">Panic</text>
+
+      <!-- Left song column -->
+      <line x1="184" y1="38" x2="184" y2="344" stroke="#C8C4BA"/>
+      <rect x="1" y="39" width="182" height="58" fill="#FFFFFF"/>
+      <line x1="1" y1="97" x2="184" y2="97" stroke="#C8C4BA"/>
+      <text x="14" y="64" fill="#141517" font-family="'Space Grotesk', sans-serif" font-size="14" font-weight="700">Space Cowboy</text>
+      <text x="14" y="83" fill="#52514C" font-family="ui-monospace, Consolas, monospace" font-size="11">Eb min, 108 BPM</text>
+
+      <line x1="1" y1="155" x2="184" y2="155" stroke="#C8C4BA"/>
+      <text x="14" y="122" fill="#141517" font-family="'Space Grotesk', sans-serif" font-size="14" font-weight="700">I Can't Help It</text>
+      <text x="14" y="141" fill="#52514C" font-family="ui-monospace, Consolas, monospace" font-size="11">Abm, 114 BPM</text>
+
+      <line x1="1" y1="213" x2="184" y2="213" stroke="#C8C4BA"/>
+      <text x="14" y="180" fill="#141517" font-family="'Space Grotesk', sans-serif" font-size="14" font-weight="700">Seta El Sobah</text>
+      <text x="14" y="199" fill="#52514C" font-family="ui-monospace, Consolas, monospace" font-size="11">Cm, 101 BPM</text>
+
+      <!-- Right sections grid -->
+      <rect x="185" y="39" width="188" height="114" fill="#FFFFFF"/>
+      <rect x="185" y="39" width="188" height="4" fill="#C23E0A"/>
+      <text x="200" y="72" fill="#141517" font-family="'Space Grotesk', sans-serif" font-size="17" font-weight="700">Verse</text>
+      <text x="200" y="96" fill="#52514C" font-family="'Space Grotesk', sans-serif" font-size="12">Rhodes MkI + Slap Bass</text>
+
+      <line x1="374" y1="38" x2="374" y2="288" stroke="#C8C4BA"/>
+      <rect x="375" y="39" width="188" height="114" fill="#E6E4DE"/>
+      <text x="390" y="72" fill="#141517" font-family="'Space Grotesk', sans-serif" font-size="17" font-weight="700">Chorus</text>
+      <text x="390" y="96" fill="#52514C" font-family="'Space Grotesk', sans-serif" font-size="12">Rhodes + Brass + Bass</text>
+
+      <line x1="184" y1="154" x2="564" y2="154" stroke="#C8C4BA"/>
+      <rect x="185" y="155" width="188" height="132" fill="#E6E4DE"/>
+      <text x="200" y="188" fill="#141517" font-family="'Space Grotesk', sans-serif" font-size="17" font-weight="700">Bridge</text>
+      <text x="200" y="212" fill="#52514C" font-family="'Space Grotesk', sans-serif" font-size="12">Grand Piano + Strings</text>
+
+      <rect x="375" y="155" width="188" height="132" fill="#E6E4DE"/>
+      <text x="390" y="188" fill="#141517" font-family="'Space Grotesk', sans-serif" font-size="17" font-weight="700">Synth Solo</text>
+      <text x="390" y="212" fill="#52514C" font-family="'Space Grotesk', sans-serif" font-size="12">Lead Synth + Rhodes</text>
+
+      <!-- Step transport footer -->
+      <line x1="184" y1="288" x2="564" y2="288" stroke="#C8C4BA"/>
+      <rect x="185" y="289" width="144" height="54" fill="#F2F0EB"/>
+      <text x="257" y="321" text-anchor="middle" fill="#141517" font-family="'Space Grotesk', sans-serif" font-size="13" font-weight="700">Previous part</text>
+      <rect x="330" y="289" width="233" height="54" fill="#C23E0A"/>
+      <text x="446" y="321" text-anchor="middle" fill="#FFFFFF" font-family="'Space Grotesk', sans-serif" font-size="14" font-weight="700">Next part</text>
+    </g>
+  </g>
+</svg>

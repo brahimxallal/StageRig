@@ -1,0 +1,23 @@
+name: StageRig Verification
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Compile Python modules
+        run: python -m py_compile server.py stagerig_app.py qr_svg.py setup.py tests/audit_ui.py
+      - name: Run WCAG 2.1 & Anti-Slop UI Audit
+        run: python tests/audit_ui.py
+      - name: Validate QR SVG generator
+        run: |
+          python -c "import xml.etree.ElementTree as ET; from qr_svg import qr_svg; s = qr_svg('http://192.168.137.1:8765'); ET.fromstring(s); print('QR SVG valid:', len(s), 'bytes')"

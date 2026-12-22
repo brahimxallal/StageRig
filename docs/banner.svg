@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 340" width="1200" height="340" role="img" aria-label="StageRig hardware header banner">
+  <rect width="1200" height="340" fill="#111214"/>
+  <!-- Architectural hairline grid -->
+  <g stroke="#1D2025" stroke-width="1">
+    <line x1="0" y1="68" x2="1200" y2="68"/>
+    <line x1="0" y1="272" x2="1200" y2="272"/>
+    <line x1="660" y1="0" x2="660" y2="340"/>
+  </g>
+  <rect x="0.5" y="0.5" width="1199" height="339" fill="none" stroke="#2D3138"/>
+
+  <!-- Top telemetry rail -->
+  <circle cx="36" cy="34" r="5" fill="#22C55E"/>
+  <text x="52" y="39" fill="#A6ACB5" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="13" font-weight="600">ABLETON LIVE 11 / 12 / 13  |  ABLETONOSC  |  PUSH-FIRST SSE</text>
+  <text x="1164" y="39" text-anchor="end" fill="#F5B700" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="13" font-weight="600">v1.0.0  ·  ZERO DEPENDENCIES</text>
+
+  <!-- Left: Wordmark & positioning -->
+  <rect x="36" y="102" width="44" height="5" fill="#F5B700"/>
+  <text x="36" y="162" fill="#F3F2EE" font-family="'Space Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="58" font-weight="700" letter-spacing="-1.5">StageRig</text>
+  <text x="36" y="198" fill="#A6ACB5" font-family="'Space Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="19" font-weight="500">Wireless instrument switcher, mixer &amp; setlist surface</text>
+  <text x="36" y="224" fill="#A6ACB5" font-family="'Space Grotesk', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif" font-size="19" font-weight="500">engineered for live keyboardists.</text>
+
+  <!-- Bottom spec strip -->
+  <g font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="12" font-weight="600">
+    <rect x="36" y="290" width="142" height="28" fill="#181A1D" stroke="#2D3138"/>
+    <text x="107" y="308" text-anchor="middle" fill="#F3F2EE">BLUETOOTH PAN</text>
+
+    <rect x="188" y="290" width="140" height="28" fill="#181A1D" stroke="#2D3138"/>
+    <text x="258" y="308" text-anchor="middle" fill="#F3F2EE">AUTO-MAPS .ALS</text>
+
+    <rect x="338" y="290" width="146" height="28" fill="#181A1D" stroke="#2D3138"/>
+    <text x="411" y="308" text-anchor="middle" fill="#F3F2EE">SUSTAIN-SAFE ARM</text>
+
+    <rect x="494" y="290" width="136" height="28" fill="#181A1D" stroke="#2D3138"/>
+    <text x="562" y="308" text-anchor="middle" fill="#F5B700">WCAG AA / AAA</text>
+  </g>
+
+  <!-- Right: Flush Hardware Touch Console Preview -->
+  <g transform="translate(692, 92)">
+    <rect width="472" height="226" fill="#181A1D" stroke="#464C56"/>
+    <!-- Mini top rail -->
+    <rect width="472" height="34" fill="#181A1D"/>
+    <line x1="0" y1="34" x2="472" y2="34" stroke="#2D3138"/>
+    <circle cx="16" cy="17" r="4" fill="#22C55E"/>
+    <text x="28" y="21" fill="#F3F2EE" font-family="ui-monospace, Consolas, monospace" font-size="12" font-weight="600">101 BPM</text>
+    <line x1="96" y1="0" x2="96" y2="34" stroke="#2D3138"/>
+    <text x="128" y="21" text-anchor="middle" fill="#F3F2EE" font-family="'Space Grotesk', sans-serif" font-size="11" font-weight="700">Perform</text>
+    <rect x="97" y="31" width="62" height="3" fill="#F5B700"/>
+    <line x1="160" y1="0" x2="160" y2="34" stroke="#2D3138"/>
+    <text x="190" y="21" text-anchor="middle" fill="#A6ACB5" font-family="'Space Grotesk', sans-serif" font-size="11" font-weight="600">Mixer</text>
+    <line x1="220" y1="0" x2="220" y2="34" stroke="#2D3138"/>
+    <text x="252" y="21" text-anchor="middle" fill="#A6ACB5" font-family="'Space Grotesk', sans-serif" font-size="11" font-weight="600">Setlist</text>
+    <rect x="412" y="0" width="60" height="34" fill="#C62828"/>
+    <text x="442" y="21" text-anchor="middle" fill="#FFFFFF" font-family="'Space Grotesk', sans-serif" font-size="11" font-weight="700">Panic</text>
+
+    <!-- Bus headers -->
+    <line x1="236" y1="34" x2="236" y2="226" stroke="#2D3138"/>
+    <rect x="0" y="35" width="235" height="26" fill="#181A1D"/>
+    <rect x="237" y="35" width="235" height="26" fill="#181A1D"/>
+    <line x1="0" y1="61" x2="472" y2="61" stroke="#2D3138"/>
+    <text x="12" y="52" fill="#F3F2EE" font-family="'Space Grotesk', sans-serif" font-size="11" font-weight="700">Lower Controller</text>
+    <text x="224" y="52" text-anchor="end" fill="#A6ACB5" font-family="'Space Grotesk', sans-serif" font-size="10">Rhodes MkI</text>
+    <text x="248" y="52" fill="#F3F2EE" font-family="'Space Grotesk', sans-serif" font-size="11" font-weight="700">Upper Controller</text>
+    <text x="460" y="52" text-anchor="end" fill="#A6ACB5" font-family="'Space Grotesk', sans-serif" font-size="10">Slap Bass</text>
+
+    <!-- 2x2 Hairline Pad Grid -->
+    <line x1="0" y1="143" x2="472" y2="143" stroke="#2D3138"/>
+
+    <!-- Pad 1: Armed -->
+    <rect x="1" y="62" width="234" height="80" fill="#22252A"/>
+    <rect x="1" y="62" width="234" height="5" fill="#F5B700"/>
+    <text x="12" y="82" fill="#A6ACB5" font-family="ui-monospace, Consolas, monospace" font-size="10">01</text>
+    <rect x="180" y="71" width="44" height="16" fill="#F5B700"/>
+    <text x="202" y="83" text-anchor="middle" fill="#111214" font-family="'Space Grotesk', sans-serif" font-size="9" font-weight="700">Armed</text>
+    <text x="12" y="110" fill="#F3F2EE" font-family="'Space Grotesk', sans-serif" font-size="17" font-weight="700">Rhodes MkI</text>
+    <text x="12" y="131" fill="#A6ACB5" font-family="ui-monospace, Consolas, monospace" font-size="10">0.0 dB</text>
+    <rect x="1" y="140" width="198" height="2" fill="#F5B700"/>
+
+    <!-- Pad 2: Ready -->
+    <rect x="1" y="144" width="234" height="81" fill="#111214"/>
+    <rect x="1" y="144" width="234" height="3" fill="#22C55E" opacity="0.35"/>
+    <text x="12" y="164" fill="#A6ACB5" font-family="ui-monospace, Consolas, monospace" font-size="10">02</text>
+    <text x="224" y="164" text-anchor="end" fill="#A6ACB5" font-family="'Space Grotesk', sans-serif" font-size="10">Ready</text>
+    <text x="12" y="192" fill="#F3F2EE" font-family="'Space Grotesk', sans-serif" font-size="17" font-weight="700">Grand Piano</text>
+    <text x="12" y="213" fill="#A6ACB5" font-family="ui-monospace, Consolas, monospace" font-size="10">0.0 dB</text>
+
+    <!-- Pad 3: Armed -->
+    <rect x="237" y="62" width="234" height="80" fill="#22252A"/>
+    <rect x="237" y="62" width="234" height="5" fill="#FF6B2C"/>
+    <text x="248" y="82" fill="#A6ACB5" font-family="ui-monospace, Consolas, monospace" font-size="10">03</text>
+    <rect x="416" y="71" width="44" height="16" fill="#F5B700"/>
+    <text x="438" y="83" text-anchor="middle" fill="#111214" font-family="'Space Grotesk', sans-serif" font-size="9" font-weight="700">Armed</text>
+    <text x="248" y="110" fill="#F3F2EE" font-family="'Space Grotesk', sans-serif" font-size="17" font-weight="700">Slap Bass</text>
+    <text x="248" y="131" fill="#A6ACB5" font-family="ui-monospace, Consolas, monospace" font-size="10">+1.2 dB</text>
+    <rect x="237" y="140" width="210" height="2" fill="#FF6B2C"/>
+
+    <!-- Pad 4: Ready -->
+    <rect x="237" y="144" width="234" height="81" fill="#111214"/>
+    <rect x="237" y="144" width="234" height="3" fill="#38BDF8" opacity="0.35"/>
+    <text x="248" y="164" fill="#A6ACB5" font-family="ui-monospace, Consolas, monospace" font-size="10">04</text>
+    <text x="460" y="164" text-anchor="end" fill="#A6ACB5" font-family="'Space Grotesk', sans-serif" font-size="10">Ready</text>
+    <text x="248" y="192" fill="#F3F2EE" font-family="'Space Grotesk', sans-serif" font-size="17" font-weight="700">Strings &amp; Brass</text>
+    <text x="248" y="213" fill="#A6ACB5" font-family="ui-monospace, Consolas, monospace" font-size="10">-1.5 dB</text>
+  </g>
+</svg>
