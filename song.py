@@ -1,6 +1,7 @@
 """Song selection, offline charts and the isolated audio worker protocol."""
 
 import json
+from contextlib import suppress
 from studio_device import (
     FLAGS,
     child_env,
@@ -308,7 +309,9 @@ class Songs:
                     proc.kill()
                     proc.wait()
                     proc.stdout.close()
-                    proc.stdin.close()
+                    # Windows can reject the implicit flush of a broken pipe.
+                    with suppress(OSError):
+                        proc.stdin.close()
                 if epoch != self.epoch:
                     raise InterruptedError
                 if self.gpu:
@@ -326,6 +329,8 @@ class Songs:
         timeout.daemon = True
         timeout.start()
         try:
+            if proc.poll() is not None:
+                raise EOFError
             proc.stdin.write(json.dumps(request) + "\n")
             proc.stdin.flush()
             while True:
@@ -358,7 +363,9 @@ class Songs:
             proc.wait()
             if self.io.acquire(blocking=False):
                 try:
-                    proc.stdin.close()
+                    # Windows can reject the implicit flush of a broken pipe.
+                    with suppress(OSError):
+                        proc.stdin.close()
                     proc.stdout.close()
                 finally:
                     self.io.release()
