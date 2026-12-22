@@ -13,3 +13,17 @@ tools/
 *.log
 .DS_Store
 Thumbs.db
+.ruff_cache/
+.venv/
+venv/
+.env
+.env.*
+pairing.json
+*.tmp
+*.bak
+*.wav
+*.mp3
+*.m4a
+*.mp4
+*.webm
+*.mkv

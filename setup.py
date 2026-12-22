@@ -2,76 +2,32 @@ import argparse
 import json
 import os
 import platform
-import re
-import shutil
 import socket
 import subprocess
 import sys
 import tempfile
 import urllib.request
-import zipfile
 
-ABLETONOSC_ZIP = "https://github.com/ideoforms/AbletonOSC/archive/refs/heads/master.zip"
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+from pathlib import Path
+
+import ableton_setup
+from osc_bundle import prepare_bundle
 
 
 def find_remote_scripts_dirs() -> list:
-    home = os.path.expanduser("~")
-    sysname = platform.system().lower()
-    candidates = []
-
-    if sysname == "windows":
-        candidates.append(os.path.join(home, "Documents", "Ableton", "User Library", "Remote Scripts"))
-        onedrive = os.environ.get("OneDrive")
-        if onedrive:
-            candidates.append(os.path.join(onedrive, "Documents", "Ableton", "User Library", "Remote Scripts"))
-        appdata = os.environ.get("APPDATA", "")
-        ab_root = os.path.join(appdata, "Ableton")
-        if os.path.isdir(ab_root):
-            for root, _, files in os.walk(ab_root):
-                if "Library.cfg" in files:
-                    try:
-                        txt = open(os.path.join(root, "Library.cfg"), "r", encoding="utf-8", errors="ignore").read()
-                        m = re.search(r'<UserLibrary>.*?<Path Value="([^"]+)"', txt, re.S)
-                        if m and os.path.isdir(m.group(1)):
-                            candidates.append(os.path.join(m.group(1), "Remote Scripts"))
-                    except OSError:
-                        pass
-    elif sysname == "darwin":
-        candidates.append(os.path.join(home, "Music", "Ableton", "User Library", "Remote Scripts"))
-    else:
-        candidates.append(os.path.join(home, "Documents", "Ableton", "User Library", "Remote Scripts"))
-        candidates.append(os.path.join(home, "Ableton", "User Library", "Remote Scripts"))
-
-    seen = []
-    for c in candidates:
-        nc = os.path.normpath(c)
-        if nc not in seen:
-            seen.append(nc)
-    return seen
+    return ableton_setup.discover()["directories"]
 
 
 def install_ableton_osc(force: bool = False) -> str:
-    dirs = find_remote_scripts_dirs()
-    target_parent = next((d for d in dirs if os.path.isdir(os.path.dirname(d))), dirs[0])
-    os.makedirs(target_parent, exist_ok=True)
-    dest = os.path.join(target_parent, "AbletonOSC")
-    if os.path.isfile(os.path.join(dest, "__init__.py")) and not force:
-        return f"Already installed: {dest}"
-
     with tempfile.TemporaryDirectory() as tmp:
-        zpath = os.path.join(tmp, "AbletonOSC.zip")
-        urllib.request.urlretrieve(ABLETONOSC_ZIP, zpath)
-        with zipfile.ZipFile(zpath, "r") as zf:
-            zf.extractall(tmp)
-        inner = next(
-            os.path.join(tmp, d) for d in os.listdir(tmp)
-            if os.path.isdir(os.path.join(tmp, d)) and d.lower().startswith("abletonosc")
-        )
-        if os.path.isdir(dest):
-            shutil.rmtree(dest)
-        shutil.move(inner, dest)
-    return f"Installed AbletonOSC -> {dest}"
+        bundle = Path(__file__).resolve().parent / "bundled" / "AbletonOSC"
+        if not (bundle / "__init__.py").is_file():
+            bundle = Path(tmp) / "AbletonOSC"
+            prepare_bundle(bundle)
+        result = ableton_setup.install(bundle, force)
+        if not result["ok"]:
+            raise SystemExit(result.get("error") or result["status"])
+        return f"AbletonOSC {result['status']} at {result['path']}"
 
 
 def _probe_http_health(port: int):

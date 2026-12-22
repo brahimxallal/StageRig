@@ -1,23 +1,44 @@
 import argparse
+import http.client
+import json
 import os
 import platform
-import socket
 import subprocess
 import sys
 import threading
 import time
-import urllib.request
 import webbrowser
 
 import server
 
 
-def is_server_running(port: int) -> bool:
+def matching_server(port: int, demo: bool) -> bool:
+    """Only reuse our own server in the requested mode, never an arbitrary HTTP 200."""
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=4)
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=0.8) as r:
-            return r.status == 200
-    except Exception:
-        return False
+        try:
+            conn.connect()
+        except ConnectionRefusedError:
+            return False
+        conn.request("GET", "/api/health")
+        response = conn.getresponse()
+        health = json.loads(response.read(256 * 1024)) if response.status == 200 else None
+    except (OSError, ValueError, http.client.HTTPException):
+        health = None
+    finally:
+        conn.close()
+
+    if isinstance(health, dict):
+        if health.get("app") == "StageRig":
+            if health.get("version") == server.VERSION and health.get("demo") is demo:
+                return True
+            raise RuntimeError("Another StageRig version or mode is running. Quit it and open StageRig again.")
+        if {"osc_install", "osc_connected", "frozen_exe", "sse_clients"} <= health.keys():
+            raise RuntimeError(
+                f"StageRig 1 is still running. Open http://127.0.0.1:{port}/connect, "
+                "choose Quit server, then open StageRig again."
+            )
+    raise RuntimeError(f"Port {port} is busy. Close the app using it or start StageRig with --port and a free port.")
 
 
 def open_desktop_window(url: str) -> None:
@@ -42,38 +63,42 @@ def open_desktop_window(url: str) -> None:
 
 
 def main():
-    p = argparse.ArgumentParser(description="StageRig Portable Executable")
-    p.add_argument("--port", type=int, default=8765)
+    p = argparse.ArgumentParser(description="StageRig")
+    p.add_argument("--port", type=int)
+    p.add_argument("--demo", action="store_true", help="Try the stage controls without Ableton Live")
     p.add_argument("--background", action="store_true", help="Run silently without opening the pairing window")
     p.add_argument("--no-uac", action="store_true", help="Skip automatic first-run firewall UAC prompt")
     args = p.parse_args()
 
-    url = f"http://127.0.0.1:{args.port}/connect"
+    port = args.port if args.port is not None else (8766 if args.demo else server.HTTP_PORT)
+    if not 1 <= port <= 65535:
+        p.error("Port must be between 1 and 65535.")
+    server.DEMO = args.demo
+    url = f"http://127.0.0.1:{port}/" + ("" if args.demo else "connect")
 
-    # 1. Always verify offline AbletonOSC is installed into User Library
-    server.ensure_ableton_osc_installed(force=False)
-
-    # 2. If StageRig is already running on this port, just open the desktop window and exit cleanly
-    if is_server_running(args.port):
+    try:
+        running = matching_server(port, args.demo)
+    except RuntimeError as exc:
+        if not args.background and sys.platform == "win32":
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(None, str(exc), "StageRig", 0x30)
+        raise SystemExit(str(exc)) from exc
+    if running:
         if not args.background:
             open_desktop_window(url)
         return
 
-    # 3. On interactive double-click, auto-setup Windows Firewall once if missing
-    if not args.background and not args.no_uac and not server.check_firewall_ok(args.port):
-        server.ensure_firewall_rule_elevated(args.port, wait=True)
+    if not (args.demo or args.background or args.no_uac) and not server.check_firewall_ok(port):
+        server.ensure_firewall_rule_elevated(port, wait=True)
 
-    # 4. Launch server in background thread if interactive, or foreground if background daemon
     if not args.background:
         def _open_when_ready():
-            for _ in range(30):
-                if is_server_running(args.port):
-                    open_desktop_window(url)
-                    return
-                time.sleep(0.15)
+            while server.http_srv is None:
+                time.sleep(0.1)
+            open_desktop_window(url)
         threading.Thread(target=_open_when_ready, daemon=True).start()
 
-    server.run_server(args.port)
+    server.run_server(port)
 
 
 if __name__ == "__main__":

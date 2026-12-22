@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111214">
+<title>StageRig | Band view</title>
+<link rel="stylesheet" href="/fonts/fonts.css">
+<link rel="icon" href="/icon.svg">
+<style>
+* {box-sizing:border-box}
+body {margin:0; background:#111214; color:#f3f2ee; font:600 18px "Space Grotesk",sans-serif; min-height:100vh; min-height:100dvh; display:flex; flex-direction:column}
+header,footer {display:flex; gap:16px; justify-content:space-between; align-items:center; background:#181a1d; padding:20px; flex-wrap:wrap}
+#time {font:500 16px "IBM Plex Mono",monospace}
+main {margin:auto 0; padding:6vw; overflow-wrap:anywhere}
+#now {font-size:clamp(48px,11vw,160px); line-height:1.05; letter-spacing:-.05em; margin:0}
+#notes {font-size:clamp(26px,5vw,72px); margin-top:24px; white-space:pre-wrap; color:#f5b700}
+#next {font-size:clamp(20px,3vw,40px); overflow-wrap:anywhere}
+#beats {display:flex; gap:8px; background:#111214}
+#beats span {flex:1; height:12px; background:#373b42}
+#beats .on {background:#f5b700}
+#status,footer span {color:#b6bcc6}
+button {background:none; color:inherit; font:inherit; padding:8px; border:1px solid #626871; min-height:44px}
+@media(prefers-reduced-motion:reduce){#beats{display:none}}
+</style>
+</head>
+<body>
+<header><div>StageRig / Band view</div><span id="time"></span><button id="toggle" aria-pressed="true">Beat on</button></header>
+<div id="beats" aria-hidden="true"></div>
+<main><p id="status" role="status">Connecting…</p><h1 id="now">Waiting for Live</h1><div id="notes"></div></main>
+<footer><span>Up next</span><strong id="next">—</strong></footer>
+<script>
+var el = function(id) { return document.getElementById(id); };
+var beat = 0, sampled = 0, state, pulse = true;
+var media = matchMedia('(prefers-reduced-motion: reduce)');
+el('toggle').hidden = media.matches;
+el('toggle').onclick = function() {
+  pulse = !pulse;
+  this.textContent = pulse ? 'Beat on' : 'Beat off';
+  this.setAttribute('aria-pressed',String(pulse));
+};
+function render() {
+  if (!state) return;
+  var cues = state.locators || [], timeline = state.song_time;
+  if (state.is_playing) timeline += (performance.now() - sampled) * state.tempo / 60000;
+  var current = cues.filter(function(c) { return c.time <= timeline; }).pop();
+  function key(c) { return JSON.stringify([c.name,c.time]); }
+  var order = state.order || [];
+  function rank(c) { var i = order.indexOf(key(c)); return i < 0 ? order.length + cues.indexOf(c) : i; }
+  var list = cues.slice().sort(function(a,b) { return rank(a)-rank(b); });
+  var next = list[list.indexOf(current)+1];
+  el('now').textContent = current ? current.name : (cues.length ? 'Count in' : 'Waiting for locators');
+  el('notes').textContent = current && state.notes[key(current)] || '';
+  el('next').textContent = next ? next.name : '—';
+  el('time').textContent = (state.key ? state.key + '   /   ' : '') + state.tempo + ' BPM';
+  el('status').textContent = (state.demo ? 'Demo   /   ' : '') + (state.is_playing ? 'Playing' : 'Stopped');
+  var dots = el('beats'), n = Math.min(32, Math.max(1, Math.round(state.beats_per_bar || 4)));
+  if (dots.children.length !== n) {
+    dots.innerHTML = '';
+    for (var i=0;i<n;i++) dots.appendChild(document.createElement('span'));
+  }
+  beat = Math.floor(timeline) % n;
+  for (var j=0;j<n;j++) dots.children[j].className = state.is_playing && pulse && j === beat ? 'on' : '';
+}
+function refresh() {
+  var req = fetch('/api/band', {cache:'no-store'});
+  req.then(function(r) { if (!r.ok) throw Error('Scan the band QR again'); return r.json(); }).then(function(data) {
+    if (!data.connected) throw Error('Waiting for Live');
+    if (!state || !data.is_playing || state.song_time !== data.song_time) sampled = performance.now();
+    state = data;
+    render();
+  }).catch(function(e) {
+    state = null;
+    el('status').textContent = 'Offline';
+    el('now').textContent = e instanceof TypeError ? 'Reconnecting…' : e.message;
+    ['notes','time','beats','next'].forEach(function(id) { el(id).textContent = ''; });
+  }).then(function() { setTimeout(refresh, document.hidden ? 2000 : 450); });
+}
+refresh();
+setInterval(function() { if (state && state.is_playing && !document.hidden) render(); }, 50);
+</script>
+</body>
+</html>

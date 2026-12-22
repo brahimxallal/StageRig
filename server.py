@@ -1,10 +1,12 @@
 import argparse
 import http.server
 import json
+import math
 import os
 import platform
 import queue
 import re
+import secrets
 import shutil
 import socket
 import struct
@@ -14,6 +16,15 @@ import threading
 import time
 import traceback
 import urllib.parse
+from http.cookies import SimpleCookie
+from pathlib import Path
+
+import ableton_setup
+from performance import Performance
+from studio import CoverStudio
+
+VERSION = "2.0.0"
+DEMO = False
 
 IS_FROZEN = bool(getattr(sys, "frozen", False))
 ASSET_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
@@ -138,58 +149,10 @@ obs = Observability()
 
 
 # --- Offline AbletonOSC Installer & Firewall Helpers (Zero External Dependencies) ---
-def find_ableton_remote_scripts_dirs() -> list:
-    home = os.path.expanduser("~")
-    sysname = platform.system().lower()
-    candidates = []
-    if sysname == "windows":
-        candidates.append(os.path.join(home, "Documents", "Ableton", "User Library", "Remote Scripts"))
-        onedrive = os.environ.get("OneDrive")
-        if onedrive:
-            candidates.append(os.path.join(onedrive, "Documents", "Ableton", "User Library", "Remote Scripts"))
-        appdata = os.environ.get("APPDATA", "")
-        ab_root = os.path.join(appdata, "Ableton")
-        if os.path.isdir(ab_root):
-            for root, _, files in os.walk(ab_root):
-                if "Library.cfg" in files:
-                    try:
-                        txt = open(os.path.join(root, "Library.cfg"), "r", encoding="utf-8", errors="ignore").read()
-                        m = re.search(r'<UserLibrary>.*?<Path Value="([^"]+)"', txt, re.S)
-                        if m and os.path.isdir(m.group(1)):
-                            candidates.append(os.path.join(m.group(1), "Remote Scripts"))
-                    except OSError:
-                        pass
-    elif sysname == "darwin":
-        candidates.append(os.path.join(home, "Music", "Ableton", "User Library", "Remote Scripts"))
-    else:
-        candidates.append(os.path.join(home, "Documents", "Ableton", "User Library", "Remote Scripts"))
-    seen = []
-    for c in candidates:
-        nc = os.path.normpath(c)
-        if nc not in seen:
-            seen.append(nc)
-    return seen
-
-
 def ensure_ableton_osc_installed(force: bool = False) -> dict:
-    dirs = find_ableton_remote_scripts_dirs()
-    for d in dirs:
-        dest = os.path.join(d, "AbletonOSC")
-        if os.path.isfile(os.path.join(dest, "__init__.py")) and not force:
-            return {"ok": True, "status": "already_installed", "path": dest}
-
-    target_parent = next((d for d in dirs if os.path.isdir(os.path.dirname(d))), dirs[0])
-    os.makedirs(target_parent, exist_ok=True)
-    dest = os.path.join(target_parent, "AbletonOSC")
-
-    if os.path.isfile(os.path.join(BUNDLED_OSC_DIR, "__init__.py")):
-        if os.path.isdir(dest):
-            shutil.rmtree(dest)
-        shutil.copytree(BUNDLED_OSC_DIR, dest)
-        obs.log("abletonosc-installed-offline", path=dest)
-        return {"ok": True, "status": "installed_offline", "path": dest}
-
-    return {"ok": False, "status": "bundle_missing", "path": dest}
+    if DEMO:
+        return {"ok": True, "status": "demo"}
+    return ableton_setup.install(BUNDLED_OSC_DIR, force)
 
 
 def check_firewall_ok(port: int) -> bool:
@@ -214,7 +177,7 @@ def ensure_firewall_rule_elevated(port: int, wait: bool = False) -> bool:
         return True
     try:
         rule = f"StageRig-HTTP-{port}"
-        cmd_arg = f'/c netsh advfirewall firewall delete rule name="{rule}" >nul 2>&1 & netsh advfirewall firewall add rule name="{rule}" dir=in action=allow protocol=TCP localport={port} profile=any'
+        cmd_arg = f'/c netsh advfirewall firewall delete rule name="{rule}" >nul 2>&1 & netsh advfirewall firewall add rule name="{rule}" dir=in action=allow protocol=TCP localport={port} remoteip=localsubnet profile=any'
         ps = f"Start-Process -FilePath 'cmd.exe' -Verb RunAs {'-Wait ' if wait else ''}-WindowStyle Hidden -ArgumentList '{cmd_arg}'"
         subprocess.run(
             ["powershell", "-NoProfile", "-Command", ps],
@@ -473,23 +436,74 @@ DEFAULT_DATA = {
 }
 
 
+def validate_snapshot(item):
+    if not isinstance(item, dict):
+        raise ValueError("Invalid snapshot")
+    for key, typ in (("armedNames", str), ("armedIndices", int)):
+        entries = item.get(key, [])
+        if not isinstance(entries, list) or any(not isinstance(x, typ) for x in entries):
+            raise ValueError("Invalid track list")
+    levels = item.get("levels", {})
+    if not isinstance(levels, dict):
+        raise ValueError("Invalid levels")
+    for level in levels.values():
+        if not isinstance(level, dict) or not isinstance(level.get("macros", []), list):
+            raise ValueError("Invalid level")
+        for key in ("volume", "send_a", "send_b"):
+            if key in level and not 0 <= float(level[key]) <= 1:
+                raise ValueError("Invalid fader position")
+        for m in level.get("macros", []):
+            if (not isinstance(m, dict) or not isinstance(m.get("name"), str)
+                    or not isinstance(m.get("param"), int) or not math.isfinite(float(m["value"]))):
+                raise ValueError("Invalid macro")
+    if item.get("bpm") is not None and not 20 <= float(item["bpm"]) <= 999:
+        raise ValueError("Invalid tempo")
+
+
+def validate_config(intent):
+    ui = intent.get("ui", {})
+    if not isinstance(ui, dict) or not isinstance(ui.get("notes", {}), dict):
+        raise ValueError("Invalid settings")
+    for name in ("busOrder", "locatorOrder"):
+        if not isinstance(ui.get(name, []), list) or any(not isinstance(x, str) for x in ui.get(name, [])):
+            raise ValueError("Invalid order")
+    for name in ("busMeta", "trackMeta"):
+        for meta in intent.get(name, {}).values():
+            if meta is None:
+                continue
+            if not isinstance(meta, dict) or any(not isinstance(value, str) for value in meta.values()):
+                raise ValueError("Invalid label")
+            if "color" in meta and not re.fullmatch("#[0-9a-fA-F]{6}", meta["color"]):
+                raise ValueError("Invalid track color")
+    for name in ("songs", "combos"):
+        entries = intent.get(name, [])
+        if not isinstance(entries, list):
+            raise ValueError("Invalid profile")
+        for item in entries:
+            validate_snapshot(item)
+            if not isinstance(item.get("name"), str) or not isinstance(item.get("sections", []), list):
+                raise ValueError("Invalid song or snapshot")
+            for section in item.get("sections", []):
+                validate_snapshot(section)
+
+
 class RigController:
     def __init__(self):
         self.lock = threading.RLock()
         self.send_lock = threading.Lock()
-        self.send_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.recv_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        self.recv_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        try:
-            self.recv_sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 262144)
-        except OSError:
-            pass
-        try:
-            self.recv_sock.bind((OSC_HOST, OSC_RECV_PORT))
-        except OSError as e:
-            obs.record_error("osc-bind", e, port=OSC_RECV_PORT)
-            raise RuntimeError(f"UDP port {OSC_RECV_PORT} is already in use.") from e
-        self.recv_sock.settimeout(0.5)
+        if not DEMO:
+            self.send_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            self.recv_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                self.recv_sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 262144)
+            except OSError:
+                pass
+            try:
+                self.recv_sock.bind((OSC_HOST, OSC_RECV_PORT))
+            except OSError as e:
+                obs.record_error("osc-bind", e, port=OSC_RECV_PORT)
+                raise RuntimeError(f"UDP port {OSC_RECV_PORT} is already in use.") from e
+            self.recv_sock.settimeout(0.5)
 
         self.connected = False
         self.last_rx_mono = 0.0
@@ -503,17 +517,48 @@ class RigController:
         self.live_scenes = []
         self.listened_tracks = set()
         self.version = 0
-        self.data = self._load_data()
+        self.data = json.loads(json.dumps(DEFAULT_DATA)) if DEMO else self._load_data()
+        self.performance = Performance(self, demo=DEMO)
+        self.studio = None if DEMO else CoverStudio(DATA_DIR)
         self.osc_install = ensure_ableton_osc_installed(force=False)
+        self.live_program = None if DEMO else ableton_setup.live_program()
 
         self.sse_lock = threading.Lock()
         self.sse_clients = set()
         self._broadcast_timer = None
         self._running = True
 
-        threading.Thread(target=self._recv_loop, name="osc-recv", daemon=True).start()
+        if DEMO:
+            self._demo_rig()
+        else:
+            threading.Thread(target=self._recv_loop, name="osc-recv", daemon=True).start()
         threading.Thread(target=self._heartbeat_loop, name="osc-hb", daemon=True).start()
         self.request_full_sync("startup")
+
+    def _demo_rig(self):
+        self.connected = True
+        self.tempo = 108
+        names = ["Suitcase", "Grand Piano", "Dirty Clav", "Warm Pad",
+                 "Finger Bass", "Mono Synth", "Upright", "Slap Bass"]
+        colors = ["#ffc560", "#70d0f1", "#ee936c", "#b4a2ff",
+                  "#86d8a7", "#f493b5", "#8cbaff", "#ded86e"]
+        self.num_tracks = len(names)
+        self.last_track_sig = tuple(names)
+        for i, name in enumerate(names):
+            self._ensure_track(i).update(
+                raw_name=name, has_midi_input=True, color=colors[i], arm=i in (0, 4),
+                input_type="Upper" if i < 4 else "Lower", input_channel="Ch. 1" if i < 4 else "Ch. 2",
+                devices=["Instrument Rack"], devices_can_chain=[True],
+                group="Keys" if i < 4 else "Bass", volume=0.85 - (i % 3) * 0.05,
+            )
+            self.device_params[(i, 0)] = dict(
+                names=["Device On", "Tone", "Drive", "Space", "Motion"],
+                values=[1, 72, 20, 38, 8], mins=[0] * 5, maxs=[1, 127, 127, 127, 127],
+            )
+        self.data["combos"] = [
+            dict(id="one", name="Verse", armedNames=[names[0], names[4]]),
+            dict(id="two", name="Chorus", armedNames=[names[1], names[3], names[7]]),
+        ]
 
     def _load_data(self) -> dict:
         data = json.loads(json.dumps(DEFAULT_DATA))
@@ -539,18 +584,25 @@ class RigController:
         return data
 
     def _save_data(self) -> None:
+        if DEMO:
+            return
         try:
             atomic_write_json(DATA_PATH, self.data)
         except Exception as e:
             obs.record_error("save-data", e)
 
     def send_osc(self, address: str, *args) -> None:
+        if DEMO:
+            return
         pkt = osc_encode(address, *args)
         with self.send_lock:
             self.send_sock.sendto(pkt, (OSC_HOST, OSC_SEND_PORT))
         obs.inc("osc_tx")
 
     def request_full_sync(self, reason: str = "manual", reset_sig: bool = True) -> None:
+        if DEMO:
+            return
+        self.performance.sync()
         obs.inc("resyncs")
         obs.log("sync-requested", reason=reason)
         if reset_sig:
@@ -573,30 +625,21 @@ class RigController:
                 if idx >= count:
                     del self.raw_tracks[idx]
             self.listened_tracks = {i for i in self.listened_tracks if i < count}
-            s0_ok = self.send_slots_ok.get(0, True)
-            s1_ok = self.send_slots_ok.get(1, True)
 
+        # A new Set replaces the Song object and its beat/record listeners.
+        self.performance.sync()
         for i in range(count):
-            self.send_osc("/live/track/get/has_midi_input", i)
             self.send_osc("/live/track/get/can_be_armed", i)
+            self.send_osc("/live/track/get/has_midi_input", i)
             self.send_osc("/live/track/get/name", i)
-            self.send_osc("/live/track/get/arm", i)
             self.send_osc("/live/track/get/mute", i)
             self.send_osc("/live/track/get/solo", i)
             self.send_osc("/live/track/get/volume", i)
             self.send_osc("/live/track/get/color", i)
-            self.send_osc("/live/track/get/input_routing_type", i)
-            self.send_osc("/live/track/get/input_routing_channel", i)
-            self.send_osc("/live/track/get/devices/name", i)
-            self.send_osc("/live/track/get/devices/can_have_chains", i)
-            if s0_ok:
-                self.send_osc("/live/track/get/send", i, 0)
-            if s1_ok:
-                self.send_osc("/live/track/get/send", i, 1)
 
     def _refresh_routings_and_devices(self) -> None:
         with self.lock:
-            indices = [i for i, t in self.raw_tracks.items() if t["has_midi_input"] is True]
+            indices = [i for i, t in self.raw_tracks.items() if t["has_midi_input"] and t["can_be_armed"]]
         for i in indices:
             self.send_osc("/live/track/get/input_routing_type", i)
             self.send_osc("/live/track/get/input_routing_channel", i)
@@ -720,7 +763,9 @@ class RigController:
                     if addr != "/live/song/get/track_names":
                         need_full_sync = "reconnected"
 
-                if addr == "/live/error":
+                if self.performance.receive(addr, args):
+                    changed = True
+                elif addr == "/live/error":
                     msg = str(args[0]) if args else "Unknown AbletonOSC error"
                     obs.record_live_error(msg)
                     low = msg.lower()
@@ -755,6 +800,7 @@ class RigController:
                         is_switch = self.last_track_sig is not None
                         self.last_track_sig = sig
                         self.num_tracks = len(sig)
+                        self.performance.reset()
                         self.raw_tracks.clear()
                         self.device_params.clear()
                         self.listened_tracks.clear()
@@ -766,6 +812,8 @@ class RigController:
                             obs.log("live-set-auto-remapped", track_count=len(sig), tracks=list(sig[:8]))
                 elif addr.startswith("/live/track/get/") and args:
                     idx = int(args[0])
+                    if not 0 <= idx < self.num_tracks:
+                        continue  # Late listener response from the previous Set.
                     t = self._ensure_track(idx)
                     prop = addr[len("/live/track/get/"):]
                     if prop == "has_midi_input" and len(args) > 1:
@@ -773,10 +821,20 @@ class RigController:
                         if t["has_midi_input"] != v:
                             t["has_midi_input"] = v
                             changed = True
-                        if v:
+                        if v and t["can_be_armed"]:
                             subscribe_idx = idx
+                            for attr in ("input_routing_type", "input_routing_channel", "devices/name"):
+                                self.send_osc("/live/track/get/" + attr, idx)
+                            for slot, available in self.send_slots_ok.items():
+                                if available:
+                                    self.send_osc("/live/track/get/send", idx, slot)
+                        elif t["can_be_armed"]:
+                            # A vocalist may arm an audio track for a remote take.
+                            self.send_osc("/live/track/start_listen/arm", idx)
                     elif prop == "can_be_armed" and len(args) > 1:
                         v = bool(args[1])
+                        if v:
+                            self.send_osc("/live/track/get/arm", idx)
                         if t["can_be_armed"] != v:
                             t["can_be_armed"] = v
                             changed = True
@@ -827,16 +885,24 @@ class RigController:
                     elif prop == "devices/name":
                         v = [str(x) for x in args[1:]]
                         if t["devices"] != v:
+                            self.device_params = {k: dp for k, dp in self.device_params.items() if k[0] != idx}
+                            t["devices_can_chain"] = []
                             t["devices"] = v
                             changed = True
+                        # Include previously empty tracks and same-name rack replacements.
+                        if v:
+                            self.send_osc("/live/track/get/devices/can_have_chains", idx)
                     elif prop == "devices/can_have_chains":
                         v = [bool(x) for x in args[1:]]
-                        t["devices_can_chain"] = v
+                        if len(v) != len(t["devices"]):
+                            continue
+                        if t["devices_can_chain"] != v:
+                            t["devices_can_chain"] = v
+                            changed = True
                         for di, can_c in enumerate(v):
                             if can_c:
                                 fetch_dev_req = (idx, di)
                                 break
-                        changed = True
                     elif prop == "send" and len(args) > 2:
                         sid = int(args[1])
                         val = round(float(args[2]), 4)
@@ -849,20 +915,16 @@ class RigController:
                 elif addr.startswith("/live/device/get/parameters/") and len(args) >= 2:
                     t_idx = int(args[0])
                     d_idx = int(args[1])
+                    if not 0 <= d_idx < len(self.raw_tracks.get(t_idx, {}).get("devices", [])):
+                        continue
                     dp = self._ensure_dev_params(t_idx, d_idx)
                     kind = addr[len("/live/device/get/parameters/"):]
-                    if kind == "name":
-                        dp["names"] = [str(x) for x in args[2:]]
-                        changed = True
-                    elif kind == "value":
-                        dp["values"] = [float(x) for x in args[2:]]
-                        changed = True
-                    elif kind == "min":
-                        dp["mins"] = [float(x) for x in args[2:]]
-                        changed = True
-                    elif kind == "max":
-                        dp["maxs"] = [float(x) for x in args[2:]]
-                        changed = True
+                    if kind in ("name", "value", "min", "max"):
+                        key = kind + "s"
+                        values = [str(x) if kind == "name" else float(x) for x in args[2:]]
+                        if dp[key] != values:
+                            dp[key] = values
+                            changed = True
 
             if need_full_sync is not None:
                 self.request_full_sync(need_full_sync, reset_sig=True)
@@ -882,19 +944,34 @@ class RigController:
     def _heartbeat_loop(self) -> None:
         tick = 0
         while self._running:
-            time.sleep(3.0)
+            time.sleep(1.0)
             tick += 1
+            try:
+                with self.lock:
+                    if self.connected and self.performance.poll():
+                        self._schedule_broadcast()
+            except Exception as exc:
+                obs.record_error("transport-poll", exc)
+            if DEMO or tick % 3:
+                continue
             now = time.monotonic()
             with self.lock:
                 age = (now - self.last_rx_mono) if self.last_rx_mono > 0 else 999.0
                 if self.connected and age > 10.0:
                     self.connected = False
+                    self.performance.reset()
                     self.last_track_sig = None
                     obs.log("osc-disconnected", level="warn", silence_s=round(age, 1))
                     self._schedule_broadcast(immediate=True)
             try:
                 self.send_osc("/live/song/get/track_names")
-                if tick % 3 == 0 and self.connected:
+                if not self.connected and tick % 15 == 0:
+                    info = ableton_setup.discover()
+                    selected = os.path.join(info["directories"][0], "AbletonOSC")
+                    if (selected != self.osc_install.get("path") or not self.osc_install.get("ok")
+                            or not os.path.isfile(os.path.join(selected, "__init__.py"))):
+                        self.osc_install = ensure_ableton_osc_installed()
+                if tick % 9 == 0 and self.connected:
                     self._refresh_routings_and_devices()
             except Exception as e:
                 obs.record_error("heartbeat", e)
@@ -949,7 +1026,7 @@ class RigController:
 
             if primary_dev_idx is not None:
                 dp = self.device_params.get((idx, primary_dev_idx))
-                if dp and dp["names"]:
+                if dp and dp["names"] and all(len(dp[k]) >= len(dp["names"]) for k in ("values", "mins", "maxs")):
                     for pi, pname in enumerate(dp["names"]):
                         if pi == 0 and pname.lower() == "device on":
                             continue
@@ -972,6 +1049,7 @@ class RigController:
             tracks_out.append({
                 "index": idx,
                 "raw_name": t["raw_name"],
+                "group": t.get("group", ""),
                 "name": clean_generic_name(t["raw_name"], t["devices"], idx, meta.get("label", "")),
                 "bus": bus_id,
                 "input_type": inp,
@@ -997,6 +1075,8 @@ class RigController:
             buses, tracks = self._build_buses_and_tracks()
             age_ms = int((time.monotonic() - self.last_rx_mono) * 1000) if self.last_rx_mono > 0 else None
             return {
+                **self.performance.snapshot(),
+                "demo": DEMO,
                 "connected": self.connected,
                 "version": self.version,
                 "tempo": self.tempo,
@@ -1007,6 +1087,8 @@ class RigController:
                 "tracks": tracks,
                 "live_scenes": self.live_scenes,
                 "ui": self.data["ui"],
+                "trackMeta": self.data["trackMeta"],
+                "busMeta": self.data["busMeta"],
                 "combos": self.data["combos"],
                 "songs": self.data["songs"],
             }
@@ -1014,6 +1096,13 @@ class RigController:
     def perform(self, intent: dict) -> dict:
         obs.inc("performs")
         kind = str(intent.get("type", ""))
+
+        if not self.connected and kind not in ("configure", "sync", "panic"):
+            raise ValueError("Waiting for Ableton Live")
+        with self.lock:
+            if self.performance.perform(intent):
+                self._schedule_broadcast(immediate=True)
+                return self.get_snapshot()
 
         if kind == "selectPatch":
             idx = int(intent["track"])
@@ -1023,6 +1112,8 @@ class RigController:
                 target = next((t for t in tracks if t["index"] == idx), None)
                 if not target:
                     raise ValueError(f"Track {idx} not found")
+                if intent.get("expectedName", target["raw_name"]) != target["raw_name"]:
+                    raise ValueError("The Live set changed. Choose a patch again.")
                 bus = target["bus"]
                 if exclusive:
                     self.send_osc("/live/track/set/arm", idx, 1)
@@ -1092,11 +1183,14 @@ class RigController:
             d_idx = int(intent["device"])
             p_idx = int(intent["param"])
             fv = float(intent["value"])
-            self.send_osc("/live/device/set/parameter/value", t_idx, d_idx, p_idx, fv)
             with self.lock:
                 dp = self.device_params.get((t_idx, d_idx))
-                if dp and p_idx < len(dp["values"]):
-                    dp["values"][p_idx] = fv
+                if (not dp or not math.isfinite(fv) or p_idx < 0
+                        or any(p_idx >= len(dp[k]) for k in ("values", "mins", "maxs"))):
+                    raise ValueError("Refresh device parameters.")
+                fv = max(dp["mins"][p_idx], min(dp["maxs"][p_idx], fv))
+                self.send_osc("/live/device/set/parameter/value", t_idx, d_idx, p_idx, fv)
+                dp["values"][p_idx] = fv
             self._schedule_broadcast(immediate=False)
             return {"ok": True}
 
@@ -1115,6 +1209,7 @@ class RigController:
 
         if kind == "panic":
             with self.lock:
+                self.performance.panic()
                 self.send_osc("/live/song/stop_playing")
                 self.is_playing = False
                 for idx, t in self.raw_tracks.items():
@@ -1130,6 +1225,7 @@ class RigController:
             return {"ok": True}
 
         if kind == "recallSnapshot":
+            validate_snapshot(intent)
             armed_names = set(intent.get("armedNames", []))
             armed_indices = set(int(x) for x in intent.get("armedIndices", []))
             levels = intent.get("levels", {}) or {}
@@ -1139,10 +1235,17 @@ class RigController:
                 _, tracks = self._build_buses_and_tracks()
                 by_name = {t["raw_name"]: t["index"] for t in tracks}
                 target_set = {by_name[nm] for nm in armed_names if nm in by_name}
-                if not target_set and armed_indices:
+                matched = [t for t in tracks if t["raw_name"] in armed_names]
+                if len(target_set) != len(armed_names):
+                    raise ValueError("Snapshot tracks are missing from this Live set.")
+                if len(matched) != len(armed_names):
+                    raise ValueError("Rename duplicate tracks in Live before recalling this snapshot.")
+                if not armed_names and armed_indices:
                     valid = {t["index"] for t in tracks}
                     target_set = {i for i in armed_indices if i in valid}
 
+                if not target_set or (not armed_names and target_set != armed_indices):
+                    raise ValueError("No matching tracks in this Live set.")
                 for idx in target_set:
                     self.send_osc("/live/track/set/arm", idx, 1)
                     self.raw_tracks[idx]["arm"] = True
@@ -1156,8 +1259,16 @@ class RigController:
 
                 for raw_nm, lv in levels.items():
                     idx = by_name.get(raw_nm)
-                    if idx is None or not isinstance(lv, dict):
+                    if idx not in target_set:
                         continue
+                    track = next(t for t in tracks if t["index"] == idx)
+                    for saved in lv.get("macros", []):
+                        macro = next((m for m in track["macros"] if m["name"] == saved["name"]
+                                      and m["param"] == saved["param"] and m["device"] == saved.get("device")), None)
+                        if macro and saved.get("rack") == track["devices"][macro["device"]]:
+                            value = min(macro["max"], max(macro["min"], float(saved["value"])))
+                            self.send_osc("/live/device/set/parameter/value", idx, macro["device"], macro["param"], value)
+                            self.device_params[idx, macro["device"]]["values"][macro["param"]] = value
                     if "volume" in lv:
                         v = max(0.0, min(1.0, float(lv["volume"])))
                         self.send_osc("/live/track/set/volume", idx, v)
@@ -1182,6 +1293,7 @@ class RigController:
             return self.get_snapshot()
 
         if kind == "configure":
+            validate_config(intent)
             with self.lock:
                 if "ui" in intent and isinstance(intent["ui"], dict):
                     self.data["ui"].update(intent["ui"])
@@ -1214,12 +1326,18 @@ class RigController:
             last_live_err = obs.last_live_error
             recent = obs.recent[-8:]
         return {
+            "app": "StageRig",
+            "version": VERSION,
+            "demo": DEMO,
+            "live_version": self.performance.snapshot().get("live_version"),
+            "live_program": self.live_program.stem if self.live_program else "",
+            "bridge": self.performance.snapshot().get("bridge"),
             "status": "healthy" if self.connected else "degraded",
             "host": socket.gethostname(),
             "platform": platform.system(),
             "frozen_exe": IS_FROZEN,
             "http_port": HTTP_PORT,
-            "firewall_ok": check_firewall_ok(HTTP_PORT),
+            "firewall_ok": DEMO or check_firewall_ok(HTTP_PORT),
             "osc_install": self.osc_install,
             "osc_connected": self.connected,
             "last_osc_rx_ms": age_ms,
@@ -1263,20 +1381,82 @@ class StageHTTPServer(http.server.ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.pairing_path = Path(RUNTIME_DIR, "pairing.json")
+        if not DEMO:
+            try:
+                codes = json.loads(self.pairing_path.read_text(encoding="ascii"))
+                if set(codes) == {"control", "band"} and all(
+                        re.fullmatch(r"[a-zA-Z0-9_-]{24}", v) for v in codes.values()):
+                    self.pairing = codes
+                    return
+            except (OSError, ValueError, TypeError):
+                pass
+        self.rotate_pairing()
+
+    def rotate_pairing(self):
+        self.pairing = {role: secrets.token_urlsafe(18) for role in ("control", "band")}
+        if not DEMO:
+            path = self.pairing_path
+            try:
+                tmp = path.with_suffix(".tmp")
+                with open(tmp, "w", encoding="ascii", opener=lambda p, f: os.open(p, f, 0o600)) as out:
+                    json.dump(self.pairing, out)
+                os.replace(tmp, path)
+            except OSError:
+                obs.log("pairing-session-only", level="warn")
+
 
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+
+    def handle(self):
+        try:
+            super().handle()
+        except (ConnectionError, TimeoutError):
+            pass  # Closing a mobile tab can interrupt a keep-alive read.
 
     def log_message(self, fmt, *args):
         pass
 
     def _is_local_pc(self) -> bool:
-        return self.client_address[0] in ("127.0.0.1", "::1")
+        return (self.client_address[0] in ("127.0.0.1", "::1")
+                and self.headers.get("Host", "").split(":")[0].lower() in ("127.0.0.1", "localhost"))
+
+    def _role(self):
+        if self._is_local_pc():
+            return "control"
+        try:
+            cookie = SimpleCookie(self.headers.get("Cookie", "")).get("stagerig")
+            if cookie:
+                for role, code in self.server.pairing.items():
+                    if secrets.compare_digest(cookie.value, code):
+                        return role
+        except (http.cookies.CookieError, TypeError):
+            pass
+        return None
+
+    def _pair(self, code):
+        for role, expected in self.server.pairing.items():
+            if code == expected:
+                self.send_response(303)
+                self.send_header("Set-Cookie", f"stagerig={expected}; HttpOnly; SameSite=Lax; Max-Age=31536000; Path=/")
+                self.send_header("Location", "/" if role == "control" else "/band")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("Content-Length", "0")
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                return
+        self._send_bytes(b"Pairing expired. Scan the new QR on the StageRig PC.", "text/plain", 403)
 
     def _send_bytes(self, data: bytes, content_type: str, code: int = 200, cache: str = "no-store"):
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         self.send_header("Cache-Control", cache)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
         self.wfile.write(data)
@@ -1286,6 +1466,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def _read_json(self):
         n = int(self.headers.get("Content-Length", "0"))
+        if n > 1024 * 1024:
+            self.close_connection = True
+            raise ValueError("Profile exceeds 1 MB")
         if n <= 0:
             return {}
         return json.loads(self.rfile.read(n).decode("utf-8"))
@@ -1295,6 +1478,30 @@ class Handler(http.server.BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
 
+        if path.startswith("/pair/"):
+            self._pair(path[6:])
+            return
+        role = self._role()
+        if path in ("/api/network", "/api/qr.svg", "/connect") and not self._is_local_pc():
+            self._send_bytes(b"Open the pairing window on the StageRig PC.", "text/plain", 403)
+            return
+        if path in ("/band", "/api/band") and role:
+            if path == "/band":
+                self._send_bytes(Path(ASSET_DIR, "band.html").read_bytes(), "text/html; charset=utf-8")
+            else:
+                state = rig.get_snapshot()
+                view = {key: state.get(key) for key in (
+                    "tempo", "connected", "is_playing", "key", "locators", "song_time", "beats_per_bar", "demo")}
+                view["notes"] = state["ui"].get("notes", {})
+                view["order"] = state["ui"].get("locatorOrder", [])
+                self._send_json(view)
+            return
+        if (path.startswith("/api/") or path in ("/", "/index.html", "/band")) and role != "control":
+            if path.startswith("/api/"):
+                self._send_json({"ok": False, "error": "Scan the controller QR on the PC."}, 403)
+            else:
+                self._send_bytes(b"Scan the StageRig QR on your PC to connect.", "text/plain", 403)
+            return
         if path in ("/", "/index.html"):
             with open(UI_PATH, "rb") as f:
                 self._send_bytes(f.read(), "text/html; charset=utf-8")
@@ -1317,7 +1524,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         if path == "/api/qr.svg":
             qs = urllib.parse.parse_qs(parsed.query)
-            text = qs.get("text", [f"http://127.0.0.1:{HTTP_PORT}"])[0][:130]
+            base = qs.get("text", [""])[0]
+            role = qs.get("role", ["control"])[0]
+            if role not in self.server.pairing or not re.fullmatch(rf"http://(?:[0-9]{{1,3}}[.]){{3}}[0-9]{{1,3}}:{HTTP_PORT}", base):
+                self._send_json({"error": "Invalid pairing address"}, 400)
+                return
+            text = f"{base}/pair/{self.server.pairing[role]}"
             self._send_bytes(qr_svg(text).encode("utf-8"), "image/svg+xml; charset=utf-8")
             return
         if path.startswith("/fonts/"):
@@ -1337,7 +1549,30 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._send_bytes(ICON_SVG, "image/svg+xml")
             return
         if path == "/api/health":
-            self._send_json(rig.health())
+            if self._is_local_pc():
+                self._send_json(rig.health())
+            else:
+                snapshot = rig.get_snapshot()
+                self._send_json({"status": "connected" if snapshot["connected"] else "offline",
+                                 "buses": len(snapshot["buses"]), "tracks": len(snapshot["tracks"])})
+            return
+        if path == "/api/studio":
+            status = rig.studio.status() if rig.studio else {"message": "Cover preparation is off in demo mode."}
+            self._send_json(dict(status, local=self._is_local_pc()))
+            return
+        if path == "/api/cover.wav" and rig.studio:
+            result = rig.studio.result_path()
+            if not result or not os.path.isfile(result):
+                self._send_json({"error": "Prepare a track first."}, 404)
+                return
+            with open(result, "rb") as stream:
+                self.send_response(200)
+                self.send_header("Content-Type", "audio/wav")
+                self.send_header("Content-Disposition", 'attachment; filename="StageRig.wav"')
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Content-Length", str(os.fstat(stream.fileno()).st_size))
+                self.end_headers()
+                shutil.copyfileobj(stream, self.wfile)
             return
         if path == "/api/state":
             qs = urllib.parse.parse_qs(parsed.query)
@@ -1360,9 +1595,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 init_msg = f"event: state\ndata: {json.dumps(rig.get_snapshot(), ensure_ascii=False)}\n\n"
                 self.wfile.write(init_msg.encode("utf-8"))
                 self.wfile.flush()
-                while True:
+                while self._role() == "control":
                     try:
                         msg = q.get(timeout=12.0)
+                        if self._role() != "control":
+                            break
                         self.wfile.write(msg.encode("utf-8"))
                         self.wfile.flush()
                     except queue.Empty:
@@ -1380,17 +1617,50 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         obs.inc("http_req")
         path = urllib.parse.urlparse(self.path).path
+        origin = self.headers.get("Origin")
+        if (self._role() != "control" or (origin and origin != "http://" + self.headers.get("Host", ""))
+                or self.headers.get_content_type() != "application/json"):
+            self.close_connection = True
+            self._send_json({"ok": False, "error": "Scan the controller QR on the PC."}, 403)
+            return
         try:
             body = self._read_json()
+            if not isinstance(body, dict):
+                raise ValueError("Expected an object")
         except Exception as e:
             self._send_json({"ok": False, "error": f"invalid json: {e}"}, 400)
+            return
+
+        if path == "/api/studio" and rig.studio:
+            try:
+                if body.get("action") == "studio_jump":
+                    status = rig.studio.status()
+                    index = body.get("index")
+                    if (not rig.connected or not status.get("ready") or type(index) is not int
+                            or not 0 <= index < len(status.get("sections", []))):
+                        raise ValueError("Connect Live and prepare a track with sections first.")
+                    with rig.lock:
+                        rig.performance.jump_section(status["sections"][index]["time"])
+                    self._send_json({"ok": True})
+                elif body.get("action") == "studio_import":
+                    path = rig.studio.result_path()
+                    status = rig.studio.status()
+                    if not path or not status.get("ready") or not rig.connected:
+                        raise ValueError("Connect Live and prepare a track first.")
+                    with rig.lock:
+                        rig.performance.import_wav(path, status["bpm"])
+                    self._send_json({"ok": True})
+                else:
+                    self._send_json(rig.studio.perform(body, local=self._is_local_pc()))
+            except (ValueError, TypeError, OSError, RuntimeError) as exc:
+                self._send_json({"ok": False, "error": str(exc)}, 400)
             return
 
         if path == "/api/perform":
             try:
                 self._send_json(rig.perform(body))
             except Exception as e:
-                obs.record_error("perform", e, intent=body)
+                obs.record_error("perform", e, action=body.get("type"))
                 self._send_json({"ok": False, "error": str(e)}, 400)
             return
 
@@ -1399,6 +1669,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._send_json({"ok": False, "error": "local PC only"}, 403)
                 return
             action = path[len("/api/local/"):]
+            if DEMO and action != "shutdown":
+                self._send_json({"ok": False, "error": "Unavailable in demo mode."}, 400)
+                return
+            if action == "open-live":
+                if not rig.live_program or rig.live_program != ableton_setup.live_program():
+                    self._send_json({"ok": False, "error": "Open Ableton Live manually."}, 400)
+                    return
+                try:
+                    os.startfile(rig.live_program)
+                    self._send_json({"ok": True})
+                except OSError:
+                    self._send_json({"ok": False, "error": "Open Ableton Live manually."}, 400)
+                return
             if action == "bt-pan":
                 if platform.system().lower() == "windows":
                     subprocess.Popen(["control.exe", "printers"], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -1418,10 +1701,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 ok = ensure_firewall_rule_elevated(HTTP_PORT, wait=True)
                 self._send_json({"ok": ok, "firewall_ok": ok})
                 return
-            if action == "install-osc":
-                res = ensure_ableton_osc_installed(force=True)
+            if action in ("install-osc", "detect"):
+                rig.live_program = ableton_setup.live_program()
+                res = ensure_ableton_osc_installed(force=action == "install-osc")
                 rig.osc_install = res
                 self._send_json(res)
+                return
+            if action == "forget":
+                self.server.rotate_pairing()
+                self._send_json({"ok": True})
                 return
             if action == "shutdown":
                 self._send_json({"ok": True})
@@ -1446,9 +1734,12 @@ def run_server(port: int = HTTP_PORT) -> None:
 
 def main():
     parser = argparse.ArgumentParser(description="StageRig universal Ableton Live controller server")
-    parser.add_argument("--port", type=int, default=HTTP_PORT)
+    global DEMO
+    parser.add_argument("--demo", action="store_true")
+    parser.add_argument("--port", type=int)
     args = parser.parse_args()
-    run_server(args.port)
+    DEMO = args.demo
+    run_server(args.port or (8766 if DEMO else HTTP_PORT))
 
 
 if __name__ == "__main__":

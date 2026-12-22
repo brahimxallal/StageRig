@@ -209,7 +209,7 @@ def _make_matrix(text: str):
     return grid
 
 
-def qr_svg(text: str, quiet: int = 3) -> str:
+def qr_svg(text: str, quiet: int = 4) -> str:
     grid = _make_matrix(text)
     n = len(grid)
     total = n + quiet * 2
@@ -221,7 +221,7 @@ def qr_svg(text: str, quiet: int = 3) -> str:
     body = "".join(rects)
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {total} {total}" '
-        f'shape-rendering="crispEdges" role="img" aria-label="QR code for {text}">'
+        f'shape-rendering="crispEdges" role="img" aria-label="Pairing code">'
         f'<rect width="{total}" height="{total}" fill="#FFFFFF"/>'
         f'<g fill="#111214">{body}</g></svg>'
     )

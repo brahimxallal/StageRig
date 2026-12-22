@@ -1,243 +1,222 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1" />
-<link rel="stylesheet" href="/fonts/fonts.css" />
-<title>StageRig</title>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111214">
+<title>StageRig | Connect</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/fonts/fonts.css">
 <style>
-  :root {
-    --canvas: #111214;
-    --surface: #181A1D;
-    --active: #22252A;
-    --hairline: #2D3138;
-    --hairline-hi: #464C56;
-    --ink-1: #F3F2EE;
-    --ink-2: #A6ACB5;
-    --accent: #F5B700;
-    --accent-ink: #111214;
-    --live: #22C55E;
-    --kill: #C62828;
-    --font-ui: "Space Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    --font-mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
-  }
-  * { box-sizing: border-box; }
-  body {
-    margin: 0; background: var(--canvas); color: var(--ink-1);
-    font-family: var(--font-ui); font-size: 14px; line-height: 1.45;
-  }
-  .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
-  header {
-    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
-    padding: 14px 20px; background: var(--surface); border-bottom: 1px solid var(--hairline);
-  }
-  .brand { font-size: 17px; font-weight: 700; }
-  .sub { font-size: 12px; color: var(--ink-2); }
-  .btn {
-    height: 36px; padding: 0 14px; border: 1px solid var(--hairline-hi);
-    background: var(--canvas); color: var(--ink-1); font-family: inherit; font-size: 13px; font-weight: 600;
-    cursor: pointer; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;
-  }
-  .btn:hover { background: var(--active); }
-  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
-  .btn.danger { border-color: var(--kill); color: #FCA5A5; }
-  main { max-width: 1040px; margin: 0 auto; padding: 20px; display: flex; flex-direction: column; gap: 20px; }
-
-  .checks {
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 1px; background: var(--hairline); border: 1px solid var(--hairline);
-  }
-  .chk {
-    background: var(--surface); padding: 12px 14px; display: flex; align-items: center; justify-content: space-between; gap: 10px;
-  }
-  .chk-left { display: flex; align-items: center; gap: 10px; }
-  .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--kill); flex-shrink: 0; }
-  .dot.ok { background: var(--live); }
-  .dot.warn { background: var(--accent); }
-  .chk-title { font-weight: 700; font-size: 13px; }
-  .chk-sub { font-size: 12px; color: var(--ink-2); }
-
-  h2 { margin: 0 0 10px 0; font-size: 14px; font-weight: 700; color: var(--ink-2); }
-
-  /* Featured Default Bluetooth PAN Hero Strip */
-  .bt-hero {
-    display: grid; grid-template-columns: 1fr auto; gap: 20px; align-items: center;
-    padding: 18px 20px; background: var(--surface); border: 1px solid var(--accent);
-  }
-  @media (max-width: 680px) { .bt-hero { grid-template-columns: 1fr; } }
-  .bt-hero h3 { margin: 0 0 6px 0; font-size: 16px; }
-  .bt-hero p { margin: 0 0 12px 0; color: var(--ink-2); font-size: 13px; }
-  .bt-actions { display: flex; flex-wrap: wrap; gap: 8px; }
-  .qr-img { width: 176px; height: 176px; display: block; background: #FFFFFF; }
-
-  .qr-grid {
-    display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-    gap: 1px; background: var(--hairline); border: 1px solid var(--hairline);
-  }
-  .qr-cell { background: var(--surface); padding: 16px; display: flex; flex-direction: column; gap: 8px; }
-  .qr-label { font-size: 14px; font-weight: 700; }
-  .qr-iface { font-size: 12px; color: var(--ink-2); }
-  .qr-url { font-size: 12px; color: var(--accent); word-break: break-all; }
-
-  .diag {
-    padding: 12px 14px; background: var(--surface); border: 1px solid var(--hairline);
-    color: var(--ink-2); font-size: 12px;
-  }
+* { box-sizing:border-box }
+body { background:#111214; color:#f3f2ee; margin:0; font:16px/1.45 "Space Grotesk",sans-serif; color-scheme:dark }
+header,footer,.line,.actions,summary { display:flex; align-items:center; justify-content:space-between; gap:12px }
+header,footer { padding:12px 24px; flex-wrap:wrap }
+header { border-bottom:1px solid #373b42 }
+.brand { display:flex; align-items:center; gap:10px; font-size:22px; font-weight:700; letter-spacing:-.045em }
+.brand img { width:36px; height:36px }
+main { width:min(1024px,100%); margin:auto; padding:clamp(16px,4vw,44px) 24px }
+.console { display:grid; grid-template-columns:1fr 1fr; background:#181a1d; border:1px solid #373b42 }
+section { padding:clamp(18px,3vw,36px); min-width:0 }
+.pair { background:#f3f2ee; color:#141517; color-scheme:light; text-align:center }
+h1,h2,p { margin:0; text-wrap:pretty }
+h1 { font-size:clamp(26px,3vw,36px); line-height:1.1; letter-spacing:-.045em; text-wrap:balance }
+h2 { font-size:17px }
+p,footer,small { color:#b6bcc6; font-size:14px }
+.pair p { color:#4d4d49 }
+p { margin-top:6px; overflow-wrap:anywhere }
+button,a,select { display:inline-flex; align-items:center; justify-content:center; padding:0 14px; min-height:44px; color:inherit; font:600 14px "Space Grotesk",sans-serif; border:1px solid #575e68; background:transparent; border-radius:0; cursor:pointer; text-decoration:none; touch-action:manipulation }
+button:hover,a:hover,summary:hover { text-decoration:underline; text-underline-offset:4px }
+button:active { transform:scale(.98) }
+button:focus-visible,a:focus-visible,summary:focus-visible,select:focus-visible { outline:3px solid #4ba3fb; outline-offset:2px }
+.primary { background:#f5b700; color:#111214; border-color:#f5b700 }
+.roles { display:flex }
+.roles button { flex:1; border-color:#908f89 }
+.roles [aria-pressed=true] { background:#141517; color:white }
+#code { background:white; width:min(240px,100%); height:auto; margin:20px auto 12px; display:block; image-rendering:pixelated }
+#network { max-width:100%; width:100%; background:#fff; color:#141517; border-color:#a09e95; margin-top:16px }
+#noNet { padding:44px 0 }
+#version,.mono { font:500 12px "IBM Plex Mono",monospace; font-variant-numeric:tabular-nums; letter-spacing:0 }
+#version { color:#b6bcc6 }
+.checks { display:flex; flex-direction:column; justify-content:center; gap:20px }
+.row { border-top:1px solid #373b42; padding-top:16px }
+.row h2::before { content:""; display:inline-block; width:9px; height:9px; background:#f5b700; margin-right:10px; border-radius:50% }
+.row.ok h2::before { background:#67d39c }
+.actions { flex-wrap:wrap; justify-content:start; gap:8px }
+.row button { margin-top:10px }
+summary { cursor:pointer; min-height:52px; font-weight:600 }
+summary::after { content:"+"; font-size:20px }
+details[open] summary::after { content:"−" }
+details p { margin:0 0 14px }
+details { border-bottom:1px solid #373b42; padding:4px 0 }
+#feedback { color:#f5b700 }
+[hidden] { display:none!important }
+@media(max-width:690px) {
+  .console { grid-template-columns:100% }
+  header,footer { padding:12px }
+  main { padding:12px }
+  #version { display:none }
+  #code { width:min(204px,100%) }
+}
 </style>
 </head>
 <body>
 <header>
-  <div>
-    <div class="brand">StageRig</div>
-    <div class="sub">Scan QR from any iPhone or Android camera &mdash; auto-maps any Ableton Live set</div>
-  </div>
-  <div style="display:flex;gap:8px;flex-wrap:wrap;">
-    <button class="btn" id="refBtn" type="button">Refresh</button>
-    <a class="btn primary" href="/">Open controller</a>
-    <button class="btn danger" id="quitBtn" type="button">Quit server</button>
-  </div>
+  <div class="brand"><img src="/icon.svg" alt="">StageRig <span id="version"></span></div>
+  <a class="primary" href="/">Open Stage</a>
 </header>
-
 <main>
-  <section class="checks">
-    <div class="chk">
-      <div class="chk-left">
-        <span id="dotOsc" class="dot"></span>
-        <div><div class="chk-title">AbletonOSC Script</div><div id="txtOsc" class="chk-sub">Checking...</div></div>
+  <div class="console">
+    <section class="pair" aria-label="Phone pairing">
+      <div class="roles" role="group" aria-label="Access">
+        <button id="control" aria-pressed="true">Controller</button>
+        <button id="band" aria-pressed="false">Band view</button>
       </div>
-      <button class="btn" id="btnOsc" type="button" style="height:30px;padding:0 10px;font-size:12px;">Install</button>
+      <img id="code" width="240" height="240" alt="Scan to control StageRig" hidden>
+      <h2 id="noNet">Looking for a network…</h2>
+      <h2 id="title">Scan with your phone</h2>
+      <p id="hint">Join the same network as this PC. Keep this code private.</p>
+      <select id="network" aria-label="Connection for this code" hidden></select>
+    </section>
+    <section class="checks" aria-label="Setup">
+      <h1 id="headline" role="status">Checking your setup…</h1>
+      <div class="row" id="liveRow"><h2 id="live">Ableton Live</h2><p id="guidance"></p><button id="openLive" hidden></button></div>
+      <div class="row" id="oscRow"><h2 id="osc">AbletonOSC</h2><p id="library"></p>
+        <button id="fix" hidden>Check again</button></div>
+      <div class="row" id="netRow"><h2 id="route">Network</h2><p id="netStatus"></p>
+        <button id="allow" hidden>Allow phone connections</button></div>
+      <p id="feedback" role="status"></p>
+    </section>
+  </div>
+  <details>
+    <summary>Connection options and diagnostics</summary>
+    <p>Use a private Wi-Fi network, phone hotspot, USB tethering or Bluetooth PAN. For Bluetooth, enable tethering on your phone and choose Connect using → Access point on Windows.</p>
+    <div id="windows" class="actions" hidden>
+      <button data-action="bt-settings">Pair Bluetooth</button>
+      <button data-action="bt-pan">Bluetooth devices</button>
+      <button data-action="hotspot-settings">PC hotspot</button>
     </div>
-    <div class="chk">
-      <div class="chk-left">
-        <span id="dotLive" class="dot"></span>
-        <div><div class="chk-title">Ableton Live Link</div><div id="txtLive" class="chk-sub">Waiting...</div></div>
-      </div>
+    <p class="mono" id="diagnostics"></p>
+    <div class="actions">
+      <button id="rescan">Detect Live again</button>
+      <button id="repair">Repair AbletonOSC</button>
+      <button id="forget">Forget paired devices</button>
     </div>
-    <div class="chk">
-      <div class="chk-left">
-        <span id="dotFw" class="dot"></span>
-        <div><div class="chk-title">Windows Firewall</div><div id="txtFw" class="chk-sub">Checking...</div></div>
-      </div>
-      <button class="btn" id="btnFw" type="button" style="height:30px;padding:0 10px;font-size:12px;">Allow</button>
-    </div>
-  </section>
-
-  <section>
-    <h2>Default stage link &mdash; Bluetooth PAN (zero Wi-Fi, 15-35 ms)</h2>
-    <div id="btHero" class="bt-hero"></div>
-  </section>
-
-  <section>
-    <h2>All active scan links (Wi-Fi, Hotspot, USB Tethering)</h2>
-    <div id="qrGrid" class="qr-grid"></div>
-  </section>
-
-  <section>
-    <div id="diag" class="diag mono">Loading diagnostics...</div>
-  </section>
+  </details>
+  <footer><span id="clients"></span><button id="quit">Quit StageRig</button></footer>
 </main>
-
 <script>
-function postLocal(action) {
-  return fetch('/api/local/' + action, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
-    .then(function(r) { return r.json(); });
+var $ = function(id) { return document.getElementById(id); };
+var role = 'control', network = [], busy = false, stopped = false, timer;
+function showCode() {
+  var url = $('network').value;
+  $('noNet').hidden = !!url;
+  $('network').hidden = $('code').hidden = !url;
+  $('title').hidden = !url;
+  $('control').setAttribute('aria-pressed', role === 'control');
+  $('band').setAttribute('aria-pressed', role === 'band');
+  $('title').textContent = role === 'band' ? 'Share with your band' : 'Scan with your phone';
+  $('hint').textContent = !url ? 'Connect to Wi-Fi or enable tethering. This window updates automatically.' :
+    role === 'band' ? 'Read-only cues, chords and beat. Join the same network as this PC.' :
+    'Join the same network as this PC. Keep this code private.';
+  if (url) {
+    var src = '/api/qr.svg?role=' + role + '&text=' + encodeURIComponent(url);
+    $('code').alt = role === 'band' ? 'Read-only band QR code' : 'Controller QR code';
+    if ($('code').getAttribute('src') !== src) $('code').src = src;
+  }
 }
-
-function loadAll() {
-  Promise.all([
-    fetch('/api/network').then(function(r) { return r.json(); }),
-    fetch('/api/health').then(function(r) { return r.json(); })
-  ]).then(function(res) {
-    var net = res[0];
-    var h = res[1];
-
-    // Setup status strip
-    var oscOk = h.osc_install && h.osc_install.ok;
-    document.getElementById('dotOsc').className = 'dot' + (oscOk ? ' ok' : '');
-    document.getElementById('txtOsc').textContent = oscOk ? 'Installed in User Library' : 'Missing';
-
-    document.getElementById('dotLive').className = 'dot' + (h.osc_connected ? ' ok' : ' warn');
-    document.getElementById('txtLive').textContent = h.osc_connected
-      ? ('Connected (' + h.buses + ' buses, ' + h.tracks + ' tracks)')
-      : 'Select AbletonOSC in Live Settings';
-
-    document.getElementById('dotFw').className = 'dot' + (h.firewall_ok ? ' ok' : ' warn');
-    document.getElementById('txtFw').textContent = h.firewall_ok ? 'Port 8765 allowed' : 'Click Allow (needed for BT/Hotspot)';
-    document.getElementById('btnFw').style.display = h.firewall_ok ? 'none' : 'inline-flex';
-
-    // Bluetooth PAN hero
-    var bt = net.bluetooth_pan || {};
-    var hero = document.getElementById('btHero');
-    if (bt.connected && bt.url) {
-      hero.innerHTML =
-        '<div>' +
-          '<h3>Bluetooth PAN Active (' + bt.adapter + ')</h3>' +
-          '<p>Scan this QR code with your iPhone or Android camera. StageRig opens full-screen and maps every Ableton track automatically.</p>' +
-          '<div class="qr-url mono" style="font-size:14px;margin-bottom:12px;">' + bt.url + '</div>' +
-          '<div class="bt-actions">' +
-            '<button class="btn" type="button" id="btDevicesBtn">Bluetooth Devices</button>' +
-            '<button class="btn" type="button" id="hsBtn">Mobile Hotspot Settings</button>' +
-          '</div>' +
-        '</div>' +
-        '<img class="qr-img" src="/api/qr.svg?text=' + encodeURIComponent(bt.url) + '" alt="Bluetooth PAN QR" />';
-    } else {
-      hero.innerHTML =
-        '<div>' +
-          '<h3>Connect Phone via Bluetooth PAN (2 clicks, no Wi-Fi needed)</h3>' +
-          '<p><strong>1.</strong> On phone, enable <strong>Bluetooth Tethering</strong> (Android) or <strong>Personal Hotspot</strong> (iPhone).<br/>' +
-          '<strong>2.</strong> Click <strong>Connect Bluetooth Phone</strong> below &rarr; right-click your phone &rarr; <strong>Connect using &rarr; Access point</strong>. The QR code appears here automatically in 3 seconds.</p>' +
-          '<div class="bt-actions">' +
-            '<button class="btn primary" type="button" id="btPanBtn">Connect Bluetooth Phone</button>' +
-            '<button class="btn" type="button" id="btDevicesBtn">Pair New Phone (Bluetooth)</button>' +
-            '<button class="btn" type="button" id="hsBtn">Or Turn On Mobile Hotspot</button>' +
-          '</div>' +
-        '</div>';
-    }
-    var bPan = document.getElementById('btPanBtn');
-    if (bPan) bPan.onclick = function() { postLocal('bt-pan'); };
-    var bDev = document.getElementById('btDevicesBtn');
-    if (bDev) bDev.onclick = function() { postLocal('bt-settings'); };
-    var bHs = document.getElementById('hsBtn');
-    if (bHs) bHs.onclick = function() { postLocal('hotspot-settings'); };
-
-    // All active transport QR codes
-    var grid = document.getElementById('qrGrid');
-    grid.innerHTML = '';
-    var eps = net.endpoints || [];
-    if (!eps.length) {
-      grid.innerHTML = '<div class="qr-cell"><div class="qr-label">No network adapter active</div><div class="qr-iface">Connect Bluetooth PAN, Mobile Hotspot, Wi-Fi, or USB Tethering.</div></div>';
-    } else {
-      for (var i = 0; i < eps.length; i++) {
-        var ep = eps[i];
-        var cell = document.createElement('div');
-        cell.className = 'qr-cell';
-        cell.innerHTML =
-          '<div class="qr-label">' + ep.label + '</div>' +
-          '<div class="qr-iface">' + ep.interface + '</div>' +
-          '<img class="qr-img" src="/api/qr.svg?text=' + encodeURIComponent(ep.url) + '" alt="QR ' + ep.url + '" />' +
-          '<div class="qr-url mono">' + ep.url + '</div>';
-        grid.appendChild(cell);
+function updateNetwork(net) {
+  var list = net.endpoints;
+  if (JSON.stringify(network) !== JSON.stringify(list)) {
+    var old = $('network').value;
+    $('network').innerHTML = '';
+    network = list;
+    list.forEach(function(ep) {
+      $('network').add(new Option(ep.label + '  /  ' + ep.ip, ep.url));
+    });
+    if (list.some(function(ep) { return ep.url === old; })) $('network').value = old;
+  }
+  $('noNet').textContent = 'No network yet';
+  showCode();
+}
+function display(h) {
+  var osc = h.osc_install, on = h.osc_connected;
+  $('version').textContent = 'v' + h.version;
+  $('headline').textContent = h.demo ? 'Demo rig' : on ? (h.tracks ? 'Ready to play' : 'Live connected') :
+      !osc.ok ? 'Check your library' : 'Waiting for Live';
+  $('openLive').hidden=on || !h.live_program;
+  $('openLive').textContent='Open ' + h.live_program;
+  $('forget').hidden=h.demo;
+  $('liveRow').classList.toggle('ok', on);
+  $('live').textContent = h.demo ? 'Practice setup' : h.live_version ? 'Live ' + h.live_version : osc.live || 'Ableton Live';
+  $('guidance').textContent = on ? (h.tracks ? h.tracks + ' instruments across ' + h.buses + (h.buses === 1 ? ' input.' : ' inputs.') :
+    'Add a MIDI instrument in Live. Pads appear automatically.') :
+    'Open Live. In Settings → MIDI, choose AbletonOSC in an empty Control Surface slot once. StageRig reconnects automatically.';
+  $('oscRow').classList.toggle('ok', osc.ok);
+  $('osc').textContent = h.demo ? 'Live is untouched' : 'AbletonOSC' + (h.bridge ? ' connected' : osc.ok ? ' installed' : ' needs attention');
+  $('library').textContent = h.demo ? 'Changes stay in this session.' :
+      osc.status === 'custom_script' || osc.status === 'linked_script' ? 'Your existing script was preserved. Repair to install the StageRig bridge with a backup.' :
+      osc.status === 'library_offline' ? 'Reconnect your User Library drive.' :
+      !osc.ok ? osc.error || 'Install the bundled script from the Windows setup.' :
+      on && !h.bridge ? 'Restart Live to load the StageRig bridge.' :
+      osc.status === 'updated' ? 'Script updated. Restart Live if it was open.' :
+      (osc.configured ? 'Using the library selected in Live.' : 'Using your Ableton User Library.');
+  $('fix').hidden = osc.ok || h.demo;
+  $('netRow').classList.toggle('ok', network.length > 0 && h.firewall_ok);
+  $('route').textContent = !network.length ? 'No active network' : h.firewall_ok ? 'Phone link ready' : 'Check Windows Firewall';
+  $('netStatus').textContent = h.firewall_ok ? 'Port ' + h.http_port + ' on this PC' : 'Allow StageRig on your local network to pair phones.';
+  $('allow').hidden = h.firewall_ok || h.demo;
+  $('windows').hidden = h.demo || h.platform !== 'Windows';
+  $('repair').hidden = $('rescan').hidden = h.demo;
+  $('clients').textContent = h.sse_clients + (h.sse_clients === 1 ? ' controller connected' : ' controllers connected');
+  $('diagnostics').textContent = (osc.path || '') + '   /   Sent ' + h.metrics.osc_tx + '   /   Received ' + h.metrics.osc_rx +
+      (h.last_live_error ? '   /   ' + h.last_live_error.message : '');
+}
+function refresh() {
+  if (busy || stopped) return;
+  busy = true;
+  Promise.all(['/api/network','/api/health'].map(function(url) {
+    return fetch(url).then(function(r) { return r.json(); });
+  })).then(function(res) {
+    if (!stopped) { updateNetwork(res[0]); display(res[1]); }
+  }).catch(function() {
+    if (!stopped) $('headline').textContent = 'Reconnecting…';
+  }).then(function() { busy = false; });
+}
+function action(name) {
+  $('feedback').textContent = 'Checking…';
+  fetch('/api/local/' + name, {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'})
+    .then(function(r) { return r.json(); }).then(function(result) {
+      if (name === 'shutdown' && result.ok) {
+        stopped = true;
+        clearInterval(timer);
+        document.body.innerHTML = '<main><h1>StageRig stopped</h1><p>You can close this window.</p></main>';
+        return;
       }
-    }
-
-    var errTxt = h.last_live_error ? (' | Live error: ' + h.last_live_error.message) : '';
-    document.getElementById('diag').textContent =
-      'Host: ' + h.host + ' | Mode: ' + (h.frozen_exe ? 'StageRig.exe' : 'Python') +
-      ' | Active phones: ' + h.sse_clients +
-      ' | OSC TX/RX: ' + h.metrics.osc_tx + '/' + h.metrics.osc_rx +
-      ' | Errors: ' + h.metrics.errors + errTxt;
-  }).catch(function() {});
+      if (name==='forget' && result.ok) { $('code').removeAttribute('src'); showCode(); }
+      $('feedback').textContent = result.ok ? (result.backup ? 'Previous script saved in StageRig Backups.' : '') : result.error || 'Check your settings and try again.';
+      refresh();
+    }).catch(function() { $('feedback').textContent = 'Reopen StageRig to try again.'; });
 }
-
-document.getElementById('refBtn').onclick = loadAll;
-document.getElementById('btnFw').onclick = function() { postLocal('firewall').then(loadAll); };
-document.getElementById('btnOsc').onclick = function() { postLocal('install-osc').then(loadAll); };
-document.getElementById('quitBtn').onclick = function() {
-  postLocal('shutdown').then(function() { document.body.innerHTML = '<div style="padding:40px;font-family:sans-serif;color:#A6ACB5;">StageRig server stopped. You can close this window.</div>'; });
+$('control').onclick = function() { role = 'control'; showCode(); };
+$('band').onclick = function() { role = 'band'; showCode(); };
+$('network').onchange = showCode;
+$('allow').onclick = function() { action('firewall'); };
+$('fix').onclick = $('rescan').onclick = function() { action('detect'); };
+$('repair').onclick = function() {
+  if (confirm('Back up the existing AbletonOSC folder and install the StageRig version? Restart Live afterwards.')) action('install-osc');
 };
-
-loadAll();
-setInterval(loadAll, 3000);
+$('openLive').onclick=function(){action('open-live');};
+$('forget').onclick=function(){
+  if (confirm('Disconnect all phones and create new pairing codes?')) {
+    $('code').removeAttribute('src');
+    action('forget');
+  }
+};
+$('quit').onclick = function() { action('shutdown'); };
+document.querySelectorAll('[data-action]').forEach(function(b) { b.onclick = function() { action(b.dataset.action); }; });
+refresh();
+timer = setInterval(refresh, 4000);
 </script>
 </body>
 </html>
