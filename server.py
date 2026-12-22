@@ -499,6 +499,10 @@ def validate_config(intent):
                 validate_snapshot(section)
 
 
+# Versions start at 0 again after a restart, so a phone only compares them within one run.
+RUN_ID = secrets.token_hex(4)
+
+
 class RigController:
     def __init__(self):
         self.lock = threading.RLock()
@@ -1170,6 +1174,7 @@ class RigController:
                 "storage_error": self.storage_error,
                 "recovered": self.recovered,
                 "connected": self.connected,
+                "run": RUN_ID,
                 "version": self.version,
                 "tempo": self.tempo,
                 "is_playing": self.is_playing,
@@ -1568,6 +1573,7 @@ class StageHTTPServer(http.server.ThreadingHTTPServer):
 
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    body_wait = 10  # Seconds without a byte before a half-sent message is given up.
     disable_nagle_algorithm = True  # Headers and body are separate writes. Don't wait for an ACK between them.
 
     def handle(self):
@@ -1619,15 +1625,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _pair_with_pin(self):
         """JSON and Origin checks keep other websites from guessing through a visitor's browser."""
         origin = self.headers.get("Origin")
+        unread = True
         try:
             if (self.headers.get_content_type() != "application/json"
                     or (origin and origin != "http://" + self.headers.get("Host", ""))):
                 raise PinError("Open StageRig directly on this phone.")
             if not 0 < int(self.headers.get("Content-Length", "0")) <= 200:
                 raise PinError("Enter all 6 digits.")
+            unread = False
             body = self._read_json()
             role = self.server.check_pin(body.get("pin") if isinstance(body, dict) else None)
         except ValueError as e:
+            if unread:
+                self._discard_body()
             self.close_connection = True
             self._send_json({"ok": False, "error": str(e) if isinstance(e, PinError) else "Enter all 6 digits."}, 403)
             return
@@ -1650,6 +1660,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self._send_bytes(json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8", code,
                          pair=pair)
 
+    def _discard_body(self):
+        """Closing with unread data resets the connection, and the phone can lose the answer."""
+        usual = self.connection.gettimeout()
+        deadline = time.monotonic() + (usual or 1)  # For all reads together, so a trickle can't hold it.
+        try:
+            left = min(int(self.headers.get("Content-Length", "0")), 64 * 1024)
+            while left > 0 and time.monotonic() < deadline:
+                self.connection.settimeout(deadline - time.monotonic())
+                chunk = self.rfile.read1(left)
+                if not chunk:
+                    break
+                left -= len(chunk)
+        except (ValueError, OSError):
+            pass
+        finally:
+            self.connection.settimeout(usual)
+
     def _read_json(self):
         n = int(self.headers.get("Content-Length", "0"))
         if n > 1024 * 1024:
@@ -1657,7 +1684,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             raise ValueError("Profile exceeds 1 MB")
         if n <= 0:
             return {}
-        return json.loads(self.rfile.read(n).decode("utf-8"))
+        usual = self.connection.gettimeout()
+        self.connection.settimeout(self.body_wait)
+        try:
+            body = self.rfile.read(n)
+        except OSError:
+            # A phone that went away halfway must not keep this thread waiting.
+            self.close_connection = True
+            raise ValueError("The message stopped halfway.")
+        finally:
+            self.connection.settimeout(usual)
+        return json.loads(body.decode("utf-8"))
 
     def do_GET(self):
         obs.inc("http_req")
@@ -1812,6 +1849,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         if (self._role() != "control" or (origin and origin != "http://" + self.headers.get("Host", ""))
                 or self.headers.get_content_type() != "application/json"):
+            self._discard_body()
             self.close_connection = True
             self._send_json({"ok": False, "pair": True, "error": "Pair this phone again."}, 403)
             return

@@ -162,6 +162,15 @@ def mixer(page):
                 Array.from(c.querySelectorAll('.params')).some(p => p.getBoundingClientRect().bottom > b.bottom + 1); }""")
         assert not cut, f"A Mixer strip is taller than a {width}x{height} screen."
         assert page.locator(".v-fader").first.bounding_box()["height"] >= 90, "The fader is too short to use."
+    for width, height in ((320, 454), (568, 320)):
+        check(page, f"mix-{width}-{height}", width, height)
+        hidden = page.evaluate("""Array.from(document.querySelectorAll('.ch-strip .ch-name, .ch-strip .ch-bus'))
+            .filter(e => !e.clientHeight || e.clientHeight < e.scrollHeight - 1).length""")
+        assert not hidden, f"{hidden} Mixer names are cut off at {width}x{height}."
+        assert page.evaluate("""() => { const c = document.querySelector('.channels'); c.scrollTop = c.scrollHeight;
+            const end = c.getBoundingClientRect().bottom, ok = end <= innerHeight + 1 &&
+                Array.from(c.querySelectorAll('.params')).every(p => p.getBoundingClientRect().bottom <= end + 1);
+            c.scrollTop = 0; return ok; }"""), f"Parameters is out of reach at {width}x{height}."
     page.locator(".params").first.click()
     page.wait_for_selector(".macro-cell")
     check(page, "params-land", 844, 390)
@@ -172,6 +181,30 @@ def mixer(page):
     page.click("#tabPerform")
     page.click("#tabMix")
     assert not page.locator(".macros-pane").count(), "Parameters came back by themselves."
+
+
+def late_answer(browser, base):
+    """An answer held up on a bad link must not replace newer news from the PC."""
+    page = browser.new_page(viewport={"width": 390, "height": 844})
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+    page.wait_for_selector(".pad")
+    page.click("#panicBtn")
+    page.wait_for_function("app.state.tracks.every(t => !t.arm)")
+    held = []
+    page.route("**/api/perform", lambda route: held.append((route, route.fetch())), times=1)
+    for pad in ("1", "2"):  # The live stream shows both, while the first answer is still on its way.
+        page.locator(f'.pad[data-index="{pad}"]').click()
+        page.wait_for_selector(f'.pad[data-index="{pad}"][aria-pressed=true]')
+    with page.expect_response("**/api/perform"):
+        held[0][0].fulfill(response=held[0][1])
+    page.wait_for_timeout(200)
+    shown = page.locator('.pad[data-index="2"]').get_attribute("aria-pressed")
+    assert shown == "true", "A late answer replaced newer news."
+    # A restarted PC counts from 0 again, and the phone must still listen.
+    page.evaluate("applyIncomingState(Object.assign({}, app.state, {run: 'restarted', version: 0, tempo: 99}))")
+    assert page.evaluate("app.state.tempo") == 99
+    page.close()
 
 
 def pairing(page, base):
@@ -337,6 +370,7 @@ def main():
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.set_default_timeout(5000)
         stage(page, base)
+        late_answer(browser, base)
         phone(browser, port, server.http_srv.pairing)
         pin(browser, base, port)
         one_error(page, base)

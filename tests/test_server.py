@@ -4,6 +4,8 @@ import http.client
 import json
 import os
 import re
+import select
+import socket
 import tempfile
 import threading
 import unittest
@@ -181,6 +183,33 @@ class PinTests(unittest.TestCase):
         for response, body in cases:
             self.assertEqual((response.status, body["ok"]), (403, False))
             self.assertIsNone(response.getheader("Set-Cookie"))
+
+    def refused(self, path, length, body=b""):
+        with socket.create_connection(("127.0.0.1", self.http.server_address[1]), timeout=5) as phone:
+            phone.sendall((f"POST {path} HTTP/1.1\r\nHost: 192.168.1.5\r\nOrigin: http://evil.example\r\n"
+                           f"Content-Type: application/json\r\n{length}\r\n").encode())
+            if body:
+                self.assertFalse(select.select([phone], [], [], 0.2)[0], f"{path} answered before it read the body")
+                phone.sendall(body)
+            reply = b"".join(iter(lambda: phone.recv(4096), b""))
+        self.assertTrue(reply.startswith(b"HTTP/1.1 403 "), reply)
+
+    def test_a_refusal_reads_the_body_first(self):
+        """Closing with unread data resets the connection, and the phone can lose the answer."""
+        for path in ("/api/pair", "/api/perform"):
+            self.refused(path, "Content-Length: 300\r\n", b" " * 300)
+
+    def test_a_refusal_never_waits_for_a_wrong_length(self):
+        for path in ("/api/pair", "/api/perform"):
+            for length in ("", "Content-Length: abc\r\n", "Content-Length: -1\r\n", "Content-Length: 300\r\n"):
+                self.refused(path, length)
+
+    def test_a_message_that_stops_halfway_is_given_up(self):
+        with patch.object(server.Handler, "body_wait", 0.2):
+            with socket.create_connection(("127.0.0.1", self.http.server_address[1]), timeout=5) as phone:
+                phone.sendall(b"POST /api/pair HTTP/1.1\r\nHost: 192.168.1.5\r\nContent-Type: application/json\r\n"
+                              b"Content-Length: 100\r\n\r\n{")
+                self.assertTrue(phone.recv(4096).startswith(b"HTTP/1.1 403 "))
 
     def test_guessing_is_paused_for_longer_each_time(self):
         good = self.http.show_pins()["control"]

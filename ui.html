@@ -256,8 +256,8 @@
     background: var(--canvas); position: relative;
   }
   .ch-color { position: absolute; top: 0; left: 0; right: 0; height: 4px; }
-  .ch-name { font-size: 13px; font-weight: 700; text-align: center; width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: var(--sp-1); }
-  .ch-bus { font-size: 11px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  .ch-name { flex-shrink: 0; font-size: 13px; font-weight: 700; text-align: center; width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: var(--sp-1); }
+  .ch-bus { flex-shrink: 0; font-size: 11px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 
   .send-pair { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--sp-1); width: 100%; }
   .h-bar {
@@ -464,7 +464,7 @@
   .pane-head { height:auto; min-height:48px; gap:8px; padding:4px 12px }
   .pane-title { overflow-wrap:anywhere; min-width:0; flex:1 }
   .pane-action { flex-shrink:0 }
-  .ch-strip { min-width:136px; min-height:368px }
+  .ch-strip { min-width:136px; min-height:412px }
   .channels { overflow:auto }
   .h-bar { padding:6px }
   .part-name { padding-right:32px; overflow-wrap:anywhere }
@@ -1960,6 +1960,8 @@ function applyIncomingState(next) {
     return;
   }
   var previous=app.state;
+  // An answer held up on a bad link can arrive after newer news.
+  if (next.run === previous.run && next.version < previous.version) return;
   if (next.performance_error && previous.performance_error!==next.performance_error) notify(next.performance_error);
   if (app.flash && next.clap_id>previous.clap_id) {
     app.flash=false;
