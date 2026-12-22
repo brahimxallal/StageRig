@@ -8,6 +8,7 @@ import shutil
 import sys
 import tempfile
 import threading
+import time
 import uuid
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -16,6 +17,57 @@ _INSTALL_LOCK = threading.Lock()
 _MARKER = ".stagerig-managed"
 # Python files shipped inside the v1.0.0 portable Windows release.
 _V1_FINGERPRINT = "966ef65e859a819539ccc46ee2ea26b3321196721e8016a1590834ee94a04f5b"
+
+
+_LIVE_OPEN = "Close Ableton Live to finish updating AbletonOSC, then click Check again."
+_BLOCKED = ("Windows is blocking the AbletonOSC folder. Close Ableton Live and any window showing that folder, then click "
+            "Check again. If this stays, allow StageRig.exe in Windows Security under Controlled folder access.")
+
+
+def live_running():
+    """Look for Ableton Live among Windows processes, without starting another program."""
+    if sys.platform != "win32":
+        return False
+    from ctypes import wintypes
+
+    class Entry(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD), ("th32ProcessID", wintypes.DWORD),
+                    ("th32DefaultHeapID", ctypes.c_size_t), ("th32ModuleID", wintypes.DWORD),
+                    ("cntThreads", wintypes.DWORD), ("th32ParentProcessID", wintypes.DWORD),
+                    ("pcPriClassBase", wintypes.LONG), ("dwFlags", wintypes.DWORD),
+                    ("szExeFile", wintypes.WCHAR * 260)]
+
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    kernel.CreateToolhelp32Snapshot.argtypes = (wintypes.DWORD, wintypes.DWORD)
+    for walk in (kernel.Process32FirstW, kernel.Process32NextW):
+        walk.argtypes = (wintypes.HANDLE, ctypes.POINTER(Entry))
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    snapshot = kernel.CreateToolhelp32Snapshot(2, 0)
+    if snapshot in (None, wintypes.HANDLE(-1).value):
+        return False
+    try:
+        entry = Entry(dwSize=ctypes.sizeof(Entry))
+        more = kernel.Process32FirstW(snapshot, ctypes.byref(entry))
+        while more:
+            if re.match(r"ableton live\b.*\.exe$", entry.szExeFile, re.I):
+                return True
+            more = kernel.Process32NextW(snapshot, ctypes.byref(entry))
+    finally:
+        kernel.CloseHandle(snapshot)
+    return False
+
+
+def _rename(source, target):
+    """Move a folder in one step. Antivirus and sync tools can hold it for a moment on Windows."""
+    for delay in (0.1, 0.2, 0.4, 0.8, None):
+        try:
+            source.rename(target)
+            return
+        except PermissionError:
+            if delay is None:
+                raise
+            time.sleep(delay)
 
 
 def _documents(home):
@@ -108,8 +160,11 @@ def install(bundle, force=False):
     with _INSTALL_LOCK:
         try:
             return _install(Path(bundle), force)
+        except PermissionError as exc:
+            return {"ok": False, "status": "blocked", "error": _BLOCKED, "detail": str(exc)}
         except OSError as exc:
-            return {"ok": False, "status": "io_error", "error": str(exc)}
+            return {"ok": False, "status": "io_error", "detail": str(exc),
+                    "error": "AbletonOSC could not be installed. Check free disk space and your User Library folder."}
 
 
 def _install(bundle, force):
@@ -140,6 +195,10 @@ def _install(bundle, force):
             if not managed and current != _V1_FINGERPRINT:
                 return dict(result, ok=installed, status="custom_script")
 
+        # AbletonOSC keeps its log open inside this folder while Live runs, so Windows can't move it.
+        if live_running():
+            return dict(result, ok=False, status="live_running", error=_LIVE_OPEN)
+
     parent.mkdir(parents=True, exist_ok=True)
     backup = None
     with tempfile.TemporaryDirectory(dir=parent, prefix=".stagerig-") as tmp:
@@ -152,12 +211,13 @@ def _install(bundle, force):
             backups = parent.parent / "StageRig Backups"
             backups.mkdir(exist_ok=True)
             backup = backups / ("AbletonOSC-" + uuid.uuid4().hex[:12])
-            dest.rename(backup)
+            # A rename is all or nothing, so a refused update leaves the installed script complete.
+            _rename(dest, backup)
             result["backup"] = str(backup)
         try:
-            staged.rename(dest)
+            _rename(staged, dest)
         except OSError:
             if backup:
-                backup.rename(dest)
+                _rename(backup, dest)
             raise
     return dict(result, ok=True, status="updated" if backup else "installed_offline")

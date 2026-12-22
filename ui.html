@@ -1943,6 +1943,7 @@ document.getElementById('fsBtn').onclick = function() {
 
 /* === iOS SAFARI + OLD PHONE RESILIENT STREAMING === */
 function applyIncomingState(next) {
+  if (next && next.pair) return location.reload();  // Pairing was reset. The PIN page opens.
   if (!next || !next.tracks) {
     if (next && next.error) notify(next.error);
     return;

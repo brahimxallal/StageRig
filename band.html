@@ -73,7 +73,7 @@ function refresh() {
   var ctl = window.AbortController ? new AbortController() : null;
   var limit = setTimeout(function() { if (ctl) ctl.abort(); }, 4000);
   var req = fetch('/api/band', ctl ? {cache:'no-store', signal:ctl.signal} : {cache:'no-store'});
-  req.then(function(r) { if (!r.ok) throw Error('Scan the band QR again'); return r.json(); }).then(function(data) {
+  req.then(function(r) { if (r.status === 403) location.reload(); if (!r.ok) throw Error('Pair this phone again'); return r.json(); }).then(function(data) {
     if (!data.connected) throw Error('Waiting for Live');
     if (!state || !data.is_playing || state.song_time !== data.song_time) sampled = performance.now();
     state = data;

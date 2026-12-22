@@ -22,7 +22,7 @@ StageRig turns an iPhone or Android phone into a patch switcher, mixer and setli
 2. In Ableton Live, open **Settings > Tempo & MIDI** and choose **AbletonOSC** as a Control Surface. You do this once.
 3. Scan the QR code in the StageRig window with your phone.
 
-StageRig installs its AbletonOSC script in your User Library. If you have changed that script yourself, StageRig leaves it alone until you choose Repair, and then it keeps a backup.
+StageRig installs its AbletonOSC script in your User Library. If you have changed that script yourself, StageRig leaves it alone until you choose Repair, and then it keeps a backup. If Ableton Live is open during an update, StageRig asks you to close it and then finishes the update.
 
 **Coming from version 1:** run Setup. It quits the old copy, looks for it beside Setup, on your Desktop and in Downloads, and brings your saved rig along. The old EXE is renamed to `StageRig.exe.bak`. If you kept version 1 in another folder, move Setup into that folder first.
 
@@ -66,7 +66,9 @@ Cover Studio is an optional download for Windows x64. Paste a video link or sear
 | USB | Turn on USB tethering, or run `scripts/USB-Bridge.ps1` for Android with ADB. |
 | Wi-Fi | Join the same private network as the PC. |
 
-The controller QR code gives full control, so keep it private. **Forget paired devices** in the pairing window disconnects every phone and makes new codes. The connection is not encrypted.
+**No QR scanner?** In the StageRig window on the PC, open **Can't scan? Connect manually**. Type the address in the phone's browser and enter the PIN. The PIN changes each time StageRig starts, and works while that window is open and for 5 minutes after.
+
+The controller QR code and PIN give full control, so keep them private. **Forget paired devices** in the pairing window disconnects every phone and makes new codes. The connection is not encrypted.
 
 ## Your saved rig
 
@@ -88,7 +90,7 @@ python stagerig_app.py
 ## Development
 
 ```bash
-python -m unittest tests.test_launcher tests.test_performance tests.test_studio tests.test_server
+python -m unittest tests.test_launcher tests.test_performance tests.test_studio tests.test_server tests.test_setup
 python tests/audit_ui.py
 python tests/ui_check.py        # needs playwright and Chrome
 ```
@@ -107,7 +109,7 @@ GitHub Actions runs these on every change. It also builds the Windows files, the
 | `stagerig_bridge.py` | Runs inside Live next to AbletonOSC |
 | `ableton_setup.py`, `osc_bundle.py` | Find Live and install a verified AbletonOSC |
 | `studio.py`, `scripts/studio_audio.py` | Cover Studio |
-| `ui.html`, `band.html`, `connect.html` | Controller, band view and pairing window |
+| `ui.html`, `band.html`, `connect.html`, `pair.html` | Controller, band view, pairing window and PIN page |
 | `awake.js` | Keeps phone screens on |
 | `scripts/StageRig.iss` | Windows installer |
 

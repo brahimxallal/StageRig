@@ -29,7 +29,7 @@ def matching_server(port: int, demo: bool) -> bool:
 
     if isinstance(health, dict):
         if health.get("app") == "StageRig":
-            if health.get("version") == server.VERSION and health.get("demo") is demo:
+            if health.get("release") == server.RELEASE and health.get("demo") is demo:
                 return True
             raise RuntimeError("Another StageRig version or mode is running. Quit it and open StageRig again.")
         if {"osc_install", "osc_connected", "frozen_exe", "sse_clients"} <= health.keys():

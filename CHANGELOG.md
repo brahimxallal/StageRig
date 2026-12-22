@@ -6,6 +6,7 @@
 - Windows installer. It upgrades version 1, keeps your rig and needs no administrator rights.
 - Setlist from Live's locators, with your own order and chord notes.
 - Read-only band view with its own QR code.
+- Pairing with an address and a 6-digit PIN, for phones that can't scan.
 - Recording with count-in, retake and an optional sync flash and click.
 - Transpose for armed instruments, patch queue, and Space or pedal trigger.
 - Snapshots also save sends and rack macros.
@@ -24,6 +25,7 @@
 - Phone screens stay on over a normal `http` connection.
 - Phones notice a network that goes silent, and reconnect.
 - Snapshots restore rack macros after transpose adds a Pitch effect.
+- Updating AbletonOSC while Live is open no longer fails with "Access denied". StageRig asks you to close Live, then finishes.
 - Setup quits a running StageRig before replacing it.
 
 ## v1.0.0 — Initial Stage-Ready Release

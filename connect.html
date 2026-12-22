@@ -35,6 +35,12 @@ button:focus-visible,a:focus-visible,summary:focus-visible,select:focus-visible 
 .roles [aria-pressed=true] { background:#141517; color:white }
 #code { background:white; width:min(240px,100%); height:auto; margin:20px auto 12px; display:block; image-rendering:pixelated }
 #network { max-width:100%; width:100%; background:#fff; color:#141517; border-color:#a09e95; margin-top:16px }
+#manual { border:0; margin-top:8px; text-align:left }
+#manual summary { min-height:44px; font-size:14px }
+#manual .line { border-top:1px solid #c9c6bd; min-height:52px }
+#address { font-size:15px; overflow-wrap:anywhere; user-select:all }
+#pin { font-size:26px; font-weight:500; letter-spacing:.08em; user-select:all }
+#pinLabel { font-weight:600; font-size:14px }
 #noNet { padding:44px 0 }
 #version,.mono { font:500 12px "IBM Plex Mono",monospace; font-variant-numeric:tabular-nums; letter-spacing:0 }
 #version { color:#b6bcc6 }
@@ -77,6 +83,12 @@ details { border-bottom:1px solid #373b42; padding:4px 0 }
       <h2 id="title">Scan with your phone</h2>
       <p id="hint">Join the same network as this PC. Keep this code private.</p>
       <select id="network" aria-label="Connection for this code" hidden></select>
+      <details id="manual" hidden>
+        <summary>Can’t scan? Connect manually</summary>
+        <p>Type this address in the phone’s browser, then enter the PIN.</p>
+        <div class="line"><span id="address" class="mono"></span><button id="copy">Copy</button></div>
+        <div class="line"><span id="pinLabel"></span><strong id="pin" class="mono"></strong></div>
+      </details>
     </section>
     <section class="checks" aria-label="Setup">
       <h1 id="headline" role="status">Checking your setup…</h1>
@@ -108,7 +120,7 @@ details { border-bottom:1px solid #373b42; padding:4px 0 }
 </main>
 <script>
 var $ = function(id) { return document.getElementById(id); };
-var role = 'control', network = [], busy = false, stopped = false, timer;
+var role = 'control', network = [], pins = {}, busy = false, stopped = false, timer;
 function showCode() {
   var url = $('network').value;
   $('noNet').hidden = !!url;
@@ -120,6 +132,10 @@ function showCode() {
   $('hint').textContent = !url ? 'Connect to Wi-Fi or enable tethering. This window updates automatically.' :
     role === 'band' ? 'Read-only cues, chords and beat. Join the same network as this PC.' :
     'Join the same network as this PC. Keep this code private.';
+  $('manual').hidden = !url;
+  $('address').textContent = url;
+  $('pinLabel').textContent = role === 'band' ? 'Band view PIN' : 'Controller PIN';
+  $('pin').textContent = (pins[role] || '').replace(/(...)(...)/, '$1 $2');
   if (url) {
     var src = '/api/qr.svg?role=' + role + '&text=' + encodeURIComponent(url);
     $('code').alt = role === 'band' ? 'Read-only band QR code' : 'Controller QR code';
@@ -128,6 +144,7 @@ function showCode() {
 }
 function updateNetwork(net) {
   var list = net.endpoints;
+  pins = net.pins || {};
   if (JSON.stringify(network) !== JSON.stringify(list)) {
     var old = $('network').value;
     $('network').innerHTML = '';
@@ -142,9 +159,9 @@ function updateNetwork(net) {
 }
 function display(h) {
   var osc = h.osc_install, on = h.osc_connected;
-  $('version').textContent = 'v' + h.version;
+  $('version').textContent = 'v' + h.release;
   $('headline').textContent = h.demo ? 'Demo rig' : on ? (h.tracks ? 'Ready to play' : 'Live connected') :
-      !osc.ok ? 'Check your library' : 'Waiting for Live';
+      osc.status === 'live_running' ? 'Close Live to finish' : !osc.ok ? 'Check AbletonOSC' : 'Waiting for Live';
   $('openLive').hidden=on || !h.live_program;
   $('openLive').textContent='Open ' + h.live_program;
   $('forget').hidden=h.demo;
@@ -154,7 +171,7 @@ function display(h) {
     'Add a MIDI instrument in Live. Pads appear automatically.') :
     'Open Live. In Settings → MIDI, choose AbletonOSC in an empty Control Surface slot once. StageRig reconnects automatically.';
   $('oscRow').classList.toggle('ok', osc.ok);
-  $('osc').textContent = h.demo ? 'Live is untouched' : 'AbletonOSC' + (h.bridge ? ' connected' : osc.ok ? ' installed' : ' needs attention');
+  $('osc').textContent = h.demo ? 'Live is untouched' : 'AbletonOSC' + (h.bridge ? ' connected' : osc.status === 'live_running' ? ' update is waiting' : osc.ok ? ' installed' : ' needs attention');
   $('library').textContent = h.demo ? 'Changes stay in this session.' :
       osc.status === 'custom_script' || osc.status === 'linked_script' ? 'Your existing script was preserved. Repair to install the StageRig bridge with a backup.' :
       osc.status === 'library_offline' ? 'Reconnect your User Library drive.' :
@@ -196,13 +213,22 @@ function action(name) {
         return;
       }
       if (name==='forget' && result.ok) { $('code').removeAttribute('src'); showCode(); }
-      $('feedback').textContent = result.ok ? (result.backup ? 'Previous script saved in StageRig Backups.' : '') : result.error || 'Check your settings and try again.';
+      // The AbletonOSC row already explains its own problems.
+      var own = name === 'detect' || name === 'install-osc';
+      $('feedback').textContent = result.ok ? (result.backup ? 'Previous script saved in StageRig Backups.' : '') : own && result.status ? '' : result.error || 'Check your settings and try again.';
       refresh();
     }).catch(function() { $('feedback').textContent = 'Reopen StageRig to try again.'; });
 }
 $('control').onclick = function() { role = 'control'; showCode(); };
 $('band').onclick = function() { role = 'band'; showCode(); };
 $('network').onchange = showCode;
+$('copy').onclick = function() {
+  var button = this;
+  function done(text) { button.textContent = text; setTimeout(function() { button.textContent = 'Copy'; }, 1500); }
+  function select() { getSelection().selectAllChildren($('address')); done('Press Ctrl+C'); }
+  if (!navigator.clipboard) return select();
+  navigator.clipboard.writeText($('address').textContent).then(function() { done('Copied'); }, select);
+};
 $('allow').onclick = function() { action('firewall'); };
 $('fix').onclick = $('rescan').onclick = function() { action('detect'); };
 $('repair').onclick = function() {

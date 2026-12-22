@@ -1,5 +1,6 @@
 """Saved rigs, malformed OSC packets and snapshot recall. No ports or user data."""
 
+import http.client
 import json
 import os
 import re
@@ -77,6 +78,19 @@ class StorageTests(unittest.TestCase):
             self.assertEqual(json.loads(self.path.read_text())["songs"], RIG["songs"])
         self.assertTrue(any(".damaged-" in name for name in self.files()))
 
+    def test_version_1_rig_loads_without_being_rewritten(self):
+        old = {"ui": {"theme": "sunburst", "wakeLock": True}, "trackMeta": {"Keys": {"label": "Rhodes"}}, "busMeta": {},
+               "combos": [{"id": "c", "name": "Verse", "armedNames": ["Keys"], "armedIndices": [0]}],
+               "songs": [{"id": "s", "name": "Song", "key": "Eb min", "bpm": 90, "sections": []}]}
+        self.path.write_text(json.dumps(old))
+        self.rig._load_data()
+        self.assertEqual(json.loads(self.path.read_text()), old)
+        self.assertEqual(json.loads(Path(str(self.path) + ".bak").read_text()), old)
+        self.rig.perform({"type": "configure", "ui": {"haptics": False}})
+        saved = json.loads(self.path.read_text())
+        for key in ("trackMeta", "combos", "songs"):
+            self.assertEqual(saved[key], old[key])
+
     def test_first_start_saves_normally(self):
         self.rig._load_data()
         self.assertEqual((self.rig.storage_error, self.rig.recovered), ("", ""))
@@ -133,6 +147,64 @@ class RigTests(unittest.TestCase):
         self.assertIn("left alone", rig.performance.error)
 
 
+class PinTests(unittest.TestCase):
+    def setUp(self):
+        with patch.object(server, "DEMO", True):
+            self.http = server.StageHTTPServer(("127.0.0.1", 0), server.Handler)
+        threading.Thread(target=self.http.serve_forever, daemon=True).start()
+        self.addCleanup(self.http.server_close)
+        self.addCleanup(self.http.shutdown)
+
+    def post(self, body, **headers):
+        conn = http.client.HTTPConnection("127.0.0.1", self.http.server_address[1], timeout=5)
+        self.addCleanup(conn.close)
+        conn.request("POST", "/api/pair", body, dict({"Content-Type": "application/json", "Host": "192.168.1.5"}, **headers))
+        response = conn.getresponse()
+        return response, json.loads(response.read())
+
+    def pin(self, value, **headers):
+        return self.post(json.dumps({"pin": value}), **headers)
+
+    def test_pin_gives_the_same_session_as_the_qr_code(self):
+        self.assertIn("Open the StageRig window", self.pin(self.http.pins["control"])[1]["error"])
+        pins = self.http.show_pins()
+        self.assertNotEqual(pins["control"], pins["band"])
+        for role, page in (("control", "/"), ("band", "/band")):
+            response, body = self.pin(pins[role])
+            self.assertEqual((response.status, body), (200, {"ok": True, "next": page}))
+            self.assertIn(f"stagerig={self.http.pairing[role]};", response.getheader("Set-Cookie"))
+
+    def test_bad_requests_never_pair(self):
+        good = json.dumps({"pin": self.http.show_pins()["control"]})
+        cases = [self.post(good, Origin="http://evil.example"), self.post(good, **{"Content-Type": "text/plain"}),
+                 self.post("{"), self.post("[]"), self.post("5"), self.pin(None), self.pin("é"), self.post(" " * 300)]
+        for response, body in cases:
+            self.assertEqual((response.status, body["ok"]), (403, False))
+            self.assertIsNone(response.getheader("Set-Cookie"))
+
+    def test_guessing_is_paused_for_longer_each_time(self):
+        good = self.http.show_pins()["control"]
+        clock = [server.time.monotonic()]
+        with patch.object(server, "time", Mock(monotonic=lambda: clock[0])):
+            for pause in (60, 120, 240):
+                self.http.show_pins()
+                for _ in range(self.http.PIN_TRIES):
+                    with self.assertRaisesRegex(server.PinError, "Wrong"):
+                        self.http.check_pin("nope")
+                clock[0] += pause - 1
+                with self.assertRaisesRegex(server.PinError, "Too many"):
+                    self.http.check_pin(good)
+                clock[0] += 2
+            self.http.show_pins()
+            self.assertEqual(self.http.check_pin(good), "control")
+
+    def test_forget_changes_pins(self):
+        old = dict(self.http.pins)
+        with patch.object(server, "DEMO", True):
+            self.http.rotate_pairing()
+        self.assertNotEqual(old, self.http.pins)
+
+
 class SourceTests(unittest.TestCase):
     def test_no_wmi_platform_calls(self):
         """On Windows, Python 3.12 can crash when platform.system() runs in a short-lived thread."""
@@ -142,7 +214,7 @@ class SourceTests(unittest.TestCase):
 
     def test_every_page_asset_is_packaged(self):
         build = (ROOT / "scripts/build-exe.ps1").read_text(encoding="utf-8")
-        for name in ("ui.html", "connect.html", "band.html", "awake.js"):
+        for name in ("ui.html", "connect.html", "band.html", "pair.html", "awake.js"):
             self.assertTrue(os.path.isfile(ROOT / name))
             self.assertIn(f"$root\\{name};.", build)
 

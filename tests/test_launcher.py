@@ -16,12 +16,12 @@ class LauncherTests(unittest.TestCase):
     def test_reuse_only_same_app_version_and_mode(self, connection):
         response = connection.return_value.getresponse.return_value
         response.status = 200
-        health = {"app": "StageRig", "version": app.server.VERSION, "demo": False}
+        health = {"app": "StageRig", "version": app.server.VERSION, "release": app.server.RELEASE, "demo": False}
         response.read.return_value = json.dumps(health).encode()
         self.assertTrue(app.matching_server(8765, False))
         with self.assertRaisesRegex(RuntimeError, "mode"):
             app.matching_server(8765, True)
-        for other in (dict(health, version="1.9.0"), {}, None):
+        for other in (dict(health, release="2.0.0 beta 1"), {}, None):
             response.read.return_value = json.dumps(other).encode()
             with self.assertRaises(RuntimeError):
                 app.matching_server(8765, False)

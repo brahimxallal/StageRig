@@ -103,6 +103,55 @@ def pairing(page, base):
     assert "role=band" in page.locator("#code").get_attribute("src")
 
 
+def one_error(page, base):
+    """A waiting AbletonOSC update is explained once, also after Check again."""
+    message = "Close Ableton Live to finish updating AbletonOSC, then click Check again."
+    waiting = {"ok": False, "status": "live_running", "error": message, "path": "", "live": "Live 12.4"}
+
+    def health(route):
+        data = route.fetch().json()
+        data.update(demo=False, osc_connected=False, osc_install=waiting)
+        route.fulfill(json=data)
+
+    page.route("**/api/health", health)
+    page.route("**/api/local/detect", lambda route: route.fulfill(json=waiting))
+    page.goto(base + "/connect")
+    page.get_by_text(message).wait_for()
+    with page.expect_response("**/api/local/detect"):
+        page.click("#fix")
+    page.wait_for_function("document.getElementById('feedback').textContent === ''")
+    assert page.locator("body").inner_text().count(message) == 1, "The same error is shown twice."
+    check(page, "update-waiting", 960, 690)
+    page.unroute_all()
+
+
+def pin(browser, base, port):
+    """A phone without a scanner types the address and the PIN shown on the PC."""
+    pc = browser.new_page()
+    pc.goto(base + "/connect")
+    pc.wait_for_selector("#code")
+    pc.click("#manual summary")
+    check(pc, "connect-manual", 960, 690)
+    for button, page_path, ready in (("#control", "/", ".pad"), ("#band", "/band", "#notes:not(:empty)")):
+        pc.click(button)
+        code = pc.locator("#pin").inner_text()
+        phone_page = browser.new_context(viewport={"width": 390, "height": 844}).new_page()
+        phone_page.goto(f"http://phone.test:{port}/")
+        check(phone_page, "pin")
+        phone_page.fill("#pin", "000 00")
+        phone_page.click("#go")
+        phone_page.get_by_text("Enter all 6 digits.").wait_for()
+        phone_page.fill("#pin", "999999" if code != "999 999" else "888888")
+        phone_page.click("#go")
+        phone_page.get_by_text("Wrong PIN.").wait_for()
+        phone_page.fill("#pin", code)
+        phone_page.click("#go")
+        phone_page.wait_for_url("**" + page_path)
+        phone_page.wait_for_selector(ready)
+        phone_page.close()
+    pc.close()
+
+
 def phone(browser, port, codes):
     """Phones use plain http and a LAN address, where the browser hides navigator.wakeLock."""
     base = f"http://phone.test:{port}"
@@ -206,6 +255,8 @@ def main():
         page.set_default_timeout(5000)
         stage(page, base)
         phone(browser, port, server.http_srv.pairing)
+        pin(browser, base, port)
+        one_error(page, base)
         dead_link(browser, port, server.http_srv.pairing)
         pairing(page, base)
         assert not errors, errors

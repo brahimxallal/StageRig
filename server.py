@@ -24,6 +24,7 @@ from qr_svg import qr_svg
 from studio import CoverStudio
 
 VERSION = "2.0.0"
+RELEASE = VERSION + " beta 2"
 DEMO = False
 
 IS_FROZEN = bool(getattr(sys, "frozen", False))
@@ -162,10 +163,20 @@ obs = Observability()
 
 
 # --- Offline AbletonOSC Installer & Firewall Helpers (Zero External Dependencies) ---
+_repair_waiting = False
+
+
 def ensure_ableton_osc_installed(force: bool = False) -> dict:
+    global _repair_waiting
     if DEMO:
         return {"ok": True, "status": "demo"}
-    return ableton_setup.install(BUNDLED_OSC_DIR, force)
+    # A Repair the user confirmed while Live was open still counts after Live closes.
+    force = force or _repair_waiting
+    result = ableton_setup.install(BUNDLED_OSC_DIR, force)
+    _repair_waiting = force and result["status"] in ("live_running", "blocked")
+    if result.get("detail"):
+        obs.log("ableton-osc-install", level="warn", status=result["status"], detail=result["detail"])
+    return result
 
 
 _firewall_ok_until = {}
@@ -1393,6 +1404,7 @@ class RigController:
         return {
             "app": "StageRig",
             "version": VERSION,
+            "release": RELEASE,
             "demo": DEMO,
             "live_version": self.performance.snapshot().get("live_version"),
             "live_program": self.live_program.stem if self.live_program else "",
@@ -1443,6 +1455,10 @@ ICON_SVG = (
 )
 
 
+class PinError(ValueError):
+    """A message for the person typing the PIN."""
+
+
 class StageHTTPServer(http.server.ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -1451,6 +1467,7 @@ class StageHTTPServer(http.server.ThreadingHTTPServer):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.pairing_path = Path(RUNTIME_DIR, "pairing.json")
+        self.new_pins()
         if not DEMO:
             try:
                 codes = json.loads(self.pairing_path.read_text(encoding="ascii"))
@@ -1462,7 +1479,45 @@ class StageHTTPServer(http.server.ThreadingHTTPServer):
                 pass
         self.rotate_pairing()
 
+    PIN_TRIES = 10
+    PIN_WINDOW = 300
+
+    def new_pins(self):
+        """Short codes for phones that can't scan. They change on every start and are never saved."""
+        self.pin_lock = threading.Lock()
+        self.pin_misses = 0
+        self.pin_pause = 60
+        self.pin_locked_until = 0.0
+        self.pin_until = 0.0
+        numbers = secrets.SystemRandom().sample(range(1_000_000), 2)
+        self.pins = {role: f"{n:06d}" for role, n in zip(("control", "band"), numbers)}
+
+    def show_pins(self):
+        self.pin_until = time.monotonic() + self.PIN_WINDOW
+        return self.pins
+
+    def check_pin(self, pin):
+        """Return the role for a PIN. Six digits are only safe with a limit on guesses."""
+        with self.pin_lock:
+            now = time.monotonic()
+            if now > self.pin_until:
+                raise PinError("Open the StageRig window on the PC first, then enter the PIN it shows.")
+            if now < self.pin_locked_until:
+                minutes = math.ceil((self.pin_locked_until - now) / 60)
+                raise PinError(f"Too many wrong PINs. Wait {minutes} min, or scan the QR code.")
+            for role, expected in self.pins.items():
+                if isinstance(pin, str) and secrets.compare_digest(pin.encode(), expected.encode()):
+                    self.pin_misses, self.pin_pause = 0, 60
+                    return role
+            self.pin_misses += 1
+            if self.pin_misses >= self.PIN_TRIES:
+                self.pin_misses = 0
+                self.pin_locked_until = now + self.pin_pause
+                self.pin_pause = min(3600, self.pin_pause * 2)
+            raise PinError("Wrong PIN. Check the number in the StageRig window on the PC.")
+
     def rotate_pairing(self):
+        self.new_pins()
         self.pairing = {role: secrets.token_urlsafe(18) for role in ("control", "band")}
         if not DEMO:
             path = self.pairing_path
@@ -1509,17 +1564,43 @@ class Handler(http.server.BaseHTTPRequestHandler):
         for role, expected in self.server.pairing.items():
             if code == expected:
                 self.send_response(303)
-                self.send_header("Set-Cookie", f"stagerig={expected}; HttpOnly; SameSite=Lax; Max-Age=31536000; Path=/")
+                self._send_pairing_cookie(role)
                 self.send_header("Location", "/" if role == "control" else "/band")
                 self.send_header("Referrer-Policy", "no-referrer")
                 self.send_header("Content-Length", "0")
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
                 return
-        self._send_bytes(b"Pairing expired. Scan the new QR on the StageRig PC.", "text/plain", 403)
+        self._send_pair_page()
 
-    def _send_bytes(self, data: bytes, content_type: str, code: int = 200, cache: str = "no-store"):
+    def _send_pairing_cookie(self, role):
+        self.send_header("Set-Cookie", f"stagerig={self.server.pairing[role]}; "
+                                       "HttpOnly; SameSite=Lax; Max-Age=31536000; Path=/")
+
+    def _send_pair_page(self):
+        self._send_bytes(Path(ASSET_DIR, "pair.html").read_bytes(), "text/html; charset=utf-8", 403)
+
+    def _pair_with_pin(self):
+        """JSON and Origin checks keep other websites from guessing through a visitor's browser."""
+        origin = self.headers.get("Origin")
+        try:
+            if (self.headers.get_content_type() != "application/json"
+                    or (origin and origin != "http://" + self.headers.get("Host", ""))):
+                raise PinError("Open StageRig directly on this phone.")
+            if not 0 < int(self.headers.get("Content-Length", "0")) <= 200:
+                raise PinError("Enter all 6 digits.")
+            body = self._read_json()
+            role = self.server.check_pin(body.get("pin") if isinstance(body, dict) else None)
+        except ValueError as e:
+            self.close_connection = True
+            self._send_json({"ok": False, "error": str(e) if isinstance(e, PinError) else "Enter all 6 digits."}, 403)
+            return
+        self._send_json({"ok": True, "next": "/" if role == "control" else "/band"}, pair=role)
+
+    def _send_bytes(self, data: bytes, content_type: str, code: int = 200, cache: str = "no-store", pair=None):
         self.send_response(code)
+        if pair:
+            self._send_pairing_cookie(pair)
         self.send_header("Content-Type", content_type)
         self.send_header("Cache-Control", cache)
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -1529,8 +1610,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def _send_json(self, obj, code: int = 200):
-        self._send_bytes(json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8", code)
+    def _send_json(self, obj, code: int = 200, pair=None):
+        self._send_bytes(json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8", code,
+                         pair=pair)
 
     def _read_json(self):
         n = int(self.headers.get("Content-Length", "0"))
@@ -1566,9 +1648,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         if (path.startswith("/api/") or path in ("/", "/index.html", "/band")) and role != "control":
             if path.startswith("/api/"):
-                self._send_json({"ok": False, "error": "Scan the controller QR on the PC."}, 403)
+                self._send_json({"ok": False, "pair": True, "error": "Pair this phone again."}, 403)
             else:
-                self._send_bytes(b"Scan the StageRig QR on your PC to connect.", "text/plain", 403)
+                self._send_pair_page()
             return
         if path in ("/", "/index.html"):
             with open(UI_PATH, "rb") as f:
@@ -1586,6 +1668,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "usb_adb_url": f"http://127.0.0.1:{HTTP_PORT}",
                 "port": HTTP_PORT,
                 "endpoints": eps,
+                "pins": self.server.show_pins(),
             })
             return
         if path == "/api/qr.svg":
@@ -1687,11 +1770,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         obs.inc("http_req")
         path = urllib.parse.urlparse(self.path).path
+        if path == "/api/pair":
+            self._pair_with_pin()
+            return
         origin = self.headers.get("Origin")
         if (self._role() != "control" or (origin and origin != "http://" + self.headers.get("Host", ""))
                 or self.headers.get_content_type() != "application/json"):
             self.close_connection = True
-            self._send_json({"ok": False, "error": "Scan the controller QR on the PC."}, 403)
+            self._send_json({"ok": False, "pair": True, "error": "Pair this phone again."}, 403)
             return
         try:
             body = self._read_json()
