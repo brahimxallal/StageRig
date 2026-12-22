@@ -40,12 +40,21 @@ Demo mode shows a sample rig, opens no MIDI or OSC ports and saves nothing.
 
 - **Stage:** pads are grouped by the keyboard that plays them. A new patch is armed before the old one is disarmed. Layer stacks instruments, and Queue holds a patch until you tap Go, press Space or use a pedal on CC 66.
 - **Snapshots:** save the armed instruments with their levels, sends and rack macros. Tracks are matched by name, so reordering them in Live is fine.
-- **Mixer:** volume, sends and rack macros. A fader moves only after your finger crosses its current position, so levels don't jump.
+- **Mixer:** volume, sends and mute. Tap **Parameters** to open an instrument's controls. A fader moves only after your finger crosses its current position, so levels don't jump.
 - **Setlist:** jump between the locators in your Live set, change their order and add chords or notes. You can also build songs from saved parts.
-- **Transpose:** shift the armed instruments by up to 12 semitones with Live's own Pitch effect.
+- **Transpose:** one key for every keyboard, up to 11 semitones up or down, always in the top bar.
+- **Octave:** each keyboard has its own, up to 4 octaves up or down. StageRig finds the keyboards from your Live set.
 - **Record:** count-in, retake from the same position, and an optional screen flash with a sync click for lining up video.
 - **Band view:** a second QR code gives your band a read-only page with the current section, chords and beat.
 - **Panic:** stops playback, disarms MIDI tracks and sends sustain off and all notes off to the MIDI output chosen for AbletonOSC.
+
+### How transpose works
+
+StageRig puts one of Live's Pitch effects, named **StageRig Pitch**, at the start of each sound you arm. It sets the pitch before it arms the next sound. Your own Pitch effects stay as they are, and Drum Racks are never shifted. The key and octaves are saved in your Live set.
+
+- Tap the value twice to reset it.
+- StageRig adds the effect by itself in Live 12.3 or newer. In older versions, put a Pitch effect at the start of each track first.
+- MIDI clips on those tracks go through the same effect, so changing the key also changes how they play back.
 
 The phone screen stays on while StageRig is open. On a normal `http` connection this starts with your first tap. If the network drops, the phone says so within about 10 seconds and reconnects by itself.
 
@@ -67,6 +76,8 @@ Cover Studio is an optional download for Windows x64. Paste a video link or sear
 | Wi-Fi | Join the same private network as the PC. |
 
 **No QR scanner?** In the StageRig window on the PC, open **Can't scan? Connect manually**. Type the address in the phone's browser and enter the PIN. The PIN changes each time StageRig starts, and works while that window is open and for 5 minutes after.
+
+**"No internet connection" bar on Android:** Chrome shows this bar when the phone has no internet, and StageRig can't hide it. Turning on mobile data should remove it.
 
 The controller QR code and PIN give full control, so keep them private. **Forget paired devices** in the pairing window disconnects every phone and makes new codes. The connection is not encrypted.
 
@@ -90,7 +101,7 @@ python stagerig_app.py
 ## Development
 
 ```bash
-python -m unittest tests.test_launcher tests.test_performance tests.test_studio tests.test_server tests.test_setup
+python -m unittest tests.test_launcher tests.test_performance tests.test_studio tests.test_server tests.test_setup tests.test_shift
 python tests/audit_ui.py
 python tests/ui_check.py        # needs playwright and Chrome
 ```

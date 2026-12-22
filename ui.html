@@ -150,8 +150,6 @@
   .tempo-unit { font-size: 12px; color: var(--ink-2); }
   .rail-spacer { flex: 1; min-width: var(--sp-2); border-right: 1px solid var(--hairline); }
 
-  .rail-btn.layer-on { background: var(--layer); color: var(--layer-ink); }
-  .rail-btn.edit-on { background: var(--accent); color: var(--accent-ink); }
   .rail-btn.kill {
     border-right: 0; background: var(--kill); color: var(--kill-ink);
     font-weight: 700; padding: 0 var(--sp-5);
@@ -181,10 +179,7 @@
     border: 0; border-bottom: 1px solid var(--hairline);
     width: 100%; text-align: left; flex-shrink: 0; cursor: default;
   }
-  .bus-bar.editable { cursor: pointer; }
-  .bus-bar.editable:hover { background: var(--surface-active); }
   .bus-title { font-size: 13px; font-weight: 700; color: var(--ink-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .bus-status { font-size: 12px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 50%; }
 
   .pad-grid {
     flex: 1; min-height: 0; display: grid;
@@ -209,13 +204,8 @@
     transition: opacity 70ms ease, height 70ms ease;
   }
   .pad[aria-pressed="true"] .pad-bar { opacity: 1; height: 6px; }
-  .pad-level {
-    position: absolute; left: 0; bottom: 0; height: 2px;
-    background: var(--pad-color, var(--accent)); opacity: 0.6; pointer-events: none;
-  }
 
   .pad-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
-  .pad-num { font-size: 12px; font-weight: 600; color: var(--ink-2); }
   .pad-flag {
     font-size: 11px; font-weight: 700; padding: 2px var(--sp-2);
     background: transparent; color: var(--ink-2); border: 1px solid var(--hairline);
@@ -228,8 +218,6 @@
     font-size: clamp(18px, 2.5vw, 24px); font-weight: 700;
     line-height: 1.15; letter-spacing: -0.02em; margin: var(--sp-2) 0; word-break: break-word;
   }
-  .pad-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); font-size: 12px; color: var(--ink-2); }
-  .pad-device { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
   .scene-strip {
     display: flex; align-items: stretch; height: 44px;
@@ -253,11 +241,13 @@
   .scene-del:hover { color: var(--ink-1); background: var(--surface-active); }
 
   .mixer-layout {
-    flex: 1; min-height: 0; display: grid; grid-template-columns: 1.55fr 1fr;
+    flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr);
     gap: 1px; background: var(--hairline); overflow: hidden;
   }
+  .mixer-layout.open { grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); }
   @media (max-width: 720px) {
-    .mixer-layout { grid-template-columns: 1fr; grid-template-rows: 1.25fr 1fr; }
+    .mixer-layout.open { grid-template-columns: minmax(0, 1fr); }
+    .mixer-layout.open .channels { display: none; }
   }
   .channels { display: flex; background: var(--hairline); gap: 1px; overflow-x: auto; min-height: 0; }
   .ch-strip {
@@ -314,7 +304,7 @@
     background: var(--canvas); color: var(--ink-1); font-size: 12px; font-weight: 600; cursor: pointer;
   }
   .macro-grid {
-    flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 1px;
+    flex: 0 1 auto; display: grid; grid-template-columns: 1fr 1fr; gap: 1px;
     background: var(--hairline); overflow-y: auto; align-content: start;
   }
   .macro-cell {
@@ -432,16 +422,20 @@
   .rail-btn { min-height:44px; padding:0 12px; min-width:44px }
   .rail-btn.tab[aria-pressed=true]::after { content:""; position:absolute; left:0; right:0; bottom:0; height:3px; background:var(--accent) }
   .rail-btn.kill { padding:0 16px }
-  .rail-btn#queueBtn[aria-pressed=true] { background:var(--accent); color:var(--accent-ink) }
-  #keyBtn { font-variant-numeric:tabular-nums; font-weight:700; color:var(--ink-1) }
-  #utility { display:none }
+  .stepper { display:flex; flex-shrink:0 }
+  .stepper button { border:0; background:transparent; color:var(--ink-1); min-width:44px; min-height:40px; padding:0; font-size:20px; font-weight:600; cursor:pointer }
+  .stepper button:active { background:var(--surface-press) }
+  .stepper .value { min-width:52px; font-size:15px; font-weight:700; font-variant-numeric:tabular-nums; line-height:1.1 }
+  .stepper .value small { display:block; font-size:11px; font-weight:500; color:var(--ink-2) }
+  .stepper .value.on { color:var(--accent) }
+  .rail .stepper { border-right:1px solid var(--hairline) }
   .rail-btn svg { width:18px; height:18px }
-  .shell,.workspace,.bus-col,.buses,.pad-grid,.pad-head,.pad-foot,.pad,.part-pane,.song-pane,.channels,.macros-pane,.ch-strip { min-width:0 }
+  .shell,.workspace,.bus-col,.buses,.pad-grid,.pad-head,.pad,.part-pane,.song-pane,.channels,.macros-pane,.ch-strip { min-width:0 }
   .buses,.buses.cols-2,.buses.cols-3 { overflow:auto; grid-auto-rows:minmax(min-content,1fr) }
   .bus-col { min-height:min-content }
-  .bus-bar { height:44px; color:var(--ink-1) }
-  .bus-title { font-size:15px }
-  .bus-status { font-size:13px }
+  .bus-bar { height:44px; color:var(--ink-1); padding:0 4px 0 12px; gap:8px }
+  .bus-title { font-size:15px; min-width:0; flex:1 }
+  button.bus-title { border:0; padding:0; background:transparent; color:var(--accent); text-align:left; min-height:40px; cursor:pointer }
   .pad-grid { grid-template-columns:repeat(auto-fit,minmax(min(156px,100%),1fr)); grid-auto-rows:minmax(116px,1fr); flex:1 0 auto }
   .pad-grid.four { grid-template-columns:repeat(2,minmax(0,1fr)) }
   .pad-grid:not(.four) { display:flex; flex-wrap:wrap; align-content:stretch }
@@ -449,22 +443,25 @@
   .pad { padding:16px; min-height:116px; background:var(--surface) }
   .pad-bar { opacity:1; height:5px }
   .pad[aria-pressed=true] { background:var(--pad-color); color:var(--pad-ink) }
-  .pad[aria-pressed=true] .pad-num,.pad[aria-pressed=true] .pad-foot { color:inherit }
   .pad[aria-pressed=true] .pad-flag { background:var(--pad-ink); color:var(--pad-color); border-color:var(--pad-ink) }
-  .pad[aria-pressed=true] .pad-level { background:var(--pad-ink) }
   .pad:focus-visible { outline:3px solid currentColor; outline-offset:-7px }
   .pad[aria-pressed=false] .pad-flag { padding:2px 0; border:0 }
   .pad[aria-pressed=false] .pad-name { color:var(--ink-1) }
   .pad.muted { opacity:1 }
   .pad.muted .pad-name { text-decoration:line-through }
   .pad-name { font-size:clamp(22px,3vw,40px); line-height:1.02; letter-spacing:-.04em; max-width:100%; overflow-wrap:anywhere }
-  .pad-head,.pad-foot { width:100%; min-height:18px }
-  .pad-foot .num { flex-shrink:0; white-space:nowrap }
+  .pad-head { width:100%; min-height:18px }
   .pad.queued { outline:3px dashed var(--accent); outline-offset:-6px }
-  .scene-strip { height:48px }
+  .scene-strip { height:48px; flex:1; min-width:0 }
+  .strip-row { display:flex; flex-shrink:0; background:var(--surface); border-top:1px solid var(--hairline) }
+  .strip-row .scene-strip { border-top:0 }
+  .strip-row #queueBtn[aria-pressed=true] { background:var(--accent); color:var(--accent-ink) }
+  .mode-btn { flex-shrink:0; border:0; border-right:1px solid var(--hairline); background:transparent; color:var(--ink-2); min-width:56px; padding:0 12px; font-size:13px; font-weight:600; cursor:pointer }
+  .mode-btn.layer-on { background:var(--layer); color:var(--layer-ink) }
+  .workspace>.scene-strip { flex:none }
   .scene-del,.part-del,.q-btn,.ch-btn,.pane-action,.h-bar { min-width:40px; min-height:40px }
   .pane-head { height:auto; min-height:48px; gap:8px; padding:4px 12px }
-  .pane-title { overflow-wrap:anywhere; min-width:0 }
+  .pane-title { overflow-wrap:anywhere; min-width:0; flex:1 }
   .pane-action { flex-shrink:0 }
   .ch-strip { min-width:136px; min-height:368px }
   .channels { overflow:auto }
@@ -511,19 +508,15 @@
     .pad[aria-pressed=false]:hover { background:var(--surface-active) }
   }
   @media(max-width:780px) {
-    .rail { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); gap:0 }
-    .rail-btn { min-width:0; padding:0 4px; gap:4px; font-size:12px }
-    .rail-spacer { display:none }
-    .rail-btn.kill { grid-area:1/6; padding:0 4px }
-    #tempoBtn { grid-area:1/1/2/3 }
-    #keyBtn { grid-area:1/3/2/5; font-size:13px }
-    #cfgBtn { grid-area:1/5 }
-    .rail .tab,#queueBtn,#layerBtn { border-top:1px solid var(--hairline) }
+    .rail-btn { min-width:44px; padding:0 4px; gap:4px; font-size:13px }
+    .rail-spacer { order:1; flex:0 0 100%; height:0; border:0 }  /* Starts the second row. */
+    .tempo-btn,.rail-btn.kill { flex:1 1 0; min-width:0; padding:0 4px }
+    .rail .tab { order:2; flex:1 0 25%; min-width:0; border-top:1px solid var(--hairline) }
+    .rail .stepper .value { min-width:48px }
     .rail-btn svg { width:20px;height:20px }
     .pad { padding:12px }
     .pad-grid { grid-template-columns:repeat(2,minmax(0,1fr)); grid-auto-rows:minmax(112px,1fr) }
     .pad-grid:not(.four) .pad { flex-basis:calc(50% - 1px) }
-    .pad-foot { font-size:11px }
     .deck { padding:16px }
     .cue-row button { padding:0 10px; font-size:14px }
   }
@@ -536,13 +529,30 @@
     .scene-btn { padding:0 12px }
   }
   @media(max-height:480px) and (min-width:640px) {
-    .rail { display:flex }
-    .rail-btn { padding:0 8px; flex:1 1 auto }
-    .rail-btn.kill { order:10 }
-    .pad-grid { grid-auto-rows:minmax(96px,1fr) }
-    .bus-bar { height:34px }
-    .pad { padding:10px }
-    .pad-name { font-size:19px }
+    .rail { flex-wrap:nowrap }
+    .rail-btn { padding:0 6px; flex:1 1 auto; min-width:40px }
+    .rail .tab { order:0; flex:1 1 auto; border-top:0 }
+    .rail-spacer { display:none }
+    .tempo-btn,.rail-btn.kill { flex:1 1 auto }
+    .pad-grid { grid-auto-rows:minmax(82px,1fr) }
+    .bus-bar { height:40px }
+    .pad { padding:8px 10px; min-height:82px }
+    .pad-name { font-size:19px; margin:4px 0 0 }
+    /* A short screen has no height for a tall fader, so its buttons move beside it. */
+    .ch-strip { display:grid; grid-template-columns:52px minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto auto; grid-template-areas:"name name" "fader sends" "fader acts" "db params"; min-width:168px; max-width:260px; min-height:0; align-items:center; padding:8px }
+    .ch-strip .ch-bus { display:none }
+    .ch-strip .ch-name { grid-area:name }
+    .ch-strip .send-pair { grid-area:sends; grid-template-columns:minmax(0,1fr); align-self:end }
+    .ch-strip .v-fader { grid-area:fader; min-height:0; height:100%; padding:10px 0 }
+    .ch-strip .ch-db { grid-area:db; font-size:11px; text-align:center }
+    .ch-strip .ch-actions { grid-area:acts }
+    .ch-strip .params { grid-area:params }
+  }
+  @media(max-width:359px) {
+    #bpmUnit { display:none }
+    .rail .stepper button { min-width:38px }
+    .rail .stepper .value { min-width:40px }
+    .rail-btn { min-width:40px }
   }
 </style>
 </head>
@@ -560,22 +570,15 @@
     <button id="tabSetlist" class="rail-btn tab" type="button" aria-pressed="false">Setlist</button>
 
     <button id="tabStudio" class="rail-btn tab" aria-pressed="false">Studio</button>
-    <button id="keyBtn" class="rail-btn" aria-label="Key and transpose">Key</button>
     <div class="rail-spacer" aria-hidden="true"></div>
-
-    <button id="layerBtn" class="rail-btn" type="button" aria-pressed="false">Layer</button>
-    <button id="queueBtn" class="rail-btn" aria-pressed="false">Queue</button>
-    <div id="utility">
-    <button id="editBtn" class="rail-btn" type="button" aria-pressed="false" aria-label="Rename pads and buses">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
-    </button>
-    <button id="syncBtn" class="rail-btn" type="button" aria-label="Sync Ableton Live">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><polyline points="21 3 21 9 15 9"/></svg>
-    </button>
-    <button id="fsBtn" class="rail-btn" type="button" aria-label="Toggle fullscreen">
+    <div class="stepper" role="group" aria-label="Transpose all keyboards">
+      <button id="keyDown" type="button" aria-label="Transpose down one semitone">−</button>
+      <button id="keyValue" class="value" type="button"></button>
+      <button id="keyUp" type="button" aria-label="Transpose up one semitone">+</button>
+    </div>
+    <button id="fsBtn" class="rail-btn" type="button" aria-label="Full screen" aria-pressed="false">
       <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
     </button>
-    </div>
     <button id="cfgBtn" class="rail-btn" type="button" aria-label="Settings">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
     </button>
@@ -613,7 +616,7 @@ var app = {
   queueMode: false,
   queued: null,
   locatorMode: true,
-  macroTrackIdx: null,
+  panel: null,  // The Mixer track whose parameters the player opened.
   activeSongId: null,
   activeSectionId: null,
   dragging: false,
@@ -708,16 +711,30 @@ function renderRail() {
   document.getElementById('tabSetlist').setAttribute('aria-pressed', String(app.tab === 'setlist'));
 
   $('tabStudio').setAttribute('aria-pressed', String(app.tab === 'studio'));
-  $('queueBtn').setAttribute('aria-pressed', String(app.queueMode));
-  $('keyBtn').textContent = (app.state.key || 'Pitch') + (app.state.transpose ? ' ' + signed(app.state.transpose) : '');
+  showStep($('keyValue'), 'key', app.state.transpose, 'Key');
   updateCues();
-  var lb = document.getElementById('layerBtn');
-  lb.setAttribute('aria-pressed', String(app.layerMode));
-  lb.className = 'rail-btn' + (app.layerMode ? ' layer-on' : '');
+}
 
-  var eb = document.getElementById('editBtn');
-  eb.setAttribute('aria-pressed', String(app.editMode));
-  eb.className = 'rail-btn' + (app.editMode ? ' edit-on' : '');
+// One tap on a value asks, a second one resets it. A single stray tap never changes the key mid-song.
+function showStep(el, id, value, label) {
+  var known = typeof value === 'number', asking = app.asking === id;
+  el.className = 'value' + (value || asking ? ' on' : '');
+  var text = asking ? 'Reset?' : known ? signed(value).replace('-', '−') : '–';
+  if (el.dataset.text === text) return;
+  el.dataset.text = text;
+  el.innerHTML = text + '<small>' + label + '</small>';
+  el.setAttribute('aria-label', label + ' ' + text + (value && !asking ? ', tap twice to reset' : ''));
+}
+function askReset(id, value, intent) {
+  clearTimeout(app.askTimer);
+  if (app.asking === id) {
+    app.asking = null;
+    perform(Object.assign({ reset: true }, intent));
+  } else if (value) {
+    app.asking = id;
+    app.askTimer = setTimeout(function() { app.asking = null; render(); }, 2500);
+  }
+  render();
 }
 
 function renderPerform(ws) {
@@ -764,23 +781,30 @@ function renderPerform(ws) {
         var trk = trackByIdx[bus.track_indices[k]];
         if (trk) busTracks.push(trk);
       }
-      var armed = busTracks.filter(function(t) { return t.arm; });
 
       var col = document.createElement('section');
       col.className = 'bus-col';
       col.setAttribute('aria-label', bus.label);
 
-      var bar = document.createElement('button');
-      bar.type = 'button';
-      bar.className = 'bus-bar' + (app.editMode ? ' editable' : '');
-      bar.innerHTML =
-        '<span class="bus-title">' + escAttr(bus.label) + '</span>' +
-        '<span class="bus-status">' + (armed.length ? escAttr(armed.map(function(t) { return t.name; }).join(' + ')) : 'Standby') + '</span>';
-      bar.onclick = function() {
-        if (app.editMode) openBusDialog(bus);
-        else openMacros(armed[0] || busTracks[0]);
-      };
-      bar.title = 'Open rack macros';
+      var bar = document.createElement('div');
+      bar.className = 'bus-bar';
+      var title = document.createElement(app.editMode ? 'button' : 'span');
+      title.className = 'bus-title';
+      title.textContent = bus.label;
+      if (app.editMode) title.onclick = function() { openBusDialog(bus); };
+      bar.appendChild(title);
+      if (!bus.drums) {
+        var oct = document.createElement('div'), id = 'oct ' + bus.id;
+        oct.className = 'stepper';
+        oct.setAttribute('role', 'group');
+        oct.setAttribute('aria-label', 'Octave for ' + bus.label);
+        oct.innerHTML = '<button type="button" aria-label="Octave down">−</button><button type="button"></button><button type="button" aria-label="Octave up">+</button>';
+        showStep(oct.children[1], id, bus.octave, 'Octave');
+        oct.children[0].onclick = function() { haptic(10); perform({ type: 'octave', bus: bus.id, step: -1 }); };
+        oct.children[1].onclick = function() { askReset(id, bus.octave, { type: 'octave', bus: bus.id }); };
+        oct.children[2].onclick = function() { haptic(10); perform({ type: 'octave', bus: bus.id, step: 1 }); };
+        bar.appendChild(oct);
+      }
       col.appendChild(bar);
 
       var pgrid = document.createElement('div');
@@ -798,38 +822,16 @@ function renderPerform(ws) {
           var queued = app.queued && app.queued.track === t.index;
           if (queued) pad.classList.add('queued');
 
-          var devs = (t.devices || []).filter(function(d) { return d !== t.name; });
-          var devInfo = t.group || (devs.length ? devs.join(', ') : t.input_channel);
           var flag = app.editMode ? 'Edit' : queued ? 'Queued' : t.mute ? 'Muted' : t.arm ? 'Armed' : '';
-          var numStr = (t.index + 1 < 10 ? '0' : '') + (t.index + 1);
 
           pad.innerHTML =
             '<span class="pad-bar" aria-hidden="true"></span>' +
             '<span class="pad-head">' +
-              '<span class="pad-num num">' + numStr + '</span>' +
               '<span class="pad-flag">' + flag + '</span>' +
             '</span>' +
-            '<span class="pad-name">' + escAttr(t.name) + '</span>' +
-            '<span class="pad-foot">' +
-              '<span class="pad-device">' + escAttr(devInfo) + '</span>' +
-              '<span class="num">' + volToDb(t.volume) + '</span>' +
-            '</span>' +
-            '<span class="pad-level" style="width:' + Math.round(t.volume * 100) + '%" aria-hidden="true"></span>';
+            '<span class="pad-name">' + escAttr(t.name) + '</span>';
 
-          var start, swiped;
-          pad.addEventListener('touchstart', function(e) {
-            start = e.touches[0].clientY;
-            swiped = false;
-          }, {passive:true});
-          pad.addEventListener('touchend', function(e) {
-            if (t.arm && !app.editMode && start - e.changedTouches[0].clientY > 55 &&
-                grid.scrollHeight <= grid.clientHeight + 1) {
-              swiped = true;
-              openMacros(t);
-            }
-          }, {passive:true});
           bindTap(pad, function() {
-            if (swiped) { swiped = false; return; }
             haptic(12);
             if (app.editMode) return openTrackDialog(t);
             trigger({type:'selectPatch', track:t.index, expectedName:t.raw_name, exclusive:!app.layerMode}, t.name);
@@ -844,13 +846,30 @@ function renderPerform(ws) {
   }
   ws.appendChild(grid);
 
+  var stripRow = document.createElement('div');
+  stripRow.className = 'strip-row';
+  stripRow.innerHTML = '<button id="layerBtn" class="mode-btn' + (app.layerMode ? ' layer-on' : '') + '" type="button" aria-pressed="' + app.layerMode + '">Layer</button>' +
+    '<button id="queueBtn" class="mode-btn" type="button" aria-pressed="' + app.queueMode + '">Queue</button>';
+  stripRow.children[0].onclick = function() {
+    haptic(12);
+    app.layerMode = !app.layerMode;
+    render();
+    notify(app.layerMode ? 'Pads now add sounds together' : 'One sound per keyboard');
+  };
+  stripRow.children[1].onclick = function() {
+    app.queueMode = !app.queueMode;
+    app.queued = null;
+    if (app.queueMode) { app.editMode = false; notify('Choose a patch, then tap Go.'); }
+    render();
+  };
   var strip = document.createElement('div');
   strip.className = 'scene-strip';
+  stripRow.appendChild(strip);
   if (app.editMode) {
     var done = document.createElement('button');
     done.className='scene-btn add';
     done.textContent='Finish editing';
-    done.onclick=function(){ $('editBtn').click(); };
+    done.onclick=function(){ setEdit(false); };
     strip.appendChild(done);
   }
 
@@ -898,7 +917,7 @@ function renderPerform(ws) {
     pending.querySelector('#drop').onclick = function() { app.queued = null; render(); };
     pending.querySelector('#go').onclick = fireQueued;
     ws.appendChild(pending);
-  } else ws.appendChild(strip);
+  } else ws.appendChild(stripRow);
 }
 
 function bindSlider(el, min, max, current, onVisual, onSend, vertical) {
@@ -956,17 +975,12 @@ function renderMixer(ws) {
     return;
   }
 
-  var foundFocus = null;
-  for (var i = 0; i < tracks.length; i++) {
-    if (tracks[i].index === app.macroTrackIdx) { foundFocus = tracks[i]; break; }
-  }
-  if (!foundFocus) {
-    foundFocus = tracks.filter(function(t) { return t.arm; })[0] || tracks[0];
-    app.macroTrackIdx = foundFocus.index;
-  }
+  // Only the Parameters button opens the panel. Another Live set closes it.
+  var foundFocus = app.panel && tracks.filter(function(t) { return t.index === app.panel.index && t.raw_name === app.panel.name; })[0];
+  if (!foundFocus) app.panel = null;
 
   var layout = document.createElement('div');
-  layout.className = 'mixer-layout';
+  layout.className = 'mixer-layout' + (foundFocus ? ' open' : '');
   var channels = document.createElement('div');
   channels.className = 'channels';
   var sendSlots = app.state.send_slots || { 0: true, 1: true };
@@ -1079,12 +1093,14 @@ function renderMixer(ws) {
 
       var bMac = document.createElement('button');
       bMac.type = 'button';
-      bMac.className = 'ch-btn' + (t.index === app.macroTrackIdx ? ' selected' : '');
+      bMac.className = 'ch-btn params' + (t === foundFocus ? ' selected' : '');
+      bMac.setAttribute('aria-expanded', String(t === foundFocus));
       bMac.style.width = '100%';
       bMac.textContent = 'Parameters';
       bindTap(bMac, function() {
         haptic(10);
-        app.macroTrackIdx = t.index;
+        if (t === foundFocus) { app.panel = null; return render(); }
+        app.panel = { index: t.index, name: t.raw_name };
         if (t.primary_device !== null && typeof t.primary_device !== 'undefined') {
           perform({ type: 'fetchMacros', track: t.index, device: t.primary_device });
         }
@@ -1095,6 +1111,8 @@ function renderMixer(ws) {
     })(tracks[ti]);
   }
   layout.appendChild(channels);
+  ws.appendChild(layout);
+  if (!foundFocus) return;
 
   var mp = document.createElement('section');
   mp.className = 'macros-pane';
@@ -1114,6 +1132,13 @@ function renderMixer(ws) {
     }
   };
   head.appendChild(readBtn);
+  var closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.id = 'closePanel';
+  closeBtn.className = 'pane-action';
+  closeBtn.textContent = 'Close';
+  closeBtn.onclick = function() { app.panel = null; render(); };
+  head.appendChild(closeBtn);
   mp.appendChild(head);
 
   var macros = foundFocus.macros || [];
@@ -1168,7 +1193,6 @@ function renderMixer(ws) {
     mp.appendChild(mg);
   }
   layout.appendChild(mp);
-  ws.appendChild(layout);
 }
 
 function renderSetlist(ws) {
@@ -1538,27 +1562,11 @@ function fireQueued() {
   render();
   perform(patch);
 }
-function openMacros(track) {
-  if (!track) return;
-  app.macroTrackIdx = track.index;
-  app.tab = 'mix';
+function setEdit(on) {
+  app.editMode = on;
+  app.tab = 'perform';
   render();
-  if (track.primary_device !== null) perform({type:'fetchMacros',track:track.index,device:track.primary_device});
-}
-function openPitch() {
-  var value = app.state.transpose || 0;
-  openDialog('Transpose armed instruments',
-    '<p class="help">' + (app.state.demo ? 'Try a semitone change on the demo rig.' : !app.state.bridge ?
-      'Update AbletonOSC in the pairing window and restart Live to enable transpose.' :
-      app.state.can_insert_pitch ? 'Uses Pitch on each armed track and adds it where missing.' : 'Place a Pitch MIDI effect on each armed track in Live.') + '</p>' +
-    '<div class="btn-row"><button class="cta" id="down">−1 semitone</button><button class="cta" id="up">+1 semitone</button></div>' +
-    '<button class="cta primary" id="resetPitch">Reset to zero</button>',
-    function() {
-      function shift(v) { perform({type:'transpose',value:v}); closeDialog(); }
-      $('down').onclick = function(){ shift(value-1); };
-      $('up').onclick = function(){ shift(value+1); };
-      $('resetPitch').onclick = function(){ shift(0); };
-    });
+  notify(on ? 'Tap a pad or keyboard name to rename it' : 'Performance mode');
 }
 function locatorKey(c) { return JSON.stringify([c.name,c.time]); }
 function cueState() {
@@ -1842,7 +1850,7 @@ function openSettingsDialog() {
       '<div class="pref-row"><span>Swap bus columns</span><button type="button" id="tSwap" class="cta">Swap</button></div>' +
       '<div class="btn-row"><button class="cta" id="rename">' + (app.editMode ? 'Finish editing' : 'Edit stage pads') + '</button><button class="cta" id="syncNow">Sync Live</button></div>' +
       '<div class="btn-row"><button class="cta" id="saveRig">Export rig</button><button class="cta" id="loadRig">Import rig</button><input type="file" id="rigFile" accept=".json" hidden></div>' +
-      '<div class="btn-row"><button class="cta" id="full">Full screen</button><button class="cta" id="pedal">MIDI pedal</button></div>' +
+      '<button class="cta" id="pedal">MIDI pedal</button>' +
       '<p class="help">Fire a queued patch with Space or a pedal on CC 66. Use the PC browser for MIDI.</p>' +
       (localPC ? '<a class="cta" href="/connect">Pair phones and band</a>' : '') +
       '<div class="diag num">' +
@@ -1851,9 +1859,8 @@ function openSettingsDialog() {
         'Packets: ' + tx + ' sent / ' + rx + ' received' + liveErr +
       '</div>',
       function(el) {
-        $('rename').onclick = function(){ closeDialog(); app.tab='perform'; $('editBtn').click(); };
-        $('syncNow').onclick = function(){ closeDialog(); $('syncBtn').click(); };
-        $('full').onclick = function(){ closeDialog(); $('fsBtn').click(); };
+        $('rename').onclick = function(){ closeDialog(); setEdit(!app.editMode); };
+        $('syncNow').onclick = function(){ closeDialog(); perform({ type: 'sync' }); notify('Syncing Ableton Live'); };
         $('saveRig').onclick=exportRig;
         $('loadRig').onclick=function(){ $('rigFile').click(); };
         $('rigFile').onchange=function(){readRig(this.files[0]);};
@@ -1898,13 +1905,9 @@ $('cueStrip').onclick=function(){
   if(now) openNotes(now);
   else $('tabSetlist').click();
 };
-$('keyBtn').onclick=openPitch;
-$('queueBtn').onclick=function(){
-  app.queueMode=!app.queueMode;
-  app.queued=null;
-  if (app.queueMode) { app.tab='perform';app.editMode=false;notify('Choose a patch, then tap Go.'); }
-  render();
-};
+$('keyDown').onclick = function() { haptic(10); perform({ type: 'transpose', step: -1 }); };
+$('keyUp').onclick = function() { haptic(10); perform({ type: 'transpose', step: 1 }); };
+$('keyValue').onclick = function() { askReset('key', app.state.transpose, { type: 'transpose' }); };
 document.addEventListener('keydown',function(e){
   if ($('backdrop').classList.contains('open')) {
     if(e.key==='Escape') closeDialog();
@@ -1921,24 +1924,20 @@ document.addEventListener('keydown',function(e){
   }
 });
 document.getElementById('tabPerform').onclick = function() { haptic(8); app.tab = 'perform'; render(); };
-document.getElementById('tabMix').onclick = function() { haptic(8); app.tab = 'mix'; render(); };
+document.getElementById('tabMix').onclick = function() { haptic(8); if (app.tab !== 'mix') app.panel = null; app.tab = 'mix'; render(); };
 document.getElementById('tabSetlist').onclick = function() { haptic(8); app.tab = 'setlist'; render(); };
-document.getElementById('layerBtn').onclick = function() { haptic(12); app.layerMode = !app.layerMode; renderRail(); notify(app.layerMode ? 'Layer mode enabled' : 'Exclusive solo mode'); };
-document.getElementById('editBtn').onclick = function() { haptic(10); app.editMode = !app.editMode; render(); notify(app.editMode ? 'Tap a pad or bus to rename' : 'Performance mode'); };
-document.getElementById('syncBtn').onclick = function() { haptic(12); perform({ type: 'sync' }); notify('Syncing Ableton Live'); };
 bindTap(document.getElementById('tempoBtn'), function() { haptic(10); perform({ type: 'tapTempo' }); });
 document.getElementById('cfgBtn').onclick = function() { haptic(10); openSettingsDialog(); };
 bindTap(document.getElementById('panicBtn'), function() { haptic(35); app.queued=null; app.queueMode=false; perform({type:'panic'}).then(function(ok){if(ok) notify('Playback stopped. MIDI tracks disarmed.');}); });
-document.getElementById('fsBtn').onclick = function() {
-  var doc = document;
-  var el = doc.documentElement;
-  if (!doc.fullscreenElement && !doc.webkitFullscreenElement) {
-    if (el.requestFullscreen) el.requestFullscreen();
-    else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
-  } else {
-    if (doc.exitFullscreen) doc.exitFullscreen();
-    else if (doc.webkitExitFullscreen) doc.webkitExitFullscreen();
-  }
+function isFull() { return Boolean(document.fullscreenElement || document.webkitFullscreenElement); }
+function showFull() { $('fsBtn').setAttribute('aria-pressed', String(isFull())); }
+document.addEventListener('fullscreenchange', showFull);
+document.addEventListener('webkitfullscreenchange', showFull);
+$('fsBtn').onclick = function() {
+  var el = document.documentElement;
+  var go = isFull() ? document.exitFullscreen || document.webkitExitFullscreen : el.requestFullscreen || el.webkitRequestFullscreen;
+  if (!go) return notify('On iPhone, use Share, then Add to Home Screen.');
+  go.call(isFull() ? document : el);
 };
 
 /* === iOS SAFARI + OLD PHONE RESILIENT STREAMING === */

@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import server
 
 SHOTS = Path(sys.argv[1]) if len(sys.argv) > 1 else None
-OVERFLOW = """Array.from(document.querySelectorAll('.shell,.rail,.pad-grid,.buses,.deck,.part-pane,.dialog,.console,body'))
+OVERFLOW = """Array.from(document.querySelectorAll('.shell,.rail,.bus-bar,.ch-strip,.mixer-layout,.pad-grid,.buses,.deck,.part-pane,.dialog,.console,body'))
     .filter(e => e.scrollWidth > e.clientWidth + 2).map(e => e.className || e.tagName)"""
 
 
@@ -25,6 +25,16 @@ def check(page, name, width=390, height=844):
     page.wait_for_timeout(150)
     if SHOTS:
         page.screenshot(path=SHOTS / f"{name}.png")
+    if page.locator("#fsBtn").count() and not page.locator("#backdrop.open").count():
+        for button in ("#fsBtn", "#keyDown", "#keyUp", "#panicBtn", "#cfgBtn"):
+            assert page.locator(button).is_visible(), f"{name}: {button} is hidden"
+            box = page.locator(button).bounding_box()
+            assert box["x"] >= 0 and box["x"] + box["width"] <= width + 1, f"{name}: {button} is off the screen"
+        squashed = page.evaluate("""Array.from(document.querySelectorAll('.rail button'))
+            .filter(b => b.scrollWidth > b.clientWidth + 1 || b.clientWidth < 38).map(b => b.id)""")
+        assert not squashed, f"{name}: {squashed} are too narrow"
+        rows = page.evaluate("new Set(Array.from(document.querySelectorAll('.rail .tab')).map(b => b.offsetTop)).size")
+        assert rows == 1, f"{name}: the tabs are split over two rows"
     wide = page.evaluate(OVERFLOW)
     assert not wide, f"{name}: content is wider than the screen in {wide}"
 
@@ -36,7 +46,11 @@ def stage(page, base):
     check(page, "stage")
     check(page, "small", 320, 568)
     check(page, "wide", 1050, 640)
-    check(page, "land", 844, 390)
+    for name, width, height in (("land", 844, 390), ("land-small", 640, 320), ("land-old", 667, 375), ("land-tight", 740, 300)):
+        check(page, name, width, height)
+        hidden = page.evaluate("""() => { const end = document.querySelector('.buses').getBoundingClientRect().bottom;
+            return Array.from(document.querySelectorAll('.pad-name')).filter(n => n.getBoundingClientRect().bottom > end + 1).length; }""")
+        assert not hidden, f"{name}: {hidden} pad names are cut off"
     page.set_viewport_size({"width": 390, "height": 844})
 
     # A queued patch waits for Space.
@@ -55,9 +69,7 @@ def stage(page, base):
     page.fill("#scName", "Test layer")
     page.click("#scSave")
     page.get_by_text("Test layer", exact=True).wait_for()
-    page.click("#keyBtn")
-    page.click("#up")
-    page.wait_for_function("app.state.transpose === 1")
+    steps(page)
 
     # Setlist: jump, add chords, reorder.
     page.click("#tabSetlist")
@@ -80,8 +92,7 @@ def stage(page, base):
     page.click("#play")
     page.wait_for_function("app.state.take === 'idle'")
     check(page, "deck")
-    page.click("#tabMix")
-    check(page, "mix")
+    mixer(page)
     page.click("#cfgBtn")
     check(page, "cfg")
     page.click("#thLight")
@@ -93,6 +104,49 @@ def stage(page, base):
     page.wait_for_function("app.state.tracks.every(t => !t.arm)")
     page.get_by_text("Test layer", exact=True).click()
     page.wait_for_function("app.state.tracks.filter(t => t.arm).length === 3")
+
+
+def steps(page):
+    """Quick taps add up, a change of sound keeps them, and a reset needs two taps."""
+    page.evaluate("$('keyUp').click(); $('keyUp').click()")
+    page.wait_for_function("app.state.transpose === 2")
+    up = page.locator(".bus-bar").nth(1).get_by_label("Octave up")
+    up.click()
+    page.wait_for_function("app.state.buses[1].octave === 1 && app.state.buses[0].octave === 0")
+    page.locator(".pad").nth(5).click()
+    page.wait_for_selector('.pad[data-index="5"][aria-pressed=true]')
+    assert page.evaluate("[app.state.transpose, app.state.buses[1].octave]") == [2, 1]
+    check(page, "shifted")
+    page.click("#keyValue")
+    page.wait_for_timeout(200)
+    assert page.evaluate("app.state.transpose") == 2, "One tap reset the key."
+    assert "Reset?" in page.locator("#keyValue").inner_text()
+    page.click("#keyValue")
+    page.wait_for_function("app.state.transpose === 0")
+
+
+def mixer(page):
+    """Parameters open from their own button only, and close again."""
+    page.click("#tabMix")
+    check(page, "mix")
+    assert not page.locator(".macros-pane").count(), "Parameters opened by themselves."
+    for width, height in ((844, 390), (844, 300), (640, 320)):
+        check(page, f"mix-{width}-{height}", width, height)
+        cut = page.evaluate("""() => { const c = document.querySelector('.channels'), b = c.getBoundingClientRect();
+            return c.scrollHeight > c.clientHeight + 1 ||
+                Array.from(c.querySelectorAll('.params')).some(p => p.getBoundingClientRect().bottom > b.bottom + 1); }""")
+        assert not cut, f"A Mixer strip is taller than a {width}x{height} screen."
+        assert page.locator(".v-fader").first.bounding_box()["height"] >= 90, "The fader is too short to use."
+    page.locator(".params").first.click()
+    page.wait_for_selector(".macro-cell")
+    check(page, "params-land", 844, 390)
+    check(page, "params")
+    page.click("#closePanel")
+    assert not page.locator(".macros-pane").count()
+    page.locator(".params").first.click()
+    page.click("#tabPerform")
+    page.click("#tabMix")
+    assert not page.locator(".macros-pane").count(), "Parameters came back by themselves."
 
 
 def pairing(page, base):
@@ -226,6 +280,9 @@ def dead_link(browser, port, codes):
     relay.open.clear()
     stage_page.get_by_text("Reconnecting to StageRig").wait_for(timeout=12000)
     assert stage_page.locator("#bpmUnit").inner_text() == "Offline"
+    assert stage_page.locator("#fsBtn").is_visible()
+    stage_page.click("#fsBtn")
+    stage_page.wait_for_function("document.fullscreenElement && $('fsBtn').getAttribute('aria-pressed') === 'true'")
     band_page.get_by_text("Offline").wait_for(timeout=8000)
     relay.open.set()
     stage_page.wait_for_selector(".pad", timeout=15000)

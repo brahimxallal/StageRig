@@ -8,7 +8,9 @@
 - Read-only band view with its own QR code.
 - Pairing with an address and a 6-digit PIN, for phones that can't scan.
 - Recording with count-in, retake and an optional sync flash and click.
-- Transpose for armed instruments, patch queue, and Space or pedal trigger.
+- Transpose for all keyboards together, from the top bar. It carries over when you change sounds.
+- Octave control for each keyboard.
+- Patch queue, with Space or pedal trigger.
 - Snapshots also save sends and rack macros.
 - Rig export and import, and a demo mode that needs no Ableton.
 - Cover Studio, an optional download that prepares a practice track on your PC.
@@ -16,6 +18,9 @@
 ### Changed
 - Phones must scan a pairing code. Version 1 let any device on the network take control.
 - Faders move only after your finger crosses the current value.
+- Rack parameters open only from their button in the Mixer, and have a Close button.
+- The full-screen button is always visible, also while the phone reconnects.
+- Pads show only the sound's name and state. Layer and Queue moved to the bottom of Stage.
 - The firewall rule covers the local network only.
 
 ### Fixed
@@ -26,7 +31,13 @@
 - Phones notice a network that goes silent, and reconnect.
 - Snapshots restore rack macros after transpose adds a Pitch effect.
 - Updating AbletonOSC while Live is open no longer fails with "Access denied". StageRig asks you to close Live, then finishes.
+- Mixer strips fit on phones held sideways.
+- Parameters show the instrument when a MIDI effect comes before it.
 - Setup quits a running StageRig before replacing it.
+
+### If you used beta 1 or 2
+- Those versions could leave a Pitch effect that isn't at 0 on your tracks. StageRig now treats it as yours. Set it to 0 or delete it, or that sound will be shifted twice.
+- Close Live before you update, because the script inside Live has changed.
 
 ## v1.0.0 — Initial Stage-Ready Release
 - **Standalone Windows Build (`StageRig.exe`):** Bundles Python 3.13, offline Space Grotesk + IBM Plex Mono fonts, and offline `AbletonOSC` auto-installer into one 8.14 MB executable.

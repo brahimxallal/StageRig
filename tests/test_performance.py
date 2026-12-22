@@ -145,19 +145,15 @@ class PerformanceTests(unittest.TestCase):
         self.assertEqual(self.p.take, "recording")
 
     def test_bridge_detection_and_actions(self):
-        with self.assertRaises(ValueError):
-            self.p.perform({"type": "transpose", "value": 3})
+        with self.assertRaisesRegex(ValueError, "Install the StageRig bridge"):
+            self.p.perform({"type": "transpose", "step": 1})
         self.p.poll()
         # Match the pinned OSCServer's wildcard rules.
         probe = next(address for address, *_ in self.sent if address.startswith("/stagerig"))
         self.assertTrue(re.match(probe.replace("*", "[^/]+"), "/stagerig/status"))
         self.p.receive("/stagerig/status", [1, 1, 1, 0, 0, 0])
-        self.p.perform({"type": "transpose", "value": -3})
-        self.assertEqual(self.sent[-2], ("/stagerig/transpose", -3))
-        self.assertEqual(self.sent[-1], ("/live/track/get/devices/name", 1))
-        self.assertNotIn((1, 0), self.rig.device_params)
-        self.p.receive("/stagerig/transpose", [1, -3])
-        self.assertEqual(self.p.snapshot()["transpose"], -3)
+        with self.assertRaisesRegex(ValueError, "Restart Live"):  # Live still runs the bridge from beta 2.
+            self.p.perform({"type": "transpose", "step": 1})
         self.p.panic()
         self.assertIn(("/stagerig/panic", 1), self.sent)
         with tempfile.TemporaryDirectory() as folder:
@@ -201,11 +197,6 @@ class PerformanceTests(unittest.TestCase):
         self.assertEqual(p.take, "review")
 
 
-def pitch(value):
-    return Obj(class_name="MidiPitcher", is_active=True,
-               parameters=[Obj(original_name="Pitch", is_enabled=True, value=value)])
-
-
 def track(*devices):
     return Obj(devices=list(devices), has_midi_input=True, arm=True, can_be_armed=True)
 
@@ -213,7 +204,7 @@ def track(*devices):
 class BridgeTests(unittest.TestCase):
     def setUp(self):
         self.handlers = {}
-        self.song = Obj(tracks=[track(pitch(0)), track(pitch(0))], tempo=95,
+        self.song = Obj(tracks=[track(), track()], tempo=95,
                         is_playing=False, record_mode=False, session_record=False)
         self.osc = Obj(_remote_addr=("127.0.0.1", 11001), add_handler=self.handlers.__setitem__)
         self.manager = Obj(osc_server=self.osc, song=self.song, _send_midi=Mock())
@@ -229,19 +220,6 @@ class BridgeTests(unittest.TestCase):
         for channel in range(16):
             self.manager._send_midi.assert_any_call((0xB0 | channel, 64, 0))
             self.manager._send_midi.assert_any_call((0xB0 | channel, 123, 0))
-
-    def test_native_pitch_all_or_none_and_insert_on_supported_live(self):
-        first, second = self.song.tracks
-        second.devices = [Obj(class_name="PluginDevice", name="Pitch")]
-        transpose = self.handlers["/stagerig/transpose"]
-        self.assertEqual(transpose([-2])[0], 0)
-        self.assertEqual(first.devices[0].parameters[0].value, 0)
-        second.insert_device = lambda name, idx: second.devices.insert(idx, pitch(0))
-        self.assertEqual(transpose([-2]), (1, -2))
-        self.assertEqual(self.handlers["/stagerig/status"]([])[5], -2)
-        self.assertEqual(second.devices[1].class_name, "PluginDevice")
-        self.assertEqual(transpose([99])[0], 0)
-        self.assertEqual(first.devices[0].parameters[0].value, -2)
 
     def test_import_new_track_only_rollback_on_failure(self):
         importer = self.handlers["/stagerig/import"]

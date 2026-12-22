@@ -24,7 +24,8 @@ from qr_svg import qr_svg
 from studio import CoverStudio
 
 VERSION = "2.0.0"
-RELEASE = VERSION + " beta 2"
+RELEASE = VERSION + " beta 3"
+OWN_PITCH = "StageRig Pitch"  # Same name as in stagerig_bridge.py, which runs inside Live.
 DEMO = False
 
 IS_FROZEN = bool(getattr(sys, "frozen", False))
@@ -737,6 +738,8 @@ class RigController:
                 "input_channel": "All Channels",
                 "devices": [],
                 "devices_can_chain": [],
+                "device_types": [],
+                "routing": set(),
             }
             self.raw_tracks[idx] = t
         return t
@@ -911,6 +914,8 @@ class RigController:
                     if t["arm"] != v:
                         t["arm"] = v
                         changed = True
+                        if v:
+                            self.performance.sync_shift()  # Armed in Live, not from a phone.
                 elif prop == "mute" and len(args) > 1:
                     v = bool(args[1])
                     if t["mute"] != v:
@@ -932,25 +937,35 @@ class RigController:
                         t["color"] = v
                         changed = True
                 elif prop == "input_routing_type" and len(args) > 1:
+                    t["routing"].add("type")
                     v = str(args[1])
                     if t["input_type"] != v:
                         t["input_type"] = v
                         changed = True
                 elif prop == "input_routing_channel" and len(args) > 1:
+                    t["routing"].add("channel")
                     v = str(args[1])
                     if t["input_channel"] != v:
                         t["input_channel"] = v
                         changed = True
                 elif prop == "devices/name":
-                    v = [str(x) for x in args[1:]]
+                    # The name of our own effect also shows its setting. That is no new device chain.
+                    v = [OWN_PITCH if str(x).startswith(OWN_PITCH) else str(x) for x in args[1:]]
                     if t["devices"] != v:
                         self.device_params = {k: dp for k, dp in self.device_params.items() if k[0] != idx}
                         t["devices_can_chain"] = []
+                        t["device_types"] = []
                         t["devices"] = v
                         changed = True
                     # Include previously empty tracks and same-name rack replacements.
                     if v:
+                        self.send_osc("/live/track/get/devices/type", idx)
                         self.send_osc("/live/track/get/devices/can_have_chains", idx)
+                elif prop == "devices/type":
+                    v = [int(x) for x in args[1:]]
+                    if len(v) == len(t["devices"]) and t["device_types"] != v:
+                        t["device_types"] = v
+                        changed = True
                 elif prop == "devices/can_have_chains":
                     v = [bool(x) for x in args[1:]]
                     if len(v) != len(t["devices"]):
@@ -958,10 +973,9 @@ class RigController:
                     if t["devices_can_chain"] != v:
                         t["devices_can_chain"] = v
                         changed = True
-                    for di, can_c in enumerate(v):
-                        if can_c:
-                            fetch_dev_req = (idx, di)
-                            break
+                    di = self._primary_device(t)
+                    if di is not None and v[di]:
+                        fetch_dev_req = (idx, di)
                 elif prop == "send" and len(args) > 2:
                     sid = int(args[1])
                     val = round(float(args[2]), 4)
@@ -1036,6 +1050,25 @@ class RigController:
             except Exception as e:
                 obs.record_error("heartbeat", e)
 
+    @staticmethod
+    def _primary_device(t):
+        """The device whose controls a phone shows: the instrument, never a MIDI effect in front of it."""
+        if 1 in t["device_types"]:
+            return t["device_types"].index(1)
+        if True in t["devices_can_chain"]:
+            return t["devices_can_chain"].index(True)
+        return next((i for i, name in enumerate(t["devices"]) if name != OWN_PITCH), None)
+
+    def shift_tracks(self):
+        """Playable tracks with their keyboard, or None while Live is still describing the set."""
+        tracks = list(self.raw_tracks.values())
+        described = len(tracks) == self.num_tracks and all(
+            t["has_midi_input"] is not None
+            and (len(t["routing"]) == 2 or not (t["has_midi_input"] and t["can_be_armed"])) for t in tracks)
+        if not described and not DEMO:
+            return None
+        return self._build_buses_and_tracks()[1]
+
     def _build_buses_and_tracks(self):
         midi_tracks = [
             self.raw_tracks[i]
@@ -1076,13 +1109,7 @@ class RigController:
             buses_map[bus_id]["track_indices"].append(idx)
 
             macros = []
-            primary_dev_idx = None
-            for di, can_c in enumerate(t.get("devices_can_chain", [])):
-                if can_c:
-                    primary_dev_idx = di
-                    break
-            if primary_dev_idx is None and t["devices"]:
-                primary_dev_idx = 0
+            primary_dev_idx = self._primary_device(t)
 
             if primary_dev_idx is not None:
                 dp = self.device_params.get((idx, primary_dev_idx))
@@ -1128,6 +1155,9 @@ class RigController:
 
         saved_order = self.data.get("ui", {}).get("busOrder", [])
         ordered_ids = [b for b in saved_order if b in buses_map] + [b for b in discovered_order if b not in saved_order]
+        for bus in buses_map.values():
+            bus["octave"] = self.performance.octaves.get(bus["id"], 0)
+            bus["drums"] = self.performance.has_drums_only(bus["track_indices"])
         return [buses_map[b] for b in ordered_ids], tracks_out
 
     def get_snapshot(self) -> dict:
@@ -1177,6 +1207,8 @@ class RigController:
                 if intent.get("expectedName", target["raw_name"]) != target["raw_name"]:
                     raise ValueError("The Live set changed. Choose a patch again.")
                 bus = target["bus"]
+                if exclusive or not target["arm"]:
+                    self.performance.sync_shift(arming={idx}, again=True)  # In tune before it can sound.
                 if exclusive:
                     self.send_osc("/live/track/set/arm", idx, 1)
                     self.raw_tracks[idx]["arm"] = True
@@ -1231,6 +1263,8 @@ class RigController:
                     t["solo"] = bv
                 elif param == "arm":
                     bv = bool(val)
+                    if bv:
+                        self.performance.sync_shift(arming={idx}, again=True)
                     self.send_osc("/live/track/set/arm", idx, 1 if bv else 0)
                     t["arm"] = bv
             self._schedule_broadcast(immediate=False)
@@ -1308,17 +1342,6 @@ class RigController:
 
                 if not target_set or (not armed_names and target_set != armed_indices):
                     raise ValueError("No matching tracks in this Live set.")
-                for idx in target_set:
-                    self.send_osc("/live/track/set/arm", idx, 1)
-                    self.raw_tracks[idx]["arm"] = True
-                    if self.raw_tracks[idx]["mute"]:
-                        self.send_osc("/live/track/set/mute", idx, 0)
-                        self.raw_tracks[idx]["mute"] = False
-                for t in tracks:
-                    if t["index"] not in target_set and t["arm"]:
-                        self.send_osc("/live/track/set/arm", t["index"], 0)
-                        self.raw_tracks[t["index"]]["arm"] = False
-
                 skipped = 0
                 for raw_nm, lv in levels.items():
                     idx = by_name.get(raw_nm)
@@ -1347,6 +1370,19 @@ class RigController:
                         v = max(0.0, min(1.0, float(lv["send_b"])))
                         self.send_osc("/live/track/set/send", idx, 1, v)
                         self.raw_tracks[idx]["send_b"] = round(v, 4)
+
+                # Racks are set. Only now may a new Pitch effect move them one slot.
+                self.performance.sync_shift(arming=target_set, again=True)
+                for idx in target_set:
+                    self.send_osc("/live/track/set/arm", idx, 1)
+                    self.raw_tracks[idx]["arm"] = True
+                    if self.raw_tracks[idx]["mute"]:
+                        self.send_osc("/live/track/set/mute", idx, 0)
+                        self.raw_tracks[idx]["mute"] = False
+                for t in tracks:
+                    if t["index"] not in target_set and t["arm"]:
+                        self.send_osc("/live/track/set/arm", t["index"], 0)
+                        self.raw_tracks[t["index"]]["arm"] = False
 
                 self.performance.error = (
                     "Some rack controls changed in Live, so their saved positions were left alone." if skipped else "")
@@ -1408,7 +1444,7 @@ class RigController:
             "demo": DEMO,
             "live_version": self.performance.snapshot().get("live_version"),
             "live_program": self.live_program.stem if self.live_program else "",
-            "bridge": self.performance.snapshot().get("bridge"),
+            "bridge": self.performance.bridge and self.performance.can_shift,
             "status": "healthy" if self.connected else "degraded",
             "host": socket.gethostname(),
             "platform": {"win32": "Windows", "darwin": "macOS"}.get(sys.platform, "Linux"),

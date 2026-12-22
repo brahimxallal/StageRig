@@ -4,69 +4,116 @@ import re
 from pathlib import Path
 
 
-def _armed_midi(song):
-    return [t for t in song.tracks if t.has_midi_input and t.can_be_armed and t.arm]
+OWN = "StageRig Pitch"
+DRUMS = 99  # Sent in place of a key for tracks that must never be transposed.
 
 
-def _pitch(track):
-    # Class IDs survive user renaming and localised browser labels.
-    devices = [d for d in track.devices if d.class_name == "MidiPitcher"]
-    if not devices:
-        return None
-    if len(devices) != 1 or not devices[0].is_active:
-        raise ValueError("Use one active Pitch effect on each armed track.")
-    params = [p for p in devices[0].parameters if p.original_name == "Pitch"]
-    if not params or not params[0].is_enabled:
-        raise ValueError("Enable the Pitch control on each armed track.")
-    return params[0]
+def _own_pitch(track):
+    """The one Pitch effect StageRig may change. Every other device belongs to the player."""
+    return next((d for d in track.devices if d.class_name == "MidiPitcher" and d.name.startswith(OWN)), None)
+
+
+def _knob(device, track):
+    # Class IDs and original names survive renaming and localised labels.
+    knob = next((p for p in device.parameters if p.original_name == "Pitch"), None)
+    if knob is None or not knob.is_enabled or not device.is_active:
+        raise ValueError("Turn on the StageRig Pitch effect on " + track.name + " in Live.")
+    return knob
+
+
+def _is_drums(track):
+    return any(getattr(d, "can_have_drum_pads", False) for d in track.devices)
+
+
+def _label(key, octave):
+    # Two numbers share one knob, so the name keeps them apart when the set is opened again.
+    return OWN + (" (key %+d, octave %+d)" % (key, octave) if key or octave else "")
+
+
+def _read_shift(track, device):
+    knob = next((p for p in device.parameters if p.original_name == "Pitch"), None)
+    value = int(round(knob.value)) if knob is not None else 0
+    match = re.search(r"\(key ([+-]\d+), octave ([+-]\d+)\)$", device.name)
+    key, octave = (int(match.group(1)), int(match.group(2))) if match else (0, 0)
+    if key + 12 * octave != value:
+        # Someone turned the knob in Live. Report what is heard.
+        octave = int(value / 12)
+        key = value - 12 * octave
+    return key, octave
 
 
 def _status(manager, song, args):
-    active = _armed_midi(song)
-    try:
-        values = {round(p.value) if p is not None else None for p in map(_pitch, active)}
-    except ValueError:
-        values = set()
-    pitch = values.pop() if len(values) == 1 else None
+    shifts = []
+    for index, track in enumerate(song.tracks):
+        if not track.has_midi_input:
+            continue
+        if _is_drums(track):
+            shifts += (index, DRUMS, 0)
+        else:
+            device = _own_pitch(track)
+            if device is not None:
+                shifts += (index,) + _read_shift(track, device)
     return (
         1,
         int(any(hasattr(t, "create_audio_clip") for t in song.tracks)),
         int(any(hasattr(t, "insert_device") for t in song.tracks)),
         int(getattr(song, "count_in_duration", 0)),
         int(getattr(song, "is_counting_in", False)),
-        pitch if pitch is not None else 999,
+        999,  # Version 2.0 beta 2 and older read one shared pitch here.
         len(getattr(song, "return_tracks", ())),
-    )
+        2,  # From here on: track, key and octave for each StageRig Pitch.
+    ) + tuple(shifts)
 
 
-def _transpose(manager, song, args):
-    if len(args) != 1 or type(args[0]) is not int or not -12 <= args[0] <= 12:
-        raise ValueError("Choose a shift from −12 to +12.")
-    active = _armed_midi(song)
-    if not active:
-        raise ValueError("Arm a MIDI track first.")
-    # Check every layer before changing one. Never touch rack macros or plug-ins.
-    targets = [(t, _pitch(t)) for t in active]
-    if any(p is None and not hasattr(t, "insert_device") for t, p in targets):
-        raise ValueError("Add a Pitch MIDI effect to each armed track in Live.")
-    inserted = []
-    originals = []
+def _shift(manager, song, args):
+    """Set key and octave on several tracks. Changes all of them or none."""
+    if len(args) % 3 != 1 or any(type(a) is not int for a in args):
+        raise ValueError("Update StageRig on this PC.")
+    plan = []
+    for index, key, octave in zip(args[1::3], args[2::3], args[3::3]):
+        if not (0 <= index < len(song.tracks) and abs(key) <= 11 and abs(octave) <= 4):
+            raise ValueError("The Live set changed. Try again.")
+        track = song.tracks[index]
+        if not track.has_midi_input or _is_drums(track):
+            continue
+        device = _own_pitch(track)
+        if device is None:
+            if not key and not octave:
+                continue
+            first = track.devices[0] if len(track.devices) else None
+            # An untouched Pitch at the start is how older versions of Live provide one.
+            if (first is not None and first.class_name == "MidiPitcher" and first.is_active
+                    and first.name == getattr(first, "class_display_name", "Pitch") and not _knob(first, track).value):
+                device = first
+            elif not hasattr(track, "insert_device"):
+                raise ValueError("Add a Pitch MIDI effect at the start of " + track.name + " in Live.")
+        if device is not None:
+            _knob(device, track)
+        plan.append((track, device, key, octave))
+
+    inserted, changed = [], []
     try:
-        for track, param in targets:
-            if param is None:
+        for track, device, key, octave in plan:
+            if device is None:
+                before = len(track.devices)
                 track.insert_device("Pitch", 0)
-                inserted.append((track, track.devices[0]))
-                param = _pitch(track)
-                if param is None:
-                    raise ValueError("Add a Pitch MIDI effect to each armed track in Live.")
-            originals.append((param, param.value))
-        for param, _ in originals:
-            param.value = args[0]
+                if len(track.devices) != before + 1 or track.devices[0].class_name != "MidiPitcher":
+                    raise ValueError("Live couldn't add Pitch to " + track.name + ".")
+                device = track.devices[0]
+                inserted.append((track, device))
+            knob = _knob(device, track)
+            changed.append((device, device.name, knob, knob.value))
+            # Skip what is already right, so Live's undo history stays short.
+            if device.name != _label(key, octave):
+                device.name = _label(key, octave)
+            if knob.value != key + 12 * octave:
+                knob.value = key + 12 * octave
     except Exception:
-        for param, value in originals:
-            param.value = value
+        for device, name, knob, value in changed:
+            device.name = name
+            knob.value = value
         for track, device in inserted:
-            if track.devices[0] == device and device.class_name == "MidiPitcher":
+            if len(track.devices) and track.devices[0] == device:
                 track.delete_device(0)
         raise
     return (1, args[0])
@@ -152,7 +199,7 @@ def attach(manager):
         return handle
 
     osc.add_handler("/stagerig/status", local(_status))
-    osc.add_handler("/stagerig/transpose", local(_transpose))
+    osc.add_handler("/stagerig/shift", local(_shift))
     osc.add_handler("/stagerig/panic", local(_panic))
     osc.add_handler("/stagerig/import", local(_import_wav))
     osc.add_handler("/stagerig/clapper", local(_clapper))

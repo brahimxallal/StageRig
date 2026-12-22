@@ -34,11 +34,13 @@ class Performance:
         self.demo = demo
         self.clap_id = 0
         self._timer = None
+        self._number = 0
         self._last_tick = time.monotonic()
         self.reset()
         if demo:
             self.root, self.scale = 2, "Minor"
             self.transpose = 0
+            self.can_shift = True
             self.locators = [dict(index=i, name=name, time=beat)
                              for i, (name, beat) in enumerate(_DEMO_CUES)]
 
@@ -54,13 +56,111 @@ class Performance:
         self._clapper = self._flashed = False
         self.live_version = ""
         self.can_import = self.can_insert_pitch = False
-        self.root, self.scale, self.transpose = None, "", None
+        self.root, self.scale = None, ""
+        self.can_shift = False
+        self._forget_shift()
+        self._sent = None
         self.numerator = self.denominator = 4
         self.locators = []
         self.song_time = 0.0
         self.recording = False
         self.take = "idle"
         self.error = ""
+
+    # --- Transpose and octave ---
+    # One key for the whole rig and one octave per keyboard. The Live set stores them in the devices named
+    # StageRig Pitch, so they are read from there first and come back when a set is opened again.
+
+    def _forget_shift(self):
+        self.transpose = None      # None until Live has told us.
+        self.octaves = {}          # Keyboard ID: octave
+        self._shifts = {}          # Track: (key, octave) in Live, or None for drums
+        self._pending = None       # (number, deadline, wanted) of an unconfirmed change
+
+    def _read_shift(self, args):
+        """Take over what Live reports, unless a newer change is still on its way there."""
+        if self._pending:
+            return
+        self._shifts = {args[i]: None if args[i + 1] == 99 else (args[i + 1], args[i + 2])
+                        for i in range(0, len(args) - 2, 3)}
+        tracks = self.rig.shift_tracks()
+        if tracks is None:
+            return  # Keyboards are not known yet.
+        # Armed sounds are what the player hears, so they win over the rest.
+        for track in sorted(tracks, key=lambda t: not t["arm"]):
+            shift = self._shifts.get(track["index"])
+            if shift:
+                if self.transpose is None:
+                    self.transpose = shift[0]
+                self.octaves.setdefault(track["bus"], max(-4, min(4, shift[1])))
+        if self.transpose is None:
+            self.transpose = 0
+        for track in tracks:
+            self.octaves.setdefault(track["bus"], 0)
+        self.sync_shift()
+
+    def sync_shift(self, arming=(), again=False):
+        """Give armed sounds the shift of their keyboard, and keep every earlier StageRig Pitch in line."""
+        if self.demo or not self.bridge or not self.can_shift or self.transpose is None:
+            return
+        message, wanted, missing, stale = [], {}, [], False
+        for track in self.rig.shift_tracks() or ():
+            index = track["index"]
+            want = (self.transpose, self.octaves.get(track["bus"], 0))
+            have = self._shifts.get(index, False)
+            if have is None:
+                continue  # Drums keep their notes.
+            if have is False:
+                if want == (0, 0) or not (track["arm"] or index in arming):
+                    continue
+                missing.append(index)
+            stale = stale or have != want
+            wanted[index] = want
+            message += (index, *want)
+        if not stale:
+            self._sent = None
+            return
+        if message == self._sent and not again:
+            return  # Live refused this one. Wait for the player to change something.
+        self._sent = message
+        self._number += 1
+        self._pending = (self._number, time.monotonic() + 3, wanted)
+        self.rig.send_osc("/stagerig/shift", self._number, *message)
+        for index in missing:
+            # A new device moves every rack one slot. Nothing may touch the old slots meanwhile.
+            for key in [k for k in self.rig.device_params if k[0] == index]:
+                del self.rig.device_params[key]
+            self.rig.send_osc("/live/track/get/devices/name", index)
+
+    def _step(self, intent, value, limit):
+        if intent.get("reset") is True:
+            return 0
+        step = intent.get("step")
+        if type(step) is not int or step not in (-1, 1):
+            raise ValueError("Choose one step up or down.")
+        return max(-limit, min(limit, value + step))
+
+    def _change_shift(self, intent):
+        if not self.demo:
+            if not self.bridge:
+                raise ValueError("Install the StageRig bridge and restart Live to transpose.")
+            if not self.can_shift:
+                raise ValueError("Restart Live to finish the StageRig update.")
+            if self.transpose is None:
+                raise ValueError("Still reading your Live set. Try again in a moment.")
+        self.error = ""
+        # Phones send steps, so quick taps and two phones add up.
+        if intent["type"] == "transpose":
+            self.transpose = self._step(intent, self.transpose, 11)
+        else:
+            bus = intent.get("bus")
+            if not any(t["bus"] == bus for t in self.rig.shift_tracks() or ()):
+                raise ValueError("This keyboard is no longer in the Live set.")
+            self.octaves[bus] = self._step(intent, self.octaves.get(bus, 0), 4)
+        self.sync_shift(again=True)
+
+    def has_drums_only(self, indices):
+        return bool(indices) and all(self._shifts.get(i, False) is None for i in indices)
 
     @property
     def bridge(self):
@@ -82,6 +182,7 @@ class Performance:
             "clap_id": self.clap_id,
             "count_in": math.ceil(remaining * self.rig.tempo / 60) if self.take == "countIn" else 0,
             "key": f"{_NOTES[self.root]} {self.scale}".strip() if self.root is not None else "",
+            "can_shift": self.can_shift and (self.demo or self.bridge),
             "transpose": self.transpose if self.demo or self.bridge else None,
             "performance_error": self.error,
         }
@@ -116,6 +217,10 @@ class Performance:
                 send("/live/song/get/" + prop)
             send("/live/song/get/track_data", 0, -1, "track.group_track")
         self._query_tick += 1
+        if self._pending and now >= self._pending[1]:
+            self._forget_shift()
+            self.error = "Live didn't confirm the change. Check the transpose value."
+            return True
         if self._import_deadline and now >= self._import_deadline:
             self._import_deadline = 0.0
             self.error = "Live didn't confirm the import. Check Arrangement before trying again."
@@ -216,11 +321,14 @@ class Performance:
                 self._flash()
                 return True
         if address == "/stagerig/status" and len(args) >= 6 and args[0] == 1:
-            before = (self.bridge, self.can_import, self.can_insert_pitch, self.transpose, self.take)
+            before = (self.bridge, self.can_import, self.can_insert_pitch, self.can_shift, self.transpose,
+                      dict(self.octaves), self.take)
             self._bridge_until = time.monotonic() + 4
             self.can_import, self.can_insert_pitch = bool(args[1]), bool(args[2])
             self._native_bars = {1: 1, 2: 2, 3: 4}.get(args[3], 0)
-            self.transpose = None if args[5] == 999 else int(args[5])
+            self.can_shift = len(args) >= 8 and args[7] == 2
+            if self.can_shift:
+                self._read_shift(args[8:])
             slots_changed = False
             if len(args) >= 7:
                 slots = {0: args[6] >= 1, 1: args[6] >= 2}
@@ -230,16 +338,20 @@ class Performance:
                     and self.recording and not args[4]):
                 self.take = "recording"
                 self._flash()
-            return slots_changed or before != (self.bridge, self.can_import, self.can_insert_pitch,
-                                               self.transpose, self.take)
-        if address in ("/stagerig/import", "/stagerig/transpose", "/stagerig/panic", "/stagerig/clapper"):
+            return slots_changed or before != (self.bridge, self.can_import, self.can_insert_pitch, self.can_shift,
+                                               self.transpose, self.octaves, self.take)
+        if address in ("/stagerig/import", "/stagerig/shift", "/stagerig/panic", "/stagerig/clapper"):
             if address == "/stagerig/import":
                 self._import_deadline = 0.0
                 self.rig.send_osc("/live/song/get/tempo")
             if args[0] != 1:
                 self.error = str(args[1])
-            elif address == "/stagerig/transpose":
-                self.transpose = int(args[1])
+                if address == "/stagerig/shift":
+                    self._forget_shift()  # Nothing changed, so read the real values back.
+                    self.rig.send_osc("/stagerig/stat*")
+            elif address == "/stagerig/shift" and self._pending and args[1] == self._pending[0]:
+                self._shifts.update(self._pending[2])
+                self._pending = None
             return True
         return False
 
@@ -382,28 +494,8 @@ class Performance:
                     raise ValueError("Reconnect Live to add the sync guide.")
                 send("/stagerig/clapper", float(self._marker))
             self.take = "idle"
-        elif kind == "transpose":
-            value = intent.get("value")
-            if type(value) is not int or not -12 <= value <= 12:
-                raise ValueError("Choose a shift from −12 to +12.")
-            if not self._armed():
-                raise ValueError("Arm a MIDI track first.")
-            if self.demo:
-                self.transpose = value
-            elif self.bridge:
-                self.error = ""
-                send("/stagerig/transpose", value)
-                if self.can_insert_pitch:
-                    # Inserting Pitch at slot zero shifts every rack. Invalidate
-                    # stale controls before another client can touch that slot.
-                    active = self._armed()
-                    for key in list(self.rig.device_params):
-                        if key[0] in active:
-                            del self.rig.device_params[key]
-                    for idx in active:
-                        self.rig.send_osc("/live/track/get/devices/name", idx)
-            else:
-                raise ValueError("Install the StageRig bridge and restart Live to transpose.")
+        elif kind in ("transpose", "octave"):
+            self._change_shift(intent)
         else:
             return False
         return True

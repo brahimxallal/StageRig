@@ -21,7 +21,7 @@ class LauncherTests(unittest.TestCase):
         self.assertTrue(app.matching_server(8765, False))
         with self.assertRaisesRegex(RuntimeError, "mode"):
             app.matching_server(8765, True)
-        for other in (dict(health, release="2.0.0 beta 1"), {}, None):
+        for other in (dict(health, release="2.0.0 beta 2"), {}, None):
             response.read.return_value = json.dumps(other).encode()
             with self.assertRaises(RuntimeError):
                 app.matching_server(8765, False)
