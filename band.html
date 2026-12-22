@@ -24,13 +24,16 @@ main {margin:auto 0; padding:6vw; overflow-wrap:anywhere}
 button {background:none; color:inherit; font:inherit; padding:8px; border:1px solid #626871; min-height:44px}
 @media(prefers-reduced-motion:reduce){#beats{display:none}}
 </style>
+<link rel="stylesheet" href="/song.css">
 </head>
 <body>
 <header><div>StageRig / Band view</div><span id="time"></span><button id="toggle" aria-pressed="true">Beat on</button></header>
 <div id="beats" aria-hidden="true"></div>
+<div id="bandChart" hidden></div>
 <main><p id="status" role="status">Connecting…</p><h1 id="now">Waiting for Live</h1><div id="notes"></div></main>
 <footer><span>Up next</span><strong id="next">—</strong></footer>
 <p id="wakeHint" hidden>Tap once to keep this screen on</p>
+<script src="/song.js"></script>
 <script src="/awake.js"></script>
 <script>
 var el = function(id) { return document.getElementById(id); };
@@ -47,7 +50,7 @@ keepAwake(true);
 el('wakeHint').hidden = 'wakeLock' in navigator;
 document.addEventListener('click', function() { el('wakeHint').hidden = true; });
 function render() {
-  if (!state) return;
+  if (!state || state.active_song) return;
   var cues = state.locators || [], timeline = state.song_time;
   if (state.is_playing) timeline += (performance.now() - sampled) * state.tempo / 60000;
   var current = cues.filter(function(c) { return c.time <= timeline; }).pop();
@@ -77,13 +80,25 @@ function refresh() {
     if (!data.connected) throw Error('Waiting for Live');
     if (!state || !data.is_playing || state.song_time !== data.song_time) sampled = performance.now();
     state = data;
+    var song=data.active_song;
+    el('bandChart').hidden=!song;
+    ['main','footer','#beats','#toggle'].forEach(function(sel){document.querySelector(sel).style.display=song?'none':'';});
+    if(song){
+      if(!el('songChart'))Song.mount(el('bandChart'),true);
+      data.transpose=song.transpose;
+      Song.clock(data);
+      Song.show(song);
+      el('time').textContent=data.tempo+' BPM';
+    }
     render();
   }).catch(function(e) {
     state = null;
+    el('bandChart').hidden=true;
+    document.querySelector('main').style.display='';
     el('status').textContent = 'Offline';
     el('now').textContent = e instanceof TypeError || e.name === 'AbortError' ? 'Reconnecting…' : e.message;
     ['notes','time','beats','next'].forEach(function(id) { el(id).textContent = ''; });
-  }).then(function() { clearTimeout(limit); setTimeout(refresh, document.hidden ? 2000 : 450); });
+  }).then(function() { clearTimeout(limit); setTimeout(refresh, document.hidden ? 2000 : 200); });
 }
 refresh();
 setInterval(function() { if (state && state.is_playing && !document.hidden) render(); }, 50);

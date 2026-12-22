@@ -1,6 +1,7 @@
 """Arrangement control for the StageRig OSC receiver and the offline demo."""
 
 import math
+import re
 import struct
 import threading
 import time
@@ -45,6 +46,8 @@ class Performance:
                              for i, (name, beat) in enumerate(_DEMO_CUES)]
 
     def reset(self):
+        self.schema = 1
+        self.active_file = self.pending_file = None
         self._cancel_start()
         self._query_tick = 0
         self._bridge_until = 0.0
@@ -320,6 +323,9 @@ class Performance:
                 self.take = "recording"
                 self._flash()
                 return True
+        if address == "/stagerig/stat_schema":
+            self.schema = int(args[0])
+            return True
         if address == "/stagerig/status" and len(args) >= 6 and args[0] == 1:
             before = (self.bridge, self.can_import, self.can_insert_pitch, self.can_shift, self.transpose,
                       dict(self.octaves), self.take)
@@ -340,8 +346,11 @@ class Performance:
                 self._flash()
             return slots_changed or before != (self.bridge, self.can_import, self.can_insert_pitch, self.can_shift,
                                                self.transpose, self.octaves, self.take)
-        if address in ("/stagerig/import", "/stagerig/shift", "/stagerig/panic", "/stagerig/clapper"):
-            if address == "/stagerig/import":
+        if address in ("/stagerig/import_v2", "/stagerig/import", "/stagerig/shift", "/stagerig/panic", "/stagerig/clapper"):
+            if address in ("/stagerig/import", "/stagerig/import_v2"):
+                if args[0]==1 and self._import_deadline:
+                    self.active_file=self.pending_file
+                self.pending_file=None
                 self._import_deadline = 0.0
                 self.rig.send_osc("/live/song/get/tempo")
             if args[0] != 1:
@@ -511,10 +520,8 @@ class Performance:
                 raise ValueError("Invalid section position.")
             self.rig.send_osc("/live/song/set/current_song_time", float(time))
 
-    def import_wav(self, path, bpm):
+    def import_wav(self, path, bpm, chart=None):
         with self.rig.lock:
-            if not self.bridge or not self.can_import:
-                raise ValueError("Drag the Studio WAV into Arrangement, or enable the StageRig bridge.")
             if self._import_deadline:
                 raise ValueError("Live is already importing a WAV.")
             if self.rig.is_playing or self.recording or self.take in ("countIn", "recording"):
@@ -522,5 +529,19 @@ class Performance:
             if not 20 <= float(bpm) <= 999 or not Path(path).is_file():
                 raise ValueError("Check the Studio file and tempo.")
             self.error = ""
-            self.rig.send_osc("/stagerig/import", Path(path).name, float(bpm))
+            if not self.bridge or not self.can_import:
+                if not chart:
+                    raise ValueError("Drag the Studio WAV into Arrangement, or enable the StageRig bridge.")
+                self.rig.send_osc("/live/song/set/tempo",float(bpm))
+                self.active_file=Path(path).name
+                self.error="Tempo sent. Drag the WAV into Arrangement at bar 1."
+                return
+            self.pending_file = Path(path).name if chart else None
+            if chart and self.schema>=2:
+                label=re.sub("[^ -~]", "", "StageRig: "+chart["title"])[:48]
+                self.rig.send_osc("/stagerig/import_v2",Path(path).name,float(bpm),*chart["time_signature"],label)
+            elif chart and chart["time_signature"] != [4,4]:
+                raise ValueError("Update the StageRig bridge for this meter.")
+            else:
+                self.rig.send_osc("/stagerig/import", Path(path).name, float(bpm))
             self._import_deadline = time.monotonic() + 10

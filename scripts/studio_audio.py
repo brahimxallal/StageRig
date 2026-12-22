@@ -1,24 +1,82 @@
-"""Local CPU inference. Only the separately installed Cover Studio runs this script."""
+"""Local DirectML and CPU inference. Only the separately installed Cover Studio runs this script."""
 
+import os
 import json
 from pathlib import Path
 import sys
 import wave
 
+sys.path.insert(0,str(Path(__file__).resolve().parent.parent))
 import numpy as np
+from studio_device import device, save_device
 
 
 RATE = 44100
 STEMS = ("drums", "bass", "other", "vocals", "guitar", "keys")
 
 
-def model(name):
-    import onnxruntime as ort
+_warm = {}
 
-    options = ort.SessionOptions()
-    options.intra_op_num_threads = 2
-    return ort.InferenceSession(str(Path(sys.executable).parent / name), options,
-                                providers=["CPUExecutionProvider"])
+
+TOOLS=Path(sys.executable).parent
+
+
+def session_for(name,gpu):
+    import onnxruntime as ort
+    options=ort.SessionOptions()
+    options.intra_op_num_threads=min(4,max(2,(os.cpu_count() or 2)//2))
+    options.inter_op_num_threads=1
+    options.enable_mem_pattern=False
+    options.execution_mode=ort.ExecutionMode.ORT_SEQUENTIAL
+    providers=["CPUExecutionProvider"]
+    if gpu:
+        providers.insert(0,"DmlExecutionProvider")
+    session=ort.InferenceSession(str(TOOLS/name),options,providers=providers)
+    session.disable_fallback()
+    if gpu and session.get_providers()[0]!="DmlExecutionProvider":
+        raise RuntimeError("DirectML unavailable")
+    return session
+
+
+def release_models():
+    import gc
+    _warm.clear()
+    gc.collect()
+
+
+class GPUModel:
+    def __init__(self,name):
+        self.session=session_for(name,True)
+
+    def get_providers(self):
+        return self.session.get_providers()
+
+    def run(self,*args):
+        try:
+            return self.session.run(*args)
+        except Exception:
+            gpu_failed()
+
+
+def gpu_failed():
+    # Discard the entire driver context. The supervisor replays once on CPU.
+    save_device(TOOLS,"cpu","DirectML inference failed")
+    os._exit(71)
+
+
+def model(name):
+    if name in _warm:
+        return _warm[name]
+    if device(TOOLS)["provider"]=="dml":
+        try:
+            session=GPUModel(name)
+        except Exception:
+            gpu_failed()
+    else:
+        session=session_for(name,False)
+    if name in ("logmel.onnx","beat_this_small0.onnx"):
+        _warm[name]=session
+    return session
 
 
 def peaks(logits):
@@ -161,7 +219,16 @@ def separate(source, muted):
 
 if __name__ == "__main__":
     mode = sys.argv[1]
-    if mode == "check":
+    if mode=="probe":
+        if os.getenv("STAGERIG_FORCE_CPU")=="1":
+            sys.exit(1)
+        session=session_for("logmel.onnx",True)
+        mel=session.run(None,{"audio":np.zeros((1,2205),dtype=np.float32)})[0]
+        if not mel.size or not np.isfinite(mel).all():
+            sys.exit(1)
+    elif mode == "check":
+        import yt_dlp
+        _ = yt_dlp.YoutubeDL
         model("logmel.onnx")
         model("beat_this_small0.onnx")
     elif mode == "estimate":

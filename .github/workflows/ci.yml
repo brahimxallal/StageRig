@@ -2,7 +2,7 @@ name: StageRig Verification
 
 on:
   push:
-    branches: [main, "stagerig-*"]
+    branches: [main, "stagerig-*", "codex/song"]
   pull_request:
     branches: [main]
 
@@ -28,7 +28,13 @@ jobs:
       - run: python -m pip install --quiet numpy ruff==0.15.9
       - run: ruff check .
       - run: python -m compileall -q .
-      - run: python -m unittest tests.test_launcher tests.test_performance tests.test_studio tests.test_server tests.test_setup tests.test_shift
+      - run: python -m unittest discover -s tests -p "test_*.py"
+      - name: Embedded Studio CPU and offline replay
+        if: runner.os == 'Windows'
+        env:
+          STAGERIG_FORCE_CPU: "1"
+          PYTHONUTF8: "1"
+        run: python tests/portability_check.py
       - run: python tests/audit_ui.py
       - name: Validate QR SVG generator
         run: |
@@ -104,7 +110,6 @@ jobs:
             if ((Invoke-WebRequest "$base$page" -TimeoutSec 20).StatusCode -ne 200) { throw "$page failed" }
           }
           if ($exe.HasExited) { throw 'StageRig crashed.' }
-          $health | ConvertTo-Json -Depth 5
           if (-not $health.osc_install.ok) { throw 'AbletonOSC was not installed.' }
           $body = '{"type":"configure","songs":[{"name":"Kept"}]}'
           Invoke-RestMethod "$base/api/perform" -Method Post -ContentType application/json -Body $body | Out-Null
