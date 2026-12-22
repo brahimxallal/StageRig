@@ -121,6 +121,7 @@ def one_error(page, base):
         page.click("#fix")
     page.wait_for_function("document.getElementById('feedback').textContent === ''")
     assert page.locator("body").inner_text().count(message) == 1, "The same error is shown twice."
+    assert "Open Live" not in page.locator("body").inner_text(), "Asks to open and close Live at once."
     check(page, "update-waiting", 960, 690)
     page.unroute_all()
 
