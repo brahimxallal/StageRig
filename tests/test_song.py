@@ -4,7 +4,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from song import rank, chord
+from chords import chord
+from song import rank
 from studio import CoverStudio
 from stagerig_bridge import _import_wav
 
@@ -202,7 +203,7 @@ class SongTests(unittest.TestCase):
         self.assertFalse(hasattr(song, "signature_numerator"))
 
     def test_repeated_chorus_and_modulation(self):
-        from song import reconcile
+        from chords import reconcile
 
         for mod in (False, True):
             chart = dict(chords=[], sections=[])

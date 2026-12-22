@@ -59,7 +59,7 @@ VSVersionInfo(ffi=FixedFileInfo(filevers=($tuple), prodvers=($tuple)), kids=[
         '--add-data',"$root\fonts\*.woff2;fonts",
         '--add-data',"$root\scripts\studio_audio.py;scripts",
         '--add-data',"$root\scripts\song_audio.py;scripts",'--add-data',"$root\scripts\studio_daemon.py;scripts",
-        '--add-data',"$root\studio_device.py;.",'--add-data',"$root\song.py;.",'--add-data',"$root\song.js;.",'--add-data',"$root\song.css;.",
+        '--add-data',"$root\studio_device.py;.",'--add-data',"$root\song.py;.",'--add-data',"$root\chords.py;.",'--add-data',"$root\song.js;.",'--add-data',"$root\song.css;.",
         '--add-data',"$stage\AbletonOSC;bundled\AbletonOSC",
         "$root\stagerig_app.py"
     )

@@ -2,7 +2,7 @@
 
 import numpy as np
 from studio_audio import RATE, model, peaks, refine
-from song import names, spell, QUAL
+from chords import names, spell, QUAL
 
 
 def estimate_full(data):
