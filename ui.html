@@ -1,0 +1,1565 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="theme-color" content="#111214" />
+<link rel="manifest" href="/manifest.json" />
+<link rel="icon" href="/icon.svg" type="image/svg+xml" />
+<link rel="stylesheet" href="/fonts/fonts.css" />
+<title>StageRig</title>
+<style>
+  :root, html[data-theme="dark"] {
+    --canvas: #111214;
+    --surface: #181A1D;
+    --surface-active: #22252A;
+    --surface-press: #2A2E35;
+    --hairline: #2D3138;
+    --hairline-strong: #464C56;
+    --ink-1: #F3F2EE;
+    --ink-2: #A6ACB5;
+    --accent: #F5B700;
+    --accent-ink: #111214;
+    --kill: #C62828;
+    --kill-ink: #FFFFFF;
+    --live: #22C55E;
+    --layer: #FF6B2C;
+    --layer-ink: #111214;
+    --focus: #F5B700;
+  }
+
+  html[data-theme="light"] {
+    --canvas: #E6E4DE;
+    --surface: #F2F0EB;
+    --surface-active: #FFFFFF;
+    --surface-press: #DDD9CF;
+    --hairline: #C8C4BA;
+    --hairline-strong: #9C978C;
+    --ink-1: #141517;
+    --ink-2: #52514C;
+    --accent: #C23E0A;
+    --accent-ink: #FFFFFF;
+    --kill: #C62828;
+    --kill-ink: #FFFFFF;
+    --live: #15803D;
+    --layer: #C23E0A;
+    --layer-ink: #FFFFFF;
+    --focus: #C23E0A;
+  }
+
+  :root {
+    --sp-1: 4px;
+    --sp-2: 8px;
+    --sp-3: 12px;
+    --sp-4: 16px;
+    --sp-5: 20px;
+    --sp-6: 24px;
+    --font-ui: "Space Grotesk", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Consolas, monospace;
+  }
+
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+    -webkit-user-select: none;
+    user-select: none;
+    touch-action: manipulation;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    height: 100%;
+    width: 100%;
+    background: var(--canvas);
+    color: var(--ink-1);
+    font-family: var(--font-ui);
+    font-size: 14px;
+    line-height: 1.4;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  button, input, select { font-family: inherit; color: inherit; }
+  input, select { -webkit-user-select: text; user-select: text; }
+
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+  .num { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+  .shell {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    height: 100dvh;
+    width: 100vw;
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+    background: var(--canvas);
+  }
+
+  .rail {
+    display: flex;
+    align-items: stretch;
+    height: 48px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--hairline);
+    flex-shrink: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .rail::-webkit-scrollbar { display: none; }
+
+  .rail-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--sp-2);
+    min-width: 48px;
+    padding: 0 var(--sp-4);
+    border: 0;
+    border-right: 1px solid var(--hairline);
+    background: transparent;
+    color: var(--ink-2);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 80ms ease, color 80ms ease;
+  }
+  .rail-btn:hover { background: var(--surface-active); color: var(--ink-1); }
+  .rail-btn:active { background: var(--surface-press); }
+  .rail-btn[aria-pressed="true"],
+  .rail-btn[aria-selected="true"] { background: var(--surface-active); color: var(--ink-1); }
+  .rail-btn.tab { position: relative; }
+  .rail-btn.tab[aria-selected="true"]::after {
+    content: "";
+    position: absolute;
+    left: 0; right: 0; bottom: 0; height: 3px;
+    background: var(--accent);
+  }
+
+  .tempo-btn { color: var(--ink-1); padding: 0 var(--sp-4); min-width: 108px; }
+  .status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--kill); flex-shrink: 0; }
+  .tempo-btn.online .status-dot { background: var(--live); }
+  .tempo-val { font-size: 15px; font-weight: 600; }
+  .tempo-unit { font-size: 12px; color: var(--ink-2); }
+  .rail-spacer { flex: 1; min-width: var(--sp-2); border-right: 1px solid var(--hairline); }
+
+  .rail-btn.layer-on { background: var(--layer); color: var(--layer-ink); }
+  .rail-btn.edit-on { background: var(--accent); color: var(--accent-ink); }
+  .rail-btn.kill {
+    border-right: 0; background: var(--kill); color: var(--kill-ink);
+    font-weight: 700; padding: 0 var(--sp-5);
+  }
+  .rail-btn.kill:hover { background: #B71C1C; color: var(--kill-ink); }
+  .rail-btn svg {
+    width: 16px; height: 16px; stroke: currentColor; fill: none;
+    stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
+  }
+
+  .workspace { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+
+  .buses {
+    flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr;
+    background: var(--hairline); gap: 1px; overflow-y: auto;
+  }
+  .buses.cols-2 { grid-template-columns: 1fr 1fr; overflow: hidden; }
+  .buses.cols-3 { grid-template-columns: repeat(3, 1fr); overflow: hidden; }
+  @media (max-width: 639px) {
+    .buses.cols-2, .buses.cols-3 { grid-template-columns: 1fr; overflow-y: auto; }
+  }
+
+  .bus-col { display: flex; flex-direction: column; min-height: 0; background: var(--canvas); }
+  .bus-bar {
+    display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3);
+    height: 40px; padding: 0 var(--sp-4); background: var(--surface);
+    border: 0; border-bottom: 1px solid var(--hairline);
+    width: 100%; text-align: left; flex-shrink: 0; cursor: default;
+  }
+  .bus-bar.editable { cursor: pointer; }
+  .bus-bar.editable:hover { background: var(--surface-active); }
+  .bus-title { font-size: 13px; font-weight: 700; color: var(--ink-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bus-status { font-size: 12px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 50%; }
+
+  .pad-grid {
+    flex: 1; min-height: 0; display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(152px, 1fr));
+    gap: 1px; background: var(--hairline);
+  }
+
+  .pad {
+    position: relative; display: flex; flex-direction: column; justify-content: space-between;
+    min-height: 100px; padding: var(--sp-5) var(--sp-4) var(--sp-4) var(--sp-4);
+    border: 0; background: var(--canvas); color: var(--ink-1); text-align: left;
+    cursor: pointer; overflow: hidden; transition: background-color 70ms ease;
+  }
+  .pad:hover { background: var(--surface); }
+  .pad:active { background: var(--surface-press); }
+  .pad[aria-pressed="true"] { background: var(--surface-active); }
+  .pad.muted { opacity: 0.45; }
+
+  .pad-bar {
+    position: absolute; top: 0; left: 0; right: 0; height: 4px;
+    background: var(--pad-color, var(--accent)); opacity: 0.28;
+    transition: opacity 70ms ease, height 70ms ease;
+  }
+  .pad[aria-pressed="true"] .pad-bar { opacity: 1; height: 6px; }
+  .pad-level {
+    position: absolute; left: 0; bottom: 0; height: 2px;
+    background: var(--pad-color, var(--accent)); opacity: 0.6; pointer-events: none;
+  }
+
+  .pad-head { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); }
+  .pad-num { font-size: 12px; font-weight: 600; color: var(--ink-2); }
+  .pad-flag {
+    font-size: 11px; font-weight: 700; padding: 2px var(--sp-2);
+    background: transparent; color: var(--ink-2); border: 1px solid var(--hairline);
+  }
+  .pad[aria-pressed="true"] .pad-flag {
+    background: var(--accent); border-color: var(--accent); color: var(--accent-ink);
+  }
+
+  .pad-name {
+    font-size: clamp(18px, 2.5vw, 24px); font-weight: 700;
+    line-height: 1.15; letter-spacing: -0.02em; margin: var(--sp-2) 0; word-break: break-word;
+  }
+  .pad-foot { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-2); font-size: 12px; color: var(--ink-2); }
+  .pad-device { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .scene-strip {
+    display: flex; align-items: stretch; height: 44px;
+    background: var(--surface); border-top: 1px solid var(--hairline);
+    overflow-x: auto; scrollbar-width: none; flex-shrink: 0;
+  }
+  .scene-strip::-webkit-scrollbar { display: none; }
+  .scene-label {
+    display: inline-flex; align-items: center; padding: 0 var(--sp-4);
+    font-size: 12px; font-weight: 600; color: var(--ink-2);
+    border-right: 1px solid var(--hairline); flex-shrink: 0;
+  }
+  .scene-item { display: inline-flex; align-items: stretch; border-right: 1px solid var(--hairline); flex-shrink: 0; }
+  .scene-btn {
+    border: 0; background: transparent; color: var(--ink-1);
+    padding: 0 var(--sp-4); font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap;
+  }
+  .scene-btn:hover { background: var(--surface-active); }
+  .scene-btn.add { color: var(--accent); }
+  .scene-del { border: 0; background: transparent; color: var(--ink-2); padding: 0 var(--sp-2); font-size: 15px; cursor: pointer; }
+  .scene-del:hover { color: var(--ink-1); background: var(--surface-active); }
+
+  .mixer-layout {
+    flex: 1; min-height: 0; display: grid; grid-template-columns: 1.55fr 1fr;
+    gap: 1px; background: var(--hairline); overflow: hidden;
+  }
+  @media (max-width: 720px) {
+    .mixer-layout { grid-template-columns: 1fr; grid-template-rows: 1.25fr 1fr; }
+  }
+  .channels { display: flex; background: var(--hairline); gap: 1px; overflow-x: auto; min-height: 0; }
+  .ch-strip {
+    display: flex; flex-direction: column; align-items: center;
+    min-width: 104px; flex: 1; max-width: 152px; padding: var(--sp-3) var(--sp-2); gap: var(--sp-2);
+    background: var(--canvas); position: relative;
+  }
+  .ch-color { position: absolute; top: 0; left: 0; right: 0; height: 4px; }
+  .ch-name { font-size: 13px; font-weight: 700; text-align: center; width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: var(--sp-1); }
+  .ch-bus { font-size: 11px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+
+  .send-pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-1); width: 100%; }
+  .h-bar {
+    display: flex; flex-direction: column; gap: var(--sp-1);
+    padding: var(--sp-1) var(--sp-2); background: var(--surface);
+    border: 1px solid var(--hairline); touch-action: none; cursor: ew-resize;
+  }
+  .h-bar-top { display: flex; justify-content: space-between; font-size: 11px; color: var(--ink-2); }
+  .h-bar-track { height: 4px; background: var(--hairline); position: relative; }
+  .h-bar-fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent); }
+
+  .v-fader {
+    position: relative; flex: 1; width: 100%; min-height: 112px;
+    display: flex; justify-content: center; padding: var(--sp-3) 0; touch-action: none; cursor: ns-resize;
+  }
+  .v-track { position: relative; width: 4px; height: 100%; background: var(--hairline); }
+  .v-unity { position: absolute; left: -14px; right: -14px; bottom: 85%; height: 1px; background: var(--hairline-strong); pointer-events: none; }
+  .v-fill { position: absolute; left: 0; right: 0; bottom: 0; }
+  .v-cap {
+    position: absolute; left: 50%; transform: translate(-50%, 50%);
+    width: 36px; height: 20px; background: var(--surface-active);
+    border: 1px solid var(--hairline-strong); pointer-events: none;
+  }
+  .v-cap::after { content: ""; position: absolute; left: 6px; right: 6px; top: 50%; height: 2px; margin-top: -1px; background: var(--ink-1); }
+  .ch-db { font-size: 12px; font-weight: 600; color: var(--ink-2); }
+  .ch-actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-1); width: 100%; }
+  .ch-btn {
+    height: 32px; border: 1px solid var(--hairline); background: var(--surface);
+    color: var(--ink-2); font-size: 11px; font-weight: 700; cursor: pointer;
+  }
+  .ch-btn.arm-on { background: var(--kill); border-color: var(--kill); color: var(--kill-ink); }
+  .ch-btn.mute-on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .ch-btn.selected { border-color: var(--ink-1); color: var(--ink-1); }
+
+  .macros-pane { display: flex; flex-direction: column; background: var(--canvas); min-height: 0; overflow: hidden; }
+  .pane-head {
+    display: flex; align-items: center; justify-content: space-between;
+    height: 40px; padding: 0 var(--sp-4); background: var(--surface);
+    border-bottom: 1px solid var(--hairline); flex-shrink: 0;
+  }
+  .pane-title { font-size: 13px; font-weight: 700; }
+  .pane-action {
+    height: 28px; padding: 0 var(--sp-3); border: 1px solid var(--hairline-strong);
+    background: var(--canvas); color: var(--ink-1); font-size: 12px; font-weight: 600; cursor: pointer;
+  }
+  .macro-grid {
+    flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 1px;
+    background: var(--hairline); overflow-y: auto; align-content: start;
+  }
+  .macro-cell {
+    display: flex; flex-direction: column; gap: var(--sp-2);
+    padding: var(--sp-3) var(--sp-4); background: var(--canvas); touch-action: none; cursor: ew-resize;
+  }
+  .macro-row { display: flex; justify-content: space-between; gap: var(--sp-2); font-size: 12px; font-weight: 600; }
+  .macro-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .macro-track { height: 8px; background: var(--surface); border: 1px solid var(--hairline); position: relative; }
+  .macro-fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent); }
+
+  .setlist-layout {
+    flex: 1; min-height: 0; display: grid; grid-template-columns: 240px 1fr;
+    gap: 1px; background: var(--hairline); overflow: hidden;
+  }
+  @media (max-width: 639px) {
+    .setlist-layout { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
+  }
+  .song-pane, .part-pane { display: flex; flex-direction: column; min-height: 0; background: var(--canvas); }
+  .song-list { flex: 1; display: flex; flex-direction: column; overflow-y: auto; }
+  @media (max-width: 639px) { .song-list { flex-direction: row; overflow-x: auto; overflow-y: hidden; } }
+  .song-row {
+    display: flex; align-items: center; justify-content: space-between;
+    border-bottom: 1px solid var(--hairline); background: var(--canvas); flex-shrink: 0;
+  }
+  .song-row.active { background: var(--surface-active); }
+  .song-select {
+    flex: 1; border: 0; background: transparent; text-align: left;
+    padding: var(--sp-3) var(--sp-4); cursor: pointer; display: flex; flex-direction: column; gap: 2px;
+  }
+  .song-title { font-size: 14px; font-weight: 700; color: var(--ink-1); }
+  .song-meta { font-size: 12px; color: var(--ink-2); }
+
+  .part-grid {
+    flex: 1; min-height: 0; display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(156px, 1fr));
+    gap: 1px; background: var(--hairline); overflow-y: auto; align-content: start;
+  }
+  .part-cell { display: flex; flex-direction: column; justify-content: space-between; min-height: 96px; background: var(--canvas); position: relative; }
+  .part-cell.active { background: var(--surface-active); }
+  .part-cell.active::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 4px; background: var(--accent); }
+  .part-trigger {
+    flex: 1; border: 0; background: transparent; text-align: left; padding: var(--sp-4);
+    cursor: pointer; display: flex; flex-direction: column; justify-content: space-between; gap: var(--sp-2);
+  }
+  .part-name { font-size: 17px; font-weight: 700; }
+  .part-summary { font-size: 12px; color: var(--ink-2); }
+  .part-del { position: absolute; top: var(--sp-2); right: var(--sp-2); width: 28px; height: 28px; border: 0; background: transparent; color: var(--ink-2); font-size: 16px; cursor: pointer; }
+
+  .step-footer {
+    display: grid; grid-template-columns: 1fr 1.6fr; gap: 1px;
+    background: var(--hairline); border-top: 1px solid var(--hairline); flex-shrink: 0;
+  }
+  .step-btn { height: 52px; border: 0; background: var(--surface); color: var(--ink-1); font-size: 14px; font-weight: 700; cursor: pointer; }
+  .step-btn:active { background: var(--surface-press); }
+  .step-btn.primary { background: var(--accent); color: var(--accent-ink); }
+
+  .empty-state {
+    margin: auto; max-width: 440px; padding: var(--sp-6);
+    border: 1px solid var(--hairline); background: var(--surface);
+    display: flex; flex-direction: column; gap: var(--sp-3);
+  }
+  .empty-state h2 { margin: 0; font-size: 18px; font-weight: 700; }
+  .empty-state p { margin: 0; color: var(--ink-2); max-width: 60ch; }
+
+  .backdrop {
+    position: fixed; inset: 0; background: rgba(0, 0, 0, 0.65);
+    display: none; align-items: center; justify-content: center; padding: var(--sp-4); z-index: 50;
+  }
+  .backdrop.open { display: flex; }
+  .dialog {
+    width: 100%; max-width: 420px; max-height: 90vh; overflow-y: auto;
+    background: var(--surface); border: 1px solid var(--hairline-strong);
+    display: flex; flex-direction: column;
+  }
+  .dialog-head {
+    display: flex; align-items: center; justify-content: space-between;
+    height: 44px; padding: 0 var(--sp-4); border-bottom: 1px solid var(--hairline);
+  }
+  .dialog-title { font-size: 14px; font-weight: 700; }
+  .dialog-body { padding: var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-4); }
+  .field { display: flex; flex-direction: column; gap: var(--sp-1); }
+  .field label { font-size: 12px; font-weight: 600; color: var(--ink-2); }
+  .field input, .field select {
+    height: 40px; padding: 0 var(--sp-3); background: var(--canvas);
+    border: 1px solid var(--hairline-strong); color: var(--ink-1); font-size: 14px;
+  }
+  .btn-row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-2); }
+  .cta {
+    height: 40px; padding: 0 var(--sp-4); border: 1px solid var(--hairline-strong);
+    background: var(--canvas); color: var(--ink-1); font-size: 13px; font-weight: 700; cursor: pointer;
+    text-decoration: none; display: inline-flex; align-items: center; justify-content: center;
+  }
+  .cta.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+  .pref-row { display: flex; align-items: center; justify-content: space-between; gap: var(--sp-3); }
+  .diag { padding: var(--sp-3); background: var(--canvas); border: 1px solid var(--hairline); font-size: 12px; color: var(--ink-2); line-height: 1.6; }
+  .quick-parts { display: flex; flex-wrap: wrap; gap: var(--sp-1); }
+  .q-btn { height: 32px; padding: 0 var(--sp-3); border: 1px solid var(--hairline); background: var(--canvas); color: var(--ink-1); font-size: 12px; font-weight: 600; cursor: pointer; }
+
+  .toast {
+    position: fixed; bottom: var(--sp-4); left: 50%; transform: translateX(-50%);
+    padding: var(--sp-2) var(--sp-4); background: var(--ink-1); color: var(--canvas);
+    font-size: 12px; font-weight: 700; opacity: 0; pointer-events: none; transition: opacity 120ms ease; z-index: 60;
+  }
+  .toast.show { opacity: 1; }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+  }
+.install-bar{display:none;align-items:center;justify-content:space-between;gap:12px;padding:8px 16px;background:var(--accent);color:var(--accent-ink);font-size:13px;font-weight:700;flex-shrink:0}.install-bar button{height:30px;padding:0 12px;border:1px solid var(--accent-ink);background:transparent;color:var(--accent-ink);font-weight:700;cursor:pointer}
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="rail" role="toolbar" aria-label="StageRig controls">
+    <button id="tempoBtn" class="rail-btn tempo-btn" type="button" aria-label="Tap tempo">
+      <span class="status-dot" aria-hidden="true"></span>
+      <span id="bpmVal" class="tempo-val num">120</span>
+      <span id="bpmUnit" class="tempo-unit">Offline</span>
+    </button>
+
+    <button id="tabPerform" class="rail-btn tab" type="button" role="tab" aria-selected="true">Perform</button>
+    <button id="tabMix" class="rail-btn tab" type="button" role="tab" aria-selected="false">Mixer</button>
+    <button id="tabSetlist" class="rail-btn tab" type="button" role="tab" aria-selected="false">Setlist</button>
+
+    <div class="rail-spacer" aria-hidden="true"></div>
+
+    <button id="layerBtn" class="rail-btn" type="button" aria-pressed="false">Layer</button>
+    <button id="editBtn" class="rail-btn" type="button" aria-pressed="false" aria-label="Rename pads and buses">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>
+    </button>
+    <button id="syncBtn" class="rail-btn" type="button" aria-label="Sync Ableton Live">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><polyline points="21 3 21 9 15 9"/></svg>
+    </button>
+    <button id="fsBtn" class="rail-btn" type="button" aria-label="Toggle fullscreen">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+    </button>
+    <button id="cfgBtn" class="rail-btn" type="button" aria-label="Settings">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+    </button>
+    <button id="panicBtn" class="rail-btn kill" type="button">Panic</button>
+  </header>
+
+  <div id="installBar" class="install-bar"><span>Install StageRig full-screen on this phone</span><span style="display:flex;gap:8px;"><button type="button" id="doInstallBtn">Install</button><button type="button" id="skipInstallBtn">Later</button></span></div>
+  <main id="workspace" class="workspace"></main>
+</div>
+
+<div id="backdrop" class="backdrop" role="dialog" aria-modal="true">
+  <div id="dialog" class="dialog"></div>
+</div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<script>
+var app = {
+  state: {
+    connected: false,
+    tempo: 120,
+    is_playing: false,
+    send_slots: { 0: true, 1: true },
+    buses: [],
+    tracks: [],
+    ui: { theme: 'dark', haptics: true, wakeLock: true },
+    combos: [],
+    songs: []
+  },
+  tab: 'perform',
+  layerMode: false,
+  editMode: false,
+  macroTrackIdx: null,
+  activeSongId: null,
+  activeSectionId: null,
+  dragging: false,
+  sseOk: false,
+  sseObj: null,
+  sseFailCount: 0,
+  pollFallback: null,
+  lastEventMs: 0,
+  wakeLock: null,
+  toastTimer: null
+};
+
+function uiPref(key, fallback) {
+  if (app.state && app.state.ui && typeof app.state.ui[key] !== 'undefined') {
+    return app.state.ui[key];
+  }
+  return fallback;
+}
+
+function notify(msg) {
+  var el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(app.toastTimer);
+  app.toastTimer = setTimeout(function() { el.classList.remove('show'); }, 1600);
+}
+
+function haptic(ms) {
+  if (typeof ms === 'undefined') ms = 12;
+  if (uiPref('haptics', true) && navigator.vibrate) {
+    try { navigator.vibrate(ms); } catch (e) {}
+  }
+}
+
+function acquireWakeLock() {
+  if (uiPref('wakeLock', true) === false) return;
+  if (!('wakeLock' in navigator) || app.wakeLock) return;
+  try {
+    navigator.wakeLock.request('screen').then(function(sentinel) {
+      app.wakeLock = sentinel;
+      sentinel.addEventListener('release', function() { app.wakeLock = null; });
+    }).catch(function() {});
+  } catch (e) {}
+}
+
+function applyTheme(theme) {
+  var valid = theme === 'light' ? 'light' : 'dark';
+  document.documentElement.setAttribute('data-theme', valid);
+  try { localStorage.setItem('stagerig_theme', valid); } catch (e) {}
+  var meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.content = valid === 'light' ? '#E6E4DE' : '#111214';
+}
+
+function volToDb(v) {
+  if (v <= 0.001) return '-inf dB';
+  var db = v >= 0.85 ? ((v - 0.85) / 0.15) * 6.0 : 20 * (Math.log(v / 0.85) / Math.LN10) * 1.45;
+  var clamped = Math.max(-60, Math.min(6, db));
+  return (clamped >= 0 ? '+' : '') + clamped.toFixed(1) + ' dB';
+}
+
+function escAttr(s) {
+  return String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+}
+
+function perform(intent) {
+  return fetch('/api/perform', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(intent)
+  }).then(function(r) { return r.json(); }).then(function(data) {
+    if (data && Array.isArray(data.tracks)) {
+      app.state = data;
+      render();
+    }
+    return data;
+  }).catch(function() {
+    notify('Connection lost, retrying');
+  });
+}
+
+function bindTap(el, fn) {
+  if (window.PointerEvent) {
+    el.onpointerdown = fn;
+  } else {
+    el.ontouchstart = function(e) { e.preventDefault(); fn(e); };
+    el.onmousedown = fn;
+  }
+}
+
+function renderRail() {
+  var tb = document.getElementById('tempoBtn');
+  tb.className = 'rail-btn tempo-btn' + (app.state.connected ? ' online' : '');
+  document.getElementById('bpmVal').textContent = Math.round(app.state.tempo || 120);
+  document.getElementById('bpmUnit').textContent = app.state.connected ? 'BPM' : 'Offline';
+
+  document.getElementById('tabPerform').setAttribute('aria-selected', String(app.tab === 'perform'));
+  document.getElementById('tabMix').setAttribute('aria-selected', String(app.tab === 'mix'));
+  document.getElementById('tabSetlist').setAttribute('aria-selected', String(app.tab === 'setlist'));
+
+  var lb = document.getElementById('layerBtn');
+  lb.setAttribute('aria-pressed', String(app.layerMode));
+  lb.className = 'rail-btn' + (app.layerMode ? ' layer-on' : '');
+
+  var eb = document.getElementById('editBtn');
+  eb.setAttribute('aria-pressed', String(app.editMode));
+  eb.className = 'rail-btn' + (app.editMode ? ' edit-on' : '');
+}
+
+function renderPerform(ws) {
+  if (!app.state.connected) {
+    ws.innerHTML =
+      '<div class="empty-state">' +
+      '<h2>Waiting for Ableton Live</h2>' +
+      '<p>Open Settings then Tempo and MIDI in Live, pick AbletonOSC in an empty Control Surface slot, then tap Sync.</p>' +
+      '<div class="btn-row">' +
+      '<button class="cta primary" type="button" id="retrySync">Sync Live</button>' +
+      '<a class="cta" href="/connect">Connect guide</a>' +
+      '</div></div>';
+    ws.querySelector('#retrySync').onclick = function() { perform({ type: 'sync' }); };
+    return;
+  }
+
+  var buses = app.state.buses || [];
+  if (!buses.length) {
+    ws.innerHTML =
+      '<div class="empty-state">' +
+      '<h2>No MIDI tracks detected</h2>' +
+      '<p>Create MIDI instrument tracks in Ableton Live and StageRig will map every controller bus automatically.</p>' +
+      '</div>';
+    return;
+  }
+
+  var grid = document.createElement('div');
+  var colCls = buses.length >= 3 ? ' cols-3' : (buses.length === 2 ? ' cols-2' : '');
+  grid.className = 'buses' + colCls;
+
+  var trackByIdx = {};
+  for (var ti = 0; ti < app.state.tracks.length; ti++) {
+    trackByIdx[app.state.tracks[ti].index] = app.state.tracks[ti];
+  }
+
+  for (var bi = 0; bi < buses.length; bi++) {
+    (function(bus) {
+      var busTracks = [];
+      for (var k = 0; k < bus.track_indices.length; k++) {
+        var trk = trackByIdx[bus.track_indices[k]];
+        if (trk) busTracks.push(trk);
+      }
+      var armed = busTracks.filter(function(t) { return t.arm; });
+
+      var col = document.createElement('section');
+      col.className = 'bus-col';
+      col.setAttribute('aria-label', bus.label);
+
+      var bar = document.createElement('button');
+      bar.type = 'button';
+      bar.className = 'bus-bar' + (app.editMode ? ' editable' : '');
+      bar.innerHTML =
+        '<span class="bus-title">' + escAttr(bus.label) + '</span>' +
+        '<span class="bus-status">' + (armed.length ? escAttr(armed.map(function(t) { return t.name; }).join(' + ')) : 'Standby') + '</span>';
+      bar.onclick = function() { if (app.editMode) openBusDialog(bus); };
+      col.appendChild(bar);
+
+      var pgrid = document.createElement('div');
+      pgrid.className = 'pad-grid';
+
+      for (var pi = 0; pi < busTracks.length; pi++) {
+        (function(t) {
+          var pad = document.createElement('button');
+          pad.type = 'button';
+          pad.className = 'pad' + (t.mute ? ' muted' : '');
+          pad.setAttribute('aria-pressed', String(Boolean(t.arm)));
+          pad.style.setProperty('--pad-color', t.color || '#F5B700');
+
+          var devs = (t.devices || []).filter(function(d) { return d !== t.name; });
+          var devInfo = devs.length ? devs.join(', ') : t.input_channel;
+          var flag = app.editMode ? 'Edit' : (t.mute ? 'Muted' : (t.arm ? 'Armed' : 'Ready'));
+          var numStr = (t.index + 1 < 10 ? '0' : '') + (t.index + 1);
+
+          pad.innerHTML =
+            '<span class="pad-bar" aria-hidden="true"></span>' +
+            '<span class="pad-head">' +
+              '<span class="pad-num num">' + numStr + '</span>' +
+              '<span class="pad-flag">' + flag + '</span>' +
+            '</span>' +
+            '<span class="pad-name">' + escAttr(t.name) + '</span>' +
+            '<span class="pad-foot">' +
+              '<span class="pad-device">' + escAttr(devInfo) + '</span>' +
+              '<span class="num">' + volToDb(t.volume) + '</span>' +
+            '</span>' +
+            '<span class="pad-level" style="width:' + Math.round(t.volume * 100) + '%" aria-hidden="true"></span>';
+
+          bindTap(pad, function() {
+            haptic(12);
+            if (app.editMode) {
+              openTrackDialog(t);
+              return;
+            }
+            if (!app.layerMode) {
+              for (var si = 0; si < busTracks.length; si++) {
+                busTracks[si].arm = (busTracks[si].index === t.index);
+              }
+            } else {
+              t.arm = !t.arm;
+            }
+            render();
+            perform({ type: 'selectPatch', track: t.index, exclusive: !app.layerMode });
+          });
+          pgrid.appendChild(pad);
+        })(busTracks[pi]);
+      }
+
+      col.appendChild(pgrid);
+      grid.appendChild(col);
+    })(buses[bi]);
+  }
+  ws.appendChild(grid);
+
+  var strip = document.createElement('div');
+  strip.className = 'scene-strip';
+  strip.innerHTML = '<span class="scene-label">Scenes</span>';
+
+  var addWrap = document.createElement('div');
+  addWrap.className = 'scene-item';
+  var addBtn = document.createElement('button');
+  addBtn.type = 'button';
+  addBtn.className = 'scene-btn add';
+  addBtn.textContent = '+ Save scene';
+  addBtn.onclick = function() { openSaveSceneDialog(); };
+  addWrap.appendChild(addBtn);
+  strip.appendChild(addWrap);
+
+  var combos = app.state.combos || [];
+  for (var ci = 0; ci < combos.length; ci++) {
+    (function(c) {
+      var item = document.createElement('div');
+      item.className = 'scene-item';
+      var trig = document.createElement('button');
+      trig.type = 'button';
+      trig.className = 'scene-btn';
+      trig.textContent = c.name;
+      bindTap(trig, function() {
+        haptic(16);
+        perform({ type: 'recallSnapshot', label: c.name, armedNames: c.armedNames || [], armedIndices: c.armedIndices || [] });
+        notify('Loaded ' + c.name);
+      });
+      var del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'scene-del';
+      del.setAttribute('aria-label', 'Remove ' + c.name);
+      del.textContent = '×';
+      del.onclick = function() {
+        perform({ type: 'configure', combos: combos.filter(function(x) { return x.id !== c.id; }) });
+      };
+      item.appendChild(trig);
+      item.appendChild(del);
+      strip.appendChild(item);
+    })(combos[ci]);
+  }
+  ws.appendChild(strip);
+}
+
+function bindHorizontalSlider(el, min, max, resetVal, onVisual, onSend) {
+  var lastTs = 0;
+  var lastTap = 0;
+  function calc(clientX) {
+    var r = el.getBoundingClientRect();
+    var norm = Math.max(0, Math.min(1, (clientX - r.left) / Math.max(1, r.width)));
+    return min + norm * (max - min);
+  }
+  el.onpointerdown = function(e) {
+    var now = Date.now();
+    if (now - lastTap < 280) {
+      lastTap = 0; haptic(10); onVisual(resetVal); onSend(resetVal); return;
+    }
+    lastTap = now;
+    app.dragging = true;
+    if (el.setPointerCapture) el.setPointerCapture(e.pointerId);
+    var v = calc(e.clientX);
+    onVisual(v); onSend(v);
+  };
+  el.onpointermove = function(e) {
+    if (!app.dragging) return;
+    if (el.hasPointerCapture && !el.hasPointerCapture(e.pointerId)) return;
+    var v = calc(e.clientX);
+    onVisual(v);
+    var now = Date.now();
+    if (now - lastTs > 28) { lastTs = now; onSend(v); }
+  };
+  function finish(e) {
+    if (app.dragging) {
+      var v = calc(e.clientX);
+      onVisual(v); onSend(v);
+      if (el.releasePointerCapture && el.hasPointerCapture && el.hasPointerCapture(e.pointerId)) {
+        el.releasePointerCapture(e.pointerId);
+      }
+    }
+    app.dragging = false;
+  }
+  el.onpointerup = finish;
+  el.onpointercancel = finish;
+}
+
+function bindVerticalSlider(el, resetVal, onVisual, onSend) {
+  var lastTs = 0;
+  var lastTap = 0;
+  function calc(clientY) {
+    var r = el.getBoundingClientRect();
+    var pad = 12;
+    var h = Math.max(1, r.height - pad * 2);
+    return Math.max(0, Math.min(1, 1 - (clientY - r.top - pad) / h));
+  }
+  el.onpointerdown = function(e) {
+    var now = Date.now();
+    if (now - lastTap < 280) {
+      lastTap = 0; haptic(10); onVisual(resetVal); onSend(resetVal); return;
+    }
+    lastTap = now;
+    app.dragging = true;
+    if (el.setPointerCapture) el.setPointerCapture(e.pointerId);
+    var v = calc(e.clientY);
+    onVisual(v); onSend(v);
+  };
+  el.onpointermove = function(e) {
+    if (!app.dragging) return;
+    if (el.hasPointerCapture && !el.hasPointerCapture(e.pointerId)) return;
+    var v = calc(e.clientY);
+    onVisual(v);
+    var now = Date.now();
+    if (now - lastTs > 28) { lastTs = now; onSend(v); }
+  };
+  function finish(e) {
+    if (app.dragging) {
+      var v = calc(e.clientY);
+      onVisual(v); onSend(v);
+      if (el.releasePointerCapture && el.hasPointerCapture && el.hasPointerCapture(e.pointerId)) {
+        el.releasePointerCapture(e.pointerId);
+      }
+    }
+    app.dragging = false;
+  }
+  el.onpointerup = finish;
+  el.onpointercancel = finish;
+}
+
+function renderMixer(ws) {
+  var tracks = app.state.tracks || [];
+  if (!tracks.length) {
+    ws.innerHTML = '<div class="empty-state"><h2>No tracks available</h2><p>Connect Ableton Live to control track levels, sends, and device parameters.</p></div>';
+    return;
+  }
+
+  var foundFocus = null;
+  for (var i = 0; i < tracks.length; i++) {
+    if (tracks[i].index === app.macroTrackIdx) { foundFocus = tracks[i]; break; }
+  }
+  if (!foundFocus) {
+    foundFocus = tracks.filter(function(t) { return t.arm; })[0] || tracks[0];
+    app.macroTrackIdx = foundFocus.index;
+  }
+
+  var layout = document.createElement('div');
+  layout.className = 'mixer-layout';
+  var channels = document.createElement('div');
+  channels.className = 'channels';
+  var sendSlots = app.state.send_slots || { 0: true, 1: true };
+
+  for (var ti = 0; ti < tracks.length; ti++) {
+    (function(t) {
+      var ch = document.createElement('div');
+      ch.className = 'ch-strip';
+      ch.innerHTML =
+        '<span class="ch-color" style="background:' + escAttr(t.color) + '" aria-hidden="true"></span>' +
+        '<span class="ch-name">' + escAttr(t.name) + '</span>' +
+        '<span class="ch-bus">' + escAttr(t.bus) + '</span>';
+
+      var sendDefs = [];
+      if (sendSlots[0] !== false && sendSlots['0'] !== false) sendDefs.push(['Rev A', 'send_a']);
+      if (sendSlots[1] !== false && sendSlots['1'] !== false) sendDefs.push(['Dly B', 'send_b']);
+
+      if (sendDefs.length) {
+        var sends = document.createElement('div');
+        sends.className = 'send-pair';
+        for (var si = 0; si < sendDefs.length; si++) {
+          (function(label, key) {
+            var hb = document.createElement('div');
+            hb.className = 'h-bar';
+            hb.setAttribute('role', 'slider');
+            hb.setAttribute('tabindex', '0');
+            hb.setAttribute('aria-label', t.name + ' ' + label);
+
+            var top = document.createElement('div');
+            top.className = 'h-bar-top';
+            var valSpan = document.createElement('span');
+            valSpan.className = 'num';
+            valSpan.textContent = Math.round((t[key] || 0) * 100);
+            top.innerHTML = '<span>' + label + '</span>';
+            top.appendChild(valSpan);
+
+            var trk = document.createElement('div');
+            trk.className = 'h-bar-track';
+            var fill = document.createElement('div');
+            fill.className = 'h-bar-fill';
+            fill.style.width = ((t[key] || 0) * 100) + '%';
+            trk.appendChild(fill);
+            hb.appendChild(top);
+            hb.appendChild(trk);
+
+            bindHorizontalSlider(hb, 0, 1, 0,
+              function(v) { fill.style.width = (v * 100) + '%'; valSpan.textContent = Math.round(v * 100); t[key] = v; },
+              function(v) { perform({ type: 'setParam', track: t.index, param: key, value: v }); }
+            );
+            sends.appendChild(hb);
+          })(sendDefs[si][0], sendDefs[si][1]);
+        }
+        ch.appendChild(sends);
+      }
+
+      var vf = document.createElement('div');
+      vf.className = 'v-fader';
+      vf.setAttribute('role', 'slider');
+      vf.setAttribute('tabindex', '0');
+      vf.setAttribute('aria-label', t.name + ' volume');
+
+      var vtrk = document.createElement('div');
+      vtrk.className = 'v-track';
+      var unity = document.createElement('div');
+      unity.className = 'v-unity';
+      var vfill = document.createElement('div');
+      vfill.className = 'v-fill';
+      vfill.style.background = t.color;
+      vfill.style.height = (t.volume * 100) + '%';
+      var vcap = document.createElement('div');
+      vcap.className = 'v-cap';
+      vcap.style.bottom = (t.volume * 100) + '%';
+      vtrk.appendChild(unity);
+      vtrk.appendChild(vfill);
+      vtrk.appendChild(vcap);
+      vf.appendChild(vtrk);
+
+      var dbEl = document.createElement('span');
+      dbEl.className = 'ch-db num';
+      dbEl.textContent = volToDb(t.volume);
+
+      bindVerticalSlider(vf, 0.85,
+        function(v) {
+          vfill.style.height = (v * 100) + '%';
+          vcap.style.bottom = (v * 100) + '%';
+          dbEl.textContent = volToDb(v);
+          t.volume = v;
+        },
+        function(v) { perform({ type: 'setParam', track: t.index, param: 'volume', value: v }); }
+      );
+      ch.appendChild(vf);
+      ch.appendChild(dbEl);
+
+      var acts = document.createElement('div');
+      acts.className = 'ch-actions';
+      var bArm = document.createElement('button');
+      bArm.type = 'button';
+      bArm.className = 'ch-btn' + (t.arm ? ' arm-on' : '');
+      bArm.textContent = 'Arm';
+      bindTap(bArm, function() { haptic(10); perform({ type: 'selectPatch', track: t.index, exclusive: !app.layerMode }); });
+
+      var bMute = document.createElement('button');
+      bMute.type = 'button';
+      bMute.className = 'ch-btn' + (t.mute ? ' mute-on' : '');
+      bMute.textContent = 'Mute';
+      bindTap(bMute, function() { haptic(10); perform({ type: 'setParam', track: t.index, param: 'mute', value: !t.mute }); });
+      acts.appendChild(bArm);
+      acts.appendChild(bMute);
+      ch.appendChild(acts);
+
+      var bMac = document.createElement('button');
+      bMac.type = 'button';
+      bMac.className = 'ch-btn' + (t.index === app.macroTrackIdx ? ' selected' : '');
+      bMac.style.width = '100%';
+      bMac.textContent = 'Parameters';
+      bindTap(bMac, function() {
+        haptic(10);
+        app.macroTrackIdx = t.index;
+        if (t.primary_device !== null && typeof t.primary_device !== 'undefined') {
+          perform({ type: 'fetchMacros', track: t.index, device: t.primary_device });
+        }
+        render();
+      });
+      ch.appendChild(bMac);
+      channels.appendChild(ch);
+    })(tracks[ti]);
+  }
+  layout.appendChild(channels);
+
+  var mp = document.createElement('section');
+  mp.className = 'macros-pane';
+  var devIdx = (foundFocus.primary_device !== null && typeof foundFocus.primary_device !== 'undefined') ? foundFocus.primary_device : 0;
+  var devName = (foundFocus.devices && foundFocus.devices[devIdx]) ? foundFocus.devices[devIdx] : 'Device';
+  var head = document.createElement('div');
+  head.className = 'pane-head';
+  head.innerHTML = '<span class="pane-title">' + escAttr(foundFocus.name) + ' (' + escAttr(devName) + ')</span>';
+  var readBtn = document.createElement('button');
+  readBtn.type = 'button';
+  readBtn.className = 'pane-action';
+  readBtn.textContent = 'Refresh';
+  readBtn.onclick = function() {
+    if (foundFocus.primary_device !== null && typeof foundFocus.primary_device !== 'undefined') {
+      perform({ type: 'fetchMacros', track: foundFocus.index, device: foundFocus.primary_device });
+      notify('Reading device parameters');
+    }
+  };
+  head.appendChild(readBtn);
+  mp.appendChild(head);
+
+  var macros = foundFocus.macros || [];
+  if (!macros.length) {
+    var empty = document.createElement('div');
+    empty.className = 'empty-state';
+    empty.innerHTML = '<h2>Device parameters</h2><p>Tap Refresh to load knobs and macro controls from ' + escAttr(devName) + '.</p>';
+    mp.appendChild(empty);
+  } else {
+    var mg = document.createElement('div');
+    mg.className = 'macro-grid';
+    for (var mi = 0; mi < macros.length; mi++) {
+      (function(m) {
+        var cell = document.createElement('div');
+        cell.className = 'macro-cell';
+        cell.setAttribute('role', 'slider');
+        cell.setAttribute('tabindex', '0');
+        cell.setAttribute('aria-label', m.name);
+        var pct = Math.max(0, Math.min(100, ((m.value - m.min) / Math.max(0.0001, m.max - m.min)) * 100));
+        var row = document.createElement('div');
+        row.className = 'macro-row';
+        var nm = document.createElement('span');
+        nm.className = 'macro-name';
+        nm.textContent = m.name;
+        var vl = document.createElement('span');
+        vl.className = 'num';
+        vl.textContent = m.max > 1.5 ? Math.round(m.value) : Math.round(pct) + '%';
+        row.appendChild(nm);
+        row.appendChild(vl);
+
+        var trk = document.createElement('div');
+        trk.className = 'macro-track';
+        var fill = document.createElement('div');
+        fill.className = 'macro-fill';
+        fill.style.width = pct + '%';
+        trk.appendChild(fill);
+        cell.appendChild(row);
+        cell.appendChild(trk);
+
+        bindHorizontalSlider(cell, m.min, m.max, (m.min + m.max) / 2,
+          function(v) {
+            var p = ((v - m.min) / Math.max(0.0001, m.max - m.min)) * 100;
+            fill.style.width = p + '%';
+            vl.textContent = m.max > 1.5 ? Math.round(v) : Math.round(p) + '%';
+            m.value = v;
+          },
+          function(v) { perform({ type: 'setDeviceParam', track: foundFocus.index, device: m.device, param: m.param, value: v }); }
+        );
+        mg.appendChild(cell);
+      })(macros[mi]);
+    }
+    mp.appendChild(mg);
+  }
+  layout.appendChild(mp);
+  ws.appendChild(layout);
+}
+
+function renderSetlist(ws) {
+  var songs = app.state.songs || [];
+  if (!app.activeSongId && songs.length) app.activeSongId = songs[0].id;
+  var active = null;
+  for (var i = 0; i < songs.length; i++) {
+    if (songs[i].id === app.activeSongId) { active = songs[i]; break; }
+  }
+
+  var layout = document.createElement('div');
+  layout.className = 'setlist-layout';
+
+  var sp = document.createElement('section');
+  sp.className = 'song-pane';
+  var shead = document.createElement('div');
+  shead.className = 'pane-head';
+  shead.innerHTML = '<span class="pane-title">Songs (' + songs.length + ')</span>';
+  var addSong = document.createElement('button');
+  addSong.type = 'button';
+  addSong.className = 'pane-action';
+  addSong.textContent = '+ Add song';
+  addSong.onclick = function() { openNewSongDialog(); };
+  shead.appendChild(addSong);
+  sp.appendChild(shead);
+
+  var slist = document.createElement('div');
+  slist.className = 'song-list';
+  for (var si = 0; si < songs.length; si++) {
+    (function(s) {
+      var row = document.createElement('div');
+      row.className = 'song-row' + (s.id === app.activeSongId ? ' active' : '');
+      var sel = document.createElement('button');
+      sel.type = 'button';
+      sel.className = 'song-select';
+      var bits = [];
+      if (s.key) bits.push(s.key);
+      if (s.bpm) bits.push(s.bpm + ' BPM');
+      bits.push((s.sections ? s.sections.length : 0) + ' parts');
+      sel.innerHTML = '<span class="song-title">' + escAttr(s.name) + '</span><span class="song-meta num">' + escAttr(bits.join(', ')) + '</span>';
+      sel.onclick = function() { haptic(10); app.activeSongId = s.id; app.activeSectionId = null; render(); };
+      var del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'scene-del';
+      del.setAttribute('aria-label', 'Delete ' + s.name);
+      del.textContent = '×';
+      del.onclick = function() {
+        var next = songs.filter(function(x) { return x.id !== s.id; });
+        if (app.activeSongId === s.id) app.activeSongId = next.length ? next[0].id : null;
+        perform({ type: 'configure', songs: next });
+      };
+      row.appendChild(sel);
+      row.appendChild(del);
+      slist.appendChild(row);
+    })(songs[si]);
+  }
+  sp.appendChild(slist);
+  layout.appendChild(sp);
+
+  var pp = document.createElement('section');
+  pp.className = 'part-pane';
+  if (!active) {
+    pp.innerHTML =
+      '<div class="empty-state">' +
+      '<h2>Build your live setlist</h2>' +
+      '<p>Add a song, arm the instruments you want for each section, and step forward with one tap on stage.</p>' +
+      '<button class="cta primary" type="button" id="firstSongBtn">Add first song</button>' +
+      '</div>';
+    pp.querySelector('#firstSongBtn').onclick = function() { openNewSongDialog(); };
+  } else {
+    var phead = document.createElement('div');
+    phead.className = 'pane-head';
+    var subBits = [];
+    if (active.key) subBits.push(active.key);
+    if (active.bpm) subBits.push(active.bpm + ' BPM');
+    phead.innerHTML = '<span class="pane-title">' + escAttr(active.name) + (subBits.length ? ' (' + escAttr(subBits.join(', ')) + ')' : '') + '</span>';
+    var capBtn = document.createElement('button');
+    capBtn.type = 'button';
+    capBtn.className = 'pane-action';
+    capBtn.textContent = '+ Capture part';
+    capBtn.onclick = function() { openCapturePartDialog(active); };
+    phead.appendChild(capBtn);
+    pp.appendChild(phead);
+
+    var pgrid = document.createElement('div');
+    pgrid.className = 'part-grid';
+    var secs = active.sections || [];
+    for (var pi = 0; pi < secs.length; pi++) {
+      (function(sec) {
+        var cell = document.createElement('div');
+        cell.className = 'part-cell' + (sec.id === app.activeSectionId ? ' active' : '');
+        var trig = document.createElement('button');
+        trig.type = 'button';
+        trig.className = 'part-trigger';
+        trig.innerHTML =
+          '<span class="part-name">' + escAttr(sec.name) + '</span>' +
+          '<span class="part-summary">' + escAttr(sec.summary || (sec.armedNames || []).join(' + ') || 'No armed tracks') + '</span>';
+        bindTap(trig, function() { recallSection(active, sec); });
+        var del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'part-del';
+        del.setAttribute('aria-label', 'Delete ' + sec.name);
+        del.textContent = '×';
+        del.onclick = function() {
+          var next = songs.map(function(s) {
+            if (s.id !== active.id) return s;
+            return { id: s.id, name: s.name, key: s.key, bpm: s.bpm, sections: secs.filter(function(x) { return x.id !== sec.id; }) };
+          });
+          perform({ type: 'configure', songs: next });
+        };
+        cell.appendChild(trig);
+        cell.appendChild(del);
+        pgrid.appendChild(cell);
+      })(secs[pi]);
+    }
+    pp.appendChild(pgrid);
+
+    var footer = document.createElement('div');
+    footer.className = 'step-footer';
+    var prev = document.createElement('button');
+    prev.type = 'button';
+    prev.className = 'step-btn';
+    prev.textContent = 'Previous part';
+    bindTap(prev, function() { stepSection(active, -1); });
+    var next = document.createElement('button');
+    next.type = 'button';
+    next.className = 'step-btn primary';
+    next.textContent = 'Next part';
+    bindTap(next, function() { stepSection(active, 1); });
+    footer.appendChild(prev);
+    footer.appendChild(next);
+    pp.appendChild(footer);
+  }
+  layout.appendChild(pp);
+  ws.appendChild(layout);
+}
+
+function recallSection(song, sec) {
+  haptic(16);
+  app.activeSectionId = sec.id;
+  render();
+  perform({
+    type: 'recallSnapshot',
+    label: song.name + ' / ' + sec.name,
+    armedNames: sec.armedNames || [],
+    armedIndices: sec.armedIndices || [],
+    levels: sec.levels || {},
+    bpm: (sec.applyBpm && song.bpm) ? Number(song.bpm) : null
+  });
+  notify(song.name + ': ' + sec.name);
+}
+
+function stepSection(song, delta) {
+  var secs = song.sections || [];
+  if (!secs.length) return;
+  var idx = -1;
+  for (var i = 0; i < secs.length; i++) {
+    if (secs[i].id === app.activeSectionId) { idx = i; break; }
+  }
+  idx = idx === -1 ? (delta > 0 ? 0 : secs.length - 1) : (idx + delta + secs.length) % secs.length;
+  recallSection(song, secs[idx]);
+}
+
+function openDialog(title, bodyHtml, onBind) {
+  var back = document.getElementById('backdrop');
+  var dlg = document.getElementById('dialog');
+  dlg.innerHTML =
+    '<div class="dialog-head">' +
+      '<span class="dialog-title">' + escAttr(title) + '</span>' +
+      '<button type="button" class="pane-action" id="dlgClose" aria-label="Close">Close</button>' +
+    '</div>' +
+    '<div class="dialog-body">' + bodyHtml + '</div>';
+  back.classList.add('open');
+  back.onclick = function(e) { if (e.target === back) closeDialog(); };
+  dlg.querySelector('#dlgClose').onclick = closeDialog;
+  if (onBind) onBind(dlg);
+}
+function closeDialog() { document.getElementById('backdrop').classList.remove('open'); }
+
+function openSaveSceneDialog() {
+  var armed = (app.state.tracks || []).filter(function(t) { return t.arm; });
+  var suggested = armed.map(function(t) { return t.name; }).join(' + ') || 'Main rig';
+  openDialog('Save scene',
+    '<div class="field"><label for="scName">Scene name</label><input id="scName" value="' + escAttr(suggested) + '" /></div>' +
+    '<div class="diag">Captures currently armed tracks across every controller bus.</div>' +
+    '<button type="button" id="scSave" class="cta primary">Save scene</button>',
+    function(el) {
+      el.querySelector('#scSave').onclick = function() {
+        var name = el.querySelector('#scName').value.trim();
+        if (!name) return;
+        var next = (app.state.combos || []).concat([{
+          id: 'c_' + Date.now(),
+          name: name,
+          armedNames: armed.map(function(t) { return t.raw_name; }),
+          armedIndices: armed.map(function(t) { return t.index; })
+        }]);
+        haptic(16);
+        perform({ type: 'configure', combos: next });
+        closeDialog();
+        notify('Scene saved');
+      };
+    }
+  );
+}
+
+function openNewSongDialog() {
+  openDialog('Add song',
+    '<div class="field"><label for="sName">Song title</label><input id="sName" placeholder="Track title" /></div>' +
+    '<div class="btn-row">' +
+      '<div class="field"><label for="sKey">Key</label><input id="sKey" placeholder="Eb min" /></div>' +
+      '<div class="field"><label for="sBpm">Tempo (BPM)</label><input id="sBpm" type="number" value="' + Math.round(app.state.tempo || 110) + '" /></div>' +
+    '</div>' +
+    '<button type="button" id="sSave" class="cta primary">Create song</button>',
+    function(el) {
+      el.querySelector('#sSave').onclick = function() {
+        var name = el.querySelector('#sName').value.trim();
+        if (!name) return;
+        var song = { id: 'song_' + Date.now(), name: name, key: el.querySelector('#sKey').value.trim(), bpm: Number(el.querySelector('#sBpm').value) || null, sections: [] };
+        app.activeSongId = song.id;
+        app.activeSectionId = null;
+        perform({ type: 'configure', songs: (app.state.songs || []).concat([song]) });
+        closeDialog();
+        notify('Added ' + name);
+      };
+    }
+  );
+}
+
+function openCapturePartDialog(song) {
+  var armed = (app.state.tracks || []).filter(function(t) { return t.arm; });
+  var parts = ['Intro', 'Verse', 'Pre-Chorus', 'Chorus', 'Bridge', 'Solo', 'Outro'];
+  var qHtml = parts.map(function(p) { return '<button type="button" class="q-btn" data-p="' + p + '">' + p + '</button>'; }).join('');
+  openDialog('Capture part for ' + song.name,
+    '<div class="quick-parts">' + qHtml + '</div>' +
+    '<div class="field"><label for="pName">Part name</label><input id="pName" value="Verse" /></div>' +
+    '<div class="diag">Active tracks: ' + escAttr(armed.map(function(t) { return t.name; }).join(' + ') || 'None') + '</div>' +
+    '<button type="button" id="pSave" class="cta primary">Save part</button>',
+    function(el) {
+      var qbs = el.querySelectorAll('.q-btn');
+      for (var i = 0; i < qbs.length; i++) {
+        qbs[i].onclick = function() { el.querySelector('#pName').value = this.getAttribute('data-p'); };
+      }
+      el.querySelector('#pSave').onclick = function() {
+        var name = el.querySelector('#pName').value.trim();
+        if (!name) return;
+        var levels = {};
+        for (var j = 0; j < armed.length; j++) {
+          levels[armed[j].raw_name] = { volume: armed[j].volume, send_a: armed[j].send_a, send_b: armed[j].send_b };
+        }
+        var sec = {
+          id: 'sec_' + Date.now(),
+          name: name,
+          armedNames: armed.map(function(t) { return t.raw_name; }),
+          armedIndices: armed.map(function(t) { return t.index; }),
+          summary: armed.map(function(t) { return t.name; }).join(' + '),
+          levels: levels,
+          applyBpm: Boolean(song.bpm)
+        };
+        var next = (app.state.songs || []).map(function(s) {
+          if (s.id !== song.id) return s;
+          return { id: s.id, name: s.name, key: s.key, bpm: s.bpm, sections: (s.sections || []).concat([sec]) };
+        });
+        app.activeSectionId = sec.id;
+        perform({ type: 'configure', songs: next });
+        closeDialog();
+        notify('Captured ' + name);
+      };
+    }
+  );
+}
+
+function openTrackDialog(t) {
+  var buses = app.state.buses || [];
+  var opts = '<option value="">Auto (' + escAttr(t.input_type) + ')</option>';
+  for (var i = 0; i < buses.length; i++) {
+    opts += '<option value="' + escAttr(buses[i].id) + '"' + (t.bus === buses[i].id ? ' selected' : '') + '>' + escAttr(buses[i].label) + '</option>';
+  }
+  openDialog('Edit pad (' + t.raw_name + ')',
+    '<div class="field"><label for="mLabel">Pad label</label><input id="mLabel" value="' + escAttr(t.name) + '" /></div>' +
+    '<div class="field"><label for="mBus">Controller bus</label><select id="mBus">' + opts + '</select></div>' +
+    '<div class="btn-row">' +
+      '<button type="button" id="mReset" class="cta">Reset auto</button>' +
+      '<button type="button" id="mSave" class="cta primary">Save pad</button>' +
+    '</div>',
+    function(el) {
+      el.querySelector('#mReset').onclick = function() {
+        var meta = {}; meta[t.raw_name] = null;
+        perform({ type: 'configure', trackMeta: meta });
+        closeDialog();
+      };
+      el.querySelector('#mSave').onclick = function() {
+        var meta = {}; meta[t.raw_name] = { label: el.querySelector('#mLabel').value.trim(), bus: el.querySelector('#mBus').value };
+        perform({ type: 'configure', trackMeta: meta });
+        closeDialog();
+      };
+    }
+  );
+}
+
+function openBusDialog(bus) {
+  openDialog('Rename controller bus',
+    '<div class="field"><label for="bLabel">Bus name</label><input id="bLabel" value="' + escAttr(bus.label) + '" /></div>' +
+    '<div class="btn-row">' +
+      '<button type="button" id="bFlip" class="cta">Reverse bus order</button>' +
+      '<button type="button" id="bSave" class="cta primary">Save bus</button>' +
+    '</div>',
+    function(el) {
+      el.querySelector('#bFlip').onclick = function() {
+        var order = (app.state.buses || []).map(function(b) { return b.id; }).reverse();
+        perform({ type: 'configure', ui: { busOrder: order } });
+        closeDialog();
+      };
+      el.querySelector('#bSave').onclick = function() {
+        var bm = {}; bm[bus.id] = { label: el.querySelector('#bLabel').value.trim() };
+        perform({ type: 'configure', busMeta: bm });
+        closeDialog();
+      };
+    }
+  );
+}
+
+function openSettingsDialog() {
+  fetch('/api/health').then(function(r) { return r.json(); }).catch(function() { return null; }).then(function(h) {
+    var cur = uiPref('theme', 'dark') === 'light' ? 'light' : 'dark';
+    var tx = (h && h.metrics) ? h.metrics.osc_tx : 0;
+    var rx = (h && h.metrics) ? h.metrics.osc_rx : 0;
+    var liveErr = (h && h.last_live_error) ? ('<br/>Live error: ' + escAttr(h.last_live_error.message)) : '';
+    openDialog('Settings',
+      '<div class="field"><label>Lighting mode</label><div class="btn-row">' +
+        '<button type="button" class="cta ' + (cur === 'dark' ? 'primary' : '') + '" id="thDark">Dark console</button>' +
+        '<button type="button" class="cta ' + (cur === 'light' ? 'primary' : '') + '" id="thLight">Daylight aluminum</button>' +
+      '</div></div>' +
+      '<div class="pref-row"><span>Haptic feedback</span><button type="button" id="tHap" class="cta">' + (uiPref('haptics', true) ? 'On' : 'Off') + '</button></div>' +
+      '<div class="pref-row"><span>Keep screen awake</span><button type="button" id="tWake" class="cta">' + (uiPref('wakeLock', true) ? 'On' : 'Off') + '</button></div>' +
+      '<div class="pref-row"><span>Swap bus columns</span><button type="button" id="tSwap" class="cta">Swap</button></div>' +
+      '<a class="cta" href="/connect">QR pairing &amp; Bluetooth / USB guide</a>' +
+      '<div class="diag num">' +
+        'Link: ' + (app.sseOk ? 'Live stream (SSE)' : 'Fallback polling') + '<br/>' +
+        'Ableton OSC: ' + (h ? h.status : 'unknown') + ' (' + (h ? h.buses : 0) + ' buses, ' + (h ? h.tracks : 0) + ' tracks)<br/>' +
+        'Packets: ' + tx + ' sent / ' + rx + ' received' + liveErr +
+      '</div>',
+      function(el) {
+        el.querySelector('#thDark').onclick = function() { applyTheme('dark'); perform({ type: 'configure', ui: { theme: 'dark' } }); closeDialog(); };
+        el.querySelector('#thLight').onclick = function() { applyTheme('light'); perform({ type: 'configure', ui: { theme: 'light' } }); closeDialog(); };
+        el.querySelector('#tHap').onclick = function() { perform({ type: 'configure', ui: { haptics: !uiPref('haptics', true) } }); closeDialog(); };
+        el.querySelector('#tWake').onclick = function() { var n = !uiPref('wakeLock', true); perform({ type: 'configure', ui: { wakeLock: n } }); if (n) acquireWakeLock(); closeDialog(); };
+        el.querySelector('#tSwap').onclick = function() { perform({ type: 'configure', ui: { busOrder: (app.state.buses || []).map(function(b) { return b.id; }).reverse() } }); closeDialog(); };
+      }
+    );
+  });
+}
+
+function render() {
+  renderRail();
+  if (app.dragging) return;
+  var ws = document.getElementById('workspace');
+  ws.innerHTML = '';
+  if (app.tab === 'perform') renderPerform(ws);
+  else if (app.tab === 'mix') renderMixer(ws);
+  else renderSetlist(ws);
+}
+
+document.getElementById('tabPerform').onclick = function() { haptic(8); app.tab = 'perform'; render(); };
+document.getElementById('tabMix').onclick = function() { haptic(8); app.tab = 'mix'; render(); };
+document.getElementById('tabSetlist').onclick = function() { haptic(8); app.tab = 'setlist'; render(); };
+document.getElementById('layerBtn').onclick = function() { haptic(12); app.layerMode = !app.layerMode; renderRail(); notify(app.layerMode ? 'Layer mode enabled' : 'Exclusive solo mode'); };
+document.getElementById('editBtn').onclick = function() { haptic(10); app.editMode = !app.editMode; render(); notify(app.editMode ? 'Tap a pad or bus to rename' : 'Performance mode'); };
+document.getElementById('syncBtn').onclick = function() { haptic(12); perform({ type: 'sync' }); notify('Syncing Ableton Live'); };
+bindTap(document.getElementById('tempoBtn'), function() { haptic(10); perform({ type: 'tapTempo' }); });
+document.getElementById('cfgBtn').onclick = function() { haptic(10); openSettingsDialog(); };
+bindTap(document.getElementById('panicBtn'), function() { haptic(35); perform({ type: 'panic' }); notify('All tracks disarmed'); });
+document.getElementById('fsBtn').onclick = function() {
+  var doc = document;
+  var el = doc.documentElement;
+  if (!doc.fullscreenElement && !doc.webkitFullscreenElement) {
+    if (el.requestFullscreen) el.requestFullscreen();
+    else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
+  } else {
+    if (doc.exitFullscreen) doc.exitFullscreen();
+    else if (doc.webkitExitFullscreen) doc.webkitExitFullscreen();
+  }
+};
+
+/* === iOS SAFARI + OLD PHONE RESILIENT STREAMING === */
+function applyIncomingState(next) {
+  app.state = next;
+  app.lastEventMs = Date.now();
+  if (next && next.ui && next.ui.theme) applyTheme(next.ui.theme);
+  render();
+}
+
+function startPollingFallback() {
+  if (app.pollFallback) return;
+  app.pollFallback = setInterval(function() {
+    if (app.sseOk) return;
+    fetch('/api/state').then(function(r) { return r.json(); }).then(applyIncomingState).catch(function() {});
+  }, 1500);
+}
+
+function stopPollingFallback() {
+  if (app.pollFallback) { clearInterval(app.pollFallback); app.pollFallback = null; }
+}
+
+function connectSSE() {
+  if (app.sseObj) {
+    try { app.sseObj.close(); } catch (e) {}
+    app.sseObj = null;
+  }
+  if (!window.EventSource) {
+    app.sseOk = false;
+    startPollingFallback();
+    return;
+  }
+  var es = new EventSource('/api/events');
+  app.sseObj = es;
+  es.onopen = function() {
+    app.sseOk = true;
+    app.sseFailCount = 0;
+    stopPollingFallback();
+  };
+  es.addEventListener('state', function(ev) {
+    try {
+      applyIncomingState(JSON.parse(ev.data));
+    } catch (e) {}
+  });
+  es.onerror = function() {
+    app.sseOk = false;
+    app.sseFailCount += 1;
+    if (app.sseFailCount >= 2) startPollingFallback();
+  };
+}
+
+// iOS Safari drops SSE silently when backgrounded or locked -> cleanly recycle on wake
+document.addEventListener('visibilitychange', function() {
+  if (document.visibilityState === 'visible') {
+    acquireWakeLock();
+    var deferredInstall = null;
+window.addEventListener('beforeinstallprompt', function(e) {
+  e.preventDefault();
+  deferredInstall = e;
+  var bar = document.getElementById('installBar');
+  if (bar) bar.style.display = 'flex';
+});
+var ib = document.getElementById('doInstallBtn');
+if (ib) ib.onclick = function() {
+  if (!deferredInstall) return;
+  deferredInstall.prompt();
+  deferredInstall.userChoice.then(function() { deferredInstall = null; document.getElementById('installBar').style.display = 'none'; });
+};
+var sb = document.getElementById('skipInstallBtn');
+if (sb) sb.onclick = function() { document.getElementById('installBar').style.display = 'none'; };
+connectSSE();
+  } else if (app.sseObj) {
+    try { app.sseObj.close(); } catch (e) {}
+    app.sseObj = null;
+    app.sseOk = false;
+  }
+});
+window.addEventListener('pageshow', function() { var deferredInstall = null;
+window.addEventListener('beforeinstallprompt', function(e) {
+  e.preventDefault();
+  deferredInstall = e;
+  var bar = document.getElementById('installBar');
+  if (bar) bar.style.display = 'flex';
+});
+var ib = document.getElementById('doInstallBtn');
+if (ib) ib.onclick = function() {
+  if (!deferredInstall) return;
+  deferredInstall.prompt();
+  deferredInstall.userChoice.then(function() { deferredInstall = null; document.getElementById('installBar').style.display = 'none'; });
+};
+var sb = document.getElementById('skipInstallBtn');
+if (sb) sb.onclick = function() { document.getElementById('installBar').style.display = 'none'; };
+connectSSE(); });
+window.addEventListener('online', function() { var deferredInstall = null;
+window.addEventListener('beforeinstallprompt', function(e) {
+  e.preventDefault();
+  deferredInstall = e;
+  var bar = document.getElementById('installBar');
+  if (bar) bar.style.display = 'flex';
+});
+var ib = document.getElementById('doInstallBtn');
+if (ib) ib.onclick = function() {
+  if (!deferredInstall) return;
+  deferredInstall.prompt();
+  deferredInstall.userChoice.then(function() { deferredInstall = null; document.getElementById('installBar').style.display = 'none'; });
+};
+var sb = document.getElementById('skipInstallBtn');
+if (sb) sb.onclick = function() { document.getElementById('installBar').style.display = 'none'; };
+connectSSE(); });
+document.addEventListener('pointerdown', acquireWakeLock, { once: true });
+
+var savedTheme = 'dark';
+try { savedTheme = localStorage.getItem('stagerig_theme') || 'dark'; } catch (e) {}
+applyTheme(savedTheme);
+var deferredInstall = null;
+window.addEventListener('beforeinstallprompt', function(e) {
+  e.preventDefault();
+  deferredInstall = e;
+  var bar = document.getElementById('installBar');
+  if (bar) bar.style.display = 'flex';
+});
+var ib = document.getElementById('doInstallBtn');
+if (ib) ib.onclick = function() {
+  if (!deferredInstall) return;
+  deferredInstall.prompt();
+  deferredInstall.userChoice.then(function() { deferredInstall = null; document.getElementById('installBar').style.display = 'none'; });
+};
+var sb = document.getElementById('skipInstallBtn');
+if (sb) sb.onclick = function() { document.getElementById('installBar').style.display = 'none'; };
+connectSSE();
+</script>
+</body>
+</html>

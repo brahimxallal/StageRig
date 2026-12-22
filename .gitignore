@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+_build/
+build/
+dist/
+*.spec
+*.exe
+runtime/
+rig_data.json
+presets.json
+bundled/
+tools/
+*.log
+.DS_Store
+Thumbs.db
