@@ -65,6 +65,11 @@ def _status(manager, song, args):
     ) + tuple(shifts)
 
 
+def _returns(manager, song, args):
+    """Names of the return tracks, so the phone can label its send sliders."""
+    return (1,) + tuple(track.name for track in getattr(song, "return_tracks", ()))
+
+
 def _shift(manager, song, args):
     """Set key and octave on several tracks. Changes all of them or none."""
     if len(args) % 3 != 1 or any(type(a) is not int for a in args):
@@ -200,6 +205,7 @@ def attach(manager):
 
     osc.add_handler("/stagerig/status", local(_status))
     osc.add_handler("/stagerig/shift", local(_shift))
+    osc.add_handler("/stagerig/returns", local(_returns))
     osc.add_handler("/stagerig/panic", local(_panic))
     osc.add_handler("/stagerig/import", local(_import_wav))
     osc.add_handler("/stagerig/clapper", local(_clapper))

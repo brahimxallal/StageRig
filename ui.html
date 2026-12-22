@@ -259,13 +259,14 @@
   .ch-name { font-size: 13px; font-weight: 700; text-align: center; width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: var(--sp-1); }
   .ch-bus { font-size: 11px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 
-  .send-pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-1); width: 100%; }
+  .send-pair { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--sp-1); width: 100%; }
   .h-bar {
     display: flex; flex-direction: column; gap: var(--sp-1);
     padding: var(--sp-1) var(--sp-2); background: var(--surface);
     border: 1px solid var(--hairline); touch-action: none; cursor: ew-resize;
   }
-  .h-bar-top { display: flex; justify-content: space-between; font-size: 11px; color: var(--ink-2); }
+  .h-bar-top { display: flex; justify-content: space-between; gap: var(--sp-1); font-size: 11px; color: var(--ink-2); }
+  .h-bar-top span:first-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .h-bar-track { height: 4px; background: var(--hairline); position: relative; }
   .h-bar-fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent); }
 
@@ -493,6 +494,7 @@
   .deck h2 { font-size:24px; margin:0; letter-spacing:-.035em }
   .deck h3 { margin:0 }
   .deck .cta { font-size:16px }
+  .deck .cta[aria-pressed=true] { background:var(--accent); border-color:var(--accent); color:var(--accent-ink) }
   .deck .lead { min-height:60px }
   .record { background:var(--kill); color:var(--kill-ink); border-color:var(--kill) }
   .deck p,.field small,.help { color:var(--ink-2); margin:0; font-size:14px; text-wrap:pretty }
@@ -994,9 +996,9 @@ function renderMixer(ws) {
         '<span class="ch-name">' + escAttr(t.name) + '</span>' +
         '<span class="ch-bus">' + escAttr(t.bus) + '</span>';
 
-      var sendDefs = [];
-      if (sendSlots[0] !== false && sendSlots['0'] !== false) sendDefs.push(['A', 'send_a']);
-      if (sendSlots[1] !== false && sendSlots['1'] !== false) sendDefs.push(['B', 'send_b']);
+      var sendDefs = [], sendNames = app.state.send_names || [];
+      if (sendSlots[0] !== false && sendSlots['0'] !== false) sendDefs.push([sendNames[0] || 'A', 'send_a']);
+      if (sendSlots[1] !== false && sendSlots['1'] !== false) sendDefs.push([sendNames[1] || 'B', 'send_b']);
 
       if (sendDefs.length) {
         var sends = document.createElement('div');
@@ -1014,7 +1016,7 @@ function renderMixer(ws) {
             var valSpan = document.createElement('span');
             valSpan.className = 'num';
             valSpan.textContent = Math.round((t[key] || 0) * 100);
-            top.innerHTML = '<span>' + label + '</span>';
+            top.innerHTML = '<span>' + escAttr(label) + '</span>';
             top.appendChild(valSpan);
 
             var trk = document.createElement('div');
@@ -1704,7 +1706,9 @@ function renderStudio(ws) {
     '<div class="pref-row"><h2>Arrangement</h2><span id="count" role="status"></span></div>' +
     '<p id="takeHelp"></p>' +
     '<div class="btn-row"><button id="play" class="cta lead">Play</button><button id="record" class="cta lead record">Record</button></div>' +
-    '<div class="field"><label for="bars">Count-in</label><select id="bars"><option value="0">Off</option><option value="1">1 bar</option><option selected value="2">2 bars</option><option value="4">4 bars</option></select></div>' +
+    '<div class="btn-row"><button id="toStart" class="cta">Back to start</button><button id="metro" class="cta" aria-pressed="false">Metronome</button></div>' +
+    '<div class="btn-row"><div class="field"><label for="from">Record from</label><select id="from"><option selected value="start">Start of song</option><option value="playhead">Playhead</option></select></div>' +
+    '<div class="field"><label for="bars">Count-in</label><select id="bars"><option value="0">Off</option><option value="1">1 bar</option><option selected value="2">2 bars</option><option value="4">4 bars</option></select></div></div>' +
     '<label id="clapLabel" class="check"><input type="checkbox" id="clapper">Flash screen and add a muted sync click on Keep</label>' +
     '<hr><h2>Cover Studio</h2>' +
     '<p id="coverStatus" role="status">Checking add-on…</p>' +
@@ -1727,7 +1731,7 @@ function renderStudio(ws) {
   ws.appendChild(deck);
   var takeAction = function(type) {
     app.flash = $('clapper').checked && !$('clapLabel').hidden;
-    perform({type:type, bars:Number($('bars').value), clapper:app.flash}).then(function(result){if (!result) app.flash=false;});
+    perform({type:type, bars:Number($('bars').value), clapper:app.flash, from:$('from').value}).then(function(result){if (!result) app.flash=false;});
   };
   $('play').onclick=function(){
     perform({type:app.state.take==='review' ? 'keepTake' : app.state.is_playing ? 'stop' : 'play'});
@@ -1737,6 +1741,10 @@ function renderStudio(ws) {
     else if (app.state.take==='countIn' || app.state.recording || app.state.take==='recording') perform({type:'stopTake'});
     else takeAction('recordTake');
   };
+  $('from').value=app.recordFrom||'start';
+  $('from').onchange=function(){app.recordFrom=this.value;};
+  $('toStart').onclick=function(){perform({type:'toStart'});};
+  $('metro').onclick=function(){perform({type:'metronome', on:!app.state.metronome});};
   updateTake();
   $('enable').onclick=function(){studioCommand({action:'studio_enable'});};
   $('importWav').onclick=function(){studioCommand({action:'studio_import'});};
@@ -1761,12 +1769,16 @@ function updateTake() {
   $('play').textContent=review ? 'Keep take' : s.is_playing ? 'Stop' : 'Play';
   $('record').textContent=count ? 'Cancel count-in' : recording ? 'Stop take' : review ? 'Retake' : 'Record';
   $('bars').disabled=count || recording;
+  $('from').disabled=count || recording || review;
+  $('toStart').disabled=!s.connected || count || recording;
+  $('metro').disabled=!s.connected;
+  $('metro').setAttribute('aria-pressed', String(!!s.metronome));
   $('play').disabled=!s.connected || count || recording;
   $('record').disabled=!s.connected || (s.is_playing && !recording && !count);
   $('clapLabel').hidden=!(s.demo || s.can_import) || matchMedia('(prefers-reduced-motion: reduce)').matches;
   $('clapper').disabled=count || recording;
   $('takeHelp').textContent=!s.connected ? 'Connect Live before recording.' : review ?
-    'Retake starts at the same marker. Live’s overdub settings determine what happens to the last take.' :
+    'Keep take goes back to where it started, so Play lets you hear it. Retake records from there again, using Live’s overdub settings.' :
     s.demo ? 'Demo only. No audio will be recorded.' : 'Record the tracks armed in Live. Live’s own count-in may extend the wait.';
   $('importWav').disabled=!s.can_import || s.is_playing || s.importing;
   $('importWav').textContent=s.importing ? 'Adding…' : 'Add to Live';
@@ -1969,7 +1981,7 @@ function applyIncomingState(next) {
   showNotice(next);
   if (next.ui && next.ui.theme !== document.documentElement.dataset.theme) applyTheme(next.ui.theme);
   // Beat updates should never replace a pad, input or slider under the finger.
-  var signature=JSON.stringify([next.connected,next.tracks,next.buses,next.combos,next.songs,next.ui,next.locators,next.send_slots]);
+  var signature=JSON.stringify([next.connected,next.tracks,next.buses,next.combos,next.songs,next.ui,next.locators,next.send_slots,next.send_names]);
   if (app.viewSignature===signature || app.dragging) {
     renderRail();
     updateTake();

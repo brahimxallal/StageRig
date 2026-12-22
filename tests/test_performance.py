@@ -184,7 +184,67 @@ class PerformanceTests(unittest.TestCase):
             self.p.perform({"type": "stopTake"})
             self.assertNotIn(("/stagerig/clapper", 16.5), self.sent)
             self.p.perform({"type": "keepTake"})
-            self.assertEqual(self.sent[-1], ("/stagerig/clapper", 16.5))
+            self.assertEqual(self.sent[-2:], [("/stagerig/clapper", 16.5),
+                                             ("/live/song/set/current_song_time", 16.5)])
+
+    @patch("performance.threading.Timer")
+    def test_record_from_start_waits_for_live_to_move_the_playhead(self, timer):
+        self.p.receive("/live/song/get/current_song_time", [16.5])
+        self.p.perform({"type": "recordTake", "bars": 0, "from": "start"})
+        self.assertEqual(self.sent[-1], ("/live/song/set/current_song_time", 0.0))
+        self.assertNotIn(("/live/song/set/record_mode", 1), self.sent)
+        timer.call_args.args[1]()
+        self.p.receive("/live/song/get/current_song_time", [0.0])
+        self.assertIn(("/live/song/set/record_mode", 1), self.sent)
+        self.assertEqual(self.p.take, "recording")
+
+    @patch("performance.threading.Timer")
+    def test_record_from_start_is_cancelled_if_live_does_not_move(self, timer):
+        self.p.perform({"type": "recordTake", "bars": 0, "from": "start"})
+        timer.call_args.args[1]()
+        self.p.receive("/live/song/get/current_song_time", [8.0])
+        self.assertNotIn(("/live/song/set/record_mode", 1), self.sent)
+        self.assertEqual(self.p.take, "idle")
+        self.assertIn("Recording cancelled", self.p.error)
+
+    def test_keeping_a_take_returns_to_where_it_started(self):
+        self.p.receive("/live/song/get/current_song_time", [16.5])
+        self.p.perform({"type": "recordTake", "bars": 0})
+        self.p.receive("/live/song/get/record_mode", [1])
+        self.p.receive("/live/song/get/beat", [46])
+        self.p.perform({"type": "stopTake"})
+        self.p.perform({"type": "keepTake"})
+        self.assertEqual(self.sent[-1], ("/live/song/set/current_song_time", 16.5))
+        self.assertEqual(self.p.song_time, 16.5)  # Before Live reports back.
+
+    def test_back_to_start(self):
+        self.p.perform({"type": "toStart"})
+        self.assertEqual(self.sent, [("/live/song/set/current_song_time", 0.0)])
+        self.p.recording = True
+        with self.assertRaises(ValueError):
+            self.p.perform({"type": "toStart"})
+
+    def test_metronome(self):
+        self.p.sync()
+        self.assertIn(("/live/song/start_listen/metronome",), self.sent)
+        self.assertFalse(self.p.snapshot()["metronome"])
+        self.p.perform({"type": "metronome", "on": True})
+        self.assertEqual(self.sent[-1], ("/live/song/set/metronome", 1))
+        self.assertTrue(self.p.snapshot()["metronome"])
+        self.assertTrue(self.p.receive("/live/song/get/metronome", [0]))
+        self.assertFalse(self.p.snapshot()["metronome"])
+
+    def test_sends_are_named_after_live_return_tracks(self):
+        handlers = {}
+        osc = Obj(_remote_addr=("127.0.0.1", 11001), add_handler=handlers.__setitem__)
+        song = Obj(return_tracks=[Obj(name="A-Reverb"), Obj(name="B-Delay"), Obj(name="C-C-Verb")])
+        attach(Obj(osc_server=osc, song=song))
+        self.p.sync()
+        self.assertIn(("/stagerig/return*",), self.sent)
+        self.assertTrue(self.p.receive("/stagerig/returns", list(handlers["/stagerig/returns"]([]))))
+        self.assertEqual(self.p.snapshot()["send_names"], ["Reverb", "Delay", "C-Verb"])
+        self.assertFalse(self.p.receive("/stagerig/returns", [0, "Live couldn't complete that action."]))
+        self.assertEqual(self.p.snapshot()["send_names"], ["Reverb", "Delay", "C-Verb"])
 
     def test_demo(self):
         p = Performance(self.rig, demo=True)

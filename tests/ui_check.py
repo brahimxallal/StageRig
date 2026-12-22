@@ -91,6 +91,31 @@ def stage(page, base):
         page.wait_for_function(f"app.state.take === '{take}'")
     page.click("#play")
     page.wait_for_function("app.state.take === 'idle'")
+    page.wait_for_function("app.state.song_time === 0")  # Recorded from the start, so Play is back there.
+
+    # Metronome and back to start.
+    page.click("#metro")
+    page.wait_for_selector('#metro[aria-pressed=true]')
+    page.click("#metro")
+    page.wait_for_selector('#metro[aria-pressed=false]')
+    page.evaluate("perform({type: 'jumpLocator', index: 2})")
+    page.wait_for_function("app.state.song_time === 48")
+    page.click("#toStart")
+    page.wait_for_function("app.state.song_time === 0")
+    # The choice must survive a visit to another tab, or the next take lands on top of an old one.
+    page.select_option("#from", "playhead")
+    page.click("#tabMix")
+    page.click("#tabStudio")
+    assert page.input_value("#from") == "playhead"
+    page.select_option("#from", "start")
+    check(page, "studio")
+    page.click("#tabMix")
+    assert page.locator(".ch-strip").first.locator(".h-bar-top span:first-child").all_inner_texts() == ["Reverb", "Delay"]
+    check(page, "mixer-sends")
+    # The band view below shows the notes of the section at the playhead, so go back to it.
+    page.evaluate("perform({type: 'jumpLocator', index: 2})")
+    page.wait_for_function("app.state.song_time === 48")
+    page.click("#tabStudio")
     check(page, "deck")
     mixer(page)
     page.click("#cfgBtn")

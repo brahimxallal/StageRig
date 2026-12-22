@@ -41,6 +41,7 @@ class Performance:
             self.root, self.scale = 2, "Minor"
             self.transpose = 0
             self.can_shift = True
+            self.send_names = ["Reverb", "Delay"]
             self.locators = [dict(index=i, name=name, time=beat)
                              for i, (name, beat) in enumerate(_DEMO_CUES)]
 
@@ -64,6 +65,8 @@ class Performance:
         self.locators = []
         self.song_time = 0.0
         self.recording = False
+        self.metronome = False
+        self.send_names = []
         self.take = "idle"
         self.error = ""
 
@@ -178,6 +181,8 @@ class Performance:
             "song_time": self.song_time,
             "beats_per_bar": self.numerator * 4 / self.denominator,
             "recording": self.recording,
+            "metronome": self.metronome,
+            "send_names": self.send_names,
             "take": self.take,
             "clap_id": self.clap_id,
             "count_in": math.ceil(remaining * self.rig.tempo / 60) if self.take == "countIn" else 0,
@@ -189,8 +194,11 @@ class Performance:
 
     def sync(self):
         self.rig.send_osc("/stagerig/stat*")
+        self.rig.send_osc("/stagerig/return*")
         self.rig.send_osc("/live/song/start_listen/beat")
         self.rig.send_osc("/live/song/start_listen/record_mode")
+        self.rig.send_osc("/live/song/start_listen/metronome")
+        self.rig.send_osc("/live/song/get/metronome")
         self.rig.send_osc("/live/application/get/version")
         self.rig.send_osc("/live/song/get/cue_points")
         self.rig.send_osc("/live/song/get/current_song_time")
@@ -212,8 +220,9 @@ class Performance:
         if self._query_tick % 3 == 0:
             if not self.live_version:
                 send("/live/application/get/version")
+            send("/stagerig/return*")
             for prop in ("cue_points", "root_note", "scale_name", "signature_numerator",
-                         "signature_denominator"):
+                         "signature_denominator", "metronome"):
                 send("/live/song/get/" + prop)
             send("/live/song/get/track_data", 0, -1, "track.group_track")
         self._query_tick += 1
@@ -228,9 +237,11 @@ class Performance:
         if self._record_deadline and now >= self._record_deadline:
             self._record_deadline = 0.0
             if self._pending_seek:
+                retake = self._pending_seek[2]
                 self._pending_seek = None
-                self.take = "review"
-                self.error = "Live didn't confirm the playhead position. Retake cancelled."
+                self.take = "review" if retake else "idle"
+                what = "Retake" if retake else "Recording"
+                self.error = f"Live didn't confirm the playhead position. {what} cancelled."
                 return True
             self.take = "idle"
             self.error = "Live didn't confirm recording. Check Arrangement Record."
@@ -278,14 +289,15 @@ class Performance:
             if not math.isfinite(beat):
                 return False
             if self._pending_seek and address == "/live/song/get/current_song_time":
-                native, armed = self._pending_seek
+                native, armed, retake = self._pending_seek
                 self._pending_seek = None
                 self.song_time = beat
                 if (time.monotonic() >= self._record_deadline or abs(beat - self._marker) > 0.01 or self.rig.is_playing
                         or self.recording or armed != self._armed()):
                     self._record_deadline = 0.0
-                    self.error = "Check the playhead and armed tracks. Retake cancelled."
-                    self.take = "review"
+                    what = "Retake" if retake else "Recording"
+                    self.error = f"Check the playhead and armed tracks. {what} cancelled."
+                    self.take = "review" if retake else "idle"
                 else:
                     self._begin_record(native)
                 return True
@@ -303,6 +315,16 @@ class Performance:
             elif self.take == "recording" and not self._record_deadline:
                 self.take = "review"
             return before != (self.recording, self.take)
+        if address == "/live/song/get/metronome":
+            before, self.metronome = self.metronome, bool(args[0])
+            return before != self.metronome
+        if address == "/stagerig/returns":
+            if not args or args[0] != 1:
+                return False
+            # Live shows "A-Reverb" for the first return. The letter is noise on a phone.
+            names = [str(name).removeprefix(f"{chr(65 + i)}-") for i, name in enumerate(args[1:])]
+            before, self.send_names = self.send_names, names
+            return before != names
         if address.startswith("/live/song/get/"):
             before = (self.root, self.scale, self.numerator, self.denominator)
             if address == "/live/song/get/root_note" and 0 <= int(args[0]) < 12:
@@ -369,7 +391,7 @@ class Performance:
             self.clap_id += 1
             self._flashed = True
 
-    def _start(self, bars, retake, clapper):
+    def _start(self, bars, retake, clapper, from_start=False):
         if self.recording or self.rig.is_playing or self.take != ("review" if retake else "idle"):
             raise ValueError("Stop playback and finish the current take first.")
         armed = self._armed()
@@ -383,13 +405,14 @@ class Performance:
             _prepare_click()
         self._clapper, self._flashed = clapper, False
         if not retake:
-            self._marker = max(0.0, self.song_time)
+            self._marker = 0.0 if from_start else max(0.0, self.song_time)
+        seek = retake or from_start
         self.error = ""
         self.take = "countIn"
         seconds = self.numerator * 4 / self.denominator * 60 / self.rig.tempo
         native = self._native_bars if self.bridge else 0
         delay = max(0, bars - native) * seconds
-        if retake:
+        if seek:
             if self.demo:
                 self.song_time = self._marker
             else:
@@ -412,8 +435,8 @@ class Performance:
                         self.recording or armed != self._armed()):
                     self.error = "The rig changed during count-in. Check Live and try again."
                     self.take = "review" if retake else "idle"
-                elif retake and not self.demo:
-                    self._pending_seek = (native, armed)
+                elif seek and not self.demo:
+                    self._pending_seek = (native, armed, retake)
                     self._record_deadline = time.monotonic() + 2
                     self.rig.send_osc("/live/song/get/current_song_time")
                 else:
@@ -475,6 +498,13 @@ class Performance:
             if self.demo:
                 self.song_time = next(c["time"] for c in self.locators if c["index"] == index)
                 self._last_tick = time.monotonic()
+        elif kind == "toStart":
+            if self.recording or self.take in ("countIn", "recording"):
+                raise ValueError("Finish recording before jumping.")
+            self._seek(0.0)
+        elif kind == "metronome":
+            self.metronome = intent.get("on") is True
+            send("/live/song/set/metronome", int(self.metronome))
         elif kind == "play":
             if self.take in ("countIn", "recording") or self.recording:
                 raise ValueError("Finish the take before starting playback.")
@@ -485,7 +515,8 @@ class Performance:
         elif kind in ("stop", "stopTake"):
             self._stop()
         elif kind in ("recordTake", "retake"):
-            self._start(intent.get("bars", 2), kind == "retake", intent.get("clapper") is True)
+            self._start(intent.get("bars", 2), kind == "retake", intent.get("clapper") is True,
+                        intent.get("from") == "start")
         elif kind == "keepTake":
             if self.take != "review":
                 raise ValueError("Stop the take before keeping it.")
@@ -494,11 +525,20 @@ class Performance:
                     raise ValueError("Reconnect Live to add the sync guide.")
                 send("/stagerig/clapper", float(self._marker))
             self.take = "idle"
+            # Play then starts with the take, not after it. Never jump while Live is playing.
+            if not self.rig.is_playing:
+                self._seek(self._marker)
         elif kind in ("transpose", "octave"):
             self._change_shift(intent)
         else:
             return False
         return True
+
+    def _seek(self, beat):
+        self.rig.send_osc("/live/song/set/current_song_time", float(beat))
+        self.song_time = float(beat)  # A Record tapped before Live reports back must not use the old place.
+        if self.demo:
+            self._last_tick = time.monotonic()
 
     def jump_section(self, time):
         """Seek to a reviewed Studio section without using Live's locator toggle."""
