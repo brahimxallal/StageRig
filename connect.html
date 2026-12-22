@@ -49,7 +49,7 @@ summary::after { content:"+"; font-size:20px }
 details[open] summary::after { content:"−" }
 details p { margin:0 0 14px }
 details { border-bottom:1px solid #373b42; padding:4px 0 }
-#feedback { color:#f5b700 }
+#feedback,#rigNotice { color:#f5b700 }
 [hidden] { display:none!important }
 @media(max-width:690px) {
   .console { grid-template-columns:100% }
@@ -85,6 +85,7 @@ details { border-bottom:1px solid #373b42; padding:4px 0 }
         <button id="fix" hidden>Check again</button></div>
       <div class="row" id="netRow"><h2 id="route">Network</h2><p id="netStatus"></p>
         <button id="allow" hidden>Allow phone connections</button></div>
+      <p id="rigNotice" role="alert"></p>
       <p id="feedback" role="status"></p>
     </section>
   </div>
@@ -161,6 +162,7 @@ function display(h) {
       on && !h.bridge ? 'Restart Live to load the StageRig bridge.' :
       osc.status === 'updated' ? 'Script updated. Restart Live if it was open.' :
       (osc.configured ? 'Using the library selected in Live.' : 'Using your Ableton User Library.');
+  if ($('rigNotice').textContent !== h.rig_notice) $('rigNotice').textContent = h.rig_notice;
   $('fix').hidden = osc.ok || h.demo;
   $('netRow').classList.toggle('ok', network.length > 0 && h.firewall_ok);
   $('route').textContent = !network.length ? 'No active network' : h.firewall_ok ? 'Phone link ready' : 'Check Windows Firewall';
@@ -173,7 +175,7 @@ function display(h) {
       (h.last_live_error ? '   /   ' + h.last_live_error.message : '');
 }
 function refresh() {
-  if (busy || stopped) return;
+  if (busy || stopped || document.hidden) return;
   busy = true;
   Promise.all(['/api/network','/api/health'].map(function(url) {
     return fetch(url).then(function(r) { return r.json(); });
@@ -217,6 +219,7 @@ $('quit').onclick = function() { action('shutdown'); };
 document.querySelectorAll('[data-action]').forEach(function(b) { b.onclick = function() { action(b.dataset.action); }; });
 refresh();
 timer = setInterval(refresh, 4000);
+document.addEventListener('visibilitychange', refresh);
 </script>
 </body>
 </html>

@@ -3,7 +3,6 @@ import http.server
 import json
 import math
 import os
-import platform
 import queue
 import re
 import secrets
@@ -21,6 +20,7 @@ from pathlib import Path
 
 import ableton_setup
 from performance import Performance
+from qr_svg import qr_svg
 from studio import CoverStudio
 
 VERSION = "2.0.0"
@@ -28,8 +28,6 @@ DEMO = False
 
 IS_FROZEN = bool(getattr(sys, "frozen", False))
 ASSET_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
-if ASSET_DIR not in sys.path:
-    sys.path.insert(0, ASSET_DIR)
 
 
 def _resolve_data_dir() -> str:
@@ -61,8 +59,6 @@ LAST_ERROR_PATH = os.path.join(RUNTIME_DIR, "last-error.json")
 
 os.makedirs(RUNTIME_DIR, exist_ok=True)
 
-from qr_svg import qr_svg
-
 HOST = "0.0.0.0"
 HTTP_PORT = int(os.environ.get("STAGERIG_PORT", "8765"))
 OSC_HOST = os.environ.get("STAGERIG_OSC_HOST", "127.0.0.1")
@@ -72,9 +68,26 @@ OSC_RECV_PORT = int(os.environ.get("STAGERIG_OSC_RECV", "11001"))
 
 def atomic_write_json(path: str, obj) -> None:
     tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(obj, f, indent=2, ensure_ascii=False)
-    os.replace(tmp, path)
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(obj, f, indent=2, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        for attempt in range(4):
+            try:
+                os.replace(tmp, path)
+                return
+            except PermissionError:
+                # Antivirus and backup tools on Windows hold a file open for a moment.
+                if attempt == 3:
+                    raise
+                time.sleep(0.05)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
 
 
 class Observability:
@@ -155,8 +168,13 @@ def ensure_ableton_osc_installed(force: bool = False) -> dict:
     return ableton_setup.install(BUNDLED_OSC_DIR, force)
 
 
+_firewall_ok_until = {}
+
+
 def check_firewall_ok(port: int) -> bool:
-    if platform.system().lower() != "windows":
+    if sys.platform != "win32":
+        return True
+    if _firewall_ok_until.get(port, 0) > time.monotonic():
         return True
     try:
         r = subprocess.run(
@@ -165,13 +183,16 @@ def check_firewall_ok(port: int) -> bool:
             timeout=2.5,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
+        if r.returncode == 0:
+            # The pairing window asks every few seconds. Don't start netsh each time during a gig.
+            _firewall_ok_until[port] = time.monotonic() + 60
         return r.returncode == 0
     except Exception:
         return False
 
 
 def ensure_firewall_rule_elevated(port: int, wait: bool = False) -> bool:
-    if platform.system().lower() != "windows":
+    if sys.platform != "win32":
         return True
     if check_firewall_ok(port):
         return True
@@ -209,45 +230,24 @@ def _classify_iface(name: str, ip: str):
     return ("ethernet", "Wired / Local LAN", 5)
 
 
-def get_bluetooth_pan_status(endpoints: list) -> dict:
-    bt_ep = next((e for e in endpoints if e["kind"] == "bluetooth"), None)
-    if bt_ep:
-        return {"present": True, "connected": True, "adapter": bt_ep["interface"], "ip": bt_ep["ip"], "url": bt_ep["url"]}
+_endpoint_cache = (0.0, 0, [])
 
-    if platform.system().lower() == "windows":
-        try:
-            ps = (
-                "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue | "
-                "Where-Object { $_.InterfaceDescription -match 'Bluetooth|Personal Area|PAN' -or $_.Name -match 'Bluetooth' } | "
-                "Select-Object -First 1 Name,Status | ConvertTo-Json -Compress"
-            )
-            out = subprocess.check_output(
-                ["powershell", "-NoProfile", "-Command", ps],
-                stderr=subprocess.DEVNULL,
-                timeout=3,
-                text=True, encoding="utf-8", errors="replace",
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            ).strip()
-            if out:
-                obj = json.loads(out)
-                return {
-                    "present": True,
-                    "connected": str(obj.get("Status", "")).lower() == "up",
-                    "adapter": str(obj.get("Name", "Bluetooth PAN")),
-                    "ip": None,
-                    "url": None,
-                }
-        except Exception:
-            pass
-    return {"present": False, "connected": False, "adapter": "Bluetooth PAN", "ip": None, "url": None}
+
+def cached_endpoints(port: int) -> list:
+    """Reuse a good answer for a few seconds. On Windows each lookup starts PowerShell."""
+    global _endpoint_cache
+    until, cached_port, found = _endpoint_cache
+    if not found or cached_port != port or time.monotonic() >= until:
+        found = discover_endpoints(port)
+        _endpoint_cache = (time.monotonic() + 12, port, found)
+    return found
 
 
 def discover_endpoints(port: int) -> list:
     found = []
     seen_ips = set()
-    sysname = platform.system().lower()
 
-    if sysname == "windows":
+    if sys.platform == "win32":
         try:
             ps = (
                 "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-NetIPAddress -AddressFamily IPv4 | "
@@ -517,7 +517,10 @@ class RigController:
         self.live_scenes = []
         self.listened_tracks = set()
         self.version = 0
-        self.data = json.loads(json.dumps(DEFAULT_DATA)) if DEMO else self._load_data()
+        self.storage_error = self.recovered = ""
+        self.data = json.loads(json.dumps(DEFAULT_DATA))
+        if not DEMO:
+            self._load_data()
         self.performance = Performance(self, demo=DEMO)
         self.studio = None if DEMO else CoverStudio(DATA_DIR)
         self.osc_install = ensure_ableton_osc_installed(force=False)
@@ -560,36 +563,80 @@ class RigController:
             dict(id="two", name="Chorus", armedNames=[names[1], names[3], names[7]]),
         ]
 
-    def _load_data(self) -> dict:
+    @staticmethod
+    def _read_rig(path) -> dict:
+        """Return a complete profile, or raise OSError (unreadable now) or ValueError (damaged)."""
+        with open(path, "r", encoding="utf-8") as f:
+            loaded = json.load(f)
+        if not isinstance(loaded, dict):
+            raise ValueError("Expected a rig profile")
         data = json.loads(json.dumps(DEFAULT_DATA))
-        if os.path.exists(DATA_PATH):
-            try:
-                with open(DATA_PATH, "r", encoding="utf-8") as f:
-                    loaded = json.load(f)
-                if isinstance(loaded, dict):
-                    ui = loaded.get("ui", {})
-                    if isinstance(ui, dict):
-                        if ui.get("theme") not in ("dark", "light"):
-                            ui["theme"] = "dark"
-                        data["ui"].update(ui)
-                    for k in ("trackMeta", "busMeta"):
-                        if isinstance(loaded.get(k), dict):
-                            data[k] = loaded[k]
-                    for k in ("combos", "songs"):
-                        if isinstance(loaded.get(k), list):
-                            data[k] = loaded[k]
-                    return data
-            except Exception as e:
-                obs.record_error("load-data", e)
+        ui = loaded.get("ui")
+        if isinstance(ui, dict):
+            if ui.get("theme") not in ("dark", "light"):
+                ui["theme"] = "dark"
+            data["ui"].update(ui)
+        for k, typ in (("trackMeta", dict), ("busMeta", dict), ("combos", list), ("songs", list)):
+            if isinstance(loaded.get(k), typ):
+                data[k] = loaded[k]
         return data
 
-    def _save_data(self) -> None:
-        if DEMO:
+    def _load_data(self) -> None:
+        """Load the saved rig. Until that works, _save_data refuses to replace the file."""
+        self.storage_error = ""
+        try:
+            self.data = self._read_rig(DATA_PATH)
+        except FileNotFoundError:
+            return
+        except OSError as e:
+            obs.record_error("load-data", e)
+            self.storage_error = "Your saved rig is in use by another app. Changes can't be saved until it is free."
+            return
+        except ValueError as e:
+            obs.record_error("load-data", e)
+            self._recover_data()
             return
         try:
-            atomic_write_json(DATA_PATH, self.data)
-        except Exception as e:
+            shutil.copyfile(DATA_PATH, DATA_PATH + ".bak")
+        except OSError as e:
+            obs.record_error("backup-data", e)
+
+    def _recover_data(self) -> None:
+        """Set a damaged file aside, then continue from the copy made at the last good start."""
+        try:
+            os.replace(DATA_PATH, f"{DATA_PATH}.damaged-{time.strftime('%Y%m%d-%H%M%S')}")
+        except OSError as e:
+            obs.record_error("recover-data", e)
+            self.storage_error = "Your saved rig is damaged and can't be moved. Changes won't be saved."
+            return
+        try:
+            data = self._read_rig(DATA_PATH + ".bak")
+            atomic_write_json(DATA_PATH, data)
+            self.data = data
+            self.recovered = "Your saved rig was damaged. StageRig restored the last good copy."
+        except (OSError, ValueError) as e:
+            obs.record_error("recover-data", e)
+            self.recovered = "Your saved rig was damaged. The old file was kept next to StageRig."
+
+    def _retry_load(self) -> None:
+        with self.lock:
+            if self.storage_error:
+                self._load_data()
+                if not self.storage_error:
+                    self._schedule_broadcast()
+
+    def _save_data(self, data: dict) -> None:
+        if DEMO:
+            return
+        if self.storage_error:
+            self._load_data()
+            # The caller's change was made on an empty rig. It has to start from the real one.
+            raise ValueError(self.storage_error or "Your saved rig is back. Make that change again.")
+        try:
+            atomic_write_json(DATA_PATH, data)
+        except OSError as e:
             obs.record_error("save-data", e)
+            raise ValueError("Couldn't save. Check that rig_data.json isn't open in another app.") from e
 
     def send_osc(self, address: str, *args) -> None:
         if DEMO:
@@ -740,206 +787,207 @@ class RigController:
                 continue
 
             try:
-                addr, args = osc_decode(data)
+                self._receive(*osc_decode(data))
             except Exception as e:
-                obs.record_error("osc-decode", e)
-                continue
+                # One malformed packet must never end the only thread that listens to Live.
+                obs.record_error("osc-receive", e)
 
-            obs.inc("osc_rx")
-            now = time.monotonic()
-            need_full_sync = None
-            need_burst = None
-            subscribe_idx = None
-            fetch_dev_req = None
-            changed = False
+    def _receive(self, addr, args) -> None:
+        obs.inc("osc_rx")
+        now = time.monotonic()
+        need_full_sync = None
+        need_burst = None
+        subscribe_idx = None
+        fetch_dev_req = None
+        changed = False
 
-            with self.lock:
-                was_conn = self.connected
-                self.connected = True
-                self.last_rx_mono = now
-                if not was_conn:
+        with self.lock:
+            was_conn = self.connected
+            self.connected = True
+            self.last_rx_mono = now
+            if not was_conn:
+                changed = True
+                obs.log("osc-connected")
+                if addr != "/live/song/get/track_names":
+                    need_full_sync = "reconnected"
+
+            if self.performance.receive(addr, args):
+                changed = True
+            elif addr == "/live/error":
+                msg = str(args[0]) if args else "Unknown AbletonOSC error"
+                obs.record_live_error(msg)
+                low = msg.lower()
+                if "send" in low or "index" in low:
+                    if "1" in low and self.send_slots_ok.get(1):
+                        self.send_slots_ok[1] = False
+                    elif "0" in low and self.send_slots_ok.get(0):
+                        self.send_slots_ok[0] = False
+                changed = True
+            elif addr == "/live/startup":
+                need_full_sync = "live-startup"
+            elif addr == "/live/test":
+                pass
+            elif addr == "/live/song/get/tempo" and args:
+                v = round(float(args[0]), 1)
+                if v != self.tempo:
+                    self.tempo = v
                     changed = True
-                    obs.log("osc-connected")
-                    if addr != "/live/song/get/track_names":
-                        need_full_sync = "reconnected"
-
-                if self.performance.receive(addr, args):
+            elif addr == "/live/song/get/is_playing" and args:
+                v = bool(args[0])
+                if v != self.is_playing:
+                    self.is_playing = v
                     changed = True
-                elif addr == "/live/error":
-                    msg = str(args[0]) if args else "Unknown AbletonOSC error"
-                    obs.record_live_error(msg)
-                    low = msg.lower()
-                    if "send" in low or "index" in low:
-                        if "1" in low and self.send_slots_ok.get(1):
-                            self.send_slots_ok[1] = False
-                        elif "0" in low and self.send_slots_ok.get(0):
-                            self.send_slots_ok[0] = False
+            elif addr == "/live/song/get/scenes/name":
+                scenes = [{"index": i, "name": str(nm).strip()} for i, nm in enumerate(args) if str(nm).strip()]
+                if scenes != self.live_scenes:
+                    self.live_scenes = scenes
                     changed = True
-                elif addr == "/live/startup":
-                    need_full_sync = "live-startup"
-                elif addr == "/live/test":
-                    pass
-                elif addr == "/live/song/get/tempo" and args:
-                    v = round(float(args[0]), 1)
-                    if v != self.tempo:
-                        self.tempo = v
+            elif addr == "/live/song/get/track_names":
+                sig = tuple(str(x) for x in args)
+                if sig != self.last_track_sig:
+                    is_switch = self.last_track_sig is not None
+                    self.last_track_sig = sig
+                    self.num_tracks = len(sig)
+                    self.performance.reset()
+                    self.raw_tracks.clear()
+                    self.device_params.clear()
+                    self.listened_tracks.clear()
+                    self.send_slots_ok = {0: True, 1: True}
+                    need_burst = len(sig)
+                    changed = True
+                    if is_switch:
+                        obs.inc("set_switches")
+                        obs.log("live-set-auto-remapped", track_count=len(sig), tracks=list(sig[:8]))
+            elif addr.startswith("/live/track/get/") and args:
+                idx = int(args[0])
+                if not 0 <= idx < self.num_tracks:
+                    return  # Late listener response from the previous Set.
+                t = self._ensure_track(idx)
+                prop = addr[len("/live/track/get/"):]
+                if prop == "has_midi_input" and len(args) > 1:
+                    v = bool(args[1])
+                    if t["has_midi_input"] != v:
+                        t["has_midi_input"] = v
                         changed = True
-                elif addr == "/live/song/get/is_playing" and args:
-                    v = bool(args[0])
-                    if v != self.is_playing:
-                        self.is_playing = v
+                    if v and t["can_be_armed"]:
+                        subscribe_idx = idx
+                        for attr in ("input_routing_type", "input_routing_channel", "devices/name"):
+                            self.send_osc("/live/track/get/" + attr, idx)
+                        for slot, available in self.send_slots_ok.items():
+                            if available:
+                                self.send_osc("/live/track/get/send", idx, slot)
+                    elif t["can_be_armed"]:
+                        # A vocalist may arm an audio track for a remote take.
+                        self.send_osc("/live/track/start_listen/arm", idx)
+                elif prop == "can_be_armed" and len(args) > 1:
+                    v = bool(args[1])
+                    if v:
+                        self.send_osc("/live/track/get/arm", idx)
+                    if t["can_be_armed"] != v:
+                        t["can_be_armed"] = v
                         changed = True
-                elif addr == "/live/song/get/scenes/name":
-                    scenes = [{"index": i, "name": str(nm).strip()} for i, nm in enumerate(args) if str(nm).strip()]
-                    if scenes != self.live_scenes:
-                        self.live_scenes = scenes
+                elif prop == "name" and len(args) > 1:
+                    v = str(args[1])
+                    if t["raw_name"] != v:
+                        t["raw_name"] = v
+                        if self.last_track_sig is not None and idx < len(self.last_track_sig):
+                            sig_l = list(self.last_track_sig)
+                            sig_l[idx] = v
+                            self.last_track_sig = tuple(sig_l)
                         changed = True
-                elif addr == "/live/song/get/track_names":
-                    sig = tuple(str(x) for x in args)
-                    if sig != self.last_track_sig:
-                        is_switch = self.last_track_sig is not None
-                        self.last_track_sig = sig
-                        self.num_tracks = len(sig)
-                        self.performance.reset()
-                        self.raw_tracks.clear()
-                        self.device_params.clear()
-                        self.listened_tracks.clear()
-                        self.send_slots_ok = {0: True, 1: True}
-                        need_burst = len(sig)
+                elif prop == "arm" and len(args) > 1:
+                    v = bool(args[1])
+                    if t["arm"] != v:
+                        t["arm"] = v
                         changed = True
-                        if is_switch:
-                            obs.inc("set_switches")
-                            obs.log("live-set-auto-remapped", track_count=len(sig), tracks=list(sig[:8]))
-                elif addr.startswith("/live/track/get/") and args:
-                    idx = int(args[0])
-                    if not 0 <= idx < self.num_tracks:
-                        continue  # Late listener response from the previous Set.
-                    t = self._ensure_track(idx)
-                    prop = addr[len("/live/track/get/"):]
-                    if prop == "has_midi_input" and len(args) > 1:
-                        v = bool(args[1])
-                        if t["has_midi_input"] != v:
-                            t["has_midi_input"] = v
-                            changed = True
-                        if v and t["can_be_armed"]:
-                            subscribe_idx = idx
-                            for attr in ("input_routing_type", "input_routing_channel", "devices/name"):
-                                self.send_osc("/live/track/get/" + attr, idx)
-                            for slot, available in self.send_slots_ok.items():
-                                if available:
-                                    self.send_osc("/live/track/get/send", idx, slot)
-                        elif t["can_be_armed"]:
-                            # A vocalist may arm an audio track for a remote take.
-                            self.send_osc("/live/track/start_listen/arm", idx)
-                    elif prop == "can_be_armed" and len(args) > 1:
-                        v = bool(args[1])
-                        if v:
-                            self.send_osc("/live/track/get/arm", idx)
-                        if t["can_be_armed"] != v:
-                            t["can_be_armed"] = v
-                            changed = True
-                    elif prop == "name" and len(args) > 1:
-                        v = str(args[1])
-                        if t["raw_name"] != v:
-                            t["raw_name"] = v
-                            if self.last_track_sig is not None and idx < len(self.last_track_sig):
-                                sig_l = list(self.last_track_sig)
-                                sig_l[idx] = v
-                                self.last_track_sig = tuple(sig_l)
-                            changed = True
-                    elif prop == "arm" and len(args) > 1:
-                        v = bool(args[1])
-                        if t["arm"] != v:
-                            t["arm"] = v
-                            changed = True
-                    elif prop == "mute" and len(args) > 1:
-                        v = bool(args[1])
-                        if t["mute"] != v:
-                            t["mute"] = v
-                            changed = True
-                    elif prop == "solo" and len(args) > 1:
-                        v = bool(args[1])
-                        if t["solo"] != v:
-                            t["solo"] = v
-                            changed = True
-                    elif prop == "volume" and len(args) > 1:
-                        v = round(float(args[1]), 4)
-                        if t["volume"] != v:
-                            t["volume"] = v
-                            changed = True
-                    elif prop == "color" and len(args) > 1:
-                        v = int_to_hex_color(args[1])
-                        if t["color"] != v:
-                            t["color"] = v
-                            changed = True
-                    elif prop == "input_routing_type" and len(args) > 1:
-                        v = str(args[1])
-                        if t["input_type"] != v:
-                            t["input_type"] = v
-                            changed = True
-                    elif prop == "input_routing_channel" and len(args) > 1:
-                        v = str(args[1])
-                        if t["input_channel"] != v:
-                            t["input_channel"] = v
-                            changed = True
-                    elif prop == "devices/name":
-                        v = [str(x) for x in args[1:]]
-                        if t["devices"] != v:
-                            self.device_params = {k: dp for k, dp in self.device_params.items() if k[0] != idx}
-                            t["devices_can_chain"] = []
-                            t["devices"] = v
-                            changed = True
-                        # Include previously empty tracks and same-name rack replacements.
-                        if v:
-                            self.send_osc("/live/track/get/devices/can_have_chains", idx)
-                    elif prop == "devices/can_have_chains":
-                        v = [bool(x) for x in args[1:]]
-                        if len(v) != len(t["devices"]):
-                            continue
-                        if t["devices_can_chain"] != v:
-                            t["devices_can_chain"] = v
-                            changed = True
-                        for di, can_c in enumerate(v):
-                            if can_c:
-                                fetch_dev_req = (idx, di)
-                                break
-                    elif prop == "send" and len(args) > 2:
-                        sid = int(args[1])
-                        val = round(float(args[2]), 4)
-                        if sid == 0 and t["send_a"] != val:
-                            t["send_a"] = val
-                            changed = True
-                        elif sid == 1 and t["send_b"] != val:
-                            t["send_b"] = val
-                            changed = True
-                elif addr.startswith("/live/device/get/parameters/") and len(args) >= 2:
-                    t_idx = int(args[0])
-                    d_idx = int(args[1])
-                    if not 0 <= d_idx < len(self.raw_tracks.get(t_idx, {}).get("devices", [])):
-                        continue
-                    dp = self._ensure_dev_params(t_idx, d_idx)
-                    kind = addr[len("/live/device/get/parameters/"):]
-                    if kind in ("name", "value", "min", "max"):
-                        key = kind + "s"
-                        values = [str(x) if kind == "name" else float(x) for x in args[2:]]
-                        if dp[key] != values:
-                            dp[key] = values
-                            changed = True
+                elif prop == "mute" and len(args) > 1:
+                    v = bool(args[1])
+                    if t["mute"] != v:
+                        t["mute"] = v
+                        changed = True
+                elif prop == "solo" and len(args) > 1:
+                    v = bool(args[1])
+                    if t["solo"] != v:
+                        t["solo"] = v
+                        changed = True
+                elif prop == "volume" and len(args) > 1:
+                    v = round(float(args[1]), 4)
+                    if t["volume"] != v:
+                        t["volume"] = v
+                        changed = True
+                elif prop == "color" and len(args) > 1:
+                    v = int_to_hex_color(args[1])
+                    if t["color"] != v:
+                        t["color"] = v
+                        changed = True
+                elif prop == "input_routing_type" and len(args) > 1:
+                    v = str(args[1])
+                    if t["input_type"] != v:
+                        t["input_type"] = v
+                        changed = True
+                elif prop == "input_routing_channel" and len(args) > 1:
+                    v = str(args[1])
+                    if t["input_channel"] != v:
+                        t["input_channel"] = v
+                        changed = True
+                elif prop == "devices/name":
+                    v = [str(x) for x in args[1:]]
+                    if t["devices"] != v:
+                        self.device_params = {k: dp for k, dp in self.device_params.items() if k[0] != idx}
+                        t["devices_can_chain"] = []
+                        t["devices"] = v
+                        changed = True
+                    # Include previously empty tracks and same-name rack replacements.
+                    if v:
+                        self.send_osc("/live/track/get/devices/can_have_chains", idx)
+                elif prop == "devices/can_have_chains":
+                    v = [bool(x) for x in args[1:]]
+                    if len(v) != len(t["devices"]):
+                        return
+                    if t["devices_can_chain"] != v:
+                        t["devices_can_chain"] = v
+                        changed = True
+                    for di, can_c in enumerate(v):
+                        if can_c:
+                            fetch_dev_req = (idx, di)
+                            break
+                elif prop == "send" and len(args) > 2:
+                    sid = int(args[1])
+                    val = round(float(args[2]), 4)
+                    if sid == 0 and t["send_a"] != val:
+                        t["send_a"] = val
+                        changed = True
+                    elif sid == 1 and t["send_b"] != val:
+                        t["send_b"] = val
+                        changed = True
+            elif addr.startswith("/live/device/get/parameters/") and len(args) >= 2:
+                t_idx = int(args[0])
+                d_idx = int(args[1])
+                if not 0 <= d_idx < len(self.raw_tracks.get(t_idx, {}).get("devices", [])):
+                    return
+                dp = self._ensure_dev_params(t_idx, d_idx)
+                kind = addr[len("/live/device/get/parameters/"):]
+                if kind in ("name", "value", "min", "max"):
+                    key = kind + "s"
+                    values = [str(x) if kind == "name" else float(x) for x in args[2:]]
+                    if dp[key] != values:
+                        dp[key] = values
+                        changed = True
 
-            if need_full_sync is not None:
-                self.request_full_sync(need_full_sync, reset_sig=True)
-            elif need_burst is not None:
-                self._query_all_tracks_burst(need_burst)
-                self.send_osc("/live/song/get/tempo")
-                self.send_osc("/live/song/get/is_playing")
-                self.send_osc("/live/song/start_listen/tempo")
-                self.send_osc("/live/song/start_listen/is_playing")
-            if subscribe_idx is not None:
-                self._subscribe_track_listeners(subscribe_idx)
-            if fetch_dev_req is not None:
-                self.request_device_params(*fetch_dev_req)
-            if changed:
-                self._schedule_broadcast(immediate=False)
+        if need_full_sync is not None:
+            self.request_full_sync(need_full_sync, reset_sig=True)
+        elif need_burst is not None:
+            self._query_all_tracks_burst(need_burst)
+            self.send_osc("/live/song/get/tempo")
+            self.send_osc("/live/song/get/is_playing")
+            self.send_osc("/live/song/start_listen/tempo")
+            self.send_osc("/live/song/start_listen/is_playing")
+        if subscribe_idx is not None:
+            self._subscribe_track_listeners(subscribe_idx)
+        if fetch_dev_req is not None:
+            self.request_device_params(*fetch_dev_req)
+        if changed:
+            self._schedule_broadcast(immediate=False)
 
     def _heartbeat_loop(self) -> None:
         tick = 0
@@ -954,6 +1002,7 @@ class RigController:
                 obs.record_error("transport-poll", exc)
             if DEMO or tick % 3:
                 continue
+            self._retry_load()
             now = time.monotonic()
             with self.lock:
                 age = (now - self.last_rx_mono) if self.last_rx_mono > 0 else 999.0
@@ -1077,6 +1126,8 @@ class RigController:
             return {
                 **self.performance.snapshot(),
                 "demo": DEMO,
+                "storage_error": self.storage_error,
+                "recovered": self.recovered,
                 "connected": self.connected,
                 "version": self.version,
                 "tempo": self.tempo,
@@ -1257,15 +1308,19 @@ class RigController:
                         self.send_osc("/live/track/set/arm", t["index"], 0)
                         self.raw_tracks[t["index"]]["arm"] = False
 
+                skipped = 0
                 for raw_nm, lv in levels.items():
                     idx = by_name.get(raw_nm)
                     if idx not in target_set:
                         continue
                     track = next(t for t in tracks if t["index"] == idx)
                     for saved in lv.get("macros", []):
+                        # Find the rack by name. Its slot moves when transpose adds a Pitch device.
                         macro = next((m for m in track["macros"] if m["name"] == saved["name"]
-                                      and m["param"] == saved["param"] and m["device"] == saved.get("device")), None)
-                        if macro and saved.get("rack") == track["devices"][macro["device"]]:
+                                      and m["param"] == saved["param"]), None)
+                        if not macro or saved.get("rack") != track["devices"][macro["device"]]:
+                            skipped += 1
+                        else:
                             value = min(macro["max"], max(macro["min"], float(saved["value"])))
                             self.send_osc("/live/device/set/parameter/value", idx, macro["device"], macro["param"], value)
                             self.device_params[idx, macro["device"]]["values"][macro["param"]] = value
@@ -1282,12 +1337,15 @@ class RigController:
                         self.send_osc("/live/track/set/send", idx, 1, v)
                         self.raw_tracks[idx]["send_b"] = round(v, 4)
 
+                self.performance.error = (
+                    "Some rack controls changed in Live, so their saved positions were left alone." if skipped else "")
+
                 if bpm is not None:
                     b = max(40.0, min(260.0, float(bpm)))
                     self.send_osc("/live/song/set/tempo", b)
                     self.tempo = round(b, 1)
 
-                obs.log("snapshot-recalled", label=intent.get("label", ""), armed=sorted(target_set), bpm=bpm)
+                obs.log("snapshot-recalled", label=intent.get("label", ""), armed=sorted(target_set), bpm=bpm, macros_skipped=skipped)
 
             self._schedule_broadcast(immediate=True)
             return self.get_snapshot()
@@ -1295,19 +1353,26 @@ class RigController:
         if kind == "configure":
             validate_config(intent)
             with self.lock:
+                # Edit a copy, so a failed save never leaves phones showing unsaved changes.
+                data = {key: value.copy() for key, value in self.data.items()}
                 if "ui" in intent and isinstance(intent["ui"], dict):
-                    self.data["ui"].update(intent["ui"])
+                    data["ui"].update(intent["ui"])
                 for key in ("trackMeta", "busMeta"):
                     if key in intent and isinstance(intent[key], dict):
                         for k, v in intent[key].items():
                             if v is None:
-                                self.data[key].pop(k, None)
+                                data[key].pop(k, None)
                             else:
-                                self.data[key][k] = v
+                                data[key][k] = v
                 for key in ("combos", "songs"):
                     if key in intent and isinstance(intent[key], list):
-                        self.data[key] = intent[key]
-                self._save_data()
+                        data[key] = intent[key]
+                try:
+                    self._save_data(data)
+                except ValueError:
+                    self._schedule_broadcast()
+                    raise
+                self.data = data
             obs.log("config-updated", keys=list(intent.keys()))
             self._schedule_broadcast(immediate=True)
             return self.get_snapshot()
@@ -1334,11 +1399,12 @@ class RigController:
             "bridge": self.performance.snapshot().get("bridge"),
             "status": "healthy" if self.connected else "degraded",
             "host": socket.gethostname(),
-            "platform": platform.system(),
+            "platform": {"win32": "Windows", "darwin": "macOS"}.get(sys.platform, "Linux"),
             "frozen_exe": IS_FROZEN,
             "http_port": HTTP_PORT,
             "firewall_ok": DEMO or check_firewall_ok(HTTP_PORT),
             "osc_install": self.osc_install,
+            "rig_notice": self.storage_error or self.recovered,
             "osc_connected": self.connected,
             "last_osc_rx_ms": age_ms,
             "buses": len(buses),
@@ -1380,6 +1446,7 @@ ICON_SVG = (
 class StageHTTPServer(http.server.ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
+    request_queue_size = 64  # Several phones can reconnect at the same moment.
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -1410,6 +1477,7 @@ class StageHTTPServer(http.server.ThreadingHTTPServer):
 
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    disable_nagle_algorithm = True  # Headers and body are separate writes. Don't wait for an ACK between them.
 
     def handle(self):
         try:
@@ -1511,14 +1579,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._send_bytes(f.read(), "text/html; charset=utf-8")
             return
         if path == "/api/network":
-            eps = discover_endpoints(HTTP_PORT)
-            bt_pan = get_bluetooth_pan_status(eps)
+            eps = cached_endpoints(HTTP_PORT)
             self._send_json({
                 "hostname": socket.gethostname(),
                 "mdns_url": f"http://{socket.gethostname().lower()}.local:{HTTP_PORT}",
                 "usb_adb_url": f"http://127.0.0.1:{HTTP_PORT}",
                 "port": HTTP_PORT,
-                "bluetooth_pan": bt_pan,
                 "endpoints": eps,
             })
             return
@@ -1541,6 +1607,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     self._send_bytes(f.read(), ct, cache="public, max-age=86400")
                 return
             self._send_json({"error": "font not found"}, 404)
+            return
+        if path == "/awake.js":
+            self._send_bytes(Path(ASSET_DIR, "awake.js").read_bytes(), "text/javascript; charset=utf-8")
             return
         if path == "/manifest.json":
             self._send_bytes(MANIFEST_JSON, "application/manifest+json")
@@ -1597,13 +1666,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.wfile.flush()
                 while self._role() == "control":
                     try:
-                        msg = q.get(timeout=12.0)
+                        msg = q.get(timeout=3.0)
                         if self._role() != "control":
                             break
                         self.wfile.write(msg.encode("utf-8"))
                         self.wfile.flush()
                     except queue.Empty:
-                        self.wfile.write(b": keepalive\n\n")
+                        # A named event, so the phone can tell a quiet rig from a dead link.
+                        self.wfile.write(b"event: ping\ndata: 1\n\n")
                         self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
                 pass
@@ -1683,17 +1753,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     self._send_json({"ok": False, "error": "Open Ableton Live manually."}, 400)
                 return
             if action == "bt-pan":
-                if platform.system().lower() == "windows":
+                if sys.platform == "win32":
                     subprocess.Popen(["control.exe", "printers"], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                 self._send_json({"ok": True})
                 return
             if action == "bt-settings":
-                if platform.system().lower() == "windows":
+                if sys.platform == "win32":
                     os.startfile("ms-settings:bluetooth")
                 self._send_json({"ok": True})
                 return
             if action == "hotspot-settings":
-                if platform.system().lower() == "windows":
+                if sys.platform == "win32":
                     os.startfile("ms-settings:network-mobilehotspot")
                 self._send_json({"ok": True})
                 return

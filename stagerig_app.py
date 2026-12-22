@@ -2,7 +2,6 @@ import argparse
 import http.client
 import json
 import os
-import platform
 import subprocess
 import sys
 import threading
@@ -14,7 +13,7 @@ import server
 
 def matching_server(port: int, demo: bool) -> bool:
     """Only reuse our own server in the requested mode, never an arbitrary HTTP 200."""
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=4)
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=8)
     try:
         try:
             conn.connect()
@@ -42,7 +41,7 @@ def matching_server(port: int, demo: bool) -> bool:
 
 
 def open_desktop_window(url: str) -> None:
-    if platform.system().lower() == "windows":
+    if sys.platform == "win32":
         candidates = [
             os.path.expandvars(r"%ProgramFiles%\Google\Chrome\Application\chrome.exe"),
             os.path.expandvars(r"%ProgramFiles(x86)%\Google\Chrome\Application\chrome.exe"),

@@ -1,7 +1,6 @@
 import argparse
 import json
 import os
-import platform
 import socket
 import subprocess
 import sys
@@ -62,24 +61,24 @@ def _is_udp_in_use(port: int) -> bool:
 
 
 def _windows_firewall_status(port: int) -> str:
-    if platform.system().lower() != "windows":
+    if sys.platform != "win32":
         return "N/A (non-Windows)"
     try:
         r = subprocess.run(
-            ["netsh", "advfirewall", "firewall", "show", "rule", "name=StageRig-HTTP-8765"],
+            ["netsh", "advfirewall", "firewall", "show", "rule", f"name=StageRig-HTTP-{port}"],
             capture_output=True,
             timeout=3,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         if r.returncode == 0:
-            return f"OK (StageRig-HTTP-8765 allows inbound TCP {port} on Private/Domain/Public)"
+            return f"OK (StageRig-HTTP-{port} allows inbound TCP {port})"
         return "MISSING"
     except Exception as e:
         return f"CHECK_FAILED ({type(e).__name__})"
 
 
 def run_doctor(port: int = 8765):
-    print(f"OS        : {platform.system()} {platform.release()} | Python {sys.version.split()[0]}")
+    print(f"OS        : {sys.platform} | Python {sys.version.split()[0]}")
     print(f"Host      : {socket.gethostname()}")
     rs_dirs = find_remote_scripts_dirs()
     osc_found = [os.path.join(d, "AbletonOSC") for d in rs_dirs if os.path.isfile(os.path.join(d, "AbletonOSC", "__init__.py"))]
@@ -101,7 +100,7 @@ def run_doctor(port: int = 8765):
 
     fw = _windows_firewall_status(port)
     if fw == "MISSING":
-        print(f"Firewall  : MISSING RULE FOR TCP {port} -> Hotspot/Bluetooth PAN phones may be blocked! Run C:\\StageRig\\Allow-Firewall.ps1.")
+        print(f"Firewall  : MISSING RULE FOR TCP {port} -> Hotspot/Bluetooth PAN phones may be blocked! Run scripts\\Allow-Firewall.ps1.")
     else:
         print(f"Firewall  : {fw}")
 

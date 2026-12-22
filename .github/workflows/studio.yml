@@ -1,0 +1,20 @@
+name: Cover Studio
+
+# Downloads about 300 MB, so it only runs when the audio tools change.
+on:
+  workflow_dispatch:
+  push:
+    paths: [studio.py, scripts/studio_audio.py, tests/studio_check.py, .github/workflows/studio.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  studio:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python tests/studio_check.py

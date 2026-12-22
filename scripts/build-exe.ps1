@@ -55,7 +55,7 @@ VSVersionInfo(ffi=FixedFileInfo(filevers=($tuple), prodvers=($tuple)), kids=[
         '--name','StageRig','--icon',"$root\stagerig.ico",'--version-file',"$stage\version.txt",
         '--paths',$root,'--distpath',$dist,'--workpath',"$stage\work",'--specpath',$stage,
         '--add-data',"$root\ui.html;.",'--add-data',"$root\connect.html;.",
-        '--add-data',"$root\band.html;.",'--add-data',"$root\fonts\fonts.css;fonts",
+        '--add-data',"$root\band.html;.",'--add-data',"$root\awake.js;.",'--add-data',"$root\fonts\fonts.css;fonts",
         '--add-data',"$root\fonts\*.woff2;fonts",
         '--add-data',"$root\scripts\studio_audio.py;scripts",
         '--add-data',"$stage\AbletonOSC;bundled\AbletonOSC",

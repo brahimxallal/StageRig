@@ -1,0 +1,151 @@
+"""Saved rigs, malformed OSC packets and snapshot recall. No ports or user data."""
+
+import json
+import os
+import re
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import server
+from performance import Performance
+
+ROOT = Path(__file__).resolve().parent.parent
+RIG = {"ui": {"theme": "light"}, "combos": [{"id": "c", "name": "Verse"}], "songs": [{"id": "s", "name": "Song"}]}
+
+
+def controller():
+    rig = server.RigController.__new__(server.RigController)
+    rig.lock = threading.RLock()
+    rig.connected, rig.is_playing, rig.tempo = True, False, 120
+    rig.last_rx_mono, rig.version = 0.0, 0
+    rig.last_track_sig, rig.num_tracks = ("Keys",), 1
+    rig.raw_tracks, rig.device_params = {}, {}
+    rig.listened_tracks, rig.live_scenes = set(), []
+    rig.send_slots_ok = {0: True, 1: True}
+    rig.storage_error = rig.recovered = ""
+    rig.data = json.loads(json.dumps(server.DEFAULT_DATA))
+    rig.send_osc, rig._schedule_broadcast = Mock(), Mock()
+    rig.performance = Performance(rig)
+    return rig
+
+
+class StorageTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name, "rig_data.json")
+        for target in (patch.object(server, "DATA_PATH", str(self.path)), patch.object(server, "obs")):
+            target.start()
+            self.addCleanup(target.stop)
+        self.rig = controller()
+
+    def files(self):
+        return sorted(p.name for p in self.path.parent.iterdir())
+
+    def test_locked_file_is_never_replaced_by_an_empty_rig(self):
+        self.path.write_text(json.dumps(RIG))
+        with patch.object(server.RigController, "_read_rig", side_effect=PermissionError("locked")):
+            self.rig._load_data()
+            self.assertIn("in use", self.rig.storage_error)
+            with self.assertRaisesRegex(ValueError, "in use"):
+                self.rig.perform({"type": "configure", "ui": {"haptics": False}})
+            self.rig._retry_load()
+            self.assertTrue(self.rig.storage_error)
+        self.assertEqual(json.loads(self.path.read_text()), RIG)
+        # The lock is gone. The rig returns before any change is accepted.
+        with self.assertRaisesRegex(ValueError, "again"):
+            self.rig.perform({"type": "configure", "combos": []})
+        self.assertEqual(self.rig.get_snapshot()["combos"], RIG["combos"])
+        self.rig.perform({"type": "configure", "ui": {"haptics": False}})
+        saved = json.loads(self.path.read_text())
+        self.assertEqual((saved["combos"], saved["songs"], saved["ui"]["haptics"]), (RIG["combos"], RIG["songs"], False))
+
+    def test_damaged_file_is_kept_and_the_last_good_copy_returns(self):
+        self.path.write_text(json.dumps(RIG))
+        self.rig._load_data()
+        self.assertEqual(self.files(), ["rig_data.json", "rig_data.json.bak"])
+        for damage in ('{"combos": [', "[]"):
+            self.path.write_text(damage)
+            rig = controller()
+            rig._load_data()
+            self.assertEqual(rig.data["combos"], RIG["combos"])
+            self.assertIn("last good copy", rig.recovered)
+            self.assertEqual(rig.storage_error, "")
+            self.assertEqual(json.loads(self.path.read_text())["songs"], RIG["songs"])
+        self.assertTrue(any(".damaged-" in name for name in self.files()))
+
+    def test_first_start_saves_normally(self):
+        self.rig._load_data()
+        self.assertEqual((self.rig.storage_error, self.rig.recovered), ("", ""))
+        self.rig.perform({"type": "configure", "songs": RIG["songs"]})
+        self.assertEqual(json.loads(self.path.read_text())["songs"], RIG["songs"])
+
+    def test_failed_save_is_reported_undone_and_leaves_no_file(self):
+        self.path.write_text(json.dumps(RIG))
+        self.rig._load_data()
+        with patch.object(server.os, "replace", side_effect=PermissionError()), patch.object(server.time, "sleep"):
+            with self.assertRaisesRegex(ValueError, "Couldn't save"):
+                self.rig.perform({"type": "configure", "combos": [], "trackMeta": {"Keys": {"label": "A"}}})
+        self.assertEqual(self.rig.data["combos"], RIG["combos"])
+        self.assertEqual(self.rig.data["trackMeta"], {})
+        self.assertEqual(json.loads(self.path.read_text()), RIG)
+        self.assertEqual(self.files(), ["rig_data.json", "rig_data.json.bak"])
+
+
+class RigTests(unittest.TestCase):
+    def test_malformed_packets_never_stop_reception(self):
+        rig = controller()
+        packets = [b"", b"\x00\x01", server.osc_encode("/live/track/get/arm", "x", 1),
+                   server.osc_encode("/live/song/get/tempo", "fast"), server.osc_encode("/live/song/get/tempo", 97.0)]
+
+        def recv(size):
+            if len(packets) == 1:
+                rig._running = False
+            return packets.pop(0), ("127.0.0.1", 0)
+
+        rig.recv_sock, rig._running = Mock(), True
+        rig.recv_sock.recvfrom.side_effect = recv
+        with patch.object(server, "obs"):
+            rig._recv_loop()
+        self.assertEqual(rig.tempo, 97)
+
+    def test_recall_finds_macros_after_the_rack_moves(self):
+        rig = controller()
+        params = dict(names=["Device On", "Space"], values=[1, 5], mins=[0, 0], maxs=[1, 127])
+        rig._ensure_track(0).update(raw_name="Keys", has_midi_input=True, devices=["Rack"], devices_can_chain=[True])
+        rig.device_params[0, 0] = params
+        recall = {"type": "recallSnapshot", "armedNames": ["Keys"], "levels": {"Keys": {"volume": 0.5, "macros": [
+            {"device": 0, "rack": "Rack", "name": "Space", "param": 1, "value": 80}]}}}
+        # Transpose puts a Pitch device before the rack.
+        rig.raw_tracks[0].update(devices=["Pitch", "Rack"], devices_can_chain=[False, True])
+        rig.device_params = {(0, 1): params}
+        with patch.object(server, "obs"):
+            rig.perform(recall)
+            rig.send_osc.assert_any_call("/live/device/set/parameter/value", 0, 1, 1, 80.0)
+            self.assertEqual(rig.performance.error, "")
+            rig.raw_tracks[0]["devices"] = ["Pitch", "Other"]
+            rig.send_osc.reset_mock()
+            rig.perform(recall)
+        self.assertNotIn("/live/device/set/parameter/value", [c.args[0] for c in rig.send_osc.call_args_list])
+        self.assertIn("left alone", rig.performance.error)
+
+
+class SourceTests(unittest.TestCase):
+    def test_no_wmi_platform_calls(self):
+        """On Windows, Python 3.12 can crash when platform.system() runs in a short-lived thread."""
+        for path in [*ROOT.glob("*.py"), *ROOT.glob("scripts/*.py")]:
+            self.assertIsNone(re.search(r"^\s*(import platform|from platform )|(?<!sys\.)\bplatform\.\w+\(",
+                                        path.read_text(encoding="utf-8"), re.M), path.name)
+
+    def test_every_page_asset_is_packaged(self):
+        build = (ROOT / "scripts/build-exe.ps1").read_text(encoding="utf-8")
+        for name in ("ui.html", "connect.html", "band.html", "awake.js"):
+            self.assertTrue(os.path.isfile(ROOT / name))
+            self.assertIn(f"$root\\{name};.", build)
+
+
+if __name__ == "__main__":
+    unittest.main()

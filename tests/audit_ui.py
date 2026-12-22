@@ -1,5 +1,6 @@
 import os
-import re, sys
+import re
+import sys
 
 def rel_lum(hex_c: str) -> float:
     h = hex_c.lstrip("#")

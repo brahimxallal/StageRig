@@ -1,4 +1,6 @@
 # Run after build-exe.ps1. Pass the original v1.0.0 portable as -LegacyExe to test migration.
+# Quit StageRig first. Setup stops any copy that is running, and this test starts its own on port 8765.
+# That copy installs AbletonOSC in your User Library, as StageRig always does.
 param(
     [string]$LegacyExe,
     [string]$Iscc
@@ -34,8 +36,10 @@ try {
     $iss = Get-Content -Raw -LiteralPath "$PSScriptRoot\StageRig.iss"
     $iss = $iss.Replace('UsePreviousAppDir=yes', "UsePreviousAppDir=no`nUninstallable=no`nCreateUninstallRegKey=no")
     $iss = $iss.Replace('DefaultDirName={localappdata}\Programs\StageRig', 'DefaultDirName={src}\fallback')
+    # Never touch the real Desktop or Downloads folder.
+    $iss = $iss.Replace("'{userdesktop}'", "'{src}\desktop'").Replace("'{%USERPROFILE}\Downloads'", "'{src}\downloads'")
     $iss = $iss -replace '(?s)\[Icons\].*?\[Code\]', '[Code]'
-    if ($iss -match '\[(Icons|Run|Registry)\]|\{localappdata\}' -or $iss -notmatch 'Uninstallable=no') {
+    if ($iss -match '\[(Icons|Run|Registry)\]|\{localappdata\}|\{userdesktop\}|USERPROFILE' -or $iss -notmatch 'Uninstallable=no') {
         throw 'Installer template changed. Check isolation before testing.'
     }
     $script = "$test\scripts\StageRig.iss"
@@ -55,12 +59,35 @@ try {
         }
         Copy-Item -LiteralPath $LegacyExe -Destination "$app\StageRig.exe" -Force
     }
+    if ($LegacyExe) {
+        # A copy in another usual place moves too, and its rig arrives when none is installed.
+        New-Item -ItemType Directory -Path "$src\desktop" | Out-Null
+        Copy-Item -LiteralPath $LegacyExe -Destination "$src\desktop\StageRig.exe"
+        Set-Content -Encoding ascii -LiteralPath "$src\desktop\rig_data.json" -Value '{"combos":[{"name":"desktop"}]}'
+        Remove-Item -LiteralPath "$app\rig_data.json"
+        Invoke-IsolatedSetup $setup $app
+        if (-not (Test-Path -LiteralPath "$src\desktop\StageRig.exe.bak") -or
+            (Get-Content -Raw -LiteralPath "$app\rig_data.json") -notmatch 'desktop') {
+            throw 'StageRig 1 on the Desktop was not migrated.'
+        }
+    }
     Set-Content -Encoding ascii -LiteralPath "$app\rig_data.json" -Value '{"songs":[{"name":"saved"}]}'
     Set-Content -Encoding ascii -LiteralPath "$src\StageRig.exe" -Value 'unrelated executable'
     $profileHash = (Get-FileHash -LiteralPath "$app\rig_data.json").Hash
     $unrelatedHash = (Get-FileHash -LiteralPath "$src\StageRig.exe").Hash
     Invoke-IsolatedSetup $setup $app
+    # Upgrade a copy that is running in the background.
+    $running = Start-Process -FilePath "$app\StageRig.exe" -ArgumentList '--background','--no-uac' -PassThru
+    $health = $null
+    foreach ($attempt in 1..60) {
+        try { $health = Invoke-RestMethod 'http://127.0.0.1:8765/api/health' -TimeoutSec 10; break } catch { Start-Sleep -Milliseconds 500 }
+    }
+    if ($health.version -ne $version) { throw 'The installed StageRig did not start.' }
+    $timer = [Diagnostics.Stopwatch]::StartNew()
     Invoke-IsolatedSetup $setup $app
+    if (-not $running.WaitForExit(1000)) { throw 'Setup left the old StageRig running.' }
+    if ($timer.Elapsed.TotalSeconds -gt 25) { throw "Upgrading a running StageRig took $($timer.Elapsed.TotalSeconds) seconds." }
+    Write-Output "Upgraded a running copy in $([int]$timer.Elapsed.TotalSeconds) seconds."
     & $Iscc /Q /DAppVersion=0.0.1 /FOlder-Setup $script
     if ($LASTEXITCODE) { throw 'Downgrade fixture compilation failed.' }
     Invoke-IsolatedSetup "$test\dist\Older-Setup.exe" $app 7
@@ -71,6 +98,7 @@ try {
     }
     Write-Output "Installer checks passed for $version (legacy migration tested: $([bool]$LegacyExe))."
 } finally {
+    if ($running -and -not $running.HasExited) { Stop-Process -Id $running.Id -Force; Start-Sleep 2 }
     $resolved = (Resolve-Path -LiteralPath $test).Path
     if ((Split-Path -Parent $resolved) -eq (Join-Path $root '_build')) {
         Remove-Item -LiteralPath $resolved -Recurse -Force

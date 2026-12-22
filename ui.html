@@ -583,6 +583,7 @@
   </header>
 
   <div id="installBar" class="install-bar"><span>Install StageRig full-screen on this phone</span><span style="display:flex;gap:8px;"><button type="button" id="doInstallBtn">Install</button><button type="button" id="skipInstallBtn">Later</button></span></div>
+  <div id="rigNotice" class="install-bar" role="alert"><span id="noticeText"></span><button type="button" id="noticeOk">OK</button></div>
   <button id="cueStrip" class="cue-strip" hidden><span></span><span></span></button>
   <main id="workspace" class="workspace"></main>
 </div>
@@ -592,6 +593,7 @@
 </div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
+<script src="/awake.js"></script>
 <script>
 var app = {
   state: {
@@ -617,10 +619,8 @@ var app = {
   dragging: false,
   sseOk: false,
   sseObj: null,
-  sseFailCount: 0,
   pollFallback: null,
   lastEventMs: 0,
-  wakeLock: null,
   toastTimer: null
 };
 
@@ -646,15 +646,18 @@ function haptic(ms) {
   }
 }
 
-function acquireWakeLock() {
-  if (uiPref('wakeLock', true) === false) return;
-  if (!('wakeLock' in navigator) || app.wakeLock) return;
-  try {
-    navigator.wakeLock.request('screen').then(function(sentinel) {
-      app.wakeLock = sentinel;
-      sentinel.addEventListener('release', function() { app.wakeLock = null; });
-    }).catch(function() {});
-  } catch (e) {}
+// A stalled network neither answers nor fails, so every request gets a time limit.
+function request(url, options, ms) {
+  var opts = Object.assign({}, options);
+  var ctl = window.AbortController ? new AbortController() : null;
+  if (ctl) opts.signal = ctl.signal;
+  var timer;
+  return Promise.race([
+    fetch(url, opts).then(function(r) { return r.json(); }),
+    new Promise(function(resolve, reject) {
+      timer = setTimeout(function() { if (ctl) ctl.abort(); reject(new TypeError('Timed out')); }, ms || 6000);
+    })
+  ]).then(function(data) { clearTimeout(timer); return data; }, function(e) { clearTimeout(timer); throw e; });
 }
 
 function applyTheme(theme) {
@@ -677,11 +680,11 @@ function escAttr(s) {
 }
 
 function perform(intent) {
-  return fetch('/api/perform', {
+  return request('/api/perform', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(intent)
-  }).then(function(r) { return r.json(); }).then(function(data) {
+  }).then(function(data) {
     if (data && data.error) { notify(data.error); return null; }
     if (data && Array.isArray(data.tracks)) applyIncomingState(data);
     return data;
@@ -698,7 +701,7 @@ function renderRail() {
   var tb = document.getElementById('tempoBtn');
   tb.className = 'rail-btn tempo-btn' + (app.state.connected ? ' online' : '');
   document.getElementById('bpmVal').textContent = Math.round(app.state.tempo || 120);
-  document.getElementById('bpmUnit').textContent = app.state.demo ? 'Demo' : app.state.connected ? 'BPM' : 'Offline';
+  document.getElementById('bpmUnit').textContent = !app.state.connected ? 'Offline' : app.state.demo ? 'Demo' : 'BPM';
 
   document.getElementById('tabPerform').setAttribute('aria-pressed', String(app.tab === 'perform'));
   document.getElementById('tabMix').setAttribute('aria-pressed', String(app.tab === 'mix'));
@@ -718,6 +721,10 @@ function renderRail() {
 }
 
 function renderPerform(ws) {
+  if (app.linkDown) {
+    ws.innerHTML = '<div class="empty-state"><h2>Reconnecting to StageRig…</h2><p>Check that this phone is still on the same network as the PC. Your pads return automatically.</p></div>';
+    return;
+  }
   if (!app.state.connected) {
     ws.innerHTML =
       '<div class="empty-state">' +
@@ -1759,8 +1766,8 @@ function updateTake() {
 }
 function studioCommand(body) {
   $('prepare').disabled=$('enable').disabled=true;
-  fetch('/api/studio',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
-    .then(function(r){return r.json();}).then(function(data){
+  request('/api/studio',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
+    .then(function(data){
       if (!data.ok) notify(data.error || 'Could not start Studio.');
       else if (body.action==='studio_import') notify('Sent to Live');
     }).catch(function(){notify('Check your connection.');}).then(studioStatus);
@@ -1768,7 +1775,7 @@ function studioCommand(body) {
 function studioStatus() {
   clearTimeout(app.studioTimer);
   if (!$('deck')) return;
-  fetch('/api/studio').then(function(r){return r.json();}).then(function(data){
+  request('/api/studio').then(function(data){
     if (!$('deck')) return;
     $('coverStatus').textContent=data.message || (data.enabled ? 'Audio processing runs on this PC.' :
       data.local ? 'Download verified audio tools and beat detection once (about 170 MB). Windows x64 only.' :
@@ -1810,12 +1817,17 @@ function studioStatus() {
     }
     clearTimeout(app.studioTimer);
     app.studioTimer=setTimeout(studioStatus,data.busy?1000:4000);
-  }).catch(function(){if ($('deck')) $('coverStatus').textContent='Check the StageRig connection.';});
+  }).catch(function(){
+    if (!$('deck')) return;
+    $('coverStatus').textContent='Check the StageRig connection.';
+    clearTimeout(app.studioTimer);
+    app.studioTimer=setTimeout(studioStatus,4000);
+  });
 }
 
 
 function openSettingsDialog() {
-  fetch('/api/health').then(function(r) { return r.json(); }).catch(function() { return null; }).then(function(h) {
+  request('/api/health').catch(function() { return null; }).then(function(h) {
     var cur = uiPref('theme', 'dark') === 'light' ? 'light' : 'dark';
     var tx = (h && h.metrics) ? h.metrics.osc_tx : 0;
     var rx = (h && h.metrics) ? h.metrics.osc_rx : 0;
@@ -1849,7 +1861,7 @@ function openSettingsDialog() {
         el.querySelector('#thDark').onclick = function() { applyTheme('dark'); perform({ type: 'configure', ui: { theme: 'dark' } }); closeDialog(); };
         el.querySelector('#thLight').onclick = function() { applyTheme('light'); perform({ type: 'configure', ui: { theme: 'light' } }); closeDialog(); };
         el.querySelector('#tHap').onclick = function() { perform({ type: 'configure', ui: { haptics: !uiPref('haptics', true) } }); closeDialog(); };
-        el.querySelector('#tWake').onclick = function() { var n = !uiPref('wakeLock', true); perform({ type: 'configure', ui: { wakeLock: n } }); if (n) acquireWakeLock(); closeDialog(); };
+        el.querySelector('#tWake').onclick = function() { var n = !uiPref('wakeLock', true); keepAwake(n); perform({ type: 'configure', ui: { wakeLock: n } }); closeDialog(); };
         el.querySelector('#tSwap').onclick = function() { perform({ type: 'configure', ui: { busOrder: (app.state.buses || []).map(function(b) { return b.id; }).reverse() } }); closeDialog(); };
       }
     );
@@ -1951,7 +1963,10 @@ function applyIncomingState(next) {
     return app.queued.track===t.index && app.queued.expectedName===t.raw_name;
   })) {app.queued=null; notify('The Live set changed. Queue a patch again.');}
   app.state=next;
+  if (app.linkDown) { app.linkDown=false; app.viewSignature=null; }
   app.lastEventMs=Date.now();
+  keepAwake(uiPref('wakeLock', true) !== false);
+  showNotice(next);
   if (next.ui && next.ui.theme !== document.documentElement.dataset.theme) applyTheme(next.ui.theme);
   // Beat updates should never replace a pad, input or slider under the finger.
   var signature=JSON.stringify([next.connected,next.tracks,next.buses,next.combos,next.songs,next.ui,next.locators,next.send_slots]);
@@ -1964,11 +1979,29 @@ function applyIncomingState(next) {
   }
 }
 
+function showNotice(state) {
+  var text = state.storage_error || (state.recovered !== app.noticeRead && state.recovered) || '';
+  $('rigNotice').style.display = text ? 'flex' : 'none';
+  if ($('noticeText').textContent !== text) $('noticeText').textContent = text;
+  $('noticeOk').hidden = Boolean(state.storage_error);
+}
+$('noticeOk').onclick = function() { app.noticeRead = app.state.recovered; showNotice(app.state); };
+
+function linkLost() {
+  app.linkDown = true;
+  app.sseOk = false;
+  app.state.connected = false;
+  app.queued = null;
+  app.viewSignature = null;
+  render();
+  startPollingFallback();
+}
+
 function startPollingFallback() {
   if (app.pollFallback) return;
   app.pollFallback = setInterval(function() {
     if (app.sseOk) return;
-    fetch('/api/state').then(function(r) { return r.json(); }).then(applyIncomingState).catch(function() {});
+    request('/api/state', {}, 1400).then(applyIncomingState).catch(function() {});
   }, 1500);
 }
 
@@ -1988,9 +2021,9 @@ function connectSSE() {
   }
   var es = new EventSource('/api/events');
   app.sseObj = es;
+  app.lastEventMs = Date.now();
   es.onopen = function() {
     app.sseOk = true;
-    app.sseFailCount = 0;
     stopPollingFallback();
   };
   es.addEventListener('state', function(ev) {
@@ -1998,23 +2031,20 @@ function connectSSE() {
       applyIncomingState(JSON.parse(ev.data));
     } catch (e) {}
   });
-  es.onerror = function() {
-    app.sseOk = false;
-    app.sseFailCount += 1;
-    if (app.sseFailCount >= 1) {
-      app.state.connected=false;
-      app.queued=null;
-      app.viewSignature=null;
-      render();
-      startPollingFallback();
-    }
-  };
+  es.addEventListener('ping', function() { app.lastEventMs = Date.now(); });
+  es.onerror = function() { if (app.sseObj === es) linkLost(); };
 }
+
+// A phone that walks out of range gets no error, only silence. The PC sends something every 3 seconds.
+setInterval(function() {
+  if (document.visibilityState !== 'visible' || Date.now() - app.lastEventMs < 8000) return;
+  linkLost();
+  connectSSE();
+}, 1000);
 
 // iOS Safari drops SSE silently when backgrounded or locked -> cleanly recycle on wake
 document.addEventListener('visibilitychange', function() {
   if (document.visibilityState === 'visible') {
-    acquireWakeLock();
     connectSSE();
   } else if (app.sseObj) {
     app.sseObj.close();
@@ -2025,7 +2055,6 @@ document.addEventListener('visibilitychange', function() {
 });
 window.addEventListener('pageshow', function(e){if(e.persisted) connectSSE();});
 window.addEventListener('online', connectSSE);
-document.addEventListener('pointerdown', acquireWakeLock, { once: true });
 
 var savedTheme = 'dark';
 try { savedTheme = localStorage.getItem('stagerig_theme') || 'dark'; } catch (e) {}

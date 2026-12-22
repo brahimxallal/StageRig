@@ -3,9 +3,9 @@
 import ctypes
 import hashlib
 import os
-import platform
 import re
 import shutil
+import sys
 import tempfile
 import threading
 import uuid
@@ -41,7 +41,7 @@ def _configured_path(cfg):
 
 
 def live_program():
-    if platform.system() != "Windows":
+    if sys.platform != "win32":
         return None
     candidates = []
     for key in ("PROGRAMDATA", "ProgramFiles"):
@@ -57,17 +57,16 @@ def live_program():
 
 def discover():
     home = Path.home()
-    system = platform.system()
-    if system == "Darwin":
+    if sys.platform == "darwin":
         base = home / "Library" / "Preferences" / "Ableton"
         defaults = [home / "Music"]
     else:
         base = Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming") / "Ableton"
         defaults = [_documents(home)]
-        if system == "Windows" and os.environ.get("OneDrive"):
+        if sys.platform == "win32" and os.environ.get("OneDrive"):
             defaults.append(Path(os.environ["OneDrive"]) / "Documents")
         defaults.append(home / "Documents")
-        if system != "Windows":
+        if sys.platform != "win32":
             defaults.append(home)
 
     configs = []

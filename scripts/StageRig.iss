@@ -19,7 +19,8 @@ DisableProgramGroupPage=yes
 DisableWelcomePage=yes
 DisableReadyPage=yes
 DisableFinishedPage=yes
-CloseApplications=yes
+; Setup asks StageRig to quit first. This is the fallback for a copy that doesn't answer.
+CloseApplications=force
 RestartApplications=no
 WizardStyle=modern dynamic
 
@@ -47,6 +48,69 @@ begin
   end;
 end;
 
+// Places where people keep the portable StageRig 1.
+function OldFolder(Index: Integer): String;
+begin
+  case Index of
+    0: Result := ExpandConstant('{src}');
+    1: Result := ExpandConstant('{userdesktop}');
+  else
+    Result := ExpandConstant('{%USERPROFILE}\Downloads');
+  end;
+end;
+
+// Both versions answer on this PC only. Port 8766 is the demo.
+procedure AskToQuit;
+var
+  Http: Variant;
+  Port: Integer;
+  Url: String;
+begin
+  for Port := 8765 to 8766 do
+    try
+      Url := 'http://127.0.0.1:' + IntToStr(Port) + '/api/';
+      Http := CreateOleObject('WinHttp.WinHttpRequest.5.1');
+      Http.SetProxy(1);
+      Http.SetTimeouts(2000, 2000, 2000, 10000);
+      Http.Open('GET', Url + 'health', False);
+      Http.Send('');
+      if Pos('"osc_install"', Http.ResponseText) > 0 then begin
+        Http.Open('POST', Url + 'local/shutdown', False);
+        Http.SetRequestHeader('Content-Type', 'application/json');
+        Http.Send('{}');
+        Log('Asked StageRig to quit on port ' + IntToStr(Port));
+      end;
+    except
+      Log('No StageRig on port ' + IntToStr(Port));
+    end;
+end;
+
+function InUse(const Filename: String): Boolean;
+var
+  Stream: TFileStream;
+begin
+  Result := False;
+  if not FileExists(Filename) then Exit;
+  try
+    Stream := TFileStream.Create(Filename, fmOpenReadWrite or fmShareExclusive);
+    Stream.Free;
+  except
+    Result := True;
+  end;
+end;
+
+procedure StopStageRig;
+var
+  Attempt: Integer;
+begin
+  AskToQuit;
+  for Attempt := 1 to 50 do begin
+    if not InUse(ExpandConstant('{app}\StageRig.exe')) then Exit;
+    Sleep(200);
+  end;
+  Log('StageRig is still running.');
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Exe, Version: String;
@@ -54,41 +118,60 @@ var
 begin
   Result := '';
   Exe := ExpandConstant('{app}\StageRig.exe');
-  if not FileExists(Exe) then Exit;
-  if GetVersionNumbersString(Exe, Version) and StrToVersion(Version, Current)
-      and StrToVersion('{#AppVersion}', Incoming) then begin
-    if ComparePackedVersion(Current, Incoming) > 0 then
-      Result := 'A newer StageRig version is already installed. Open it from Start.';
-  end else if not IsLegacy(Exe) then
-    Result := 'Setup cannot identify the existing StageRig.exe. Move that file before installing.';
+  if FileExists(Exe) then begin
+    if GetVersionNumbersString(Exe, Version) and StrToVersion(Version, Current)
+        and StrToVersion('{#AppVersion}', Incoming) then begin
+      if ComparePackedVersion(Current, Incoming) > 0 then
+        Result := 'A newer StageRig version is already installed. Open it from Start.';
+    end else if not IsLegacy(Exe) then
+      Result := 'Setup cannot identify the existing StageRig.exe. Move that file before installing.';
+  end;
+  if Result = '' then StopStageRig;
+end;
+
+function InitializeUninstall: Boolean;
+begin
+  StopStageRig;
+  Result := True;
 end;
 
 procedure RegisterExtraCloseApplicationsResources;
 var
+  Index: Integer;
   Exe: String;
 begin
-  Exe := ExpandConstant('{src}\StageRig.exe');
-  if IsLegacy(Exe) then RegisterExtraCloseApplicationsResource(Exe);
+  for Index := 0 to 2 do begin
+    Exe := OldFolder(Index) + '\StageRig.exe';
+    if IsLegacy(Exe) then RegisterExtraCloseApplicationsResource(Exe);
+  end;
 end;
 
-procedure CurStepChanged(CurStep: TSetupStep);
+procedure MoveOldVersion(const Folder: String);
 var
   Exe, OldData, NewData: String;
 begin
-  if CurStep <> ssPostInstall then Exit;
-  Exe := ExpandConstant('{src}\StageRig.exe');
+  Exe := Folder + '\StageRig.exe';
   if not IsLegacy(Exe) then Exit;
-  OldData := ExpandConstant('{src}\rig_data.json');
+  OldData := Folder + '\rig_data.json';
   NewData := ExpandConstant('{app}\rig_data.json');
   if FileExists(OldData) then begin
+    // Another rig is already in use here. Leave this copy and its rig alone.
     if FileExists(NewData) then Exit;
     if not CopyFile(OldData, NewData, True) then begin
       SuppressibleMsgBox('StageRig installed, but your previous rig could not be copied. ' +
-        'Your portable app and rig_data.json are still in their original folder.', mbError, MB_OK, IDOK);
+        'Your portable app and rig_data.json are still in ' + Folder + '.', mbError, MB_OK, IDOK);
       Exit;
     end;
   end;
   // Keep the exact v1 file for rollback. Never replace an existing backup.
   if not FileExists(Exe + '.bak') and not RenameFile(Exe, Exe + '.bak') then
-    Log('Left portable StageRig 1 in place.');
+    Log('Left portable StageRig 1 in ' + Folder);
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  Index: Integer;
+begin
+  if CurStep = ssPostInstall then
+    for Index := 0 to 2 do MoveOldVersion(OldFolder(Index));
 end;

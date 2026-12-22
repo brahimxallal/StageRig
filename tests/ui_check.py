@@ -1,6 +1,7 @@
 """Drive the demo in a real browser: python tests/ui_check.py [screenshot-folder]
 
-Needs `pip install playwright` and Chrome, or `playwright install chromium` with STAGERIG_BROWSER=chromium.
+Needs `pip install playwright` and Chrome. Set STAGERIG_BROWSER to "chromium" after `playwright install chromium`,
+or to the path of another Chromium-based browser.
 """
 import os
 import socket
@@ -133,6 +134,54 @@ def phone(browser, port, codes):
     assert page.goto(base + "/").status == 403, "The band view reached the controls."
 
 
+class Relay:
+    """A network that can go silent without closing, like a phone walking out of range."""
+
+    def __init__(self, target):
+        self.target, self.open = target, threading.Event()
+        self.open.set()
+        self.listener = socket.create_server(("127.0.0.1", 0))
+        self.port = self.listener.getsockname()[1]
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def _accept(self):
+        while True:
+            phone = self.listener.accept()[0]
+            pc = socket.create_connection(("127.0.0.1", self.target))
+            for pair in ((phone, pc), (pc, phone)):
+                threading.Thread(target=self._pump, args=pair, daemon=True).start()
+
+    def _pump(self, source, sink):
+        try:
+            while data := source.recv(65536):
+                self.open.wait()
+                sink.sendall(data)
+            sink.shutdown(socket.SHUT_WR)
+        except OSError:
+            pass
+
+
+def dead_link(browser, port, codes):
+    relay = Relay(port)
+    base = f"http://phone.test:{relay.port}"
+    pages = []
+    for role, ready in (("control", ".pad"), ("band", "#notes:not(:empty)")):
+        page = browser.new_context(viewport={"width": 390, "height": 844}).new_page()
+        page.goto(f"{base}/pair/{codes[role]}")
+        page.wait_for_selector(ready)
+        pages.append(page)
+    stage_page, band_page = pages
+    stage_page.wait_for_timeout(9000)  # A quiet rig must not look like a dead link.
+    assert stage_page.evaluate("app.sseOk && app.state.connected"), "A quiet rig was reported as offline."
+    relay.open.clear()
+    stage_page.get_by_text("Reconnecting to StageRig").wait_for(timeout=12000)
+    assert stage_page.locator("#bpmUnit").inner_text() == "Offline"
+    band_page.get_by_text("Offline").wait_for(timeout=8000)
+    relay.open.set()
+    stage_page.wait_for_selector(".pad", timeout=15000)
+    band_page.wait_for_selector("#notes:not(:empty)", timeout=15000)
+
+
 def main():
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -146,14 +195,18 @@ def main():
     base = f"http://127.0.0.1:{port}"
     channel = os.environ.get("STAGERIG_BROWSER", "chrome")
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(channel=None if channel == "chromium" else channel,
-                                     args=["--host-resolver-rules=MAP phone.test 127.0.0.1"])
+        where = {"executable_path": channel} if os.path.isfile(channel) else {
+            "channel": None if channel == "chromium" else channel}
+        # A system proxy or its slow auto-detection must not sit between the test and phone.test.
+        browser = pw.chromium.launch(**where, args=[
+            "--host-resolver-rules=MAP phone.test 127.0.0.1", "--no-proxy-server"])
         page = browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True)
         errors = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.set_default_timeout(5000)
         stage(page, base)
         phone(browser, port, server.http_srv.pairing)
+        dead_link(browser, port, server.http_srv.pairing)
         pairing(page, base)
         assert not errors, errors
         browser.close()

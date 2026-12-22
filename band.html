@@ -19,6 +19,7 @@ main {margin:auto 0; padding:6vw; overflow-wrap:anywhere}
 #beats {display:flex; gap:8px; background:#111214}
 #beats span {flex:1; height:12px; background:#373b42}
 #beats .on {background:#f5b700}
+#wakeHint {margin:0; padding:10px 20px; background:#f5b700; color:#111214; font-size:16px; text-align:center}
 #status,footer span {color:#b6bcc6}
 button {background:none; color:inherit; font:inherit; padding:8px; border:1px solid #626871; min-height:44px}
 @media(prefers-reduced-motion:reduce){#beats{display:none}}
@@ -29,6 +30,8 @@ button {background:none; color:inherit; font:inherit; padding:8px; border:1px so
 <div id="beats" aria-hidden="true"></div>
 <main><p id="status" role="status">Connecting…</p><h1 id="now">Waiting for Live</h1><div id="notes"></div></main>
 <footer><span>Up next</span><strong id="next">—</strong></footer>
+<p id="wakeHint" hidden>Tap once to keep this screen on</p>
+<script src="/awake.js"></script>
 <script>
 var el = function(id) { return document.getElementById(id); };
 var beat = 0, sampled = 0, state, pulse = true;
@@ -39,6 +42,10 @@ el('toggle').onclick = function() {
   this.textContent = pulse ? 'Beat on' : 'Beat off';
   this.setAttribute('aria-pressed',String(pulse));
 };
+// Plain http pages may only keep the screen on after a tap.
+keepAwake(true);
+el('wakeHint').hidden = 'wakeLock' in navigator;
+document.addEventListener('click', function() { el('wakeHint').hidden = true; });
 function render() {
   if (!state) return;
   var cues = state.locators || [], timeline = state.song_time;
@@ -63,7 +70,9 @@ function render() {
   for (var j=0;j<n;j++) dots.children[j].className = state.is_playing && pulse && j === beat ? 'on' : '';
 }
 function refresh() {
-  var req = fetch('/api/band', {cache:'no-store'});
+  var ctl = window.AbortController ? new AbortController() : null;
+  var limit = setTimeout(function() { if (ctl) ctl.abort(); }, 4000);
+  var req = fetch('/api/band', ctl ? {cache:'no-store', signal:ctl.signal} : {cache:'no-store'});
   req.then(function(r) { if (!r.ok) throw Error('Scan the band QR again'); return r.json(); }).then(function(data) {
     if (!data.connected) throw Error('Waiting for Live');
     if (!state || !data.is_playing || state.song_time !== data.song_time) sampled = performance.now();
@@ -72,9 +81,9 @@ function refresh() {
   }).catch(function(e) {
     state = null;
     el('status').textContent = 'Offline';
-    el('now').textContent = e instanceof TypeError ? 'Reconnecting…' : e.message;
+    el('now').textContent = e instanceof TypeError || e.name === 'AbortError' ? 'Reconnecting…' : e.message;
     ['notes','time','beats','next'].forEach(function(id) { el(id).textContent = ''; });
-  }).then(function() { setTimeout(refresh, document.hidden ? 2000 : 450); });
+  }).then(function() { clearTimeout(limit); setTimeout(refresh, document.hidden ? 2000 : 450); });
 }
 refresh();
 setInterval(function() { if (state && state.is_playing && !document.hidden) render(); }, 50);
