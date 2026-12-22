@@ -83,6 +83,21 @@ def stage(page, base):
     page.wait_for_function("document.querySelectorAll('.cue-row')[1].classList.contains('current')")
     check(page, "cues")
 
+    # Exercise the Song view without a network request or a real recording.
+    chart = dict(title="Bühne 音楽 Café", artist="Band", tier="fast", bpm=120, count_in_beats=4,
+                 key=dict(tonic_pc=0,mode="major",label="C Major"),
+                 sections=[dict(name="Verse",beat_start=4,beat_end=20)],
+                 chords=[dict(beat_start=4,beat_end=20,symbol="C/E",clean_symbol="C/E",nashville="1/3",confidence=.9)])
+    page.route("**/api/studio",lambda route: route.fulfill(json=dict(enabled=True,local=True,ready=True,provider="cpu",chart=chart)))
+    page.click("#tabSong")
+    page.wait_for_selector("#measure1")
+    page.select_option("#voicing","Nashville")
+    assert page.inner_text("#measure1")=="1/3"
+    check(page,"song")
+    check(page,"song-desktop",1280,800)
+    page.unroute("**/api/studio")
+    page.set_viewport_size({"width":390,"height":844})
+
     # Record, retake, keep.
     page.click("#tabStudio")
     page.select_option("#bars", "0")

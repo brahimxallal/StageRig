@@ -56,7 +56,10 @@ def main():
         studio.base.mkdir(parents=True)
         for name in ("setup", "plain", "mute"):
             (root / name).mkdir()
-        studio._install(root / "setup")
+        from unittest.mock import patch
+        with patch.object(studio.songs, "warm"):
+            studio._install(root / "setup")
+        studio.songs.stop()
         print("Add-on installed and verified.")
         for name, muted, pitch in (("plain", [], 0), ("mute", ["drums"], 2)):
             write_song(root / name / "track.wav")

@@ -513,7 +513,7 @@
     .rail-btn { min-width:44px; padding:0 4px; gap:4px; font-size:13px }
     .rail-spacer { order:1; flex:0 0 100%; height:0; border:0 }  /* Starts the second row. */
     .tempo-btn,.rail-btn.kill { flex:1 1 0; min-width:0; padding:0 4px }
-    .rail .tab { order:2; flex:1 0 25%; min-width:0; border-top:1px solid var(--hairline) }
+    .rail .tab { order:2; flex:1 0 20%; min-width:0; border-top:1px solid var(--hairline) }
     .rail .stepper .value { min-width:48px }
     .rail-btn svg { width:20px;height:20px }
     .pad { padding:12px }
@@ -557,6 +557,7 @@
     .rail-btn { min-width:40px }
   }
 </style>
+<link rel="stylesheet" href="/song.css">
 </head>
 <body>
 <div class="shell">
@@ -571,6 +572,7 @@
     <button id="tabMix" class="rail-btn tab" type="button" aria-pressed="false">Mixer</button>
     <button id="tabSetlist" class="rail-btn tab" type="button" aria-pressed="false">Setlist</button>
 
+    <button id="tabSong" class="rail-btn tab" aria-pressed="false">Song</button>
     <button id="tabStudio" class="rail-btn tab" aria-pressed="false">Studio</button>
     <div class="rail-spacer" aria-hidden="true"></div>
     <div class="stepper" role="group" aria-label="Transpose all keyboards">
@@ -598,6 +600,7 @@
 </div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
+<script src="/song.js"></script>
 <script src="/awake.js"></script>
 <script>
 var app = {
@@ -712,6 +715,7 @@ function renderRail() {
   document.getElementById('tabMix').setAttribute('aria-pressed', String(app.tab === 'mix'));
   document.getElementById('tabSetlist').setAttribute('aria-pressed', String(app.tab === 'setlist'));
 
+  $('tabSong').setAttribute('aria-pressed',String(app.tab==='song'));
   $('tabStudio').setAttribute('aria-pressed', String(app.tab === 'studio'));
   showStep($('keyValue'), 'key', app.state.transpose, 'Key');
   updateCues();
@@ -1891,6 +1895,7 @@ function render() {
   renderRail();
   if (app.dragging) return;
   var ws = document.getElementById('workspace');
+  if (app.tab==='song' && $('songForm')) return;
   if (app.tab === 'studio' && $('deck')) return updateTake();
   var old = ws.querySelectorAll('.buses,.channels,.macro-grid,.cue-list,.scene-strip,.song-list,.part-grid');
   var offsets = Array.prototype.map.call(old,function(n){return [n.scrollLeft,n.scrollTop];});
@@ -1898,6 +1903,7 @@ function render() {
   ws.innerHTML = '';
   if (app.tab === 'perform') renderPerform(ws);
   else if (app.tab === 'mix') renderMixer(ws);
+  else if(app.tab==='song') Song.mount(ws,false);
   else if (app.tab === 'studio') renderStudio(ws);
   else renderSetlist(ws);
   var newNodes = ws.querySelectorAll('.buses,.channels,.macro-grid,.cue-list,.scene-strip,.song-list,.part-grid');
@@ -1911,6 +1917,7 @@ function render() {
   app.renderedTab=app.tab;
 }
 
+$('tabSong').onclick=function(){app.tab='song';render();};
 $('tabStudio').onclick=function(){app.tab='studio';render();};
 $('cueStrip').onclick=function(){
   var now=cueState().now;
@@ -1977,6 +1984,7 @@ function applyIncomingState(next) {
     return app.queued.track===t.index && app.queued.expectedName===t.raw_name;
   })) {app.queued=null; notify('The Live set changed. Queue a patch again.');}
   app.state=next;
+  Song.clock(next);
   if (app.linkDown) { app.linkDown=false; app.viewSignature=null; }
   app.lastEventMs=Date.now();
   keepAwake(uiPref('wakeLock', true) !== false);

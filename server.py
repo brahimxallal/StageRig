@@ -22,9 +22,10 @@ import ableton_setup
 from performance import Performance
 from qr_svg import qr_svg
 from studio import CoverStudio
+from studio_device import studio_root
 
 VERSION = "2.0.0"
-RELEASE = VERSION + " beta 3"
+RELEASE = VERSION + " beta 4"
 OWN_PITCH = "StageRig Pitch"  # Same name as in stagerig_bridge.py, which runs inside Live.
 DEMO = False
 
@@ -538,7 +539,9 @@ class RigController:
         if not DEMO:
             self._load_data()
         self.performance = Performance(self, demo=DEMO)
-        self.studio = None if DEMO else CoverStudio(DATA_DIR)
+        self.studio = None if DEMO else CoverStudio(studio_root())
+        if self.studio:
+            self.studio.is_playing = lambda: self.is_playing
         self.osc_install = ensure_ableton_osc_installed(force=False)
         self.live_program = None if DEMO else ableton_setup.live_program()
 
@@ -866,7 +869,13 @@ class RigController:
                     is_switch = self.last_track_sig is not None
                     self.last_track_sig = sig
                     self.num_tracks = len(sig)
-                    self.performance.reset()
+                    perf=self.performance
+                    active=perf.active_file
+                    pending,deadline=perf.pending_file,perf._import_deadline
+                    perf.reset()
+                    if any(n.startswith("StageRig: ") or n=="StageRig cover" for n in sig):
+                        perf.active_file=active
+                        perf.pending_file,perf._import_deadline=pending,deadline
                     self.raw_tracks.clear()
                     self.device_params.clear()
                     self.listened_tracks.clear()
@@ -1021,7 +1030,10 @@ class RigController:
     def _heartbeat_loop(self) -> None:
         tick = 0
         while self._running:
-            time.sleep(1.0)
+            for _ in range(5):
+                time.sleep(.2)
+                if self.connected and self.is_playing and not DEMO:
+                    self.send_osc("/live/song/get/current_song_time")
             tick += 1
             try:
                 with self.lock:
@@ -1717,6 +1729,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     "tempo", "connected", "is_playing", "key", "locators", "song_time", "beats_per_bar", "demo")}
                 view["notes"] = state["ui"].get("notes", {})
                 view["order"] = state["ui"].get("locatorOrder", [])
+                if rig.studio:
+                    chart=rig.studio.status().get("chart")
+                    if chart and chart["audio_file"]==rig.performance.active_file:
+                        view["active_song"]=dict(chart,transpose=state.get("transpose") or 0)
                 self._send_json(view)
             return
         if (path.startswith("/api/") or path in ("/", "/index.html", "/band")) and role != "control":
@@ -1763,6 +1779,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     self._send_bytes(f.read(), ct, cache="public, max-age=86400")
                 return
             self._send_json({"error": "font not found"}, 404)
+            return
+        if path == "/song.css":
+            self._send_bytes(Path(ASSET_DIR,"song.css").read_bytes(),"text/css; charset=utf-8")
+            return
+        if path == "/song.js":
+            self._send_bytes(Path(ASSET_DIR,"song.js").read_bytes(),"text/javascript; charset=utf-8")
             return
         if path == "/awake.js":
             self._send_bytes(Path(ASSET_DIR, "awake.js").read_bytes(), "text/javascript; charset=utf-8")
@@ -1863,7 +1885,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/studio" and rig.studio:
             try:
-                if body.get("action") == "studio_jump":
+                if body.get("action")=="studio_bar":
+                    chart=rig.studio.status().get("chart")
+                    beat=body.get("beat_start")
+                    if not chart or type(beat) not in (float,int) or not 0<=beat<chart["total_beats"]:
+                        raise ValueError("Choose an available bar.")
+                    rig.performance.jump_section(beat)
+                    self._send_json({"ok":True})
+                elif body.get("action") == "studio_jump":
                     status = rig.studio.status()
                     index = body.get("index")
                     if (not rig.connected or not status.get("ready") or type(index) is not int
@@ -1878,12 +1907,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     if not path or not status.get("ready") or not rig.connected:
                         raise ValueError("Connect Live and prepare a track first.")
                     with rig.lock:
-                        rig.performance.import_wav(path, status["bpm"])
+                        rig.performance.import_wav(path, status["bpm"], status.get("chart"))
                     self._send_json({"ok": True})
                 else:
                     self._send_json(rig.studio.perform(body, local=self._is_local_pc()))
             except (ValueError, TypeError, OSError, RuntimeError) as exc:
-                self._send_json({"ok": False, "error": str(exc)}, 400)
+                self._send_json({"ok": False, "error": str(exc) if isinstance(exc,ValueError) else "Check Studio and try again."}, 400)
             return
 
         if path == "/api/perform":
