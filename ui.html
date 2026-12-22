@@ -688,9 +688,15 @@ function perform(intent) {
   return request('/api/perform', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(intent)
+    // The live stream brings the change. Without it the answer has to carry the whole state.
+    body: JSON.stringify(app.sseOk ? intent : Object.assign({full: true}, intent))
   }).then(function(data) {
-    if (data && data.error) { notify(data.error); return null; }
+    if (data && data.error) {
+      notify(data.error);
+      app.viewSignature = null;  // The screen may already show what was refused.
+      resync();
+      return null;
+    }
     if (data && Array.isArray(data.tracks)) applyIncomingState(data);
     return data;
   }).catch(function() {
@@ -1982,15 +1988,93 @@ function applyIncomingState(next) {
   keepAwake(uiPref('wakeLock', true) !== false);
   showNotice(next);
   if (next.ui && next.ui.theme !== document.documentElement.dataset.theme) applyTheme(next.ui.theme);
-  // Beat updates should never replace a pad, input or slider under the finger.
-  var signature=JSON.stringify([next.connected,next.tracks,next.buses,next.combos,next.songs,next.ui,next.locators,next.send_slots,next.send_names]);
-  if (app.viewSignature===signature || app.dragging) {
-    renderRail();
-    updateTake();
-  } else {
-    app.viewSignature=signature;
-    render();
+  app.stale=true;
+  redraw();
+}
+
+function updateLevels() { render(); }
+
+// Events that arrive together are drawn once.
+function redraw() {
+  if (!app.frame) app.frame = requestAnimationFrame(draw);
+}
+
+function draw() {
+  app.frame = 0;
+  if (app.stale) {
+    app.stale = false;
+    var tracks = app.state.tracks || [];
+    var levels = JSON.stringify(tracks.map(function(t) {
+      return [t.volume, t.send_a, t.send_b, (t.macros || []).map(function(m) { return m.value; })];
+    }));
+    // Everything except the position, which changes all the time, and the levels.
+    var layout = JSON.stringify(Object.assign({}, app.state, {
+      song_time: 0, count_in: 0, tempo: 0, is_playing: 0, run: 0, version: 0, clap_id: 0,
+      tracks: tracks.map(function(t) {
+        return Object.assign({}, t, {volume: 0, send_a: 0, send_b: 0,
+          macros: (t.macros || []).map(function(m) { return Object.assign({}, m, {value: 0}); })});
+      })
+    }));
+    if (layout !== app.viewSignature) {
+      // A new screen must never replace a pad, input or slider under the finger.
+      if (app.dragging) app.redraw = true;
+      else {
+        app.viewSignature = layout;
+        app.levelSignature = levels;
+        return render();
+      }
+    } else if (levels !== app.levelSignature) {
+      app.levelSignature = levels;
+      updateLevels();
+    }
   }
+  renderRail();
+  updateTake();
+}
+
+// Only what changed since the state this phone has. If something is missing, ask for everything.
+function applyPatch(patch) {
+  var state = app.state;
+  app.lastEventMs = Date.now();
+  if (patch.run === state.run && patch.version <= state.version) return;
+  if (app.linkDown || patch.run !== state.run || patch.base !== state.version) {
+    app.missed = patch;
+    return resync();
+  }
+  var next = Object.assign({}, state, patch.set, {version: patch.version});
+  next.tracks = next.tracks.map(function(t) {
+    return patch.tracks[t.index] ? Object.assign({}, t, patch.tracks[t.index]) : t;
+  });
+  applyIncomingState(next);
+}
+
+// The position while Live plays. It never replaces anything on the screen.
+function applyClock(clock) {
+  app.lastEventMs = Date.now();
+  if (clock.run !== app.state.run) return;
+  app.clocks = (app.clocks || 0) + 1;
+  Object.assign(app.state, clock);
+  redraw();
+}
+
+function resync() {
+  if (app.fetching) return;
+  app.fetching = true;
+  app.missed = null;
+  clearTimeout(app.resyncTimer);
+  var run = app.state.run, clocks = app.clocks;
+  request('/api/state').then(function(full) {
+    app.fetching = false;
+    if (app.state.run !== run) return;  // The live stream brought a newer PC in the meantime.
+    applyIncomingState(full);
+    var missed = app.missed, state = app.state;
+    // Changes that arrived while asking, or a position that may be newer than this answer.
+    if ((missed && (missed.run !== state.run || missed.version > state.version)) ||
+        (app.clocks !== clocks && !state.is_playing)) resync();
+  }).catch(function() {
+    app.fetching = false;
+    app.resyncTimer = setTimeout(resync, 1500);
+  });
 }
 
 function showNotice(state) {
@@ -2015,7 +2099,9 @@ function startPollingFallback() {
   if (app.pollFallback) return;
   app.pollFallback = setInterval(function() {
     if (app.sseOk) return;
-    request('/api/state', {}, 1400).then(applyIncomingState).catch(function() {});
+    request('/api/state', {}, 1400).then(function(state) {
+      if (!app.sseOk) applyIncomingState(state);  // The live stream is back and knows more.
+    }).catch(function() {});
   }, 1500);
 }
 
@@ -2040,11 +2126,16 @@ function connectSSE() {
     app.sseOk = true;
     stopPollingFallback();
   };
-  es.addEventListener('state', function(ev) {
-    try {
-      applyIncomingState(JSON.parse(ev.data));
-    } catch (e) {}
-  });
+  function on(name, apply) {
+    es.addEventListener(name, function(ev) {
+      try {
+        apply(JSON.parse(ev.data));
+      } catch (e) {}
+    });
+  }
+  on('state', applyIncomingState);
+  on('patch', applyPatch);
+  on('clock', applyClock);
   es.addEventListener('ping', function() { app.lastEventMs = Date.now(); });
   es.onerror = function() { if (app.sseObj === es) linkLost(); };
 }
