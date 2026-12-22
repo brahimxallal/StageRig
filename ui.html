@@ -2048,12 +2048,14 @@ function applyPatch(patch) {
   applyIncomingState(next);
 }
 
-// The position while Live plays. It never replaces anything on the screen.
+// The position while Live plays. It never replaces anything on the screen. Tempo and Play come with the patches,
+// which have versions, so an old clock that is still on its way can't undo them.
 function applyClock(clock) {
   app.lastEventMs = Date.now();
   if (clock.run !== app.state.run) return;
   app.clocks = (app.clocks || 0) + 1;
-  Object.assign(app.state, clock);
+  app.state.song_time = clock.song_time;
+  app.state.count_in = clock.count_in;
   redraw();
 }
 
