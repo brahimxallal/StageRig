@@ -16,6 +16,7 @@ import threading
 import time
 import traceback
 import urllib.parse
+import zlib
 from http.cookies import SimpleCookie
 from pathlib import Path
 
@@ -503,6 +504,42 @@ def validate_config(intent):
 
 # Versions start at 0 again after a restart, so a phone only compares them within one run.
 RUN_ID = secrets.token_hex(4)
+# Messages a phone may fall behind before it gets one full state instead. Together about as big as that state.
+PHONE_QUEUE = 100
+
+
+def sse_event(name: str, data) -> str:
+    return f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False, separators=(',', ':'))}\n\n"
+
+
+def state_patch(old: dict, new: dict):
+    """The "set" and "tracks" of a patch from one state to the next. Both are empty if nothing changed."""
+    # The position travels in clock events.
+    changed = {k: v for k, v in new.items()
+               if k not in ("tracks", "version", "song_time", "count_in") and (k not in old or old[k] != v)}
+    tracks = {}
+    before, after = old["tracks"], new["tracks"]
+    if [(t["index"], t.keys()) for t in before] != [(t["index"], t.keys()) for t in after]:
+        changed["tracks"] = after
+    else:
+        for was, track in zip(before, after):
+            fields = {k: v for k, v in track.items() if was[k] != v}
+            if fields:
+                tracks[str(track["index"])] = fields
+    return changed, tracks
+
+
+def band_view(state: dict, rev: str) -> dict:
+    """What the band page shows. The slow part is left out if the page has it already."""
+    view = {key: state.get(key) for key in (
+        "tempo", "connected", "is_playing", "key", "song_time", "beats_per_bar", "demo")}
+    slow = {"locators": state.get("locators"), "notes": state["ui"].get("notes", {}),
+            "order": state["ui"].get("locatorOrder", [])}
+    # Made from the content, so it still fits after a restart of the PC.
+    view["rev"] = format(zlib.crc32(json.dumps(slow, sort_keys=True).encode("utf-8")), "08x")
+    if rev != view["rev"]:
+        view.update(slow)
+    return view
 
 
 class RigController:
@@ -548,9 +585,10 @@ class RigController:
         self.osc_install = ensure_ableton_osc_installed(force=False)
         self.live_program = None if DEMO else ableton_setup.live_program()
 
-        self.sse_lock = threading.Lock()
+        self.sse_lock = threading.Lock()  # Guards the phones' queues and the state they were last sent.
         self.sse_clients = set()
-        self._broadcast_timer = None
+        self.sent = None
+        self._changed = threading.Event()
         self._running = True
 
         if DEMO:
@@ -558,6 +596,7 @@ class RigController:
         else:
             threading.Thread(target=self._recv_loop, name="osc-recv", daemon=True).start()
         threading.Thread(target=self._heartbeat_loop, name="osc-hb", daemon=True).start()
+        threading.Thread(target=self._broadcast_loop, name="broadcast", daemon=True).start()
         self.request_full_sync("startup")
 
     def _demo_rig(self):
@@ -779,40 +818,66 @@ class RigController:
         return dp
 
     def _schedule_broadcast(self, immediate: bool = False) -> None:
-        if immediate:
-            with self.lock:
-                if self._broadcast_timer is not None:
-                    self._broadcast_timer.cancel()
-                    self._broadcast_timer = None
-            self._broadcast_now()
-            return
-        with self.lock:
-            if self._broadcast_timer is not None:
-                return
-            self._broadcast_timer = threading.Timer(0.035, self._broadcast_now)
-            self._broadcast_timer.daemon = True
-            self._broadcast_timer.start()
+        """Note that the state changed. It never waits, so callers may hold the lock.
 
-    def _broadcast_now(self) -> None:
-        with self.lock:
-            self._broadcast_timer = None
-            self.version += 1
-        snap = self.get_snapshot()
-        payload = f"event: state\ndata: {json.dumps(snap, ensure_ascii=False)}\n\n"
+        "immediate" makes no difference: the first change after a quiet moment always goes out at once.
+        """
+        self._changed.set()
+
+    def _broadcast_loop(self) -> None:
+        while self._running:
+            self._changed.wait()
+            self._changed.clear()
+            try:
+                self._broadcast_now()
+            except Exception as e:
+                obs.record_error("broadcast", e)
+            time.sleep(0.035)  # Changes that follow closely are collected into one patch.
+
+    def _broadcast_now(self) -> dict:
+        """Send the phones what changed, and return the state they have now."""
         with self.sse_lock:
-            dead = []
-            for q in list(self.sse_clients):
+            return self._publish()
+
+    def subscribe(self) -> queue.Queue:
+        """A new phone's queue of events. The full state is first, and every later patch builds on it."""
+        q = queue.Queue(maxsize=PHONE_QUEUE)
+        with self.sse_lock:
+            q.put(sse_event("state", self._publish()))
+            self.sse_clients.add(q)
+        return q
+
+    def _publish(self) -> dict:
+        """Needs sse_lock. Every state that leaves for a phone comes from here, so that patches fit it."""
+        with self.lock:
+            # A copy, because lists in the snapshot may change once the lock is free.
+            text = json.dumps(self.get_snapshot(), ensure_ascii=False)
+        new = json.loads(text)
+        old, self.sent = self.sent, new
+        if old is None:
+            return new
+        message = ""
+        changed, tracks = state_patch(old, new)
+        if changed or tracks:
+            self.version += 1
+            new["version"] = self.version
+            message = sse_event("patch", {"run": new["run"], "base": old["version"], "version": self.version,
+                                          "set": changed, "tracks": tracks})
+        if (old["song_time"], old["count_in"]) != (new["song_time"], new["count_in"]):
+            message += sse_event("clock", {k: new[k] for k in (
+                "run", "song_time", "tempo", "is_playing", "count_in")})
+        if message:
+            for q in self.sse_clients:
                 try:
-                    if q.full():
-                        try:
+                    q.put_nowait(message)
+                except queue.Full:
+                    # This phone fell far behind. One full state replaces all it has missed.
+                    try:
+                        while True:
                             q.get_nowait()
-                        except queue.Empty:
-                            pass
-                    q.put_nowait(payload)
-                except Exception:
-                    dead.append(q)
-            for q in dead:
-                self.sse_clients.discard(q)
+                    except queue.Empty:
+                        q.put_nowait(sse_event("state", new))
+        return new
 
     def _recv_loop(self) -> None:
         while self._running:
@@ -1227,7 +1292,6 @@ class RigController:
     def get_snapshot(self) -> dict:
         with self.lock:
             buses, tracks = self._build_buses_and_tracks()
-            age_ms = int((time.monotonic() - self.last_rx_mono) * 1000) if self.last_rx_mono > 0 else None
             return {
                 **self.performance.snapshot(),
                 "demo": DEMO,
@@ -1238,7 +1302,6 @@ class RigController:
                 "version": self.version,
                 "tempo": self.tempo,
                 "is_playing": self.is_playing,
-                "last_rx_ms": age_ms,
                 "send_slots": dict(self.send_slots_ok),
                 "buses": buses,
                 "tracks": tracks,
@@ -1750,12 +1813,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if path == "/band":
                 self._send_bytes(Path(ASSET_DIR, "band.html").read_bytes(), "text/html; charset=utf-8")
             else:
-                state = rig.get_snapshot()
-                view = {key: state.get(key) for key in (
-                    "tempo", "connected", "is_playing", "key", "locators", "song_time", "beats_per_bar", "demo")}
-                view["notes"] = state["ui"].get("notes", {})
-                view["order"] = state["ui"].get("locatorOrder", [])
-                self._send_json(view)
+                rev = urllib.parse.parse_qs(parsed.query).get("rev", [""])[0]
+                self._send_json(band_view(rig.get_snapshot(), rev))
             return
         if (path.startswith("/api/") or path in ("/", "/index.html", "/band")) and role != "control":
             if path.startswith("/api/"):
@@ -1842,7 +1901,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if qs.get("sync", ["0"])[0] == "1":
                 rig.request_full_sync("api-state-sync", reset_sig=True)
                 time.sleep(0.32)
-            self._send_json(rig.get_snapshot())
+            self._send_json(rig._broadcast_now())
             return
         if path == "/api/events":
             self.send_response(200)
@@ -1851,24 +1910,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("Connection", "keep-alive")
             self.send_header("X-Accel-Buffering", "no")
             self.end_headers()
-            q = queue.Queue(maxsize=24)
-            with rig.sse_lock:
-                rig.sse_clients.add(q)
+            q = rig.subscribe()
             try:
-                init_msg = f"event: state\ndata: {json.dumps(rig.get_snapshot(), ensure_ascii=False)}\n\n"
-                self.wfile.write(init_msg.encode("utf-8"))
-                self.wfile.flush()
                 while self._role() == "control":
                     try:
                         msg = q.get(timeout=3.0)
-                        if self._role() != "control":
-                            break
-                        self.wfile.write(msg.encode("utf-8"))
-                        self.wfile.flush()
                     except queue.Empty:
                         # A named event, so the phone can tell a quiet rig from a dead link.
-                        self.wfile.write(b"event: ping\ndata: 1\n\n")
-                        self.wfile.flush()
+                        msg = "event: ping\ndata: 1\n\n"
+                    if self._role() != "control":
+                        break
+                    self.wfile.write(msg.encode("utf-8"))
+                    self.wfile.flush()
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
                 pass
             finally:
@@ -1926,7 +1979,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/perform":
             try:
-                self._send_json(rig.perform(body))
+                full = body.pop("full", False)
+                rig.perform(body)
+                # A phone with the live stream gets the change from there.
+                self._send_json(rig._broadcast_now() if full is True else {"ok": True, "version": rig.version})
             except Exception as e:
                 obs.record_error("perform", e, action=body.get("type"))
                 self._send_json({"ok": False, "error": str(e)}, 400)
