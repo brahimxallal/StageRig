@@ -754,10 +754,11 @@ def tidy_cache(cache, scratch, output, pinned=(), protected=(), enough=None, now
         rounds += [(True, "stems.npy"), (True, "source.npy")]
     for keep, name in rounds:
         for folder in folders:
+            if (folder.name in pinned) != keep:
+                continue
             if enough is not None and enough():
                 return freed
-            if (folder.name in pinned) == keep:
-                drop(folder / name)
+            drop(folder / name)
     return freed
 
 
