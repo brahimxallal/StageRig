@@ -1718,7 +1718,7 @@ class Songs:
 
     def _make(self, job):
         ask = job.ask
-        self._progress(job, "finding" if self.studio.worker.alive() else "tools")
+        self._progress(job, "finding")
         if not ask.source:
             self._search(job)
         version = ask.version or self._saved(ask.source, ask.wish)
