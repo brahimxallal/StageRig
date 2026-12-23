@@ -46,6 +46,7 @@ Demo mode shows a sample rig, opens no MIDI or OSC ports and saves nothing.
 - **Octave:** each keyboard has its own, up to 4 octaves up or down. StageRig finds the keyboards from your Live set.
 - **Record:** count-in, retake from the same position, and an optional screen flash with a sync click for lining up video.
 - **Band view:** a second QR code gives your band a read-only page with the current section, chords and beat.
+- **Song:** prepare a recording on the PC, see its chords and load it into Live.
 - **Panic:** stops playback, disarms MIDI tracks and sends sustain off and all notes off to the MIDI output chosen for AbletonOSC.
 
 ### How transpose works
@@ -58,13 +59,21 @@ StageRig puts one of Live's Pitch effects, named **StageRig Pitch**, at the star
 
 The phone screen stays on while StageRig is open. On a normal `http` connection this starts with your first tap. If the network drops, the phone says so within about 10 seconds and reconnects by itself.
 
-## Cover Studio
+## Songs
 
-Cover Studio is an optional download for Windows x64. Paste a video link or search for a title. It estimates the tempo and first downbeat, can mute instruments or change the pitch, and saves a WAV that starts on bar 2. The audio is processed on your PC.
+The **Song** tab gets a recording ready to play in Live and shows its chords. Type a title or paste a link, then tap **Load**. The recording lands on StageRig's own track with one silent bar in front. It starts only when you tap Play. Your band sees the same song in the band view.
 
-- Songs get one fixed tempo, so a recording made without a click will drift.
-- Tempo, sections and separated stems are estimates. You can correct the tempo and downbeat by hand.
-- Only use audio you have permission to download. YouTube's terms restrict downloading.
+- You can mute instruments, change the key or the tempo, and type your own chord over a wrong one.
+- Chords, key, tempo and sections are estimates, so check them before a gig.
+- A song you prepared once opens again without internet and without Studio.
+- Put your songs in a setlist, then take it to another PC on a USB drive. Open it there with the portable `StageRig.exe`. Once a song is copied you can pull the drive out.
+- Songs can be up to 12 minutes long, 15 minutes from a link.
+
+### What Studio downloads
+
+Preparing a new recording needs Studio, an optional download for Windows x64. You start it on the PC with **Enable Studio**. It is about 150 MB, and muting instruments needs one more file of 136 MB. `THIRD-PARTY-NOTICES.txt` lists each part and its license.
+
+Searches go to YouTube. While online search is on, what you type in the song field is sent to YouTube for suggestions. You can turn it off on the PC. The audio itself is processed on your PC. Only use audio you have permission to download, because YouTube's terms restrict downloading.
 
 ## Connecting a phone
 
@@ -83,7 +92,20 @@ The controller QR code and PIN give full control, so keep them private. **Forget
 
 ## Your saved rig
 
-Snapshots, songs and settings are in `rig_data.json` next to StageRig. Uninstalling leaves that file in place. A copy of the last good version is kept as `rig_data.json.bak`, and Settings has Export and Import.
+Snapshots, songs and settings are in `rig_data.json` next to StageRig. A copy of the last good version is kept as `rig_data.json.bak`, and Settings has Export and Import.
+
+## Uninstall
+
+Uninstalling removes StageRig, Studio and its downloads, the cache and the phones' pairing keys. Your work stays:
+
+| What | Where |
+| :--- | :--- |
+| Recordings | `Music\StageRig` |
+| Song list, your chords and setlists | `%LOCALAPPDATA%\StageRig\library` |
+| Saved rig | `rig_data.json` in the StageRig folder |
+| Setlists you took along | `StageRig Setlists` on the drive or in Documents |
+
+Delete those folders yourself if you want everything gone. With the portable version, delete `StageRig.exe` and the folders above.
 
 ## Run from source
 
@@ -101,7 +123,7 @@ python stagerig_app.py
 ## Development
 
 ```bash
-python -m unittest tests.test_launcher tests.test_performance tests.test_studio tests.test_server tests.test_setup tests.test_shift
+python -m unittest discover -s tests
 python tests/audit_ui.py
 python tests/ui_check.py        # needs playwright and Chrome
 ```
@@ -111,7 +133,7 @@ python tests/ui_check.py        # needs playwright and Chrome
 powershell -ExecutionPolicy Bypass -File scripts/build-exe.ps1
 ```
 
-GitHub Actions runs these on every change. It also builds the Windows files, then installs, upgrades and uninstalls them.
+GitHub Actions runs these on every change. On Windows it also builds the two files, runs Studio with them, installs, updates and uninstalls, and pulls a virtual USB drive from under the portable version.
 
 | File | Purpose |
 | :--- | :--- |
@@ -119,8 +141,9 @@ GitHub Actions runs these on every change. It also builds the Windows files, the
 | `performance.py` | Locators, recording, transpose and demo timeline |
 | `stagerig_bridge.py` | Runs inside Live next to AbletonOSC |
 | `ableton_setup.py`, `osc_bundle.py` | Find Live and install a verified AbletonOSC |
-| `studio.py`, `scripts/studio_audio.py` | Cover Studio |
-| `ui.html`, `band.html`, `connect.html`, `pair.html` | Controller, band view, pairing window and PIN page |
+| `song.py`, `library.py`, `live_songs.py`, `stagerig_songs.py` | Songs: the work, what is saved, and loading into Live |
+| `studio.py`, `studio_device.py`, `scripts/studio_*.py`, `scripts/song_audio.py`, `chords.py` | Studio and the chord analysis |
+| `ui.html`, `song.js`, `song.css`, `band.html`, `connect.html`, `pair.html` | Controller, band view, pairing window and PIN page |
 | `awake.js` | Keeps phone screens on |
 | `scripts/StageRig.iss` | Windows installer |
 

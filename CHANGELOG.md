@@ -16,7 +16,11 @@
 - Patch queue, with Space or pedal trigger.
 - Snapshots also save sends and rack macros.
 - Rig export and import, and a demo mode that needs no Ableton.
-- Cover Studio, an optional download that prepares a practice track on your PC.
+- Song tab: type a title or paste a link, and StageRig prepares the recording with its chord chart and loads it into Live.
+- Mute instruments, change key or tempo and correct chords by hand. The band view shows the chart.
+- Saved songs open without internet. Setlists travel on a USB drive and open with the portable version.
+- Studio, an optional download on the PC of about 150 MB, plus 136 MB for muting instruments. Searches go to YouTube.
+- Uninstalling removes downloads, caches and pairing keys. Your recordings, songs, chords, setlists and rig stay.
 
 ### Changed
 - Phones must scan a pairing code. Version 1 let any device on the network take control.
@@ -37,6 +41,10 @@
 - Mixer strips fit on phones held sideways.
 - Parameters show the instrument when a MIDI effect comes before it.
 - Setup quits a running StageRig before replacing it.
+
+### If you used beta 3
+- Cover Studio is now part of the Song tab. Enable Studio again on the PC. Most of it downloads once more, and your rig and pairing stay.
+- Recordings that Cover Studio made stay in `Music\StageRig`. They don't appear in the song list.
 
 ### If you used beta 1 or 2
 - Those versions could leave a Pitch effect that isn't at 0 on your tracks. StageRig now treats it as yours. Set it to 0 or delete it, or that sound will be shifted twice.
