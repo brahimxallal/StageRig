@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/brahimxallal/StageRig/releases"><img src="docs/download.svg" alt="Download for Windows" height="56" /></a>
+  <a href="https://github.com/brahimxallal/StageRig/releases/latest/download/StageRig-Setup.exe"><img src="docs/download.svg" alt="Download for Windows" height="56" /></a>
 </p>
 
 <p align="center">
@@ -18,7 +18,7 @@ StageRig turns an iPhone or Android phone into the control surface for Ableton L
 
 You need a Windows PC with Ableton Live 11 or newer.
 
-1. **Download [StageRig-Setup.exe](https://github.com/brahimxallal/StageRig/releases) and open it.** It asks nothing, needs no administrator rights and starts StageRig when it is done.
+1. **Download [StageRig-Setup.exe](https://github.com/brahimxallal/StageRig/releases/latest/download/StageRig-Setup.exe) and open it.** It asks nothing, needs no administrator rights and starts StageRig when it is done.
 2. **Tell Live about it, once.** In Live, open **Settings > Tempo & MIDI** and choose **AbletonOSC** in an empty row under Control Surface.
 3. **Scan the code** in StageRig's window with your phone. Your pads appear.
 
