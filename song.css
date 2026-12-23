@@ -150,7 +150,6 @@
 .hero #nextPart { min-height:2.8em }
 .chart { position:relative }
 .chart.open .hero,.chart.open .beats { display:none }
-.chart.open .panel { grid-row-start:beats; grid-row-end:map }
 .title.trouble .num,.title.trouble #songKey { display:none }
 .chart.flow { display:block; overflow-y:auto; overscroll-behavior:contain }
 .chart.flow .hero { position:-webkit-sticky; position:sticky; top:0; z-index:1 }

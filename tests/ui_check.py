@@ -388,6 +388,23 @@ def look(page, name):
     page.evaluate("applyTheme('dark')")
 
 
+def panels(page):
+    """My view and More beside the chart: every button that shows can be tapped, on a phone, a tablet and a PC."""
+    covered = """() => { const box = document.getElementById('panel').getBoundingClientRect();
+        return Array.from(document.querySelectorAll('#tools button, #panel button')).filter(b => {
+            const r = b.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+            return r.width && (b.closest('.tools') || y < box.bottom) && !b.contains(document.elementFromPoint(x, y));
+        }).map(b => b.textContent); }"""
+    for tool in ("#tShift", "#tSound"):
+        page.click(tool)
+        page.wait_for_selector("#panel button")
+        for name, width, height in (("phone", 390, 844), ("small", 320, 568), ("land", 844, 390), ("tablet", 768, 1024), ("desk", 1050, 640)):
+            check(page, f"panel-{tool[2:].lower()}-{name}", width, height)
+            assert not page.evaluate(covered), f"{tool} {name}: {page.evaluate(covered)} are covered"
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.click(tool)
+
+
 def songs(browser, base):
     """The Songs tab: list, chart, what a player reads, the band's page and the news a phone must survive."""
     server.rig.perform({"type": "stop"})
@@ -428,6 +445,7 @@ def songs(browser, base):
     cut = """Array.from(document.querySelectorAll('#nowChord, #nextChord, .map .bar .in'))
         .filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth).map(e => e.textContent)"""
     assert not page.evaluate(cut), f"Chord names are cut off: {page.evaluate(cut)}"
+    panels(page)
     before = page.locator("#nowChord").bounding_box()
     band = browser.new_page(viewport={"width": 390, "height": 844})
     band.set_default_timeout(5000)
