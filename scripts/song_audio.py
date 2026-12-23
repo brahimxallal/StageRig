@@ -802,18 +802,89 @@ TONES = {
     "9": (0, 4, 7, 10, 2),
 }
 QUALITIES = list(TONES)
+
+
+def _table(text, rows):
+    return np.array(text.split(), "f").reshape(2, rows, -1) / 4
+
+
 FADES = (0.45, 0.7, 0.92)  # overtones of dark, middle and bright sounds
-SOUND = np.zeros((2, 17, 37))
-SOUND[:, :, 1:] = np.tile([[(k in tones) * 3.0 - 1 for k in range(12)] for tones in TONES.values()], (1, 3))
-BASS = np.zeros((2, 12, 13))
-BASS[:, np.arange(12), np.arange(12) + 1] = 4.0
-CHANGE = np.array([2.0, 3.0, 5.0, 6.0])
-OWN, HOME, SURE = 0.5, 0.5, (0.0, 1.0)
+
+# What was learned from 440 generated songs with known chords (instrument samples, melody, drums, four bass styles), for
+# the full mix and for separated instruments. A row per quality: its own weight, then twelve notes above the root in
+# the low, the high and the bass range. BASS has a row per bass note above the root. All in quarters.
+SOUND = _table("""
+25 26 -42 -3 -41 12 -28 -14 13 -9 -33 -37 -12 3 -11 4 -14 8 -5 -5 6 -10 -7 -7 2 0 -4 4 -10 18 -7 -2 7 -3 4 1 -1
+13 26 -35 -7 28 -20 -14 -22 24 -26 -34 -21 -9 7 -3 4 5 -8 0 -7 12 -8 -5 0 -9 10 -7 -6 10 -14 -4 -1 7 -12 2 7 -13
+-1 -2 -1 -1 -1 -2 -1 -1 -2 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -2 -2 -1 -1 -1 -1 -1 -1 -1 -1 -2 -2
+-1 -2 -1 -1 -1 -2 -1 -1 -2 -1 -1 -1 -2 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -2 -2 -1 -1 -2 -1 -1 -1 -1 -1 -1 -2
+-9 28 -42 36 -28 -11 -25 2 25 -13 -21 -19 -22 13 -3 12 -6 -5 3 3 13 -8 2 -11 -8 14 -2 4 5 1 -9 -15 2 -6 6 -9 -11
+5 28 -25 -11 -30 -17 37 -15 29 -27 -24 -23 -13 6 -10 5 -13 -12 2 -6 9 -11 -5 -9 -5 2 -2 0 4 -11 11 -19 1 -2 -5 -1 -1
+0 -2 -1 -2 -1 -2 -1 -1 -2 -2 -1 -2 -2 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -2 -2 -1 -1 -2 -1 -2 -2 -1 -1 -2 -2
+-7 16 -25 -14 28 -14 -25 -14 15 -23 30 -22 -17 11 0 8 9 6 -7 -5 16 -7 5 1 -3 9 -6 -13 0 7 -15 0 16 -15 -9 1 -4
+-22 27 -44 -8 -31 23 -17 -18 20 -24 -21 -41 46 4 -7 4 -6 10 -4 3 8 -11 -4 -8 7 18 12 -7 2 10 -9 0 13 -13 14 3 0
+-1 25 -46 -1 23 -21 -21 -29 20 -23 -30 25 -17 8 0 7 6 -10 6 -8 10 -5 -8 3 -7 14 -7 -4 2 -12 3 3 10 -5 -11 6 -3
+7 23 -30 2 -42 14 -30 -15 16 -5 -43 34 -14 6 -11 8 -12 10 0 -6 6 -5 -7 -2 1 1 -9 -1 -9 17 -5 2 4 -1 -4 -4 -3
+0 -2 -1 -2 -2 -2 -1 -1 -2 -1 -1 -2 -2 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -2 -2 -1 -1 -1 -1 -2 -2 -1 -1 -2 -2
+0 -2 -1 -1 -1 -2 -1 -1 -2 -1 -1 -2 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -2 -2 -1 -1 -1 -1 -1 -2 -1 -1 -2 -2
+-7 25 -23 2 18 -4 -28 40 -2 -25 -23 26 -22 12 0 -3 10 -1 7 3 2 -2 -17 11 -13 17 -15 -1 -3 -13 -10 0 10 -6 -7 -1 -17
+0 -2 -1 -2 -1 -2 -1 -1 -2 -2 -1 -2 -2 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -2 -2 -1 -1 -2 -1 -2 -2 -1 -1 -2 -2
+0 -2 -1 -2 -2 -2 -1 -1 -2 -1 -1 -2 -2 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -2 -2 -1 -1 -1 -1 -2 -2 -1 -1 -2 -2
+0 -2 -1 -2 -1 -2 -1 -1 -2 -2 -1 -2 -2 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -2 -2 -1 -1 -2 -1 -2 -2 -1 -1 -2 -2
+
+16 27 -13 -4 -43 14 -24 -4 13 -9 -42 -56 -20 12 -23 5 -24 15 -11 -10 10 -5 -18 -14 8 2 4 12 -17 20 4 -3 11 6 -12 -2 6
+8 27 -6 3 28 -21 -10 -26 25 -34 -53 -30 -17 13 -15 9 11 -8 -8 -12 18 -21 -7 1 -9 6 -3 2 14 -16 -4 -11 8 -10 -13 1 2
+-1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -2 -1 -1 -1 -1 -1 0 -1 0 -1 -1 -1
+-1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -2 -1 -1 -1 -1 -1 -1 -1 0 -1 -1 -1
+-3 31 -9 36 -28 -16 -27 -4 30 -17 -22 -22 -24 17 -20 15 -13 -10 -7 -1 11 -14 -1 -10 -10 4 14 4 2 0 -14 -12 3 -16 9 -2 -4
+-1 29 -6 -13 -24 -17 36 -1 29 -27 -26 -27 -20 22 -15 12 -22 -12 14 -16 23 -22 -7 -13 -5 -2 -5 -15 -6 -3 10 -5 0 -9 -3 -4 -4
+-1 -1 -1 -1 -1 -2 -1 -1 -2 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -2 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+-4 12 -9 -11 24 -17 -34 -22 11 -16 23 -20 -14 11 -4 14 17 11 -16 -12 24 -24 16 -1 -4 3 10 -8 -6 3 -16 -7 13 -12 -18 2 -5
+-14 29 -25 -20 -32 20 -14 -14 21 -28 -27 -40 47 7 -18 4 -7 13 -19 11 10 -12 -9 -18 18 12 4 -23 13 0 -10 -5 17 -26 7 -1 -7
+1 26 -28 -6 20 -34 -22 -33 22 -28 -23 25 -9 9 -19 6 8 -15 12 -17 16 -11 -16 11 -10 10 -6 -2 -3 3 -7 3 6 -6 -8 -3 4
+11 21 -19 -6 -45 10 -25 -17 12 -4 -29 31 -10 6 -30 6 -23 12 3 -18 8 -6 -20 2 2 1 -8 -4 -4 11 -6 -1 11 6 -3 -16 9
+-1 -1 -1 -1 -1 -2 -1 -1 -2 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -2 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+0 -1 -1 -1 -1 -2 -1 -1 -2 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -2 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+-10 23 -10 -4 12 -12 -16 38 -2 -20 -22 26 -11 17 5 -6 11 -11 15 4 10 -12 -24 24 -24 12 -17 -10 -4 -5 -9 1 9 -6 -9 -3 -10
+-1 -1 -1 -1 -1 -2 -1 -1 -2 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -2 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+-1 -1 -1 -1 -1 -2 -1 -1 -2 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -2 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+-1 -1 -1 -1 -1 -2 -1 -1 -2 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -2 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+""", 17)
+BASS = _table("""
+14 8 3 -16 1 1 -12 -2 10 -19 6 -2 -1
+7 0 0 0 0 0 0 0 0 0 0 0 0
+-6 -2 -1 -2 -1 0 0 0 -1 0 0 0 -1
+-2 10 3 0 13 11 -10 -13 5 -5 4 16 -29
+-1 5 -22 2 6 15 9 -21 8 -6 -3 -6 4
+-9 -2 -1 0 0 -1 -2 -1 -1 0 0 -1 -1
+-3 -4 -2 -2 -3 -1 -2 -3 -3 -2 -1 -2 -2
+5 3 -17 17 -14 -1 -8 12 11 2 -12 5 -16
+3 0 0 0 0 0 0 0 0 0 0 0 0
+-2 -5 -2 -1 -2 -1 -1 -1 -2 -1 -1 -1 -2
+-4 -9 -4 -4 -7 -5 -3 -4 -6 -3 -3 -4 -5
+-4 -7 -3 -2 -2 -4 -2 -2 -4 -1 -1 -1 -4
+
+9 7 6 -16 5 7 -13 -4 17 -28 11 -1 6
+6 0 0 0 0 0 0 0 0 0 0 0 0
+-7 -2 -1 -2 -1 0 0 0 -1 0 0 0 -1
+5 -3 8 -3 1 23 -15 -12 4 -9 -11 16 -17
+5 -3 -21 -4 13 4 17 -28 7 -3 -4 -18 10
+-11 -2 0 0 0 -1 -4 -1 -1 0 0 0 0
+-5 -4 -2 -1 -2 -1 -2 -5 -3 -1 -1 -1 -2
+7 -1 -12 13 -10 2 -11 13 2 17 -36 -11 -7
+3 0 0 0 0 0 0 0 0 0 0 0 0
+-2 -4 -1 -1 -1 -1 -1 -1 -2 -1 -1 -1 -2
+-5 -9 -4 -4 -7 -4 -3 -5 -7 -3 -2 -3 -5
+-4 -7 -2 -1 -1 -3 -1 -1 -4 -1 -1 -1 -3
+""", 12)
+CHANGE = np.array([2.0, 4.0, 7.0, 8.0])  # price of a new chord on the first, a strong, a weak beat and between beats
+OWN = 0.2  # weight of the key
+SURE = ((0.25, 0.9), (0.9, 0.55))  # from the lead of a chord over the next one to the share that was right
 
 # Every chord with each of its first four notes in the bass: root, place in QUALITIES, bass above the root.
 STATES = np.array([(root, q, up) for root in range(12) for q, tones in enumerate(TONES.values()) for up in tones[:4]])
 STEP = 0.5  # quarter notes
-REST, UNKNOWN = -1, -2
+REST, UNKNOWN = -1, -2  # nobody plays a chord, nobody can tell which
 
 
 def _between(x, low, high):
@@ -860,31 +931,27 @@ def _best_path(score, cost):
     return np.array(path[::-1])
 
 
-# The chords of a key by half tones above its first note, for the third of the chord: major, minor.
-SCALE = {"major": ({0, 5, 7}, {2, 4, 9}), "minor": ({3, 7, 8, 10}, {0, 5, 7})}
 MINOR = np.array([4 not in tones and 3 in tones for tones in TONES.values()])
+# How often a chord stands on each half tone above the first note of a key, as a rule of thumb: chords with a major
+# third, then with a minor one.
+USUAL = {
+    "major": ((20, 0.3, 1.5, 1, 1.5, 14, 0.2, 14, 1, 0.8, 3, 0.2), (0.6, 0.2, 7, 0.2, 5, 1.5, 0.5, 1, 0.2, 13, 0.2, 0.8)),
+    "minor": ((0.6, 0.7, 0.4, 7, 0.2, 1.5, 0.2, 6, 11, 0.2, 10, 0.2), (22, 0.2, 1.5, 0.2, 0.2, 9, 0.2, 5, 0.2, 0.2, 0.7, 0.2)),
+}
 
 
-def _in_key(tonic, mode):
-    """For every state whether its chord belongs to the key."""
-    up, minor = (STATES[:, 0] - tonic) % 12, MINOR[STATES[:, 1]]
-    major_ones, minor_ones = (np.isin(up, list(found)) for found in SCALE[mode])
-    return np.where(minor, minor_ones, major_ones)
+def _usual(tonic, mode):
+    """For every state how usual its chord is in a key, as a logarithm."""
+    up = (STATES[:, 0] - tonic) % 12
+    return np.log(np.where(MINOR[STATES[:, 1]], *(np.array(USUAL[mode][k])[up] for k in (1, 0))))
 
 
 def _key(path, strong):
-    """(tonic, mode) whose own chords fill most of the song. The first and last chord count more."""
+    """(tonic, mode) in which the chords of the song are the most usual. The first and last ones count more."""
     weight = 1.0 + strong
-    weight[:8] += 2
-    weight[-8:] += 2
-    weight = weight * (path >= 0)
-
-    def fit(key):
-        tonic, mode = key
-        home = (STATES[path, 0] == tonic) & (MINOR[STATES[path, 1]] == (mode == "minor"))
-        return (weight * (_in_key(tonic, mode)[path] + HOME * home)).sum()
-
-    return max(((tonic, mode) for mode in SCALE for tonic in range(12)), key=fit)
+    weight[:8] += 1
+    weight[-8:] += 1
+    return max(((tonic, mode) for mode in USUAL for tonic in range(12)), key=lambda key: (weight * _usual(*key)[path]).sum())
 
 
 def harmony(chart, full, parts=None, offset=0.0, step=lambda: None):
@@ -894,7 +961,6 @@ def harmony(chart, full, parts=None, offset=0.0, step=lambda: None):
     times = beat_to_second(np.array(chart["map"]), beats) + offset
     tier = int(parts is not None)
     chords, bass = (_steps(x, times) for x in (parts if tier else (full, full)))
-    level = _steps(full, times)[:, NOTES]
     step()
     evidence = _evidence(chords[:, :NOTES], bass[:, :NOTES])
     root, q, up = STATES.T
@@ -909,53 +975,61 @@ def harmony(chart, full, parts=None, offset=0.0, step=lambda: None):
     cost = np.choose(np.where(place < 0.01, 0, np.where(strong, 1, np.where(place % 1 < 0.01, 2, 3))), CHANGE)
     step()
     key = _key(_best_path(score, cost), strong)
-    path = _best_path(score + OWN * _in_key(*key), cost)
+    path = _best_path(score + OWN * _usual(*key), cost)
+    # How much of what sounds belongs to the chord that was chosen.
+    at = np.arange(len(path)), STATES[path, 0]
+    tones = np.array([np.isin(np.arange(12), tones) for tones in TONES.values()])[STATES[path, 1]]
+    belongs = ((evidence[at][:, :12] ** 2 + evidence[at][:, 24:] ** 2) * tones).sum(1) / 2
     return {
         "tier": ("fast", "pro")[tier],
         "analysis": ANALYSIS,
         "tonic": key[0],
         "mode": key[1],
-        "chords": _spans(chart, beats, path, score, bass_score, place, _missing(level, chords, bass)),
+        "chords": _spans(beats, path, score, bass_score, place, _silent(chords, 0.04 if tier else 0.01), belongs, SURE[tier]),
     }
 
-def _missing(level, chords, bass):
-    """REST where the music stops, UNKNOWN where nobody plays notes, else 0."""
-    loud = np.percentile(level, 90)
-    sounding_notes = np.maximum(chords[:, :NOTES].max(1), bass[:, :NOTES].max(1))
-    weak = sounding_notes < 0.2 * np.median(sounding_notes)
-    return np.where(level < 0.01 * loud, REST, np.where(weak, UNKNOWN, 0))
+def _silent(chords, limit):
+    """Steps where nobody plays a chord: the music stops, or only drums go on."""
+    strongest = chords[:, :NOTES].max(1)
+    around = np.lib.stride_tricks.sliding_window_view(np.pad(strongest, 2, mode="edge"), 5)
+    level = chords[:, NOTES]
+    return (np.median(around, 1) < 0.5 * np.median(strongest)) | (level < limit * np.percentile(level, 90))
 
 
-def _spans(chart, beats, path, score, bass_score, place, missing):
+def _spans(beats, path, score, bass_score, place, silent, belongs, sure):
     """[start, end, root, bass, quality, confidence] without gaps. The bass is decided once per chord and bar, so a
     walking bass line doesn't change the chord."""
     root, q, _ = STATES[path].T
-    root, q = np.where(missing, missing, root), np.where(missing, 0, q)
+    root, q = np.where(silent, REST, root), np.where(silent, 0, q)
     same = STATES[:, 0] * 100 + STATES[:, 1]
     alone = np.where(same[None] == same[path][:, None], -np.inf, score).max(1)
     margin = score[np.arange(len(path)), path] - alone
-    rows, sure = [], []
+    rows, leads = [], []
     begin = 0
     for i in range(1, len(path) + 1):
         if i < len(path) and (root[i], q[i]) == (root[begin], q[begin]) and place[i] > 0.01:
             continue
-        r, quality, low = int(root[begin]), QUALITIES[q[begin]], int(root[begin])
+        r, quality = int(root[begin]), QUALITIES[q[begin]]
+        if r >= 0 and belongs[begin:i].mean() < 0.5:
+            r, quality = UNKNOWN, QUALITIES[0]
+        low = r
         if r >= 0:
             tones = np.array(TONES[quality][:4])
             weight = np.where(place[begin:i] % 1 < 0.01, 1.0, 0.5)
             weight[0] *= 2
             low = (r + int(tones[(weight @ bass_score[begin:i, r, tones]).argmax()])) % 12
-        if rows and rows[-1][2:5] == [r, low, quality]:
-            rows[-1][1] = float(beats[i])
-            sure[-1] += list(margin[begin:i])
+        if rows and rows[-1][2:] == [r, low, quality]:
+            rows[-1][1] = beats[i]
+            leads[-1] += list(margin[begin:i])
         else:
-            rows.append([float(beats[begin]), float(beats[i]), r, low, quality])
-            sure.append(list(margin[begin:i]))
+            rows.append([beats[begin], beats[i], r, low, quality])
+            leads.append(list(margin[begin:i]))
         begin = i
-    return [
-        [round(a, 4), round(b, 4), *chord, round(float(1 / (1 + np.exp(-SURE[0] - SURE[1] * np.mean(m)))), 2) if chord[0] >= 0 else 1.0 if chord[0] == REST else 0.0]
-        for (a, b, *chord), m in zip(rows, sure)
-    ]
+    for row, lead in zip(rows, leads):
+        row[:2] = round(float(row[0]), 4), round(float(row[1]), 4)
+        chance = 1 / (1 + np.exp(-sure[0] - sure[1] * np.mean(lead)))
+        row.append(round(float({REST: 1.0, UNKNOWN: 0.0}.get(row[2], chance)), 2))
+    return rows
 
 
 # --- Sections and the chart -------------------------------------------------

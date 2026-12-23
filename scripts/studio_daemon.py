@@ -436,6 +436,8 @@ def in_parts(job, info, count=8):
     def part(k):
         a, b = k * size // count, (k + 1) * size // count
         for attempt in (1, 2):
+            if failed.is_set() or job.cancelled:
+                return
             got[k] = 0
             try:
                 with read_from(info, {"Range": f"bytes={a}-{b - 1}"}) as answer:
