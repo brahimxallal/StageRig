@@ -239,6 +239,9 @@ def take_plan(songs, locators, beat, origin, tempo=120.0):
     head = beat if start < 0 else start
     end = song.end if song and song.end is not None and song.end > head + .5 else None
     limit = song.next if song and song.next is not None and song.next > head + .5 else None
+    following = next((other for other in songs if song and other.start == song.next), None)
+    if following and not following.named and end is not None:
+        limit = None  # Only a silence says a song starts there. A take must not be cut in the middle of one.
     sure = end is not None and song.sure
     if sure:
         ring = end + TAIL * tempo / 60

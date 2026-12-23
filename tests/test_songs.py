@@ -142,6 +142,13 @@ class TakePlanTests(unittest.TestCase):
         plan = self.plan(0, songs=songs, locators=[])
         self.assertEqual((plan["quiet"], plan["limit"], plan["sure"]), (10.0, -1.0, False))
 
+    def test_a_guessed_next_song_never_cuts_a_take(self):
+        """It may be the same song after a long pause. The take ends when the player does."""
+        songs = find_songs([], [clip(0, 1, 101, "a.wav"), clip(0, 110, 210, "b.wav")])
+        self.assertEqual([s.named for s in songs], [True, False])
+        plan = self.plan(0, songs=songs, locators=[])
+        self.assertEqual((plan["end"], plan["limit"], plan["quiet"]), (songs[0].end, -1.0, 10.0))
+
     def test_no_end_and_no_songs(self):
         songs = find_songs(cues(("Blue Moon", 1), ("Fly", 85)), [])
         plan = self.plan(0, songs=songs, locators=[])

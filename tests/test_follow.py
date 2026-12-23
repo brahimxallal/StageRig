@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 import server
 import stagerig_bridge
 from performance import Performance
-from tests.fake_live import Device, FakeLive, Parameter, Routing, Track
+from tests.fake_live import Clip, Device, FakeLive, Parameter, Routing, Track
 
 
 class Set:
@@ -331,6 +331,73 @@ class FollowTests(unittest.TestCase):
             live.run(5)
             with self.subTest(seed=seed):
                 self.assertFollows(live)
+
+
+class TakeTests(unittest.TestCase):
+    """A whole take from the phone: the real server, the real bridge, and a stand-in that records."""
+
+    def set(self, played=400):
+        live = Set(self, ["Keys"])
+        live.live.played = [(beat, .5, 60) for beat in range(played)]
+        self.keys = live.song.tracks[0]
+        self.keys.put("arm", True)
+        return live.run(2)
+
+    def tap(self, live, kind, **intent):
+        live.do(kind, step=live.rig.performance.take_step, **intent)
+
+    def until(self, live, take, playing=False, seconds=60):
+        performance = live.rig.performance
+        for _ in range(seconds * 10):
+            if (performance.take, performance.playing) == (take, playing):
+                return
+            live.run(.1)
+        self.fail("%s never came: %s %s %r" % (take, performance.take, performance.playing, performance.error))
+
+    def assertTidy(self, live):
+        self.assertEqual((live.live.errors, live.live.misuse, live.rig.performance.error), ([], [], ""))
+        self.assertFalse(live.song.record_mode)
+        self.assertFalse(live.song.running)
+
+    def test_record_stop_hear_redo_keep(self):
+        live = self.set()
+        self.tap(live, "recordTake", bars=1)
+        self.until(live, "recording")
+        live.run(4)
+        self.tap(live, "stopTake")
+        self.until(live, "review", playing=True)
+        self.until(live, "review")
+        first, = self.keys.arrangement_clips
+        self.assertAlmostEqual(first.start_time, 0, delta=.2)
+        self.assertAlmostEqual(first.end_time, 8, delta=1)  # 4 seconds at 120 BPM.
+        self.tap(live, "retake", bars=0)
+        self.until(live, "recording")
+        live.run(2)
+        self.tap(live, "stopTake")
+        self.until(live, "review")
+        self.tap(live, "keepTake")
+        self.until(live, "idle")
+        live.run(1)
+        takes = [clip for track in live.song.tracks for clip in track.arrangement_clips]
+        self.assertEqual(len(takes), 2)  # Redo kept the first one.
+        self.assertAlmostEqual(live.song.position, 0, places=3)
+        self.assertTidy(live)
+
+    def test_a_take_stops_at_the_end_of_the_song(self):
+        live = self.set(played=32)
+        backing = Track(live.live, "Backing", audio=True)
+        backing.arrangement_clips = [Clip(live.live, backing, 0, 32, name="Song", file="song.wav")]
+        live.song.tracks = [*live.song.tracks, backing]
+        live.song.changed("tracks")
+        live.run(3)
+        self.tap(live, "recordTake", bars=0)
+        self.until(live, "recording")
+        self.until(live, "review")  # Nobody pressed Stop.
+        clip, = self.keys.arrangement_clips
+        self.assertTrue(32 <= clip.end_time <= 40, clip.end_time)
+        self.tap(live, "keepTake")
+        self.until(live, "idle")
+        self.assertTidy(live)
 
 
 if __name__ == "__main__":
