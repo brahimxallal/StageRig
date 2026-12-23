@@ -19,9 +19,27 @@ function DiskPart([string[]]$lines) {
     if ($LASTEXITCODE) { throw "diskpart failed: $($text -join ' ')" }
 }
 
+function Gone {
+    foreach ($i in 1..20) {
+        if (-not (Test-Path "$stick\")) { return $true }
+        Start-Sleep -Milliseconds 250
+    }
+    return $false
+}
+
 function Pull {
-    if ($virtual) { DiskPart "select vdisk file=`"$disk`"", 'detach vdisk' }
-    else {
+    if ($virtual) {
+        # Each way takes the drive away under the running program. Windows on a build machine refuses some of them.
+        $ways = @(
+            { DiskPart "select vdisk file=`"$disk`"", 'detach vdisk' },
+            { Dismount-DiskImage -ImagePath $disk -ErrorAction Stop | Out-Null },
+            { & mountvol.exe $stick /p; if ($LASTEXITCODE) { throw 'mountvol failed.' } }
+        )
+        foreach ($way in $ways) {
+            try { & $way } catch { Write-Warning "The drive stayed: $_" }
+            if (Gone) { break }
+        }
+    } else {
         & subst.exe $stick /d
         if ($LASTEXITCODE) { throw "Could not remove $stick." }
     }
@@ -54,11 +72,14 @@ try {
     if ($LASTEXITCODE) { throw 'Could not write the test setlist.' }
     $song = $made | ConvertFrom-Json
 
+    # Only StageRig gets the temporary home. The tools this script runs later keep the real one.
+    $real = $env:LOCALAPPDATA, $env:APPDATA, $env:USERPROFILE
     $env:LOCALAPPDATA = "$work\home\local"
     $env:APPDATA = "$work\home\roaming"
     $env:USERPROFILE = "$work\home"
     $env:STAGERIG_DRIVES = "$stick\"
     $app = Start-Process -FilePath "$stick\StageRig.exe" -ArgumentList '--background', '--no-uac', '--port', '8767' -PassThru
+    $env:LOCALAPPDATA, $env:APPDATA, $env:USERPROFILE = $real
     foreach ($i in 1..60) { try { Invoke-RestMethod "$base/api/health" -TimeoutSec 5 | Out-Null; break } catch { Start-Sleep -Milliseconds 500 } }
 
     $open = @{ do = 'open' }

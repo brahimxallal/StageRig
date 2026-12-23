@@ -424,7 +424,8 @@ class Protocol(unittest.TestCase):
             self.assertEqual(chart[name], first["ok"]["chart"][name])
 
     def test_a_file_that_missed_the_grid_keeps_its_own_time(self):
-        with patch("song_audio.measure", return_value=(3.0, 40.0, 30)):
+        # A plain function: a Mock would remember the mapped file, and Windows can't write a file that is still mapped.
+        with patch("song_audio.measure", lambda *args: (3.0, 40.0, 30)):
             message, _ = self.song(beat_times(64, lambda k: 118 + k / 16), "mix")
         self.assertFalse(message["ok"]["made"]["lock"])
         self.assertFalse(message["ok"]["chart"]["lock"])
