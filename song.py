@@ -234,7 +234,7 @@ class Songs:
             line["offer"] = "retry"
         if song["code"] == "playing" and self._current(live):
             # Only one song fits into the Arrangement at a time, so this one waits until the playing one is over.
-            line.update(text="", button="Stop and load" if self._over() else "")
+            line.update(text=ask.note, button="Stop and load" if self._over() else "")
         line["show"] = bool(line["rev"]) and (song["state"] == "loading" or not self.rig.connected
                                               or not self._current(live))
         return line
@@ -614,7 +614,7 @@ class Songs:
             if state == "offline" and page:
                 ask.work = ""
                 return ""
-            if state == "offline":
+            if state == "offline" and not self.library.read_only:
                 self._drop_broken_charts(ask.version)
             if state == "changed" and page and not self._entry(ask.version)["damaged"]:
                 ask.work, ask.phase = "check", "checking"

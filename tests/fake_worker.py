@@ -1,8 +1,11 @@
 """Speaks the add-on's line protocol without audio tools. A JSON file says how it behaves, also while it runs.
 
+As the real one, it counts percent only where it can, and reports "gpu" only while it works on the graphics card.
+
 start: seconds before it answers, protocol: number in hello, search: seconds, entries: {typed text: results},
-steps, step: work per phase, die: [source, phase], hang: phase, deaf: ignores cancel and pace, error: {source: code},
-seconds: length of the recording, chart: fields that differ, big: {source: other content}.
+made: what was done other than asked, steps, step: work per phase (step may be {source: seconds}), die: [source, phase],
+hang: phase, deaf: ignores cancel and pace, error: {source: code}, seconds: length of the recording,
+chart: fields that differ, big: {source: other content}.
 """
 
 import json
@@ -14,7 +17,7 @@ import wave
 
 RATE = 44100
 plan = sys.argv[1]
-jobs, cancelled, state, out = queue.Queue(), set(), {"pace": "full"}, threading.Lock()
+jobs, cancelled, state, out = queue.Queue(), set(), {"pace": "full", "provider": "cpu"}, threading.Lock()
 
 
 def conf(key, default=None):
@@ -57,6 +60,7 @@ def answer(message):
     """One bar of silence, then the music: 4/4 at 120, a chord per bar."""
     made = dict(offset=0.0, downbeat=0.5, meter=[4, 4], factor=1.0, bpm=120.0, lock=True, pitch=0, mute=[])
     made.update({k: v for k, v in message["want"].items() if v is not None}, renderer=2)
+    made.update(conf("made", {}))
     music = conf("seconds", 60)
     bars = int(music * made["bpm"] / 240)
     frames = round((bars + 1) * 240 / made["bpm"] * RATE)
@@ -84,6 +88,8 @@ def chart(made, bars, tier):
 def work(message):
     number, source = message["id"], message["source"]
     code = conf("error", {}).get(source)
+    if code == "gpu" and state["provider"] != "dml":
+        code = None
     phases = ["finding", "downloading", "beat", "bars"]
     if message["op"] == "refine":
         phases = ["separating"]
@@ -106,8 +112,12 @@ def work(message):
                 sys.exit(71)
             if conf("hang") == phase:
                 time.sleep(30)
-            time.sleep(conf("step", 0.01))
-            send(id=number, phase=phase, percent=round(100 * (step + 1) / steps))
+            seconds = conf("step", 0.01)
+            time.sleep(seconds.get(source, 0.01) if isinstance(seconds, dict) else seconds)
+            if phase in ("downloading", "separating", "beat"):
+                send(id=number, phase=phase, percent=round(100 * (step + 1) / steps))
+            else:
+                send(id=number, phase=phase)
         if code and phase == ("separating" if code == "gpu" else "finding"):
             return send(id=number, error=code)
     if message["op"] == "refine":
@@ -127,6 +137,7 @@ while True:
     op = question["op"]
     note(op, question.get("text") or question.get("source") or question.get("provider"))
     if op == "hello":
+        state["provider"] = question["provider"]
         send(id=question["id"], ok=dict(protocol=conf("protocol", 2), analysis=3, renderer=2))
     elif op == "search":
         time.sleep(conf("search", 0))

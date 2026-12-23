@@ -82,7 +82,8 @@ class WorkerTests(unittest.TestCase):
         self.assertEqual(found[0]["title"], "Déjà 音楽")
         answer = self.prepare(value, progress=lambda phase, percent: seen.append((phase, percent)))
         self.assertEqual(answer["wav"]["frames"], (30 + 1) * 2 * 44100)
-        self.assertEqual([p for p, n in seen if n == 100], ["finding", "downloading", "beat", "bars"])
+        self.assertEqual(list(dict.fromkeys(p for p, n in seen)), ["finding", "downloading", "beat", "bars"])
+        self.assertEqual([p for p, n in seen if n == 100], ["downloading", "beat"])
         self.assertEqual(value.worker.starts, 1)
 
     def test_cancel_ends_within_two_seconds_whatever_the_process_does(self):
@@ -103,7 +104,7 @@ class WorkerTests(unittest.TestCase):
 
     def test_a_crash_and_silence_are_noticed_and_the_next_question_gets_a_new_process(self):
         for trouble in (dict(die=[SOURCE, "beat"]), dict(hang="beat")):
-            value = self.studio(60, **trouble)
+            value = self.studio(20, **trouble)
             with self.subTest(trouble), self.assertRaises(Gone):
                 self.prepare(value)
             self.assertFalse(value.worker.alive())
@@ -117,7 +118,7 @@ class WorkerTests(unittest.TestCase):
         value.worker.ask("search", text="one")
         os.kill(value.worker.proc.pid, 19)  # Stopped, not ended: it does not answer the ping.
         now = value.worker.clock
-        value.worker.clock = lambda: now() * 100
+        value.worker.clock = lambda: now() * 10  # Fast, and a new process still has 2 seconds.
         value.worker.quiet_since = -1000
         self.assertTrue(value.worker.ask("search", text="two"))
         self.assertEqual(value.worker.starts, 2)
@@ -210,7 +211,7 @@ class ProcessorTests(unittest.TestCase):
         self.assertFalse((self.tools / "device_cap.json").exists())
 
     def test_a_damaged_note_counts_as_not_tested(self):
-        for text in ("", "[]", '{"provider": "cuda"}', "\0" * 40):
+        for text in ("", "[]", '{"provider": "cuda", "pack": "aaaaaaaaaaaa"}', "\0" * 40):
             (self.tools / "device_cap.json").write_text(text, encoding="utf-8")
             self.assertFalse(device(self.tools)["tested"])
 

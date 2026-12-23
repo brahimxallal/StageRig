@@ -294,16 +294,19 @@ class GateTests(Case):
         self.assertEqual(w.live.loads, ["Alpha", "Gamma"])
         self.assertNotIn("Beta", str(w.library.data["recordings"]))
 
-    def test_gate_4_a_crash_in_the_graphics_card_goes_on_with_the_processor(self):
-        w = self.world(step=0.01, die=["*", "separating"])
-        song.save_device(w.studio.tools, "dml", "test")
+    def test_gate_4_a_failure_of_the_graphics_card_goes_on_with_the_processor(self):
+        w = self.world(step=0.01)
+        (w.studio.tools / "stem.onnx").write_bytes(b"x")
         with patch.object(studio, "STEM", ("https://example.com/stem.onnx", "0" * 64, 0)):
-            (w.studio.tools / "stem.onnx").write_bytes(b"x")
-            w.load("Alpha", want={"mute": ["bass"]})
-            w.until(lambda: song.device(w.studio.tools)["provider"] == "cpu")
-            behave(w.studio, seconds=8)
-            w.until(lambda: w.active == "Alpha")
-        self.assertEqual(w.studio.worker.provider, "cpu")
+            for title, failure in (("Alpha", dict(die=["*", "separating"])), ("Beta", dict(error={"yt:beta0000000": "gpu"}))):
+                with self.subTest(title):
+                    song.save_device(w.studio.tools, "dml", "test")
+                    behave(w.studio, seconds=8, **failure)
+                    w.load(title, want={"mute": ["bass"]})
+                    w.until(lambda: song.device(w.studio.tools)["provider"] == "cpu")
+                    behave(w.studio, seconds=8)
+                    w.until(lambda: w.active == title)
+                    self.assertEqual(w.studio.worker.provider, "cpu")
 
     def test_gate_4_a_crash_elsewhere_never_changes_the_processor(self):
         w = self.world(step=0.01, die=["*", "beat"])
@@ -360,11 +363,10 @@ class TableTests(Case):
         w.until(lambda: w.active == "Alpha")
 
     def test_a_replaced_song_stops_within_two_seconds(self):
-        w = self.world(step=0.5, steps=30, deaf=True)
+        w = self.world(step={"yt:alpha000000": 0.5}, steps=30, deaf=True)  # A minute for Alpha, and it doesn't listen.
         w.load("Alpha")
-        w.until(lambda: w.next["percent"])
+        w.until(lambda: w.prepared())
         began = time.monotonic()
-        behave(w.studio, seconds=8, step=0.01)
         w.load("Beta")
         w.until(lambda: "yt:beta0000000" in w.prepared())
         self.assertLess(time.monotonic() - began, 4)
@@ -611,30 +613,38 @@ class TableTests(Case):
     def test_a_damaged_chart_is_written_again(self):
         w = self.world()
         version, = w.save("Alpha")
-        name = w.library.data["versions"][version]["charts"]["fast"]
-        (w.library.root / "charts" / name).write_bytes(b"{}")
+        chart = w.library.root / "charts" / w.library.data["versions"][version]["charts"]["fast"]
+        chart.write_bytes(b"{}")
         w.library.pages.clear()
+        w.library.read_only, w.library.trouble = True, lib.NEWER  # What StageRig may only read stays as it is.
+        w.load("Alpha")
+        self.assertEqual((w.next["phase"], w.next["text"], chart.read_bytes()), ("failed", lib.NEWER, b"{}"))
+        w.library.read_only, w.library.trouble = False, ""
         w.load("Alpha")
         w.until(lambda: w.active == "Alpha")
         self.assertTrue(w.songs.chart(version)["chords"])
 
-    def test_free_timing_is_said(self):
-        w = self.world(chart={"lock": False})
+    def test_a_changed_recording_without_the_add_on_is_not_called_missing(self):
+        w = self.world()
+        version, = w.save("Alpha")
+        with open(w.root / "Music" / w.library.version(version)["file"], "ab") as out:
+            out.write(b"x")
+        (w.studio.tools / "installed").unlink()
+        w.load("Alpha")
+        self.assertEqual((w.next["phase"], w.next["text"], w.next["offer"]),
+                         ("failed", "The recording was changed on this PC.", ""))
+
+    def test_free_timing_is_said_while_the_song_waits(self):
+        w = self.world()
+        w.save("Alpha")
+        w.load("Alpha")
+        w.until(lambda: w.active == "Alpha")
         w.play()
-        with patch.object(lib.Library, "add", autospec=True, side_effect=self.unlocked(lib.Library.add)):
-            w.load("Alpha")
-            w.until(lambda: w.next["phase"] == "prepared")
-        self.assertEqual(w.next["code"], "playing")
-        w.stop()
-        self.assertEqual(w.next["text_no"] > 0, True)
-
-    @staticmethod
-    def unlocked(add):
-        def changed(library, answer, *args, **more):
-            answer["made"]["lock"] = False
-            return add(library, answer, *args, **more)
-
-        return changed
+        behave(w.studio, seconds=8, made={"lock": False}, chart={"lock": False})
+        w.load("Beta")
+        w.until(lambda: w.next["phase"] == "prepared")
+        self.assertEqual((w.next["text"], w.next["button"]),
+                         ("This song has no steady tempo. The chart follows the recording.", ""))
 
     def test_no_disk_and_no_process_while_a_tap_on_a_pad_would_wait(self):
         w = self.world(step=0.01)
