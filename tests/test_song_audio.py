@@ -352,6 +352,10 @@ class Protocol(unittest.TestCase):
     def test_search_answers_what_the_site_said(self):
         entries = [None] + [{"id": str(k), "title": "T", "duration": 200, "url": "https://secret.example"} for k in range(9)]
 
+        song = {"id": "5", "title": "Open Water (Album)", "track": "Open Water", "artists": ["Ida", "Holm"], "channel": "Label",
+                "duration": 201, "url": "https://secret.example"}
+        asked = []
+
         class Client:
             def __enter__(self):
                 return self
@@ -360,14 +364,31 @@ class Protocol(unittest.TestCase):
                 pass
 
             def extract_info(self, text, download):
-                assert text == "ytsearch8:open water" and not download
-                return {"entries": entries}
+                assert not download
+                asked.append(text)
+                if text.startswith("ytsearch8:"):
+                    return {"entries": entries}
+                if "/search?" in text:
+                    return {"entries": iter([{"id": "5"}] if "water" in text else [])}
+                return song
 
         with patch.object(studio_daemon, "youtube", lambda **options: Client()):
-            self.ask(4, text="open water")
-            found = self.out.last(4)["ok"]
-        self.assertEqual(len(found), 8)
-        self.assertEqual(set(found[0]), {"id", "title", "channel", "uploader", "description", "duration", "live_status"})
+            self.ask(4, text="open wäter & co")
+            self.assertEqual(len(self.out.last(4)["ok"]), 9)  # The music search has nothing. That doesn't matter.
+            asked.clear()
+            self.ask(5, text="open water")
+            found = self.out.last(5)["ok"]
+            self.assertEqual(sorted(asked), ["https://music.youtube.com/search?q=open+water#songs",
+                                             "https://www.youtube.com/watch?v=5", "ytsearch8:open water"])
+            self.assertIs(self.worker.find("5"), song)  # The download goes on with the same answer.
+            self.assertEqual(len(asked), 3)
+            asked.clear()
+            self.ask(6, text="open water", quick=True)
+            self.assertEqual((asked, len(self.out.last(6)["ok"])), (["ytsearch8:open water"], 9))
+        keys = {"id", "title", "channel", "uploader", "description", "duration", "live_status"}
+        self.assertEqual([entry["id"] for entry in found], ["5", "0", "1", "2", "3", "4", "6", "7", "8"])
+        self.assertEqual((set(found[0]), set(found[1])), (keys | {"song"}, keys))
+        self.assertEqual((found[0]["title"], found[0]["channel"], found[0]["song"]), ("Open Water", "Ida, Holm", True))
 
     def song(self, times, sound="stems", **wish):
         """Ask for a song whose recording is in the cache already. Returns (message, answer, recording)."""

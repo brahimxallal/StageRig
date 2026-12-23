@@ -28,14 +28,41 @@ class Audio(fake.Clip):
         self.warp_markers = [SimpleNamespace(beat_time=i, sample_time=i / 2) for i in (0, 60)]
 
 
+    def copy(self, track, start, end):
+        clip = Audio(self.live, track, self.file, start)
+        clip.warping, clip.looping, clip.end_time = self.warping, self.looping, end
+        return clip
+
+
+class Slot(fake.Thing):
+    """A slot of the Session. Live 12.0 and 12.1 add files only there."""
+    READ, CALL = ("clip", "has_clip"), ("create_audio_clip", "delete_clip")
+
+    def __init__(self, live, track):
+        super().__init__(live)
+        self.track, self.clip = track, None
+
+    has_clip = property(lambda self: self.clip is not None)
+
+    def create_audio_clip(self, path):
+        self.live.imports += 1
+        self.clip = Audio(self.live, self.track, path)
+        if self.live.failure == "import":
+            raise RuntimeError()
+
+    def delete_clip(self):
+        self.clip = None
+
+
 class Channel(fake.Track):
-    READ = fake.Track.READ + ("output_routing_type", "output_routing_channel", "muted_via_solo", "clip_slots")
+    READ = fake.Track.READ + ("output_routing_type", "output_routing_channel", "muted_via_solo", "clip_slots",
+                              "playing_slot_index")
     CALL = fake.Track.CALL + ("get_data", "set_data")
     get_data = fake.Song.get_data
 
     def __init__(self, live, name, **options):
         super().__init__(live, name, **options)
-        self.data, self.clip_slots = {}, []
+        self.data, self.clip_slots, self.playing_slot_index = {}, [Slot(live, self)], -1
         self.output_routing_type = self.output_routing_channel = SimpleNamespace(display_name="Main")
         self.muted_via_solo = False
 
@@ -65,7 +92,13 @@ class View(fake.Thing):
 
 class Set(fake.Song):
     READ = fake.Song.READ + ("view", "master_track")
-    WRITE = fake.Song.WRITE + ("signature_numerator", "signature_denominator")
+    WRITE = fake.Song.WRITE + ("signature_numerator", "signature_denominator", "back_to_arranger")
+    CALL = fake.Song.CALL + ("stop_all_clips",)
+
+    def stop_all_clips(self, quantized):
+        self.live.stopped_clips += 1
+        for track in self.tracks:
+            track.playing_slot_index = -1
 
     def __init__(self, live):
         super().__init__(live)
@@ -101,7 +134,7 @@ class Stage(fake.FakeLive):
     def __init__(self):
         super().__init__(delay=2)
         self.song = Set(self)
-        self.imports, self.failure = 0, ""
+        self.imports, self.stopped_clips, self.failure = 0, 0, ""
         self.song.view.selected_track = self.track("Keys", armed=True)
 
     def track(self, name, **options):
@@ -301,6 +334,94 @@ class Switching(unittest.TestCase):
         self.assertEqual(self.status()["plays"], 1)
         self.assertEqual(len(self.song.tracks), 1)
 
+    def test_a_song_joins_the_set_while_live_plays(self):
+        self.load()
+        one = self.song.tracks[-1]
+        self.song.begin(8)
+        self.tick(3)
+        for state in ("idle", "playing"):   # also while a take is being played back
+            self.takes.state = state
+            self.load(2 if state == "idle" else 3, op="prepare")
+            new = self.song.tracks[-1]
+            self.assertTrue(self.song.running)
+            self.assertEqual((len(self.stage.starts), self.song.tempo, one.mute, new.mute), (1, 120, False, True))
+            self.assertTrue(self.keys.arm)
+            self.assertIs(self.song.view.selected_track, self.keys)
+        self.takes.state = "recording"
+        self.load(4, "take", op="prepare")
+        self.assertTrue(self.status()["take"])
+        self.takes.state = "idle"
+        # Nothing the player hears or has goes away for it.
+        self.stage.most_tracks = len(self.song.tracks)
+        self.load(4, "room", op="prepare")
+        self.assertTrue(self.song.running)
+
+    def test_play_switches_a_running_set(self):
+        self.load()
+        self.song.begin(8)
+        self.tick(3)
+        self.ask(n=2, play=True)
+        while not self.stage.imports > 1:
+            self.tick()
+            self.assertTrue(self.song.running)          # the music goes on until the new song is there
+        self.finish()
+        self.tick(5)
+        self.assertTrue(self.song.running)
+        self.assertEqual((self.stage.starts[-1][0], self.song.tempo), (0, 96))
+        self.assertEqual([t.mute for t in self.song.tracks[1:]], [True, False])
+        self.assertEqual(self.status()["active"]["file"], self.version(2)["file"])
+        # A song that was used longest ago makes room, but only once Live stands still.
+        self.stage.most_tracks = 3
+        self.load(3, play=True)
+        self.tick(5)
+        self.assertEqual((self.song.running, len(self.song.tracks)), (True, 3))
+        self.assertEqual(self.status()["active"]["file"], self.version(3)["file"])
+        # Stop without Play: the next song waits at bar 1.
+        self.load(2, stop=True)
+        self.tick(5)
+        self.assertEqual((self.song.running, self.song.position), (False, 0))
+
+    def test_play_while_stopped_and_what_it_leaves_alone(self):
+        self.load(play=True)
+        self.tick(5)
+        self.assertTrue(self.song.running)
+        self.takes.state = "recording"
+        self.load(2, "take", play=True)
+        self.assertTrue(self.song.running)
+        self.assertEqual(self.status()["active"]["file"], self.version(1)["file"])
+        self.takes.state = "idle"
+        self.stage.failure = "speed"
+        self.load(2, "switch", play=True)
+        self.tick(5)
+        self.assertFalse(self.song.running)              # a song that didn't switch never starts
+        self.assertEqual(self.status()["active"]["file"], self.version(1)["file"])
+
+    def test_loops_of_the_session_stop_for_a_song(self):
+        self.keys.playing_slot_index, self.song.back_to_arranger = 0, True
+        self.load(play=True)
+        self.tick(5)
+        self.assertEqual(self.stage.stopped_clips, 1)
+        self.assertFalse(self.song.back_to_arranger)
+        self.assertTrue(self.song.running)
+
+    def test_older_live_12_adds_a_song_through_the_session(self):
+        self.stage.missing = {"Channel.create_audio_clip"}
+        self.tick(51)
+        self.assertTrue(self.status()["clip"])
+        self.load()
+        track = self.song.tracks[-1]
+        self.assertEqual([c.start_time for c in track.arrangement_clips], [0])
+        self.assertFalse(track.clip_slots[0].has_clip)
+        self.assertFalse(track.arrangement_clips[0].warping or track.arrangement_clips[0].looping)
+        self.song.begin(0)
+        self.tick(3)
+        self.load(2, play=True)
+        self.tick(5)
+        self.assertEqual((self.song.running, self.song.tempo), (True, 96))
+        self.stage.failure = "import"
+        self.load(3, "import", op="prepare")
+        self.assertEqual(len(self.song.tracks), 3)       # and nothing half-finished stays behind
+
     def test_refused_request_and_cancel_cannot_change_the_set(self):
         for bad in (dict(file="../recording.wav"), dict(meter=[4, True]), dict(plays=.5),
                     dict(keep=["bad"]), dict(agree="skip"), dict(bpm=float("nan"))):
@@ -349,7 +470,7 @@ class Switching(unittest.TestCase):
 
     def test_manual_placement_and_track_limit(self):
         track = self.drop()
-        self.stage.missing = {"Channel.create_audio_clip", "Set.start_time"}
+        self.stage.missing = {"Channel.create_audio_clip", "Slot.create_audio_clip", "Set.start_time"}
         self.tick(51)
         self.assertFalse(self.status()["clip"])
         self.load(expected="found")

@@ -27,7 +27,7 @@ def good_body():
         "edits": [], "key": None,
     }
     return {
-        "stagerig_setlist": 1, "id": "l_5f0c21aa", "name": "Tonight", "app": "1.0", "made": 1797900000,
+        "stagerig_setlist": 1, "id": "l_5f0c21aa", "name": "My songs", "app": "1.0", "made": 1797900000,
         "audio": True, "songs": [song],
         "order": [{"song": 0}, {"title": "After Hours", "artist": "", "why": "not prepared"}, {"song": 0}],
     }
@@ -36,7 +36,7 @@ def good_body():
 class ManifestTests(unittest.TestCase):
     def test_good(self):
         clean = sf.check_manifest(sf.sealed(good_body()))
-        self.assertEqual((clean["name"], len(clean["order"])), ("Tonight", 3))
+        self.assertEqual((clean["name"], len(clean["order"])), ("My songs", 3))
 
     def test_every_bad_manifest_is_refused(self):
         def song(b):
@@ -82,7 +82,7 @@ class ManifestTests(unittest.TestCase):
 
     def test_safe_name(self):
         for text, name in (("CON", "_CON"), ("con.txt", "_con.txt"), ("AC/DC: Live?", "AC DC Live"),
-                           ("  Tonight... ", "Tonight"), ("Bühne 音楽 Café", "Bühne 音楽 Café"), ("a\u202eb", "a b"),
+                           ("  My songs... ", "My songs"), ("Bühne 音楽 Café", "Bühne 音楽 Café"), ("a\u202eb", "a b"),
                            ("", "Setlist"), ("LPT¹", "_LPT¹"), ("x" * 80, "x" * 60)):
             self.assertEqual(sf.safe_name(text), name)
 
@@ -103,7 +103,7 @@ class FolderCase(Case):
         for title, vid in zip(("Northbound", "Open Water"), self.vids):
             self.library.list_add(self.lid, {"title": title, "version": vid,
                                              "recording": self.library.about(vid)["recording"]})
-        self.folder = self.usb / sf.FOLDERS / "Tonight"
+        self.folder = self.usb / sf.FOLDERS / "My songs"
 
     @staticmethod
     def drive(path, **more):
@@ -136,7 +136,7 @@ class TakeTests(FolderCase):
     def test_take_and_open_on_a_clean_pc_then_without_the_drive(self):
         self.library.edit(self.vids[0], None, 4, 2, 2, "maj")
         work = self.take()
-        self.assertEqual((work["state"], work["text"]), ("done", "Tonight is on USB drive E. You can unplug it."))
+        self.assertEqual((work["state"], work["text"]), ("done", "My songs is on USB drive E. You can unplug it."))
         self.assertEqual(sorted(p.name for p in (self.folder / "sheets").iterdir()),
                          ["01 Northbound.txt", "02 Open Water.txt"])
         self.assertIn("2. Open Water", (self.folder / "Running order.txt").read_text(encoding="utf-8"))
@@ -187,11 +187,11 @@ class TakeTests(FolderCase):
         with self.assertRaisesRegex(ValueError, "Prepare the setlist first"):
             self.carrier().take(empty)
         self.take()
-        other = self.library.list_new("Tonight", self.library.items(self.lid))
+        other = self.library.list_new("My songs", self.library.items(self.lid))
         carrier = self.carrier()
         carrier.take(other)
         carrier.join(10)
-        self.assertTrue((self.usb / sf.FOLDERS / "Tonight 2" / "setlist.json").is_file())
+        self.assertTrue((self.usb / sf.FOLDERS / "My songs 2" / "setlist.json").is_file())
 
     def test_taking_again_removes_only_our_own_files(self):
         self.take()
@@ -270,7 +270,7 @@ class OpenTests(FolderCase):
         second = self.other()
         carrier = self.carrier(second)
         places = carrier.open()["places"]
-        self.assertEqual([(f["name"], f["offline"], f["total"]) for f in places["found"]], [("Tonight", 2, 2)] * 2)
+        self.assertEqual([(f["name"], f["offline"], f["total"]) for f in places["found"]], [("My songs", 2, 2)] * 2)
         carrier.open(found=places["found"][0]["id"])
         carrier.join(10)
         self.assertEqual(carrier.work["state"], "done")
@@ -344,7 +344,7 @@ class OpenTests(FolderCase):
         second.list_add(lid, {"title": "After Hours"})
         _, third = self.opened(second)
         self.assertNotEqual(third, lid)
-        self.assertEqual([e["name"] for e in second.lists()][-2:], ["Tonight 2", "Tonight 3"])
+        self.assertEqual([e["name"] for e in second.lists()][-2:], ["My songs 2", "My songs 3"])
 
     def test_fewer_songs_the_second_time(self):
         second = self.other()

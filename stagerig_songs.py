@@ -294,6 +294,9 @@ class Songs:
         for name, low, high in (("seconds", 1, 7200), ("bpm", 20, 999), ("beats", 1, 100000)):
             order[name] = float(_number(order, name, low, high))
         order["title"] = plain(order.get("title", "")) or "Song"
+        order["play"] = order.get("play") is True
+        order["stop"] = order["play"] or order.get("stop") is True
+        order["along"] = do == "prepare" or order["stop"]
         order["agree"], order["keep"] = agree.split(), keep
         return {"load": self._load, "prepare": self._prepare, "place": self._place}[do](order)
 
@@ -379,7 +382,8 @@ class Songs:
     def _look(self):
         """Reads what is really there. Live is the only source for what is active."""
         try:
-            self.clip = any(hasattr(track, "create_audio_clip") for track in self.song.tracks)
+            self.clip = any(hasattr(place, "create_audio_clip") for track in self.song.tracks
+                            for place in [track, *list(getattr(track, "clip_slots", ()))[:1]])
             now = time.perf_counter()
             fresh = self.stale or now >= self.next_read
             if fresh:
@@ -502,7 +506,8 @@ class Songs:
             active = {key: note[key] for key in ("file", "title", "bpm", "beats", "meter", "follows")}
             active.update(ok=not why, why=why, meter_ok=self._meter() == note["meter"])
         first = active and active["file"][9:21]
-        return {"plays": self.plays, "free": not self._busy(), "clip": self.clip, "data": self.data, "active": active,
+        busy = self._busy()
+        return {"plays": self.plays, "free": not busy, "take": busy == "take", "clip": self.clip, "data": self.data, "active": active,
                 "songs": sorted(([name, state] for name, state in songs.items()), key=lambda s: s[0] != first),
                 "more": 0, "found": self.found, "work": self.work and list(self.work), "done": self.done}
 
@@ -532,20 +537,42 @@ class Songs:
 
     def _busy(self):
         if (self.song.record_mode or self.song.session_record
-                or self.take is not None and (self.take.state in ("countIn", "recording", "playing")
+                or self.take is not None and (self.take.state in ("countIn", "recording")
                                                or getattr(self.take, "jobs", None))):
             return "take"
-        return "playing" if self.running else ""
+        return "playing" if self.running or self.take is not None and self.take.state == "playing" else ""
 
     def _may(self, order):
-        """Ends the request if the player took it back or if Live was started since the tap."""
+        """Ends the request if the player took it back, or if Live was started since the tap and that matters.
+
+        A silent track can join while Live plays, and a tap on Play means now."""
         if self.cancelled:
             raise Refused("cancelled")
         busy = self._busy()
-        if busy:
+        if busy == "take" or busy and not order.get("along"):
             raise Refused(busy)
-        if order.get("plays", self.plays) != self.plays:
+        if not order.get("along") and order.get("plays", self.plays) != self.plays:
             raise Refused("played")
+
+    def _stop(self, order):
+        """Live stops before the song changes. A take that is being played back stays, as after Keep."""
+        if self._busy():
+            self.song.stop_playing()
+            if not (yield from self._until(lambda: not self._busy(), 3 * SETTLE)):
+                raise Refused(self._busy())
+        order.update(along=False, plays=self.plays)
+        self._may(order)
+
+    def _start_playing(self):
+        """From bar 1, where the switch has put the marker. Loops of the Session don't come along."""
+        song = self.song
+        if any(getattr(track, "playing_slot_index", -1) >= 0 for track in song.tracks):
+            song.stop_all_clips(0)
+            _put(song, "back_to_arranger", False)
+        if hasattr(song, "start_time"):
+            song.start_playing()
+        else:
+            song.continue_playing()            # older versions of Live start from the last seek
 
     def _path(self, order):
         """The recording on this PC. Only a finished file of our own folder counts, never a path from outside."""
@@ -564,9 +591,9 @@ class Songs:
         if not self.data:
             raise Refused("data")
 
-    def _until(self, ready):
+    def _until(self, ready, seconds=SETTLE):
         """Gives Live a moment to do what it was told, and says if it did."""
-        end = time.perf_counter() + SETTLE
+        end = time.perf_counter() + seconds
         while True:
             yield
             if ready():
@@ -673,6 +700,10 @@ class Songs:
             raise Refused("clip")
         added = self._new_track(order)
         if added is None:
+            if self._busy():                   # no track goes away while the player hears the set
+                if not order["stop"]:
+                    raise Refused("room")
+                yield from self._stop(order)
             self._make_room(order)
             yield
             self._may(order)
@@ -688,7 +719,9 @@ class Songs:
             if main_clips(track) or not track.mute:
                 raise Refused("check", "changed")
             try:
-                track.create_audio_clip(path, 0.0)
+                yield from self._import(track, path)
+            except Refused:
+                raise
             except Exception as error:
                 log.warning("StageRig couldn't add a recording: %s", error)
                 raise Refused("import")
@@ -703,6 +736,25 @@ class Songs:
                 self._delete(track)
             raise
         return track, note
+
+    def _import(self, track, path):
+        """Live 12.0 and 12.1 add a file only to a slot of the Session. From there it is copied to bar 1."""
+        if hasattr(track, "create_audio_clip"):
+            track.create_audio_clip(path, 0.0)
+            return
+        slot = track.clip_slots[0]
+        try:
+            slot.create_audio_clip(path)
+            clip = slot.clip
+            wanted = [(clip, name, False) for name in ("looping", "warping")]
+            if not (yield from self._until(lambda: all([_put(*one) for one in wanted]))):
+                raise Refused("import")
+            yield                              # the length follows a moment after the warp switch
+            track.duplicate_clip_to_arrangement(clip, 0.0)
+            yield
+        finally:
+            if slot.has_clip:
+                slot.delete_clip()
 
     def _check_owner(self, track, note):
         self._read_notes()
@@ -818,7 +870,11 @@ class Songs:
             found = yield from self._add(order)
         elif self._wrong(*found) == "changed":
             yield from self._mend(*found)
+        if order["stop"]:
+            yield from self._stop(order)       # only now, so the music goes on until the song is there
         yield from self._switch(order, *found)
+        if order["play"]:
+            self._start_playing()
 
     def _check_stranger(self, order):
         """A familiar name alone cannot give us ownership. Only an explicit place can."""
@@ -842,7 +898,11 @@ class Songs:
         if not alone:
             raise Refused("shared")
         self._others(order, track)
+        if order["stop"]:
+            yield from self._stop(order)
         yield from self._take_over(track, order)
+        if order["play"]:
+            self._start_playing()
 
     def _take_over(self, track, order):
         """Makes a track ours that already has the recording. If that fails, it is the player's again, as before."""

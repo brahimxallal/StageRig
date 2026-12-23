@@ -24,28 +24,30 @@ IDLE = 5.0  # The songs thread ends after this many seconds without work.
 CACHE_LIMIT = 4_000_000_000
 CHANGED = "This song changed. Tap the chord again."
 REPLACED = "This song was replaced."
-PLAYING = "Live is playing. Stop it, then tap Load."
-TAKE = "Finish the take first, then tap Load."
-TAPS = ("load", "cancel", "retry", "full_mix", "activate", "jump", "change", "edit", "undo", "settle", "key", "refine",
-        "follow", "close", "check", "set", "prepare", "stage", "stop_stage", "take", "open", "stop_work")
-PC_TAPS = ("enable", "online", "repair", "stop", "recheck_gpu", "free_space", "reveal", "remove")
+TAKE = "Finish the take first, then tap Play."
+TAPS = ("grab", "play", "others", "load", "cancel", "retry", "full_mix", "activate", "jump", "change", "edit", "undo",
+        "settle", "key", "refine", "follow", "close", "check", "set", "prepare", "stage", "stop_stage", "take", "open",
+        "stop_work")
+PC_TAPS = ("online", "repair", "stop", "recheck_gpu", "free_space", "reveal", "remove")
+# Where each step of a new song ends on its one bar, from 0 to 100. The steps before it end where it begins.
+BAR = {"finding": (0, 8), "downloading": (8, 40), "separating": (40, 60), "beat": (40, 85), "bars": (85, 100)}
 
 # Why a song can't be prepared: what the player reads, and the second way that the page offers.
 WHY = {
     "offline": ("No internet on the PC. Saved songs still work.", "retry"),
-    "online": ("Not in your saved songs. Turn on online search on the PC to find it.", "online"),
-    "enable": ("Not in your saved songs. Enable Studio on the PC to prepare new ones.", "enable"),
-    "none": ("Not in your saved songs. New ones need StageRig on a Windows PC.", ""),
-    "old": ("Songs needs a newer Studio. Update it on the PC.", "enable"),
-    "broken": ("Studio is damaged. Tap Repair Studio on the PC.", "repair"),
+    "online": ("Online search is off. Turn it on under This PC to get new songs.", "online"),
+    "tools": ("The download tools aren't ready. Tap Try again.", "retry"),
+    "none": ("New songs need StageRig on a Windows PC.", ""),
     "not_found": ("Nothing found. Add the artist, or paste a link.", ""),
     "too_long": ("This recording is too long. Choose a shorter one.", ""),
     "refused": ("This recording can't be downloaded. Choose another version.", ""),
+    "damaged": ("A download was damaged. Tap Try again.", "retry"),
+    "start": ("The download tools don't start on this PC. Restart the PC, then tap Try again.", "retry"),
     "slow": ("The download stopped. Tap Try again.", "retry"),
     "beat": ("No beat found. Choose another version.", ""),
     "audio": ("This recording can't be read. Choose another version.", ""),
     "space": ("Free at least %d MB on the PC, then tap Try again.", "space"),
-    "twice": ("Studio stopped twice. Tap Repair Studio on the PC.", "repair"),
+    "twice": ("This song stopped the download tools twice. Choose another version, or tap Try again.", "retry"),
     "gone": ("The recording is missing on this PC.", "retry"),
     "changed": ("The recording was changed on this PC.", "retry"),
     "failed": ("The song couldn't be prepared. Tap Try again.", "retry"),
@@ -56,12 +58,9 @@ STUDIO_WHY = {
     "slow": "The download stopped. Try again, it goes on where it stopped.",
     "space": "Free at least %d MB on the PC, then try again.",
     "damaged": "A download was damaged. Try again.",
-    "start": "Studio doesn't start on this PC. Restart the PC, then try again.",
+    "start": "The download tools don't start on this PC. Restart the PC, then try again.",
 }
-
-
-class Unsure(Exception):
-    """Something was found, but nothing that fits the typed words. The player has to choose."""
+GETTING = "Getting the download tools"
 
 
 class Ask:
@@ -74,6 +73,8 @@ class Ask:
         self.wish = wish or lib.want({})
         self.source = self.version = self.item = self.setlist = ""
         self.name = None                        # (title, artist) that the player gave a setlist row
+        self.typed = False                      # a setlist row that still has the words the player typed
+        self.go = ""                            # "play" or "stop": what Live does with the song, see LiveSongs
         self.choices, self.explicit = [], False
         self.work = ""                          # "", "make", "check" or "copy": what is left to do
         self.wait = ""                          # "full": goes on when Live stands still
@@ -89,7 +90,7 @@ class Ask:
 
     def again(self, **more):
         fields = {k: getattr(self, k) for k in ("title", "artist", "seconds", "source", "version", "item", "setlist",
-                                                "name", "choices", "explicit", "mark")}
+                                                "name", "typed", "go", "choices", "explicit", "mark")}
         return Ask(self.text, dict(self.wish), **dict(fields, **more))
 
 
@@ -104,13 +105,14 @@ class Job:
 
 
 class Run:
-    """Prepare setlist, from the tap until its result was read."""
+    """The songs of the list that are on their way, one after the other. What the pages show of the one in work."""
 
-    def __init__(self, setlist):
-        self.setlist, self.state, self.text, self.offer = setlist, "running", "", ""
-        self.title, self.percent, self.ended = "", None, None
-        self.tried, self.choose = {}, set()     # row -> why it isn't ready
-        self.wait, self.again, self.offline, self.crashes = "", 0.0, None, 0
+    def __init__(self):
+        self.item = self.title = self.text = ""
+        self.phase, self.percent = "waiting", 0
+        self.floor = 0                          # percent that went to the download tools before the first song
+        self.trouble = None                     # why the download tools couldn't be installed
+        self.wait, self.again, self.offline, self.crashes, self.renewed = "", 0.0, None, 0, False
 
 
 class Songs:
@@ -149,11 +151,16 @@ class Songs:
         # Live, as its packets tell it
         self._playing, self._starts = False, 0
         self._heard = self._stood = self._lost = None
+        self._phone = False                     # a phone has opened the Songs tab, so the tools will be wanted
         self._pos = None                        # (beat, tempo, when)
         self._past = None                       # (since when the song is over, whether a jump led there)
         self._ends = {}                         # version -> the last beat of its chart
         self._seen = None
         self._played = ""                       # the setlist row that was loaded last
+        self._why = {}                          # setlist row -> (why its song isn't there, the second way)
+        self._others = {}                       # setlist row -> the recordings that were found
+        self._picked = {}                       # setlist row -> the recording that the player chose under "Wrong song?"
+        self._marks = {}                        # typed setlist row -> Live as it was at that tap
         self._hold = None                       # a better chart that waits for its moment, see _improve
         self._said, self._said_no, self._in_live = "", 0, []
 
@@ -186,6 +193,7 @@ class Songs:
                 "prepare": run and {"done": run["done"], "of": run["of"], "running": run["running"], "text": run["message"]},
             }
             out["studio"] = self._studio()
+            out["work"] = self.run and {k: getattr(self.run, k) for k in ("item", "title", "phase", "percent", "text")}
             return out
 
     def _active(self, live):
@@ -210,7 +218,7 @@ class Songs:
                 "title": "", "artist": "", "key": about.get("key", ""), "bpm": about.get("bpm"),
                 "meter": about.get("meter"), "seconds": about.get("seconds"), "phase": "prepared", "percent": None,
                 "text": "", "text_no": 0, "button": "", "code": "", "can_cancel": False, "show": False,
-                "source": "player", "offer": "", "choices": []}
+                "source": "player", "offer": ""}
         line.update((k, about[k]) for k in ("title", "artist") if k in about)
         line.update(more)
         return line
@@ -221,20 +229,17 @@ class Songs:
             return None
         ask = self.ask if self.ask and self.ask.id == song["request"] else Ask(song["title"])
         version, waiting, phase = song["id"] or ask.version, song["state"] == "preparing", ask.phase
-        if ask.work in ("make", "check") and phase not in ("failed", "choose", "tools") and not self._may(ask.wait):
+        if ask.work in ("make", "check") and phase not in ("failed", "tools") and not self._may(ask.wait):
             phase = "paused"
         line = self._line(version, id=song["request"], item=ask.item, phase=phase if waiting else song["state"],
                           text=ask.said if waiting else song["message"] or ask.note, button=song["button"], code=song["code"],
                           can_cancel=song["state"] != "loading", offer=ask.offer, text_no=self._said_no,
-                          percent=ask.percent if waiting else None, choices=ask.choices)
+                          percent=ask.percent if waiting else None)
         if not version:
             line.update(title=ask.title, artist=ask.artist, seconds=ask.seconds)
         line["rev"] = line["rev"] or ask.rev or None
         if song["code"] == "file" and self._can():
             line["offer"] = "retry"
-        if song["code"] == "playing" and self._current(live):
-            # Only one song fits into the Arrangement at a time, so this one waits until the playing one is over.
-            line.update(text=ask.note, button="Stop and load" if self._over() else "")
         line["show"] = bool(line["rev"]) and (song["state"] == "loading" or not self.rig.connected
                                               or not self._current(live))
         return line
@@ -252,16 +257,11 @@ class Songs:
         return rows[here[0] + 1] if here and here[0] + 1 < len(rows) else None
 
     def _following_line(self, live):
-        row = self._following(live)
-        if not row:
+        """Once a song is over, the one below it in the list is one tap away."""
+        row = self._following(live) if self._over() and not self._taking() else None
+        if not row or self._state(row["version"]) != "offline":
             return None
-        state = self._state(row["version"])
-        button = ""
-        if state == "offline" and self.rig.connected and not self._taking():
-            button = "Stop and load" if self._over() else "" if self._playing else "Load"
-        line = self._line(row["version"], item=row["id"], source="setlist", button=button,
-                          phase="prepared" if state == "offline" else state)
-        return dict(line, title=line["title"] or row["title"], artist=line["artist"] or row["artist"])
+        return self._line(row["version"], item=row["id"], source="setlist", button="Play")
 
     def _studio(self):
         job, busy = self.job, ""
@@ -288,62 +288,58 @@ class Songs:
         state = self.library.state(version)
         return "working" if state != "offline" and version in self.carrier.coming() else state
 
-    def _row(self, version, in_live, item=None):
-        """A row of a list: a setlist row, or a saved song."""
+    def _row(self, version, live, item=None):
+        """A row of a list: a setlist row, or a saved song.
+
+        state: offline (saved), waiting (for its download), working, failed, missing or damaged. live and joining say
+        whether an offline song is in the open set, or on its way there."""
         about = version and self.library.about(version) or {}
-        state, fix, why, item = self._state(version), "", "", item or {}
-        run, ask, job = self.run, self.ask, self.job
-        if item and state != "offline":
-            making = job and job.kind == "row" and job.ask.item == item["id"] or \
-                ask and ask.item == item["id"] and ask.work and ask.phase not in ("failed", "choose")
-            state = "working" if making else state
-            why = run.tried.get(item["id"], "") if run else ""
-        if state == "offline" and about.get("review"):
-            state = fix = "check"
-        elif state in ("missing", "damaged") and self._can():
-            fix = "choose" if run and item.get("id") in run.choose else "repair" if state == "damaged" else "prepare"
+        state, (why, offer), item = self._state(version), ("", ""), item or {}
+        if state == "offline":
+            why = live["misses"].get(version, "")
+        elif item:
+            ask = self.ask
+            why, offer = self._why.get(item["id"], ("", "retry"))
+            if ask and ask.item == item["id"] and ask.work and ask.phase != "failed" or \
+                    self.run and self.run.item == item["id"]:
+                state = "working"
+            elif item["get"]:
+                state = "waiting"
+            elif why:
+                state = "failed"
         return {"id": item.get("id") or version, "title": about.get("title") or item.get("title", ""),
                 "artist": about.get("artist") or item.get("artist", ""), "key": about.get("key", ""),
-                "bpm": about.get("bpm"), "seconds": about.get("seconds"), "state": state, "live": version in in_live,
-                "fix": fix, "why": why}
+                "bpm": about.get("bpm"), "seconds": about.get("seconds"), "state": state, "rendition": version or None,
+                "live": version in live["inLive"], "joining": version in live["joining"],
+                "check": bool(state == "offline" and about.get("review")), "why": why, "offer": offer}
 
     def _rows(self, versions=(), items=()):
         with self.rig.lock, self.lock:
-            in_live = self.live.state()["inLive"]
-            return [self._row(i["version"], in_live, i) for i in items] + [self._row(v, in_live) for v in versions]
+            live = self.live.state()
+            return [self._row(i["version"], live, i) for i in items] + [self._row(v, live) for v in versions]
 
     def home(self, local=False):
         self._open()
-        self._look()
+        self._look(local)
         rev = self.rev  # Read first: a change during the rest gets a later number, and the page asks again.
         setlist = self.library.current()
         items = self.library.items(setlist)
         rows = self._rows(items=items)
-        missing = [r["title"] for r in rows if r["state"] not in ("offline", "check")]
-        names = {lib.fold(i["title"]) for i in items}
         with self.lock:
             found = list(self._found)
         return {
             "rev": rev, "local": bool(local), "advance": self.library.setting("advance"),
-            "set": {"id": setlist, "name": self.library.name_of(setlist), "offline": len(rows) - len(missing),
-                    "total": len(rows), "missing": missing, "work": self._set_work(setlist), "songs": rows},
+            "set": {"id": setlist, "name": self.library.name_of(setlist), "total": len(rows),
+                    "missing": sum(r["state"] in ("missing", "damaged", "failed") for r in rows),
+                    "work": self._set_work(setlist), "songs": rows},
             "sets": self.library.lists(), "undo": self.library.undo_line(),
             "recent": self._rows(self.library.recent(10, {i["version"] for i in items})),
-            "rig_songs": sum(lib.fold(name) not in names for name in self._rig_songs()),
             "found": found, "trouble": self.library.trouble,
         }
 
     def _set_work(self, setlist):
+        """What the copy thread does with this setlist."""
         carried = self.carrier.work
-        with self.lock:
-            run = self.run
-            if run and run.ended is not None and self.clock() - run.ended > 600:
-                run = self.run = None
-            if run and (carried is None or run.ended is None and carried["state"] in ("done", "failed")):
-                states = [self._state(i["version"]) for i in self.library.items(run.setlist)]
-                carried = {"kind": "prepare", "setlist": run.setlist, "state": run.state, "total": len(states),
-                           "done": states.count("offline"), "title": run.title, "percent": run.percent,
-                           "text": run.text, "offer": run.offer}
         if not carried or carried["setlist"] != setlist:
             return None
         return {k: v for k, v in carried.items() if k != "setlist"}
@@ -428,10 +424,6 @@ class Songs:
         """The version of a recording that was made for this wish, or an empty string."""
         return self.library.match("https://youtu.be/" + source[3:], wish)["version"] if source[:3] == "yt:" else ""
 
-    def _rig_songs(self):
-        with self.rig.lock:
-            return [s["name"] for s in getattr(self.rig, "data", {}).get("songs", []) if s.get("name")]
-
     # --- Opening the library ---
 
     def _open(self):
@@ -441,13 +433,7 @@ class Songs:
         if self.library.opened:
             return
         self.library.open()
-        if self.library.new:
-            self.library.new = False
-            names, setlist = self._rig_songs(), self.library.current()
-            for name in names[:lib.MAX_ITEMS]:
-                with suppress(ValueError):
-                    self.library.list_add(setlist, {"title": name})
-            self.library.undos.clear()  # The player did none of this.
+        self.library.new = False
         with self.rig.lock:
             if self.rig.connected:
                 self.live.sync()  # Live's song may be known now.
@@ -461,16 +447,20 @@ class Songs:
         if self.studio.look() != before:
             self._tell()
 
-    def _look(self):
-        """The Song tab was opened: look at the files of the setlist and at the drives, but don't let the page wait."""
+    def _look(self, local):
+        """The Songs tab was opened: look at the files of the setlist and at the drives, but don't let the page wait."""
         with self.lock:
             if self._looked is not None and self.clock() - self._looked < 10:
                 return
             self._looked = self.clock()
+            self._phone = self._phone or not local
         self._errand(self._look_now)
 
     def _look_now(self):
         self._look_at_studio()
+        if self._phone is True and self._studio_state() == "off" and self.library.setting("online"):
+            self._phone = "done"  # Once. By the first typed title the download tools may be there already.
+            self._install(GETTING)
         before = self.library.changes
         for version in {i["version"] for i in self.library.items(self.library.current())} - {""}:
             self.library.fresh(version)
@@ -482,15 +472,12 @@ class Songs:
             self._old = self.library.old_folders(self.cache)
 
     def _begin(self):
-        """Once after the start: a setlist that was being prepared goes on, and Live's song gets its chart."""
+        """Once after the start: songs that were on their way go on, and Live's song gets its chart."""
         if not self.library.opened and not (self.library.root / "library.json").is_file():
             return
         self._open()
         self._look_at_studio()
-        job = self.library.setting("job")
-        with self.lock:
-            if job and not self.run:
-                self.run = Run(job["setlist"])
+        self._go()
 
     # --- Taps ---
 
@@ -530,6 +517,98 @@ class Songs:
     def _song(self, **more):
         return dict(more, song=self.now())
 
+    # A song that is wanted: it comes by itself, whatever else happens
+
+    def _do_grab(self, body):
+        """Typed words, a suggestion, a link or a saved song goes to the top of the list. A row that isn't there yet,
+        or another recording for it, stays where it is. The rest happens by itself."""
+        ask, store = self._read(body), self.library
+        wanted, saved = int(time.time() * 1000), ask.version and store.fresh(ask.version) == "offline"
+        if ask.explicit and ask.item and not saved:
+            ask.version = self._saved(ask.source, ask.wish)
+            saved = ask.version and store.fresh(ask.version) == "offline"
+        about = store.about(ask.version) if ask.version else None
+        found = {"title": about["title"], "artist": about["artist"], "recording": about["recording"],
+                 "version": ask.version} if about else {"title": ask.title, "artist": ask.artist, "recording": "", "version": ""}
+        fields = dict(found, source=ask.source, get=0 if saved else wanted)
+        if ask.item:
+            store.set_rows({ask.item}, **(fields if ask.explicit else {"get": fields["get"]}))
+        else:
+            link = "://" in ask.text
+            if link:
+                ask.text = "https://youtu.be/%s?t=%d" % (ask.source[3:], ask.wish["offset"])
+                fields["title"] = about["title"] if about else "Song from a link"
+            ask.item = store.list_top(store.current(), dict(fields, text=ask.text if ask.typed or link else ""))
+        live = self._mark()
+        with self.lock:
+            self._marks[ask.item] = live
+            self._why.pop(ask.item, None)
+            if self.run and self.run.item == ask.item and self.job and self.job.kind == "row":
+                self.job.stop.set()  # The one in work may be the wrong recording.
+        if ask.explicit:
+            self._picked[ask.item] = ask.source
+            self._learn(ask)
+        if saved:
+            self._bring(ask.item, ask.version)
+        self._go()
+        return self._home(item=ask.item, song=self.now())
+
+    def _learn(self, ask):
+        """The player chose this recording for the typed words."""
+        about = self.library.about(ask.version) if ask.version else None
+        if about:
+            self.library.learn(ask.text, about["recording"], ask.version, True, self._others.get(ask.item, []))
+
+    def _do_others(self, body):
+        """"Wrong song?": what else was found for a row."""
+        ask = self._read_row(body.get("item"))
+        found = self._others.get(ask.item) or ([] if "://" in ask.text else self.library.match(ask.text)["choices"])
+        self._offer(ask, [c for c in found if c["source"] != ask.source])
+        return {"item": ask.item, "choices": ask.choices}
+
+    def _do_play(self, body):
+        """Live switches to a saved song and plays it from the top, also while another one plays. For a take it only
+        switches ("go": "stop")."""
+        with self.rig.lock:
+            if not self.rig.connected:
+                raise ValueError("Live isn't connected.")
+            if self._taking():
+                raise ValueError(TAKE)
+        ask = self._read({"item": body.get("item")})
+        if not ask.version:
+            raise ValueError("This song isn't ready yet.")
+        ask.go = "stop" if body.get("go") == "stop" else "play"
+        return self._load(ask)
+
+    def _go(self):
+        """Something in the list is wanted. The songs thread sees to it."""
+        with self.lock:
+            if not self.run and self.library.wanted():
+                self.run = Run()
+        self._wake()
+
+    def _mark(self):
+        """Live at the moment of a tap: how often it was started, and its song."""
+        with self.rig.lock:
+            return self._starts, self._current(self.live.state())
+
+    def _bring(self, item, version):
+        """A song is ready. If it was typed, and Live stands still as it did then or has no song yet, it becomes the
+        active one. Otherwise it joins the set as a muted track, and nothing that the player hears changes."""
+        with self.rig.lock:
+            then = self._marks.pop(item, None)
+            if not self.rig.connected:
+                return
+            live, now = self.live.state(), self._mark()
+            fits = then is not None and (now[1] is None or then == now)
+            if fits and not self._playing and not self._taking() and not live["next"]:
+                self._count += 1
+                self._played = item
+                self.live.perform("chooseSong", {"request": "q_%d" % self._count, "id": version, "title": "",
+                                                 "quiet": True})
+            else:
+                self.live.add(version)
+
     # Which song
 
     def _do_load(self, body):
@@ -544,9 +623,10 @@ class Songs:
                 old, picked = self._picks.get(str(body["choice"]), (None, None))
             if old is None:
                 raise ValueError("Choose the version again.")
-            return Ask(old.text, wish or old.wish, source=picked["source"], title=picked["title"], explicit=True,
-                       artist=picked["artist"], seconds=picked["seconds"], choices=old.choices, item=old.item,
-                       setlist=old.setlist, name=None)
+            title, artist = lib.tidy(picked["title"], picked["artist"])
+            return Ask(old.text, wish or old.wish, source=picked["source"], title=title, explicit=True, artist=artist,
+                       seconds=picked["seconds"], choices=old.choices, item=old.item, setlist=old.setlist, name=None,
+                       typed=old.typed)
         if isinstance(item, str) and item.startswith("r_"):
             about = self.library.about(item)
             if about is None:
@@ -557,7 +637,7 @@ class Songs:
         else:
             if not isinstance(text, str) or not text.strip() or len(text) > 200 and "://" not in text:
                 raise ValueError("Type a title or a link.")
-            ask = Ask(" ".join(text.split()), wish)
+            ask = Ask(" ".join(text.split()), wish, typed=True)
             self._match(ask, wish)
             return ask
         if wish and ask.version:
@@ -569,9 +649,15 @@ class Songs:
         for lid in lists:
             for row in self.library.items(lid):
                 if row["id"] == item:
-                    ask = Ask((row["title"] + " " + row["artist"]).strip(), wish, title=row["title"], artist=row["artist"],
-                              item=item, setlist=lid, name=(row["title"], row["artist"]), version=row["version"])
-                    if ask.version:
+                    typed = row["text"]  # Then the names in the row are what was found, not what the player wrote.
+                    ask = Ask(typed or (row["title"] + " " + row["artist"]).strip(), wish, title=row["title"],
+                              artist=row["artist"], item=item, setlist=lid, version=row["version"], typed=bool(typed),
+                              name=None if typed else (row["title"], row["artist"]), source=row["source"])
+                    if "://" in typed:
+                        self._match(ask, wish)
+                    elif ask.source:
+                        ask.version = ask.version or self._saved(ask.source, ask.wish)
+                    elif ask.version:
                         ask.source = (self.library.about(ask.version) or {}).get("source", "")
                     elif row["recording"]:
                         ask.source = self._source_of(row["recording"])
@@ -597,13 +683,13 @@ class Songs:
         """"Wrong version?": the other recordings, each with a name of its own for the page."""
         with self.lock:
             ask.choices = []
-            for choice in choices[:3]:
+            for choice in choices[:4]:
                 self._count += 1
                 name = "c_%d" % self._count
                 self._picks[name] = (ask, choice)
                 ask.choices.append({"id": name, "title": choice["title"], "artist": choice["artist"],
                                     "seconds": choice["seconds"]})
-            while len(self._picks) > 60:
+            while len(self._picks) > 100:
                 self._picks.popitem(last=False)
 
     def _resolve(self, ask):
@@ -649,17 +735,21 @@ class Songs:
                     path.unlink()
 
     def _blocked(self, ask):
+        """What a new recording needs. Download tools that are missing, old or damaged come by themselves."""
         self._look_at_studio()
         state = self._studio_state()
-        if ask.version and (state not in ("ready", "installing") or ask.source[:3] != "yt:"):
+        if ask.version and (state == "none" or ask.source[:3] != "yt:"):
             return "gone" if self.library.state(ask.version) == "missing" else "changed"
+        if state == "none":
+            return "none"
+        if not ask.source and not self.library.setting("online"):
+            return "online"
+        if state in ("off", "broken"):
+            self._install(GETTING)
+            state = "installing"
         if state == "installing":
             ask.phase = "tools"
-        elif state == "broken":
-            return "old" if self.studio.outdated else "broken"
-        elif state != "ready":
-            return "none" if state == "none" else "old" if self.studio.older else "enable"
-        return "online" if not ask.source and not self.library.setting("online") else ""
+        return ""
 
     def _load(self, ask, resume=False):
         """A new request, which replaces Next. A saved song is on its way to Live when this returns."""
@@ -685,13 +775,9 @@ class Songs:
 
     def _request(self, ask, code="", resume=False):
         """rig.lock is held. The moment of the tap counts: LiveSongs decides now whether the song may load by itself."""
-        live = self.live.state()
-        following = None if live["next"] or ask.work else self._following(live)
         with self.lock:
             if self.closed:
                 raise ValueError("StageRig is closing.")
-            # The button of the following row says "Stop and load" when the playing song is over.
-            stop = bool(following and following["id"] == ask.item and self._over() and not self._taking())
             self._count += 1
             ask.id = "q_%d" % self._count
             if not resume:
@@ -702,17 +788,13 @@ class Songs:
             elif job and (working and job.kind != "install" or job.kind == "ask"):
                 job.stop.set()
             before, self.ask = self.ask, ask
-        if stop:
-            self._stop_live()
         try:
             self.live.perform("chooseSong", {"request": ask.id, "id": None if ask.work else ask.version or None,
-                                             "title": ask.title})
+                                             "title": ask.title, "go": ask.go})
         except ValueError:
             with self.lock:
                 self.ask = before
             raise
-        if stop:
-            self.live.perform("loadSong", {"request": ask.id, "agree": ""})
         if resume and ask.mark != self._starts:
             self.live.expire()  # Live was used since the tap, so the player says when.
         if code:
@@ -775,24 +857,13 @@ class Songs:
 
     def _do_activate(self, body):
         with self.rig.lock:
-            live = self.live.state()
-            row = None if live["next"] or body.get("id") else self._following(live)
-            if row is None:
-                if not live["next"] or live["next"]["request"] != body.get("id"):
-                    raise ValueError(REPLACED)
-                if self._taking():
-                    raise ValueError(TAKE)
-                if live["next"]["code"] == "playing" and self._current(live):
-                    if not self._over():
-                        raise ValueError(PLAYING)
-                    self._stop_live()
-                self.live.perform("loadSong", {"request": body["id"], "agree": body.get("agree") or ""})
-                return self._song()
-        return self._load(self._read({"item": row["id"]}))
-
-    def _stop_live(self):
-        self.rig.performance.perform({"type": "stop"})
-        self._playing, self._past = False, None
+            song = self.live.state()["next"]
+            if not song or song["request"] != body.get("id"):
+                raise ValueError(REPLACED)
+            if self._taking():
+                raise ValueError(TAKE)
+            self.live.perform("loadSong", {"request": body["id"], "agree": body.get("agree") or ""})
+            return self._song()
 
     # The active song
 
@@ -873,11 +944,9 @@ class Songs:
     def _correct(self, body, change):
         """A correction by hand. It shows at once, also when a better chart was waiting for its moment."""
         version, rev = body.get("rendition"), body.get("rev")
-        with self.rig.lock, self.lock:
-            live = self.live.state()
-            on = [self._current(live), live["next"] and live["next"]["id"], self.ask and self.ask.version]
-            if not isinstance(version, str) or version not in on:
-                raise ValueError(CHANGED)
+        if not isinstance(version, str) or self.library.version(version) is None:
+            raise ValueError(CHANGED)
+        with self.lock:
             hold = self._hold
             if hold and hold["version"] == version and rev == hold["rev"]:
                 rev = hold["new"]
@@ -911,7 +980,7 @@ class Songs:
             raise ValueError("Choose the song again.")
         self._look_at_studio()
         if self._studio_state() != "ready" or not self.studio.stems():
-            raise ValueError("Enable Studio on the PC to find Pro chords.")
+            raise ValueError("The download tools aren't ready yet.")
         with self.lock:
             if not self._entry(version)["charts"]["pro"] and version not in self._refines:
                 self._refines.append(version)
@@ -928,58 +997,48 @@ class Songs:
     def _clear(self):
         """A tap on a set button takes the last result away."""
         self.carrier.clear()
-        with self.lock:
-            if self.run and self.run.ended is not None:
-                self.run = None
 
     def _do_set(self, body):
         op, store = body.get("op"), self.library
         before = store.current()
         setlist = body.get("set") or before
         self._clear()
-        if op == "rig":
-            there = {lib.fold(i["title"]) for i in store.items(setlist)}
-            for title in self._rig_songs():
-                if lib.fold(title) not in there:
-                    there.add(lib.fold(title))
-                    store.list_add(setlist, {"title": title})
-        elif op == "advance":
+        if op == "advance":
             store.setting("advance", body.get("on") is True)
         else:
             store.list_do(op, setlist, body)
         with self.lock:
-            if op == "delete" and self.run and self.run.setlist == setlist:
-                self._drop_run()
             if store.current() != before:
                 self._looked = None  # Nobody has looked at the files of this setlist yet.
+        self._still_wanted()
+        self._go()  # Undo may have brought back a song that was on its way.
         return self._home()
 
-    def _drop_run(self):
-        """songs.lock is held."""
-        self.run = None
-        if self.job and self.job.kind in ("row", "verify"):
-            self.job.stop.set()
+    def _still_wanted(self):
+        """The one in work stops when its row is gone or nobody wants it any more."""
+        wanted = {row["id"] for _, row in self.library.wanted()}
+        with self.lock:
+            if self.run and self.run.item and self.run.item not in wanted and self.job and self.job.kind == "row":
+                self.job.stop.set()
 
     def _do_prepare(self, body):
-        setlist = body.get("set") or self.library.current()
-        if not self.library.items(setlist):
-            raise ValueError("Add songs to the setlist first.")
+        """Download every song of the list that isn't there yet."""
+        rows = self.library.items(body.get("set") or self.library.current())
+        behind = {r["id"] for r in rows if not r["version"] or self.library.fresh(r["version"]) in ("missing", "damaged")}
         self._clear()
-        self._look_at_studio()
-        self.library.setting("job", {"kind": "prepare", "setlist": setlist, "asked": int(time.time())})
         with self.lock:
-            if not self.run or self.run.setlist != setlist or self.run.state == "waiting":
-                self._drop_run()
-                self.run = Run(setlist)
-        self._wake()
+            for item in behind:
+                self._why.pop(item, None)
+        self.library.set_rows(behind, get=int(time.time() * 1000))
+        self._go()
         return self._home()
 
     def _do_stage(self, body):
-        """"Prepare in Live": all saved songs of the list as muted tracks, so that each one switches at once."""
+        """All saved songs of the list as muted tracks in the open set, so that each one switches at once."""
         rows = self.library.items(body.get("set") or self.library.current())
         ids = [v for v in dict.fromkeys(r["version"] for r in rows if r["version"]) if self.library.fresh(v) == "offline"]
         if not ids:
-            raise ValueError("Prepare the setlist first.")
+            raise ValueError("No song of this list is ready yet.")
         with self.rig.lock:
             self.live.perform("prepareInLive", {"ids": ids[:100]})
         return self._home()
@@ -999,10 +1058,9 @@ class Songs:
         return {"places": answer["places"]} if "places" in answer else self._home()
 
     def _do_stop_work(self, body):
-        with self.lock:
-            self._drop_run()
         self.carrier.stop()
-        self.library.setting("job", False)
+        self.library.set_rows({row["id"] for _, row in self.library.wanted()}, get=0)
+        self._still_wanted()
         return self._home()
 
     def _arrived(self, version):
@@ -1047,8 +1105,6 @@ class Songs:
                 work = {"what": self._studio()["busy"] or job.what, "percent": job.percent}
             out = {"studio": self._studio(), "message": self._message, "work": work, "forced": self._cap["forced"],
                    "songs": rows, "reveal": self._reveal}
-        if not out["message"] and self.studio.older and out["studio"]["state"] == "off":
-            out["message"] = "Songs needs a newer Studio. Download %d MB, your old one is replaced" % self.studio.size()
         out["space"] = {
             "songs": sum(self._entry(v).get("wav", {}).get("size", 0) for v in versions
                          if self.library.state(v) != "missing") // MB,
@@ -1066,16 +1122,12 @@ class Songs:
         self._tell("now", "library")
         return {"ok": True}
 
-    def _pc_enable(self, body):
-        self.library.setting("online", True)
-        self._install("Enabling Studio")
-
     def _pc_repair(self, body):
-        self._install("Repairing Studio")
+        self._install("Repairing the download tools")
 
     def _install(self, what):
         if self.studio.state() == "none":
-            raise ValueError("Studio needs a Windows PC.")
+            raise ValueError(WHY["none"][0])
         with self.lock:
             if self._setup:
                 return
@@ -1083,21 +1135,25 @@ class Songs:
             if self.job:
                 self.job.stop.set()  # The process has to end. Its song starts again afterwards.
         self._wake()
-        self._go_on_with("enable", "repair")
 
     def _pc_online(self, body):
+        """What failed only because of this goes on. A song loads by itself only if Live wasn't used since."""
         self.library.setting("online", body.get("on") is True)
-        if body.get("on") is True:
-            self._go_on_with("online")
-
-    def _go_on_with(self, *offers):
-        """A request that failed only because of this goes on. It loads by itself only if Live wasn't used since."""
+        if body.get("on") is not True:
+            return
         with self.lock:
-            ask = self.ask if self.ask and self.ask.phase == "failed" and self.ask.offer in offers else None
+            ask = self.ask if self.ask and self.ask.phase == "failed" and self.ask.offer == "online" else None
+            rows = {item for item, (_, offer) in self._why.items() if offer == "online"}
+            for item in rows:
+                del self._why[item]
         if ask:
             self._load(ask.again(), resume=True)
+        self.library.set_rows(rows, get=int(time.time() * 1000))
+        self._go()
 
     def _pc_stop(self, body):
+        if self._setup:
+            self._do_stop_work(body)  # A song that is still wanted would get the tools again.
         with self.lock:
             self._setup, self._chores = "", []
             if self.job and self.job.kind in ("install", "model", "chore"):
@@ -1108,7 +1164,7 @@ class Songs:
             if self._playing or self._taking():
                 raise ValueError("Stop Live first.")
         if self._studio_state() != "ready":
-            raise ValueError("Enable Studio first.")
+            raise ValueError("The download tools aren't ready yet.")
         self._chore("gpu")
 
     def _pc_free_space(self, body):
@@ -1260,7 +1316,7 @@ class Songs:
         if self._later and self._pace == "full":
             self._later = False
             return True
-        return bool(self.ask and self.ask.work or self.run and self.run.ended is None or self._refines or self._chores
+        return bool(self.ask and self.ask.work or self.run or self._refines or self._chores
                     or self._setup) and self._pick() is not None
 
     def _advance(self, now):
@@ -1276,7 +1332,7 @@ class Songs:
         if row and self.library.version(row["version"]):
             about = self.library.about(row["version"])
             self._request(Ask(row["title"], title=about["title"], artist=about["artist"], source=about["source"],
-                              version=row["version"], item=row["id"]))
+                              version=row["version"], item=row["id"], go="stop"))
             self._errand(lambda: self.library.used(row["version"]))
 
     def _set_pace(self, now):
@@ -1380,7 +1436,7 @@ class Songs:
         if self._setup:
             return Job("install")
         ready, ask, run = self._studio_state() == "ready", self.ask, self.run
-        if ask and ask.phase not in ("failed", "choose") and self._may(ask.wait):
+        if ask and ask.phase != "failed" and self._may(ask.wait):
             if ask.work == "check" or ask.work == "make" and ready:
                 return Job("ask", ask)
         if self._chores:
@@ -1388,27 +1444,15 @@ class Songs:
                 self._chores[0]])
         if self._idea and not self._idea.stop.is_set() and self._pace != "hold":
             return self._idea
-        if run and run.ended is None and self._may(run.wait) and self.clock() >= run.again:
-            return self._pick_row(run)
+        if run and self._may(run.wait) and self.clock() >= run.again:
+            wanted = self.library.wanted()
+            return Job("row", Ask(item=wanted[0][1]["id"], setlist=wanted[0][0])) if wanted else Job("end")
         if self._refines and ready and self._pace == "full":
             return Job("refine", version=self._refines[0], asked=True)
         return self._background() if self._pace == "full" else None
 
     def _may(self, wait):
         return self._pace == "full" if wait == "full" else self._pace != "hold"
-
-    def _pick_row(self, run):
-        """The next song of the setlist, then the recordings nobody has checked today, then the end."""
-        rows = self.library.items(run.setlist)
-        for row in rows:
-            if row["id"] not in run.tried and self._state(row["version"]) not in ("offline", "working"):
-                return Job("row", Ask((row["title"] + " " + row["artist"]).strip(), title=row["title"], item=row["id"]))
-        for row in rows:
-            entry = self._entry(row["version"])
-            if entry and self.library.state(row["version"]) == "offline" \
-                    and time.time() - entry["wav"]["checked"] > 86400 and row["id"] not in run.tried:
-                return Job("verify", version=row["version"], item=row["id"])
-        return Job("end")
 
     def _background(self):
         """What makes later songs faster or better. Only while Live stands still."""
@@ -1443,8 +1487,6 @@ class Songs:
             pass
         except Held:
             self._put_back(job)
-        except Unsure:
-            self._failed(job, "choose")
         except Trouble as trouble:
             self._failed(job, trouble.code, trouble.amount)
         except lib.Bad as error:
@@ -1470,19 +1512,31 @@ class Songs:
             if ask:
                 ask.phase, ask.percent = phase, percent
                 ask.offer = "full_mix" if ask.wish["mute"] and phase in ("separating", "paused") else ""
-            if job.kind == "row" and self.run:
-                self.run.title, self.run.percent = job.ask.title, percent
+            run = self.run
+            if run and job.kind == "row":
+                run.phase, (begin, end) = phase, BAR.get(phase, (0, 0))
+                self._bar(run, run.floor + (begin + (end - begin) * (percent or 0) / 100) * (100 - run.floor) / 100)
+            elif run and job.kind == "install":
+                if not run.item:
+                    run.item, run.title = next(((row["id"], row["title"]) for _, row in self.library.wanted()), ("", ""))
+                run.phase, run.floor = "tools", 50
+                self._bar(run, (percent or 0) / 2)
             if not fresh and now - job.told < 0.25:
                 return
             job.told = now
-        self._tell(*(["now"] if ask or job.kind not in ("row",) else []), *(["library"] if job.kind == "row" else []))
+        self._tell("now")
+
+    @staticmethod
+    def _bar(run, percent):
+        """The bar of a song never goes back."""
+        run.percent = max(run.percent, round(percent))
 
     def _put_back(self, job):
         """Live needed the PC. The job starts again when it may, and what it had finished is still in the cache."""
         wait = "full" if self.studio.worker.phase == "separating" else ""
         with self.lock:
             if job.kind == "row" and self.run:
-                self.run.wait = wait
+                self.run.wait, self.run.phase = wait, "paused"
             ask = self._serves(job)
             if ask:
                 ask.wait, ask.phase = wait, "paused"
@@ -1496,8 +1550,12 @@ class Songs:
             self._message = said % amount if code == "space" else said
         elif job.kind in ("chore", "model") and code in STUDIO_WHY:
             self._message = STUDIO_WHY[code] % amount if code == "space" else STUDIO_WHY[code]
-        if code == "old":
+        if code == "old":  # The tools are from another version of StageRig. The next try gets new ones.
             self.studio.outdated = True
+        if job.kind == "row":
+            return self._row_failed(job, code, amount, text)
+        if job.kind == "install" and self.run:
+            self.run.trouble = (code, amount)
         if job.kind == "model":
             self._made = 0  # Not again until the next new song.
         with self.rig.lock:
@@ -1506,35 +1564,36 @@ class Songs:
                     self._no_pro.add(job.version)
                     self._refines = [v for v in self._refines if v != job.version]
                 ask = self._serves(job)
-                if ask and code == "choose":
-                    ask.phase, ask.percent, ask.work = "choose", None, "make"
-            if ask and code != "choose":
+            if ask:
                 self._fail(ask, code, amount, text)
-            if job.kind == "row":
-                self._row_failed(job, code, amount, text)
         self._tell("now", "library")
 
     def _row_failed(self, job, code, amount, text):
-        """The rest of the list goes on, and at the end the player reads which songs are missing."""
+        """The row says why, and the other songs go on. Without internet they wait until it is back."""
         said, offer = WHY.get(code, WHY["failed"])
         said = text or (said % amount if code == "space" else said)
-        with self.lock:
-            run, now = self.run, self.clock()
-            if not run:
-                return
+        wanted = {row["id"] for _, row in self.library.wanted()}
+        with self.rig.lock, self.lock:
+            run, now, ask = self.run, self.clock(), self._serves(job)
+            if ask:
+                self._fail(ask, code, amount, text)
             run.crashes = run.crashes + 1 if code == "twice" else 0
-            if code == "offline":
+            if code == "old" and not run.renewed:
+                run.renewed = True
+                rows = set()
+            elif code == "offline":
                 run.offline = run.offline or now
-                if now - run.offline < 600:
-                    run.state, run.text, run.again = "waiting", said, now + 30
-                    return
-            elif code == "choose":
-                run.choose.add(job.ask.item)
-                said = "Choose a version."
-            if code in ("offline", "space", "enable", "none", "old", "broken") or run.crashes >= 3:
-                run.state, run.text, run.offer, run.ended = "failed", said, offer, now  # The next one would fail too.
+                run.phase, run.text = "waiting", "No internet on the PC. This goes on when it is back."
+                run.again = now + (30 if now - run.offline < 600 else 300)
+                rows = set()
             else:
-                run.tried[job.ask.item] = said
+                # The next one would fail too.
+                rows = wanted if code in ("space", "none", "online", "tools", "start") or run.crashes >= 3 else {job.ask.item}
+                self._why.update(dict.fromkeys(rows, (said, offer)))
+                run.item = ""
+        if rows:
+            self.library.set_rows(rows, get=0)
+        self._tell("now", "library")
 
     # The jobs
 
@@ -1554,7 +1613,7 @@ class Songs:
             self._know()
             if ask and ask.work == "make" and ask.phase == "tools" and not ready:
                 with self.rig.lock:
-                    self._fail(ask, "enable")
+                    self._fail(ask, "tools")
             self._tell("now", "library")
 
     def _job_chore(self, job):
@@ -1582,52 +1641,47 @@ class Songs:
             self._make(job)
 
     def _job_row(self, job):
-        ask = self._read_row(job.ask.item, setlist=self.run.setlist if self.run else None)
-        code = self._resolve(ask)
+        """One song of the list, from its words to its track in Live."""
+        run, item = self.run, job.ask.item
+        ask = self._read_row(item, setlist=job.ask.setlist)
+        ask.explicit = bool(ask.source) and self._picked.get(item) == ask.source
         with self.lock:
+            fresh = run.item != item
+            if fresh:
+                run.item, run.percent, run.floor = item, 0, 0
+            run.title, run.text, run.wait = ask.title, "", ""
+            run.phase = "finding" if fresh or run.phase in ("waiting", "paused") else run.phase
+            trouble, run.trouble = run.trouble, None
             job.ask = ask
             job.keys.add(ask.key)
-        if code:
-            raise Trouble(code)
+        self._tell("library", "now")
+        code = "" if trouble else self._resolve(ask)
         with self.lock:
-            if self.run:
-                self.run.state, self.run.text, self.run.title = "running", "", job.ask.title
-        self._tell("library")
-        if job.ask.work == "":
-            self._done(job, job.ask.version)
-        elif job.ask.work == "check":
+            job.keys.add(ask.key)
+        if trouble or code:
+            raise Trouble(*trouble or (code,))
+        if ask.phase == "tools":
+            return  # They come first, then this row has its turn again.
+        if ask.work == "":
+            self._done(job, ask.version)
+        elif ask.work == "check":
             self._job_ask(job)
-        else:
+        elif ask.work == "make":
             self._make(job)
+        else:
+            self.library.set_rows({item}, get=0)  # It comes from a drive.
         with self.lock:
-            if self.run:
-                self.run.offline, self.run.crashes, self.run.wait = None, 0, ""
-                self.run.tried[ask.item] = ""
-
-    def _job_verify(self, job):
-        with low_priority():
-            fine = self.library.verify(job.version, go=lambda: not job.stop.is_set() and self._pace != "hold")
-        if fine and self._entry(job.version)["wav"]["checked"] < time.time() - 86400 and self.run:
-            self.run.tried[job.item] = ""  # A library that can't be written. Once is enough.
+            run.item, run.offline, run.crashes = "", None, 0
 
     def _job_end(self, job):
-        """Every row had its turn."""
-        run = self.run
-        if not run:
-            return
-        rows = self.library.items(run.setlist)
-        behind = [r["title"] for r in rows if self._state(r["version"]) != "offline"]
-        text = "All %d songs work offline." % len(rows) if not behind else \
-            "%d of %d songs work offline. Not ready: %s." % (len(rows) - len(behind), len(rows), ", ".join(behind))
+        """Nothing is wanted any more."""
         with self.lock:
-            run.state, run.text, run.title, run.percent, run.ended = "done", text, "", None, self.clock()
-        with suppress(ValueError):
-            self.library.setting("job", False)
+            self.run = None
         self._tell("library", "now")
 
     def _job_idea(self, job):
         try:
-            found = lib.rank(job.text, self.studio.worker.ask("search", stop=job.stop, text=job.text))
+            found = lib.rank(job.text, self.studio.worker.ask("search", stop=job.stop, text=job.text, quick=True))
             titles = {}
             for choice in found:
                 title, artist = lib.tidy(choice["title"], choice["artist"])
@@ -1679,7 +1733,8 @@ class Songs:
         try:
             answer = self._call(job, "prepare", source=ask.source, want=ask.wish, known=known, folder=str(folder), out=str(part))
             answer["recording"]["source"] = ask.source
-            version = self.library.add(answer, part, ask.wish, "" if ask.item else ask.text, name=ask.name)
+            version = self.library.add(answer, part, ask.wish, ask.text if ask.typed and "://" not in ask.text else "",
+                                       name=ask.name or (None if "://" in ask.text else (ask.title, ask.artist)))
         except (KeyError, TypeError):
             raise Trouble("failed") from None
         finally:
@@ -1706,22 +1761,23 @@ class Songs:
             longer = [e for e in entries or () if isinstance(e, dict) and type(e.get("duration")) in (int, float)]
             raise Trouble("too_long" if longer and all(e["duration"] > 720 for e in longer) else "not_found")
         best = found[0]
-        words, label = lib.fold(ask.text).split(), lib.fold(best["title"] + " " + best["artist"]).split()
-        sure = sum(word in label for word in words) >= 0.7 * len(words)
         title, artist = lib.tidy(best["title"], best["artist"])
         with self.lock:
             asks = [ask] + [a for a in [self._serves(job)] if a and a is not ask]
         for one in asks:
             self._offer(one, found)
-            if sure:
-                with self.lock:
-                    one.source, one.seconds = best["source"], best["seconds"]
-                    if not one.name:
-                        one.title, one.artist = title, artist
-                    job.keys.add(one.key)
-        self._tell()
-        if not sure:
-            raise Unsure
+            with self.lock:
+                one.source, one.seconds = best["source"], best["seconds"]
+                if not one.name:
+                    one.title, one.artist = title, artist
+                job.keys.add(one.key)
+        if job.kind == "row" and ask.item:
+            self.library.set_rows({ask.item}, source=ask.source, title=ask.title, artist=ask.artist)
+            with self.lock:
+                self._others[ask.item] = found
+                if self.run:
+                    self.run.title = ask.title
+        self._tell("now", "library")
 
     def _separator(self, job):
         """What a separation needs: the model, and once for each add-on the test of the graphics card."""
@@ -1770,7 +1826,7 @@ class Songs:
         for ask in asks:
             if ask.item and ask.setlist:
                 self._keep_row(ask, version)
-            if "://" not in ask.text and (ask.explicit or not ask.item):
+            if "://" not in ask.text and (ask.explicit or ask.typed):
                 self.library.learn(ask.text, about["recording"], version, ask.explicit, self._recordings(ask))
         page = self._page(version)
         with self.rig.lock:
@@ -1780,6 +1836,8 @@ class Songs:
                     ask.version, ask.work, ask.phase, ask.offer, ask.rev = version, "", "prepared", "", page and page["rev"]
             if ask:
                 self.live.ready(ask.id, version)
+            elif job.kind == "row":
+                self._bring(job.ask.item, version)
         self._tell("now", "library")
 
     def _recordings(self, ask):

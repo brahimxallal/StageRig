@@ -32,7 +32,7 @@ class Decisions(unittest.TestCase):
         self.library = Library()
         self.pc = LiveSongs(lambda *a: self.sent.append(a), self.library,
                             lambda: self.changes.append(self.pc.state()), lambda: self.now)
-        self.live = dict(session=1, n=0, plays=0, free=True, clip=True, data=True, active=None,
+        self.live = dict(session=1, n=0, plays=0, free=True, take=False, clip=True, data=True, active=None,
                          songs=[], work=None, done=[])
         self.read()
 
@@ -44,8 +44,8 @@ class Decisions(unittest.TestCase):
     def active(self, key="one", why=""):
         return dict(self.library.version(key), ok=not why, why=why, follows=False, meter_ok=True)
 
-    def choose(self, key="two", request="q"):
-        self.pc.perform("chooseSong", dict(request=request, id=key))
+    def choose(self, key="two", request="q", **more):
+        self.pc.perform("chooseSong", dict(more, request=request, id=key))
 
     def tap(self, code="", request="q"):
         self.pc.perform("loadSong", dict(request=request, agree=code))
@@ -73,45 +73,106 @@ class Decisions(unittest.TestCase):
         self.assertEqual(self.pc.active_id(), "two")
         self.assertEqual(self.pc.span()["end"], 60)
 
+    def last(self):
+        return json.loads(self.sent[-1][2])
+
     def test_rehearsal_stop_never_loads(self):
         self.read(active=self.active(), free=False, plays=1)
         self.choose()
-        self.assertEqual(self.next()["button"], "")
-        self.pc.receive("/stagerig/position", [61, 120, 1])
-        self.assertEqual(self.next()["button"], "Stop and load")
+        self.assertEqual(self.next()["button"], "Play")
         self.read(free=True)
         self.assertFalse(self.orders())
-        self.assertEqual(self.next()["button"], "Load")
+        self.assertEqual(self.next()["button"], "Play")
 
-    def test_stop_and_load_waits_for_stop_and_never_plays(self):
+    def test_play_goes_to_a_running_set_at_once(self):
         self.read(active=self.active(), free=False, plays=1)
-        self.pc.receive("/stagerig/position", [61, 120, 1])
         self.choose()
-        self.tap("playing")
-        self.read()
+        self.tap()
+        self.assertEqual((self.last()["do"], self.last()["play"]), ("load", True))
+        self.choose("three", "b", go="play")               # in one tap, and the other one is taken back
+        self.assertEqual(self.orders(), ["load", "cancel"])
+        self.read(done=[[self.sent[0][1], "cancelled", ""]])
+        self.assertEqual((self.last()["title"], self.last()["play"]), ("three", True))
+        self.read(active=self.active("three"), plays=2, done=[[self.sent[-1][1], "", ""]])
+        self.assertIsNone(self.next())
+        self.choose("three", "c", go="play")               # the song that is on starts over
+        self.assertEqual((self.last()["title"], self.last()["play"]), ("three", True))
+
+    def test_play_waits_for_live_but_not_forever_and_never_beats_a_take(self):
+        self.read(work=[7, "load", "import"])
+        self.choose(go="play")
         self.assertFalse(self.orders())
-        self.read(free=True)
-        self.assertEqual(self.orders(), ["load"])
-        self.assertFalse(any("start_playing" in a[0] for a in self.sent))
-
-    def test_stop_timeout_even_without_updates(self):
-        self.read(active=self.active(), free=False, plays=1)
-        self.pc.receive("/stagerig/position", [61, 120, 1])
-        self.choose()
-        self.tap("playing")
-        self.now += 2.01
+        self.now += 20
         self.pc.poll()
-        self.read(free=True)
+        self.read(work=None)
         self.assertFalse(self.orders())
-        self.assertEqual(self.next()["state"], "prepared")
+        self.assertEqual((self.next()["state"], self.next()["button"]), ("prepared", "Play"))
+        self.read(take=True, free=False)
+        self.choose("three", "b", go="play")
+        self.assertEqual((self.next()["code"], self.next()["message"]), ("take", "Finish the take first, then tap Play."))
+        with self.assertRaisesRegex(ValueError, "Finish the take"):
+            self.tap("", "b")
+        self.read(take=False, free=True)
+        self.assertFalse(self.orders())
+
+    def test_play_on_a_song_that_is_becoming_active_still_plays(self):
+        self.choose("two", "a", quiet=True)
+        self.choose("two", "b", go="play")
+        self.assertEqual(self.orders(), ["load"])
+        self.read(active=self.active("two"), done=[[self.sent[0][1], "", ""]])
+        self.assertEqual((self.orders(), self.last()["play"]), (["load"] * 2, True))
+
+    def test_a_quiet_song_becomes_active_or_joins_the_set(self):
+        self.choose("one", "a", quiet=True)
+        self.assertEqual((self.orders(), self.next()), (["load"], None))
+        self.assertEqual(self.pc.state()["joining"], ["one"])
+        self.read(done=[[self.sent[-1][1], "other", {"music": ["Keys"]}]])   # nobody is asked, it joins muted
+        self.assertEqual((self.orders(), self.next()), (["load", "prepare"], None))
+        self.read(done=[[self.sent[-1][1], "room", ""]])
+        self.assertEqual(self.pc.state()["misses"], {"one": "Live has no room for another track."})
+        self.assertEqual(self.pc.state()["joining"], [])
+        self.assertIsNone(self.pc.state()["prepare"])
+        self.read(free=False, plays=1)
+        self.choose("two", "b", quiet=True)                                  # Live plays, so it only joins
+        self.assertEqual((self.orders()[-1], self.last()["title"]), ("prepare", "two"))
+        self.read(songs=[["000000000001", "ready"], ["000000000002", "ready"]], done=[[self.sent[-1][1], "", ""]])
+        self.assertEqual(self.pc.state()["misses"], {})
+
+    def test_songs_join_while_live_plays_but_not_during_a_take(self):
+        self.read(free=False, plays=1)
+        self.pc.add("one")
+        self.pc.add("two")
+        self.pc.add("two")
+        self.assertEqual(self.pc.state()["joining"], ["one", "two"])
+        self.read(plays=2)
+        self.read(done=[[self.sent[-1][1], "take", ""]], take=True)
+        self.assertEqual(self.orders(), ["prepare"])
+        self.read(take=False)
+        self.assertEqual((self.orders(), self.last()["title"]), (["prepare"] * 2, "one"))
+        self.read(done=[[self.sent[-1][1], "", ""]], songs=[["000000000001", "ready"]])
+        self.assertEqual(self.last()["title"], "two")
+        self.read(done=[[self.sent[-1][1], "", ""]], songs=[["000000000001", "ready"], ["000000000002", "ready"]])
+        self.assertEqual(self.pc.state()["joining"], [])
+        self.pc.add("one")
+        self.assertEqual(self.orders(), ["prepare"] * 3)
+
+    def test_an_older_part_in_live_asks_for_one_restart(self):
+        pc = LiveSongs(lambda *a: self.sent.append(a), self.library, lambda: None, lambda: self.now)
+        del self.live["take"]
+        for _ in range(5):
+            pc.receive("/stagerig/stat_song", [1, json.dumps(self.live)])
+            pc.receive("/stagerig/status", [1])
+        pc.perform("chooseSong", dict(request="q", id="one", go="play"))
+        self.assertRegex(pc.state()["next"]["message"], "Close and reopen Ableton Live once")
+        self.assertFalse(self.orders())
 
     def test_start_and_stop_during_preparation(self):
         self.choose(None)
         self.read(plays=1)
         self.pc.ready("q", "one")
         self.assertFalse(self.sent)
-        self.assertEqual(self.next()["code"], "played")
-        self.tap("played")
+        self.assertEqual(self.next()["button"], "Play")
+        self.tap()
         self.assertEqual(self.orders(), ["load"])
 
     def test_unpair_cancels_outstanding_import_and_preparation(self):
@@ -191,7 +252,7 @@ class Decisions(unittest.TestCase):
     def test_questions_must_match_and_are_scoped_to_one_set(self):
         self.choose()
         self.read(done=[[self.sent[-1][1], "other", {"music": ["Keys"]}]])
-        self.assertEqual(self.next()["button"], "Load anyway")
+        self.assertEqual(self.next()["button"], "Play anyway")
         with self.assertRaises(ValueError):
             self.tap()
         self.tap("other")
@@ -249,13 +310,16 @@ class Decisions(unittest.TestCase):
         self.pc.poll()
         self.assertEqual(self.pc.active_id(), "one")
 
-    def test_prepare_skips_loaded_versions_and_stops_on_start(self):
+    def test_prepare_skips_loaded_versions_and_goes_on_while_live_plays(self):
         self.read(songs=[["000000000001", "ready"]])
         self.pc.perform("prepareInLive", dict(ids=["one", "two", "three"]))
         self.assertEqual(self.orders(), ["prepare"])
         self.assertEqual(self.pc.state()["prepare"]["done"], 1)
-        self.read(plays=1)
-        self.assertEqual(self.orders(), ["prepare", "cancel"])
+        self.read(plays=1, free=False)
+        self.read(songs=[["00000000000%d" % n, "ready"] for n in (1, 2)], done=[[self.sent[-1][1], "", ""]])
+        self.assertEqual(self.orders(), ["prepare", "prepare"])
+        self.pc.perform("stopPrepare", {})
+        self.assertEqual(self.orders(), ["prepare", "prepare", "cancel"])
         self.assertFalse(self.pc.state()["prepare"]["running"])
 
     def test_stale_retry_does_not_run_on_a_rehearsal_stop(self):
@@ -270,15 +334,6 @@ class Decisions(unittest.TestCase):
         self.pc.perform("followTempo", dict(on=True))
         self.assertFalse(self.pc.busy())
 
-    def test_coordinator_can_stop_at_chart_end_before_audio_tail(self):
-        self.read(active=self.active(), free=False, plays=1)
-        self.pc.receive("/stagerig/position", [51, 120, 1])
-        self.choose()
-        self.tap("playing")
-        self.assertFalse(self.orders())
-        self.read(free=True)
-        self.assertEqual(self.orders(), ["load"])
-
     def test_malformed_active_or_song_list_cannot_replace_a_chart(self):
         self.read(active=self.active())
         self.read(active=dict(self.active("two"), why=[], ok=False))
@@ -286,7 +341,7 @@ class Decisions(unittest.TestCase):
         self.assertEqual(self.pc.active_id(), "one")
 
     @unittest.skipUnless(hasattr(song.Songs, "now"), "Needs the song coordinator")
-    def test_chart_end_with_the_song_coordinator(self):
+    def test_play_with_the_song_coordinator(self):
         self.library.current = lambda: None
         self.library.items = lambda key: []
         self.library.about = self.library.version
@@ -303,14 +358,12 @@ class Decisions(unittest.TestCase):
             songs.receive("/stagerig/position", [49, 120, 1])
             songs._request(song.Ask("two", version="two"))
             self.assertEqual(songs.now("band")["active"]["rendition"], "one")
-            self.assertEqual(songs.now()["next"]["button"], "")
-            songs.receive("/stagerig/position", [51, 120, 1])
             line = songs.now()["next"]
-            self.assertEqual(line["button"], "Stop and load")
+            self.assertEqual(line["button"], "Play")
+            self.assertFalse(self.orders())
             songs.do(dict(do="activate", id=line["id"], agree=line["code"]))
-            self.assertEqual(self.sent, [{"type": "stop"}, ("/stagerig/stat*",)])
-            self.read(free=True)
-            self.assertEqual(json.loads(self.sent[-1][2])["do"], "load")
+            order = json.loads(self.sent[-1][2])
+            self.assertEqual((order["do"], order["play"]), ("load", True))
             self.read(active=self.active("two"), done=[[self.sent[-1][1], "", ""]])
             self.assertEqual(songs.now("band")["active"]["rendition"], "two")
             self.assertIsNone(songs.now()["next"])

@@ -18,7 +18,7 @@ import tempfile
 import threading
 import time
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 import urllib.request
 import wave
 
@@ -201,10 +201,30 @@ class Worker:
     # --- Questions ---
 
     def do_search(self, job, message):
+        """Eight recordings. "song" marks the one that YouTube's music search has first: it corrects typing mistakes and
+        prefers the recording of the album. That search may fail or be late, and typing ahead ("quick") skips it."""
+        songs, until = [], time.monotonic() + 7
+        music = threading.Thread(target=self.search_music, args=(message["text"], songs), daemon=True)
+        if not message.get("quick"):
+            music.start()
         with youtube(extract_flat=True) as client:
             found = client.extract_info("ytsearch8:" + message["text"], download=False)
-        keys = "id", "title", "channel", "uploader", "description", "duration", "live_status"
-        return [{key: entry.get(key) for key in keys} for entry in found.get("entries") or () if entry][:8]
+        if not message.get("quick"):
+            music.join(max(0.0, until - time.monotonic()))
+        songs = [dict(entry, song=True) for entry in songs[:1]]
+        found = songs + [entry for entry in found.get("entries") or () if entry and entry.get("id") != (songs or [{}])[0].get("id")]
+        keys = "id", "title", "channel", "uploader", "description", "duration", "live_status", "song"
+        return [{key: entry.get(key) for key in keys if key != "song" or entry.get(key)} for entry in found][:9]
+
+    def search_music(self, text, songs):
+        try:
+            with youtube(extract_flat=True, playlist_items="1") as client:
+                found = client.extract_info("https://music.youtube.com/search?%s#songs" % urlencode({"q": text}), download=False)
+            info = self.find(next(iter(found["entries"]))["id"])  # Its download needs the same answer.
+            artist = ", ".join(info.get("artists") or ()) or info.get("channel")
+            songs.append(dict(info, title=info.get("track") or info["title"], channel=artist))
+        except Exception:
+            pass
 
     def do_prepare(self, job, message):
         want, folder = message["want"], Path(message["folder"])
@@ -271,15 +291,17 @@ class Worker:
 
     def find(self, name):
         """What the site knows about a recording, with the address of its sound."""
-        if self.streams.get(name, (0,))[0] < time.monotonic():
+        known = self.streams.get(name)
+        if not known or known[0] < time.monotonic():
             with youtube() as client:
                 info = client.extract_info("https://www.youtube.com/watch?v=" + name, download=False)
             if info.get("is_live") or not info.get("duration"):
                 raise Trouble("refused")
             if info["duration"] > LONGEST:
                 raise Trouble("too_long")
-            self.streams = {name: (time.monotonic() + 60, info)}
-        return self.streams[name][1]
+            known = time.monotonic() + 60, info
+            self.streams = {name: known}
+        return known[1]
 
     def download(self, job, info):
         """The compressed sound as bytes: in eight parts at once, else in one piece, else the way yt-dlp does it."""

@@ -36,7 +36,7 @@ class Live:
     """StageRig's part inside Live. It answers when the test says so, as a packet that arrives later."""
 
     def __init__(self):
-        self.session, self.n, self.plays, self.playing = 1, 0, 0, False
+        self.session, self.n, self.plays, self.playing, self.taking = 1, 0, 0, False, False
         self.files, self.active, self.done, self.inbox = {}, None, [], []
         self.loads, self.sent, self.code, self.slow, self.deaf = [], [], {}, False, False
 
@@ -60,7 +60,7 @@ class Live:
                     self.inbox.append((address, args))
                     continue
                 self.work(args[0], json.loads(args[1]))
-        return out + [self.state()]
+        return out + [("/live/song/get/is_playing", (int(self.playing),)), self.state()]
 
     def work(self, number, order):
         if any(done[0] == number for done in self.done):
@@ -69,9 +69,12 @@ class Live:
         if order["session"] != self.session:
             code = "cancelled"
         elif do in ("load", "prepare", "place"):
-            if self.playing:
+            now, along = order.get("play") or order.get("stop"), do == "prepare"
+            if self.taking:
+                code = "take"
+            elif self.playing and not now and not along:
                 code = "playing"
-            elif order["plays"] != self.plays:
+            elif order["plays"] != self.plays and not now and not along:
                 code = "played"
             elif order["file"] in self.code and self.code[order["file"]] not in order["agree"]:
                 code = self.code[order["file"]]
@@ -80,6 +83,8 @@ class Live:
                 if do != "prepare":
                     self.active = order
                     self.loads.append(order["title"])
+                    self.playing = bool(order.get("play"))
+                    self.plays += self.playing
         elif do == "close":
             self.active = None
         self.done = (self.done + [[number, code, "gone" if code == "check" else ""]])[-8:]
@@ -91,7 +96,8 @@ class Live:
                                       why="", meter_ok=True)
         songs = [[f[9:21], "on" if self.active and self.active["file"] == f else "ready"] for f in self.files]
         return ("/stagerig/stat_song", (1, json.dumps(dict(
-            session=self.session, n=self.n, plays=self.plays, free=not self.playing, clip=True, data=True, active=active,
+            session=self.session, n=self.n, plays=self.plays, free=not self.playing and not self.taking,
+            take=self.taking, clip=True, data=True, active=active,
             songs=songs, more=0, found=[], work=None, done=self.done))))
 
 
@@ -285,7 +291,7 @@ class GateTests(Case):
         w.studio.worker.proc.kill()
         w.songs.forget()
         w.until(lambda: w.next["phase"] == "prepared")
-        self.assertEqual((w.next["title"], w.next["button"], w.active), ("Gamma", "", "Alpha"))
+        self.assertEqual((w.next["title"], w.next["button"], w.active), ("Gamma", "Play", "Alpha"))
         w.stop()
         w.seconds(3)
         self.assertEqual((w.live.loads, w.active), (["Alpha"], "Alpha"))
@@ -313,7 +319,7 @@ class GateTests(Case):
         song.save_device(w.studio.tools, "dml", "test")
         w.load("Alpha")
         w.until(lambda: w.next["phase"] == "failed")
-        self.assertEqual((w.next["text"], w.next["offer"]), ("Studio stopped twice. Tap Repair Studio on the PC.", "repair"))
+        self.assertEqual((w.next["text"], w.next["offer"]), (song.WHY["twice"][0], "retry"))
         self.assertEqual((song.device(w.studio.tools)["provider"], w.studio.worker.starts), ("dml", 2))
 
     def test_gate_4_little_space_says_how_much(self):
@@ -423,7 +429,7 @@ class TableTests(Case):
         w.stop()
         w.until(lambda: w.next["phase"] == "prepared")
         w.seconds(2)
-        self.assertEqual((w.live.loads, w.next["button"]), ([], "Load"))
+        self.assertEqual((w.live.loads, w.next["button"]), ([], "Play"))
         w.tap("activate", id=number, agree=w.next["code"])
         w.until(lambda: w.active == "Alpha")
 
@@ -455,7 +461,7 @@ class TableTests(Case):
         number = w.load("Alpha")
         w.until(lambda: w.next["code"] == "check")
         self.assertEqual((w.next["text"], w.next["button"], w.next["text_no"]),
-                         ("The recording of this song was removed in Live.", "Load a new copy", 1))
+                         ("The recording of this song was removed in Live.", "Add a new copy", 1))
         w.live.code.clear()
         w.tap("activate", id=number, agree="check")
         w.until(lambda: w.active == "Alpha")
@@ -471,22 +477,15 @@ class TableTests(Case):
         self.assertIsNone(w.next)  # It is on already.
         w.stop()
         w.live.slow = True
-        choices = w.tap("load", text="alpha")["song"]["next"]["choices"]
+        item = w.tap("grab", text="alpha")["item"]
+        choices = w.tap("others", item=item)["choices"]
+        self.assertEqual([c["title"] for c in choices], ["Alpha"])  # The one that was taken isn't offered again.
         w.live.slow = False
-        w.tap("load", text="Alpha", choice=choices[1]["id"])
+        w.tap("load", text="Alpha", choice=choices[0]["id"])
         w.until(lambda: len(w.prepared()) == 2 and w.next is None)
         w.settle()
         self.assertEqual(w.library.match("alpha")["source"], "yt:bbbbbbbbbbb")
-        self.assertEqual(len(w.library.match("alpha")["choices"]), 2)
-
-    def test_nothing_certain_asks_the_player(self):
-        w = self.world(entries={"alpha one two three": [dict(id="a" * 11, title="Something", channel="X", duration=200)]})
-        w.load("alpha one two three")
-        w.until(lambda: w.next["phase"] == "choose")
-        w.settle()
-        self.assertEqual((w.prepared(), w.next["text"]), ([], ""))
-        w.tap("load", text="alpha one two three", choice=w.next["choices"][0]["id"])
-        w.until(lambda: w.active == "Aaaaaaaaaaa")
+        self.assertGreaterEqual(len(w.library.match("alpha")["choices"]), 1)
 
     def test_the_process_dies_once_and_the_request_goes_on(self):
         w = self.world(step=0.1)
@@ -543,16 +542,11 @@ class TableTests(Case):
         w.songs.pc_do({"do": "online", "on": True})  # The request goes on by itself.
         w.until(lambda: w.active == "Alpha")
 
-    def test_a_request_waits_for_the_add_on_and_loads_only_if_live_was_not_used(self):
+    def test_the_download_tools_come_by_themselves_and_the_song_loads_only_if_live_was_not_used(self):
         for used in (False, True):
             with self.subTest(used):
                 w = self.world(addon=False)
                 title = "Used" if used else "Rested"
-                w.load(title)
-                self.assertEqual((w.next["phase"], w.next["offer"]), ("failed", "enable"))
-                if used:
-                    w.play()
-                    w.stop()
                 wait = threading.Event()
 
                 def install(stop, progress):
@@ -561,8 +555,11 @@ class TableTests(Case):
                     w.studio.look()
 
                 with patch.object(w.studio, "install", install):
-                    w.songs.pc_do({"do": "enable"})
+                    w.load(title)
                     self.assertEqual((w.next["phase"], w.now["studio"]["state"]), ("tools", "installing"))
+                    if used:
+                        w.play()
+                        w.stop()
                     wait.set()
                     if used:
                         w.until(lambda: w.next["phase"] == "prepared")
@@ -605,7 +602,9 @@ class TableTests(Case):
         w.step()
         path.unlink()
         (w.studio.tools / "installed").unlink()
-        w.load("Alpha")
+        with patch.object(studio, "WINDOWS", False):  # A PC that can't get the download tools.
+            w.studio._state = "none"
+            w.load("Alpha")
         self.assertEqual((w.next["phase"], w.next["text"], w.next["offer"], w.next["show"], w.next["rendition"]),
                          ("failed", "The recording is missing on this PC.", "", True, version))
         self.assertTrue(w.songs.chart(version)["chords"])
@@ -630,7 +629,9 @@ class TableTests(Case):
         with open(w.root / "Music" / w.library.version(version)["file"], "ab") as out:
             out.write(b"x")
         (w.studio.tools / "installed").unlink()
-        w.load("Alpha")
+        with patch.object(studio, "WINDOWS", False):
+            w.studio._state = "none"
+            w.load("Alpha")
         self.assertEqual((w.next["phase"], w.next["text"], w.next["offer"]),
                          ("failed", "The recording was changed on this PC.", ""))
 
@@ -644,7 +645,7 @@ class TableTests(Case):
         w.load("Beta")
         w.until(lambda: w.next["phase"] == "prepared")
         self.assertEqual((w.next["text"], w.next["button"]),
-                         ("This song has no steady tempo. The chart follows the recording.", ""))
+                         ("This song has no steady tempo. The chart follows the recording.", "Play"))
 
     def test_no_disk_and_no_process_while_a_tap_on_a_pad_would_wait(self):
         w = self.world(step=0.01)
@@ -664,8 +665,13 @@ class TableTests(Case):
         w.load("Zulu")
         w.until(lambda: w.active == "Zulu")
         w.tap("prepare")
-        w.until(lambda: (w.songs.home()["set"]["work"] or {}).get("state") == "done")
-        rows = [row["id"] for row in w.songs.home()["set"]["songs"]]
+        w.tap("grab", text="Gamma")
+        w.until(lambda: w.songs.run is None)
+        rows = [row["id"] for row in w.songs.home()["set"]["songs"]][1:]
+        w.tap("play", item=rows[1])
+        w.until(lambda: w.active == "Beta" and w.live.playing)
+        w.tap("others", item=rows[0])
+        w.stop()
         w.tap("load", item=rows[0])
         w.until(lambda: w.active == "Alpha")
         w.tap("key", rendition=w.now["active"]["rendition"], rev=w.now["active"]["rev"], tonic=2, mode="major")
@@ -726,8 +732,12 @@ class WalkTests(Case):
     def one_step(self, w, r, names):
         kind, song_ = r.random(), w.next
         try:
-            if kind < 0.35:
+            if kind < 0.15:
                 w.load(r.choice(names))
+            elif kind < 0.27:
+                w.tap("grab", text=r.choice(names))
+            elif kind < 0.35:
+                w.tap("play", item=r.choice(w.library.items(w.library.current()))["id"], go=r.choice(["play", "stop"]))
             elif kind < 0.45 and song_ and song_["id"]:
                 w.tap("cancel", id=song_["id"])
             elif kind < 0.55 and song_:

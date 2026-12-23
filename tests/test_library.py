@@ -130,8 +130,27 @@ class PureTests(unittest.TestCase):
             ("Live for Rain", "Band - Live for Rain (Live 1994)", "Band - Live for Rain"),
         ):
             self.assertEqual(top(query, other, good), good, query)
+        # The first hit of the music search is the album's recording, however the words were typed.
+        found = [dict(id="s" * 11, title="Mirrors", channel="Justin Timberlake", duration=485, song=True),
+                 dict(id="v" * 11, title="Justin Timberlake - Mirrors (Official Video)", channel="justintimberlakeVEVO", duration=491),
+                 dict(id="l" * 11, title="Justin Timberlake - Mirrors (Lyrics)", channel="Words", duration=486)]
+        for typed in ("mirrors justin timberlake", "mirors justn timberlak", "mirorz jastin timberleik"):
+            self.assertEqual(lib.rank(typed, found)[0]["source"], "yt:" + "s" * 11, typed)
+        self.assertEqual(lib.rank("mirrors justin timberlake live", found + [
+            dict(id="c" * 11, title="Justin Timberlake - Mirrors (Live)", channel="Fan", duration=500)])[0]["source"], "yt:" + "c" * 11)
+        # But not another song, when what was asked for is there.
+        self.assertEqual(lib.rank("open water ida holm", [
+            dict(id="s" * 11, title="Big Hit", channel="Someone", duration=200, song=True),
+            dict(id="o" * 11, title="Open Water", channel="Ida Holm", duration=200)])[0]["source"], "yt:" + "o" * 11)
         self.assertEqual(lib.rank("x", [{"id": "../x", "title": "x", "duration": 100},
                                         {"id": "a" * 11, "title": "x", "duration": 3600}]), [])
+
+    def test_a_saved_song_is_found_with_typing_mistakes(self):
+        for query, title, same in (
+            ("mirors justn timberlak", "mirrors justin timberlake", True), ("halelujah lenard cohen", "hallelujah leonard cohen", True),
+            ("part 2 nova", "part 3 nova", False), ("halo", "hello", False), ("open water band", "open door band", False),
+        ):
+            self.assertEqual(lib.same_name(query, title), same, query)
 
     def test_links(self):
         self.assertEqual(lib.youtube_link("https://youtu.be/aaaaaaaaaaa?t=1m5s"),
@@ -199,7 +218,7 @@ class PureTests(unittest.TestCase):
 class LibraryTests(Case):
     def test_saved_song_opens_again(self):
         self.assertTrue(self.library.new)
-        self.assertEqual([e["name"] for e in self.library.lists()], ["Tonight"])
+        self.assertEqual([e["name"] for e in self.library.lists()], ["My songs"])
         vid = self.add()
         library = self.reopen()
         self.assertFalse(library.new)
@@ -376,7 +395,7 @@ class LibraryTests(Case):
         self.assertEqual(library.trouble, lib.REBUILT)
         self.assertEqual(library.version(vid)["title"], "Northbound")
         self.assertEqual(library.chart(vid)["chords"][0][5], 2)
-        self.assertEqual([(e["name"], e["total"]) for e in library.lists()], [("Tonight", 0)])
+        self.assertEqual([(e["name"], e["total"]) for e in library.lists()], [("My songs", 0)])
         library.list_add(library.current(), {"title": "Northbound"})  # There is a setlist to begin again with.
 
     def test_one_bad_entry_does_not_block_the_others(self):
@@ -404,10 +423,9 @@ class LibraryTests(Case):
         self.assertEqual([e["name"] for e in library.lists()], ["Friday night", "Sunday"])
         self.assertEqual(library.current(), second)
         self.assertEqual([i["title"] for i in library.waiting("after")], ["After Hours"])
-        library.setting("job", {"kind": "prepare", "setlist": second, "asked": 1})
-        library.setting("online", True)
+        library.setting("online", False)
         library.list_delete(second)
-        self.assertEqual((library.setting("job"), library.setting("online"), library.current()), (None, True, lid))
+        self.assertEqual((library.setting("online"), library.current()), (False, lid))
         library.list_remove(lid, other)
         for wrong in (lambda: library.list_add(lid, {"title": ""}), lambda: library.list_add("l_no", {"title": "x"}),
                       lambda: library.list_new("x", [{"title": "y"}] * 201)):
@@ -420,7 +438,7 @@ class LibraryTests(Case):
         rows = [library.list_add(lid, {"title": title}) for title in ("Alpha", "Beta", "Gamma")]
         start = library.items(lid), library.name_of(lid)
         steps = (("move", {"item": rows[2], "to": 0}, "Moved to 01: Gamma."), ("remove", {"item": rows[1]}, "Took out Beta."),
-                 ("add", {"text": "Delta"}, "Added Delta."), ("name", {"name": "Friday"}, "Renamed Tonight to Friday."),
+                 ("add", {"text": "Delta"}, "Added Delta."), ("name", {"name": "Friday"}, "Renamed My songs to Friday."),
                  ("delete", {}, "Deleted Friday."))
         for op, body, text in steps:
             library.list_do(op, lid, body)
