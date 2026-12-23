@@ -341,12 +341,15 @@ class MakerTests(unittest.TestCase):
                     "-vf", "settb=1/57600,setpts=(N/30+.011*(2*random(0)-1)*gt(N\\,0))/TB", "-fps_mode", "passthrough", "-enc_time_base", "1/57600",
                     "-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency", "-g", 30, "-pix_fmt", "yuv420p", job["video"],
                     data=frames.tobytes())
-        cover_maker.make(job)
+        job["taken"] = cover_maker.taken(job)
+        cover_maker.preview(job)
+        cover_maker.render(job, {"start": .5, "end": 11, "fade_in": .1, "fade_out": .1, "cut": False, "aim": [.5, .5],
+                                 "keyframes": [[0, 1.0], [10.5, 1.0]]}, .5)  # A move would move the bar as well.
         for path, scale in ((job["preview"], 1), (job["out"], 3.375)):
             times, pictures = self.pictures(path)
             middle = pictures.shape[1] // 2
             row = pictures[20:300, middle - 4:middle + 4].astype(float).mean(1)
-            seen = np.argmax(row[:, ::1], 1) // (10 * scale)
+            seen = np.argmax(row, 1) // (10 * scale)
             np.testing.assert_array_equal(np.diff(seen) % 32, 1)
             self.assertLess(np.abs(np.diff(times[20:300]) - 1 / 30).max(), .001)
 
