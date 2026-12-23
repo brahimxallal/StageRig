@@ -67,6 +67,7 @@ Open **Songs**, type a title and tap **Get**. Typing mistakes are fine, and a li
 - **Newest on top.** Every song you type is in one list. Tap a title to read its chords, also while another song plays.
 - **Wrong recording?** Open the chart, then **More** and **Wrong song?** to choose another one.
 - You can mute instruments, change the key or the tempo, and type your own chord over a wrong one.
+- **Record only a part.** Open the chart, tap **Record: Whole song**, then a section, or the first and the last bar. The take starts and stops there by itself.
 - Chords, key, tempo and sections are estimates, so check them before a gig.
 - A saved song opens again without internet.
 - Songs can be up to 12 minutes long, 15 minutes from a link.
@@ -96,7 +97,7 @@ The controller QR code and PIN give full control, so keep them private. **Forget
 
 ## Filming with a second phone
 
-1. In the StageRig window on the PC, choose **Camera** and **Turn on the camera**. Windows asks once to allow the connection.
+1. On the phone you play with, open **Songs**, **Options**, **Camera phone** and tap **Turn on the camera**. Windows asks once on the PC to allow the connection. The StageRig window on the PC has the same under **Camera**.
 2. Scan the code with the phone that will film. It has to be in the same Wi-Fi as the PC. Bluetooth is too slow for video.
 3. Safari warns you once, because the page comes from your PC and not from the internet. Tap **Show Details**, then visit the website, and allow the camera.
 
@@ -104,13 +105,21 @@ From then on, Record films the take as well. The camera starts first, so the vid
 
 The camera films in 4K (3840 x 2160) at 30 pictures a second. The page tries that out before it says Ready. If the camera or the phone can't do it, it films in Full HD, and both the phone and the StageRig window say so. In a slow Wi-Fi, the picture gets less sharp but none is left out, and the rest of the video arrives after the take. If the Wi-Fi is gone for the whole take, the phone's memory holds at least four minutes. After that the video ends early, and StageRig says so. Nothing is stored on the phone.
 
-After Stop, the take opens on the phone you play with. You see the camera's picture, hear Live's sound, and the picture moves with your playing. It opens close on your hands with the first note, moves in quickly on accents and fast runs, goes deepest on the biggest moment, comes closer slowly while you play calmly, and fades out at the end. The sound and the notes of this take decide when and how far, so every take gets its own edit. Meanwhile the PC makes the finished video, 1080 x 1920 for a phone screen. A phone that can't show 4K opens that one instead. **Save video** loads it onto the phone you play with, and the phone that filmed gets it by itself: keep its page open, tap **Save video** there, and choose Save Video or the app you post with. If you hear the sound too early or too late, tap **Sound not in time?** and move it. StageRig remembers that for the next takes.
+After Stop, the take opens on the phone you play with. You see the camera's picture, hear Live's sound, and choose one of three edits. A tap shows it at once:
+
+- **Normal** never moves. There is only a short fade at both ends.
+- **Downbeats** comes a little closer on the first beat of some bars. Tap it again for other bars.
+- **Studied** moves from the first picture on, arrives on a downbeat after about three seconds, follows the phrases of the song, is closest on the strongest downbeat, and ends as wide as it began.
+
+All moves are slow and go to the middle of the picture, never closer than 1.2 times. The sound, the notes and the bars of this take decide when. Studied follows research on music videos, on zooms that make people feel sick, and on what Instagram says about its ranking. Nobody has measured whether it brings more viewers.
+
+Meanwhile the PC makes the finished video, 1080 x 1920 for a phone screen. A phone that can't show 4K opens that one instead. **Save video** loads it onto the phone you play with, and the phone that filmed gets it by itself: keep its page open, tap **Save video** there, and choose Save Video or the app you post with. If you hear the sound too early or too late, tap **Sound not in time?** and move it. StageRig remembers that for the next takes.
 
 Everything lands in `Videos\StageRig`: the camera's video, Live's sound, and the finished video with `cover` in its name. Five minutes in 4K take about 1 GB. StageRig never changes or deletes the first two, so clear the folder yourself now and then. The StageRig window shows how much is in it, and filming needs 4 GB free. The finished video is made by the download tools, so only Windows makes it. While you record another take it waits, and after a restart it goes on.
 
 To get Live's sound, StageRig records Live's output on an extra track named StageRig sound, and removes that track once the file is copied. If Live has no room for the track, you still get the camera's video.
 
-**Test the camera** in the same window films up to five minutes and shows what arrived: size, pictures a second, missing pictures, and whether the Wi-Fi was fast enough.
+**Test the camera** in the same place films up to five minutes and shows what arrived: size, pictures a second, missing pictures, and whether the Wi-Fi was fast enough.
 
 We tested filming with Chrome's test picture and a stand-in for Live, and the camera test with a real iPhone: five minutes in 4K, with 2 of 9019 pictures missing. Nobody has tried it with a real Live yet.
 

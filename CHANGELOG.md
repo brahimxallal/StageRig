@@ -15,8 +15,11 @@
   install on the phone. The StageRig window on the PC has a camera test.
 - The camera films in 4K at 30 pictures a second. A phone that can't films in Full HD and says so. In a slow Wi-Fi the
   picture gets less sharp, and no picture is left out.
-- Watch the take on your phone right after Stop, with Live's sound. The picture moves in where your playing stands out.
+- Watch the take on your phone right after Stop, with Live's sound, and choose one of three edits: Normal with only a
+  short fade, Downbeats with a gentle zoom on some first beats, or Studied, which follows the phrases of the song.
   The PC makes a finished 1080 x 1920 video of it to save on your phone.
+- Record only a part of a song: tap a section, or the first and the last bar. The take stops there by itself.
+- Turn on, test and turn off the camera from the phone you play with. It shows the code for the camera phone too.
 - The phone follows Live: levels, sends, mute, solo and rack controls changed in Live show at once.
 - Metronome switch and Back to start, under Options on the Songs tab.
 - Send sliders show the names of your return tracks.
