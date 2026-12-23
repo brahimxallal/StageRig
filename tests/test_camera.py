@@ -18,6 +18,7 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 
 import camera
+import cover
 import server
 from camera import Camera, fit_clock, make_certificate
 from tests.test_pages import PageCase
@@ -132,6 +133,21 @@ class Phone(unittest.TestCase):
 
 
 class FilmTests(Phone):
+    def test_a_video_whose_phone_died_still_fits_the_sound(self):
+        key = self.film()
+        self.say(rolling=key, film={"key": key, "began": 2000, "clock": [[2000, 900, 4], [7000, 905.001, 6], ["x", 1, 2]]})
+        self.say(rolling=key, film={"key": key, "began": 2000, "clock": [[7000, 905.001, 6], [9000, 907, 4]]})
+        self.say(rolling=key, film={"key": "other", "began": 9, "clock": [[1, 2, 3]]})
+        self.say(rolling=key, film="nonsense")
+        self.camera.piece(key, 0, b"abcd", 8)
+        self.say(page="two", hello=True)  # The page was loaded again, so its film is gone.
+        self.now += 600
+        self.camera.tick()
+        self.assertFalse(self.camera.films)
+        facts = json.loads(next((self.folder / "videos").glob("*.json")).read_text())
+        self.assertFalse(facts["whole"])
+        self.assertAlmostEqual(facts["began"], 900 + 5e8, delta=.01)
+
     def test_a_take_becomes_a_video_with_its_song_and_its_place_in_time(self):
         key = self.film()
         self.assertEqual(self.started, [key])
@@ -220,7 +236,7 @@ class TroubleTests(Phone):
     def test_nothing_is_said_about_a_camera_nobody_uses(self):
         self.assertIsNone(self.camera.view())
         self.say(hello=True)
-        self.assertEqual(self.camera.view(), {"ready": True, "text": "", "film": "", "state": ""})
+        self.assertEqual(self.camera.view(), {"ready": True, "text": "", "film": "", "state": "", "cover": None})
         self.say(state="left")
         self.assertIsNone(self.camera.view())
         self.assertFalse(self.camera.expected())
@@ -509,6 +525,35 @@ class SecureTests(PageCase):
                                     ("bytes=20-", 416, b"")):
             response = self.request("GET", "/api/local/camera-test.mp4", who="pc", headers={"Range": asked})
             self.assertEqual((response.status, response.read()), (status, body))
+
+    def test_only_the_player_gets_the_video_of_a_take(self):
+        camera_ = self.turn_on()
+        made = cover.Cover("k1", self.data / "Blue Moön.mp4", {})
+        made.state, made.shown = "ready", {"plan": {"keyframes": [[0, 1]]}, "late": .5}
+        camera_.covers.known["k1"] = made
+        made.out.write_bytes(b"0123456789")
+        (self.data / "camera" / "k1.preview.mp4").write_bytes(b"abc")
+        for who, status in (("control", 200), ("band", 403), ("stranger", 403)):
+            for kind in ("plan", "preview", "video"):
+                self.assertEqual(self.request("GET", "/api/cover/k1/" + kind, who=who).status, status, (who, kind))
+        self.assertEqual(self.answer("GET", "/api/cover/k1/plan")[1], made.shown)
+        response = self.request("GET", "/api/cover/k1/video?save", headers={"Range": "bytes=2-4"})
+        self.assertEqual((response.status, response.read()), (206, b"234"))
+        self.assertEqual(response.headers["Content-Disposition"], "attachment; filename*=UTF-8''Blue%20Mo%C3%B6n%20cover.mp4")
+        for path in ("k2/video", "k1/other", "k1", "", "../camera.json", "k1/..%2fcamera.json"):
+            self.assertEqual(self.request("GET", "/api/cover/" + path).status, 404, path)
+
+    def test_the_sound_of_the_last_video_can_be_moved(self):
+        camera_ = self.turn_on()
+        camera_.talk({"page": "a", "phone": "b", "hello": True, "state": "ready"})
+        camera_.roll("Song")
+        for step, now in ((10, 10), (-30, -20), (5000, -20), ("9", -20), (True, -20)):
+            status, _ = self.answer("POST", "/api/perform", {"type": "coverSound", "ms": step})
+            self.assertEqual((status, camera_.covers.shift), (200, now), step)
+        self.assertEqual(self.request("POST", "/api/perform", {"type": "coverSound", "ms": 10}, who="band").status, 403)
+        again = camera.Camera(self.data / "camera", [self.data])
+        again.open([])  # After a restart.
+        self.assertEqual((again.covers.shift, again.code), (-20, camera_.code))
 
     def test_an_update_waits_for_the_video(self):
         camera_ = self.turn_on()

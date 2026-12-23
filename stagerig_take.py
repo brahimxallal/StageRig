@@ -521,7 +521,7 @@ class Take:
         found = self._new_clips()
         full = [(t, c) for t, c in found if c.is_audio_clip or _notes(c)]
         if full:
-            self.sound.finish()
+            self.sound.finish([c for _, c in full])
         else:
             self.sound.drop()
             if not song.is_playing:

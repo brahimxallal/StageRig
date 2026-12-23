@@ -4,14 +4,36 @@ Live, this server and the camera phone each have a clock. The server's clock joi
 picture was taken, and here we work out when each place in Live's sound file was played.
 """
 
+from contextlib import suppress
+import json
 import math
 import os
-import shutil
 from pathlib import Path
+import shutil
+import subprocess
+import threading
+import time
+
+from studio import SCRIPTS, _close, _group
+from studio_device import FLAGS, child_env
 
 SOUNDS = (".wav", ".aif", ".aiff")  # What Live records to, by its settings.
 SPAN = 5.0                          # Seconds of a take from which one reading counts.
 JITTER = .004                       # Seconds that a good reading may be late.
+FRAME = 1 / 30                      # A picture of the finished video. Sound and picture may be this far apart.
+SILENT = 120                        # Seconds without a word from the process that makes a video.
+FARTHEST = 500                      # Milliseconds that the player can move the sound.
+NEEDS = ("Finished videos with zooms need Studio. Enable it on the Song tab." if os.name == "nt" else
+         "Only StageRig for Windows makes finished videos with zooms.")
+WHY = {
+    "studio": "Video saved. For the finished video with zooms, enable Studio on the PC.",
+    "none": "Video saved. Only StageRig for Windows makes the finished video.",
+    "clock": "Video saved. It could not be lined up with the sound, so both files lie next to each other.",
+    "silent": "Live recorded only silence.",
+    "short": "The take is too short for a finished video.",
+    "space": "The disk of the PC is full. Free some space, then tap Try again.",
+    "failed": "The finished video did not work. The video and the sound of Live are safe.",
+}
 
 
 def places(report):
@@ -72,7 +94,22 @@ def line_up(report, ahead=0.0):
     second = places(report)
     offset, rate, unsure = fit_line([(second(float(beat)), float(clock)) for beat, clock in report["times"]])
     return {"began": offset + ahead, "rate": rate, "unsure": round(unsure, 4),
-            "seconds": round(int(report["length"]) / float(report["rate"]), 3), "sample_rate": int(report["rate"])}
+            "seconds": round(int(report["length"]) / float(report["rate"]), 3), "sample_rate": int(report["rate"]),
+            **_played(report, second)}
+
+
+def _played(report, second):
+    """The notes of the take and the bar lines, in seconds of the sound file. The video moves with them."""
+    notes, bars = [], []
+    with suppress(OSError, ValueError, TypeError, KeyError, ZeroDivisionError):
+        bar, start, end = (float(report[k]) for k in ("bar", "start", "end"))
+        bars = [round(second(n * bar), 3) for n in range(math.ceil(start / bar), min(int(end / bar) + 1, 100000))]
+        path = Path(str(report["notes"]))
+        if path.name.startswith("stagerig-notes-") and path.stat().st_size < 4_000_000:
+            for beat, pitch, velocity, length in json.loads(path.read_text("ascii")):
+                at = second(float(beat))
+                notes.append([round(at, 3), int(pitch), int(velocity), round(second(beat + length) - at, 3)])
+    return {"notes": notes, "bars": bars}
 
 
 def copy_sound(report, target):
@@ -92,3 +129,279 @@ def copy_sound(report, target):
         target.unlink(missing_ok=True)
         raise
     return target
+
+
+# --- The finished video ---
+
+class Cover:
+    """The finished video of one take, and what became of it."""
+
+    def __init__(self, key, video, facts):
+        self.key, self.video, self.facts = key, Path(video), facts
+        self.state = "wait"       # wait, making, ready or failed
+        self.why = ""
+        self.percent = 0
+        self.shown = None         # What a phone needs to show the take before the video is ready.
+        self.round = 0            # Goes up with every new preview.
+        self.first = True         # The player waits for it.
+        self.tries = 0
+
+    @property
+    def out(self):
+        return self.video.with_name(self.video.stem + " cover.mp4")
+
+    def check(self):
+        """What the player should look at before anybody else sees the video."""
+        sound, facts = self.facts["sound"], self.facts
+        unsure = sound["unsure"] + facts["unsure"]
+        if unsure > FRAME:
+            return f"Check sync. Sound and picture may be {unsure * 1000:.0f} ms apart."
+        if not facts.get("steady", True):
+            return "Check sync. The clock of the PC was changed during the take."
+        if facts.get("pause", 0) > .5:
+            return f"Check the picture. It stands still for {facts['pause']:.1f} seconds."
+        return ""
+
+    def job(self, folder, shift):
+        """Everything the maker needs. shift: how many milliseconds later the player wants the sound."""
+        sound, facts = self.facts["sound"], self.facts
+        return {
+            "video": str(self.video), "sound": str(self.video.with_name(sound["file"])),
+            "ahead": facts["began"] - sound["began"] - shift / 1000,
+            "video_rate": facts["rate"], "sound_rate": sound["rate"], "video_seconds": facts["seconds"],
+            "notes": sound.get("notes", []), "bars": sound.get("bars", []),
+            "preview": str(folder / f"{self.key}.preview.mp4"), "part": str(self.video.with_name(self.key + ".cover")),
+            "out": str(self.out)}
+
+
+class Covers:
+    """Makes one finished video after the other, in a process of its own, and never while Live records."""
+
+    def __init__(self, folder, studio, recording, changed=lambda: None, log=lambda *a, **more: None):
+        self.folder, self.studio, self.recording = Path(folder), studio, recording
+        self.changed, self.log = changed, log
+        self.cond = threading.Condition()
+        self.line, self.known, self.now = [], {}, None
+        self.shift = 0
+        self.proc = self.thread = None
+        self.closed = False
+
+    def add(self, key, video, facts, first=True):
+        """Returns why there will be no finished video, or an empty text."""
+        sound = facts.get("sound") or {}
+        if not sound.get("file") or not facts.get("seconds"):
+            return "none"
+        cover = Cover(key, video, facts)
+        if any(not isinstance(k.get(n), (int, float)) for k in (sound, facts) for n in ("began", "rate", "unsure")):
+            cover.state, cover.why = "failed", "clock"
+        cover.first = first
+        with self.cond:
+            if key in self.known:
+                return ""
+            for old in list(self.known.values()):  # A preview is as big as the camera's video.
+                if first and old.state in ("ready", "failed"):
+                    self._clean(old)
+                    del self.known[old.key]
+            self.known[key] = cover
+            if cover.state == "wait":
+                self.line.insert(0 if first else len(self.line), cover)
+                self._start()
+            self.cond.notify_all()
+        self.changed()
+        return ""
+
+    def _start(self):
+        if not self.thread and not self.closed:
+            self.thread = threading.Thread(target=self._work, name="covers", daemon=True)
+            self.thread.start()
+
+    def move_sound(self, key, by):
+        """The player hears the sound too early or too late. That is the same for every take of this rig."""
+        with self.cond:
+            self.shift = max(-FARTHEST, min(FARTHEST, self.shift + by))
+            cover = self.known.get(key)
+            if cover and cover.why != "clock":
+                if cover is self.now:
+                    self._kill()
+                if cover not in self.line:
+                    self.line.insert(0, cover)
+                cover.state, cover.why, cover.tries, cover.shown = "wait", "", 0, None
+                self._start()
+            self.cond.notify_all()
+        self.changed()
+
+    def busy(self):
+        return bool(self.now) or bool(self.line) and self.studio() is not None
+
+    def close(self):
+        with self.cond:
+            self.closed = True
+            self._kill()
+            self.cond.notify_all()
+
+    def file(self, key, kind):
+        cover = self.known.get(key)
+        path = cover and (cover.out if kind == "video" else self.folder / f"{key}.preview.mp4")
+        ready = cover and (cover.state == "ready" if kind == "video" else cover.shown)
+        return path if ready and path.is_file() else None
+
+    # --- One after the other ---
+
+    def _work(self):
+        while True:
+            with self.cond:
+                while not self.closed and (not self.line or self.recording() or self.studio() is None):
+                    self.cond.wait(1)
+                if self.closed:
+                    return
+                cover = self.now = self.line.pop(0)
+                cover.state, cover.percent = "making", 0
+            self.changed()
+            again = False
+            try:
+                again = self._make(cover)
+            except Exception as error:
+                self.log("cover", error=type(error).__name__)
+                cover.why = "failed"
+            with self.cond:
+                self.now = None
+                if cover in self.line:
+                    pass  # The player moved the sound meanwhile.
+                elif again:
+                    cover.state, cover.percent = "wait", 0
+                    self.line.insert(0, cover)
+                else:
+                    cover.state = "failed" if cover.why else "ready"
+                    self.log("cover", state=cover.state, why=cover.why)
+            self.changed()
+
+    def _make(self, cover):
+        """Returns True if it has to be made once more from the start."""
+        command, scratch = self.studio(), self.folder / "scratch"
+        cover.tries += 1
+        cover.why = ""
+        job = cover.job(self.folder, self.shift)
+        proc = subprocess.Popen(
+            [*command, SCRIPTS / "cover_maker.py"], env=child_env(scratch), creationflags=FLAGS, stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace")
+        group, heard = _group(proc), [time.monotonic(), ""]
+        with self.cond:
+            self.proc = proc
+            if cover in self.line or self.closed:
+                self._kill()
+        over = threading.Event()
+        threading.Thread(target=self._watch, args=(proc, heard, over), name="cover-watch", daemon=True).start()
+        done = False
+        try:
+            with suppress(OSError):
+                proc.stdin.write(json.dumps(job) + "\n")
+                proc.stdin.flush()
+            for line in proc.stdout:
+                heard[0] = time.monotonic()
+                with suppress(ValueError, KeyError, TypeError):
+                    done = self._hear(cover, json.loads(line)) or done
+        finally:
+            over.set()
+            with self.cond:
+                self.proc = None
+            proc.kill()
+            proc.wait()
+            for pipe in (proc.stdin, proc.stdout):
+                with suppress(OSError):
+                    pipe.close()
+            if group:
+                _close(group)
+        if done:
+            self._keep(cover)
+            if not cover.first:
+                self._clean(cover)
+            return False
+        with suppress(OSError):
+            Path(job["part"]).unlink()
+        if heard[1]:  # That was us, so it doesn't count as a try.
+            cover.tries -= 1
+            return True
+        if cover.why in ("", "failed") and cover.tries < 2 and not self.closed:
+            return True
+        cover.why = cover.why or "failed"
+        return False
+
+    def _hear(self, cover, message):
+        if "preview" in message:
+            shown = message["preview"]
+            cover.shown = {"plan": shown["plan"], "late": shown["late"]}
+            cover.round += 1
+        elif "percent" in message:
+            if message["percent"] == cover.percent:
+                return False
+            cover.percent = int(message["percent"])
+        elif "error" in message:
+            cover.why = message["error"] if message["error"] in WHY else "failed"
+        self.changed()
+        return "done" in message
+
+    def _watch(self, proc, heard, over):
+        """End a process that hangs, that would take power from Live while it records, or that Studio's update needs."""
+        while not over.wait(.2):
+            if self.recording() or self.studio() is None:
+                heard[1] = "later"
+            elif time.monotonic() - heard[0] <= SILENT:
+                continue
+            with suppress(OSError):
+                proc.kill()
+            return
+
+    def _kill(self):
+        if self.proc:
+            with suppress(OSError):
+                self.proc.kill()
+
+    def _keep(self, cover):
+        """Note next to the video what was made and why, so that nobody makes it twice."""
+        about = cover.video.with_suffix(".json")
+        with suppress(OSError, ValueError):
+            facts = json.loads(about.read_text("utf-8"))
+            facts["cover"] = {"file": cover.out.name, "sound_ms": self.shift, "check": cover.check(),
+                              "plan": cover.shown and cover.shown["plan"]}
+            about.write_text(json.dumps(facts), "utf-8")
+
+    def _clean(self, cover):
+        cover.shown = None
+        with suppress(OSError):
+            (self.folder / f"{cover.key}.preview.mp4").unlink()
+
+    def tidy(self):
+        """Previews from before a restart."""
+        for old in [*self.folder.glob("*.preview.mp4"), *self.folder.glob("*.filter")]:
+            with suppress(OSError):
+                old.unlink()
+
+    def catch_up(self, videos):
+        """Finish what an earlier run of StageRig could not."""
+        for about in sorted(Path(videos).glob("*.json"), reverse=True)[:20]:
+            with suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
+                facts, video = json.loads(about.read_text("utf-8")), about.with_suffix(".mp4")
+                if "cover" not in facts and facts["sound"]["file"] and video.exists() \
+                        and time.time() - video.stat().st_mtime < 7 * 86400:
+                    self.add(video.stem, video, facts, first=False)
+
+    # --- What people see ---
+
+    def view(self, key):
+        cover = self.known.get(key)
+        if not cover:
+            return None
+        text, check = "", ""
+        if cover.state == "failed":
+            text = WHY[cover.why]
+        elif cover.state == "ready":
+            check = cover.check()
+            text = check or "Video ready"
+        elif cover.state == "wait" and self.studio() is None:
+            text = WHY["studio" if os.name == "nt" else "none"]
+        elif cover.state == "wait" and self.recording():
+            text = "The video goes on after this take"
+        else:
+            text = f"Making the video, {cover.percent} %" if cover.percent else "Making the video"
+        return {"key": key, "state": cover.state, "text": text, "preview": cover.round if cover.shown else 0,
+                "sound_ms": self.shift, "again": cover.why in ("space", "failed")}

@@ -120,7 +120,9 @@ class Clip(Thing):
         self.is_midi_clip = not self.is_audio_clip
         # A recording has a little sound from before its first beat. Two markers say where the beats are in the file.
         self.sample_rate, self.warping, self.markers = 48000.0, live.warps, None
-        self.start_marker = LEAD if live.warps else LEAD * 60 / live.song.tempo if hasattr(live, "song") else 0.0
+        self.start_marker = 0.0
+        if self.is_audio_clip:
+            self.start_marker = LEAD if live.warps else LEAD * 60 / live.song.tempo if hasattr(live, "song") else 0.0
 
     @property
     def sample_length(self):

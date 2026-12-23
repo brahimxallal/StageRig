@@ -152,6 +152,11 @@ def _number(value, low, high, fallback=0.0):
     return min(high, max(low, value))
 
 
+def _samples(value):
+    return [s for s in value or () if isinstance(s, list) and len(s) == 3
+            and all(_number(n, -1e15, 1e15, None) is not None for n in s)] if isinstance(value, list) else []
+
+
 class Film:
     """One video on its way from the phone to this PC."""
 
@@ -175,6 +180,8 @@ class Film:
         self.sound_facts = {}
         self.took = 0.0               # Seconds from the end of the take to the whole video.
         self.facts = {}
+        self.start = None             # Its first picture on the phone's clock.
+        self.clock = {}               # How the clocks of phone and PC compared while it was made.
 
     def write(self, at, data, seconds):
         """Add a piece if it is the next one. Returns the size so far, which tells the phone where to go on."""
@@ -199,11 +206,12 @@ class Camera:
     """What the camera phone should do, what it says, and the videos it sends. server.py speaks HTTPS for it."""
 
     def __init__(self, folder, places, changed=lambda: None, started=lambda key: None,
-                 log=lambda *a, **more: None):
+                 log=lambda *a, **more: None, studio=lambda: None, recording=lambda: False):
         self.folder = Path(folder)
         self.places = [Path(p) for p in places]  # Where videos may go, best first.
         self.videos = self.places[0]
         self.changed, self.started, self.log = changed, started, log
+        self.covers = cover.Covers(self.folder, studio, recording, changed, log)
         self.cond = threading.Condition()
         self.on = False
         self.code = ""
@@ -234,16 +242,19 @@ class Camera:
     def open(self, addresses):
         """Get the code and the certificate ready. Returns the certificate's path."""
         try:
-            code = json.loads((self.folder / "camera.json").read_text("ascii"))["code"]
-            if re.fullmatch(r"[\w-]{24}", code):
-                self.code = code
-        except (OSError, ValueError, KeyError, TypeError):
+            saved = json.loads((self.folder / "camera.json").read_text("ascii"))
+            self.covers.shift = int(_number(saved.get("sound_ms"), -cover.FARTHEST, cover.FARTHEST))
+            if re.fullmatch(r"[\w-]{24}", saved["code"]):
+                self.code = saved["code"]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
             pass
         self.code = self.code or secrets.token_urlsafe(18)
         certificate = self.certificate
         make_certificate(certificate, addresses)
         self._find_place()
         self._adopt()
+        self.covers.tidy()
+        self.covers.catch_up(self.videos)
         self.on = True
         self._save()
         return certificate
@@ -257,6 +268,7 @@ class Camera:
         with self.cond:
             self.on = False
             self._forget_phone()
+        self.covers.close()
         self._save()
         self.changed()
 
@@ -275,7 +287,8 @@ class Camera:
         self._news()
 
     def _save(self):
-        _write_private(self.folder / "camera.json", json.dumps({"on": self.on, "code": self.code}).encode("ascii"))
+        _write_private(self.folder / "camera.json", json.dumps(
+            {"on": self.on, "code": self.code, "sound_ms": self.covers.shift}).encode("ascii"))
 
     def _find_place(self):
         """Windows can keep unknown apps out of the Videos folder. Then the next place has to do."""
@@ -416,7 +429,13 @@ class Camera:
             self.changed()
 
     def busy(self):
-        return bool(self.films) or any(f.sound == "wait" for f in list(self.ended.values()))
+        return bool(self.films) or any(f.sound == "wait" for f in list(self.ended.values())) or self.covers.busy()
+
+    def move_sound(self, by):
+        """Make the last video again with its sound earlier or later. Without a change it is just made again."""
+        if self.last:
+            self.covers.move_sound(self.last.key, by)
+            self._save()
 
     # --- Live's sound of the take ---
 
@@ -486,9 +505,11 @@ class Camera:
                     facts["sound"] = dict(film.sound_facts)
                     if film.sound_file:
                         facts["sound"]["file"] = film.sound_file.name
-                film.path.with_suffix(".json").write_text(json.dumps(facts, indent=1), "utf-8")
+                film.path.with_suffix(".json").write_text(json.dumps(facts), "utf-8")
             except OSError as e:
                 self.log("camera-facts", error=type(e).__name__)
+        if film.sound == "here":
+            self.covers.add(film.key, film.path, facts)
 
     # --- What the phone says ---
 
@@ -518,6 +539,7 @@ class Camera:
                     "width": int(_number(body.get("width"), 0, 10000)),
                     "height": int(_number(body.get("height"), 0, 10000)),
                     "fps": round(_number(body.get("fps"), 0, 1000)), "codec": str(body.get("codec", ""))[:10]}
+            self._note_clock(body.get("film"))
             film = self.films.get(str(body.get("rolling", "")))
             if film and film.state == "asked":
                 film.state, film.page = "filming", page
@@ -541,6 +563,21 @@ class Camera:
                     return {"elsewhere": True}
         with self.cond:
             return {"seen": self.number, "roll": self.roll_key, "films": list(self.films)}
+
+    def _note_clock(self, said):
+        """While it films, the phone tells its clock now and then. So a video whose phone dies still fits the sound."""
+        film = isinstance(said, dict) and self.films.get(str(said.get("key", "")))
+        if film and _number(said.get("began"), -1e15, 1e15, None) is not None:
+            film.start = said["began"]
+            film.clock.update((s[0], s) for s in _samples(said.get("clock"))[-20:] if len(film.clock) < 5000)
+
+    def _line_up(self, film, samples):
+        clock = fit_clock(samples) if film.start is not None else None
+        if clock:
+            offset, rate, unsure = clock
+            jumped = abs(time.time() - time.perf_counter() - film.wall)
+            film.facts.update(began=offset + rate * film.start / 1000 + film.wall, unsure=round(unsure, 4), rate=rate,
+                              steady=jumped < .01)
 
     def _note_quietly(self, film):
         try:
@@ -577,16 +614,10 @@ class Camera:
             return film.size, "more"
         numbers = {k: _number(body.get(k), 0, 1e9) for k in ("seconds", "width", "height", "frames", "skipped", "pause")}
         film.seconds = numbers["seconds"]
-        samples = [s for s in body.get("clock") or () if isinstance(s, list) and len(s) == 3
-                   and all(_number(n, -1e15, 1e15, None) is not None for n in s)][:4000]
-        clock = fit_clock(samples)
         film.facts = {k: int(v) if k != "seconds" and k != "pause" else v for k, v in numbers.items()}
         film.facts.update(title=film.title, codec=str(body.get("codec", ""))[:10])
-        if clock:
-            offset, rate, unsure = clock
-            began = offset + rate * _number(body.get("began"), -1e15, 1e15) / 1000
-            jumped = abs(time.time() - time.perf_counter() - film.wall)
-            film.facts.update(began=began + film.wall, unsure=round(unsure, 4), rate=rate, steady=jumped < .01)
+        film.start = _number(body.get("began"), -1e15, 1e15)
+        self._line_up(film, _samples(body.get("clock"))[:4000])
         why = str(body.get("why", ""))
         self._finish(film, why if why in WHY else "restart" if film.adopted and not film.cut else "")
         return size, ""
@@ -612,6 +643,8 @@ class Camera:
                 film.state = "short"
                 why = why or "error"
             film.why = why
+            if "began" not in film.facts:
+                self._line_up(film, list(film.clock.values()))
             film.took = time.monotonic() - (film.cut or time.monotonic())
         self._save_facts(film)
         with self.cond:
@@ -640,7 +673,8 @@ class Camera:
         trouble = self.trouble() if self.expected() else ""
         return {"ready": self.expected() and not trouble, "text": trouble,
                 "film": self._film_text(self.last) if self.last else "",
-                "state": self.last.state if self.last else ""}
+                "state": self.last.state if self.last else "",
+                "cover": self.covers.view(self.last.key) if self.last else None}
 
     def _film_text(self, film):
         away = not self.here()
@@ -656,6 +690,10 @@ class Camera:
             share = f", {min(99, 100 * film.size // film.total)} %" if film.total else ""
             return "Saving the video" + share
         if film.size:
+            made = self.covers.view(film.key)
+            if made:
+                return " ".join(([f"The video ends at {_clock_text(film.seconds)}. {WHY[film.why]}"] if film.why else [])
+                                + [made["text"]])
             text = f"The video ends at {_clock_text(film.seconds)}. {WHY[film.why]}" if film.why else "Video saved"
             if film.sound == "missing":
                 text += f"{'' if film.why else ', but without the sound of Live.'} {film.sound_facts['why']}"
@@ -671,6 +709,7 @@ class Camera:
         out["text"] = "Ready to film." if out["ready"] else self.trouble() if self.expected() else \
             "Scan the code with the phone that will film."
         out["folder"] = str(self.videos)
+        out["note"] = "" if self.covers.studio() else cover.NEEDS
         if self.told.get("width") and out["here"]:
             out["picture"] = f"{self.told['width']} × {self.told['height']}, {self.told['fps']} pictures a second"
         if self.test and self.test.state != "gone":

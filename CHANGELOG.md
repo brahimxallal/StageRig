@@ -13,6 +13,8 @@
 - Film your takes with a second phone. One tap on Record starts its camera and then Live. The video comes to the PC
   while you play, and Live's own sound of the take is saved next to it. A break in the Wi-Fi loses nothing. Nothing to
   install on the phone. The StageRig window on the PC has a camera test.
+- Watch the take on your phone right after Stop, with Live's sound. The picture moves in where your playing stands out.
+  With Studio, the PC makes a finished 1080 x 1920 video of it to save on your phone.
 - The phone follows Live: levels, sends, mute, solo and rack controls changed in Live show at once.
 - Metronome switch and Back to start on the Song tab.
 - Send sliders show the names of your return tracks.

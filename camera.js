@@ -44,7 +44,8 @@ async function post(path, body, ms, kind) {
 function report(more) {
   return Object.assign({page: page, phone: phone, state: state, browser: navigator.userAgent, width: camera.width,
     height: camera.height, fps: camera.fps, codec: camera.codec, seen: seen,
-    rolling: rolling && rolling.begun ? rolling.key : ''}, more);
+    rolling: rolling && rolling.begun ? rolling.key : '',
+    film: rolling && rolling.begun ? {key: rolling.key, began: rolling.first, clock: samples.slice(-15)} : null}, more);
 }
 function take(r) {
   if (r.status === 403) link = 'pair';

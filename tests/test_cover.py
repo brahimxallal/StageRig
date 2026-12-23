@@ -201,7 +201,8 @@ class RoadTests(unittest.TestCase):
                 else:
                     key = self.record(studio)
                     studio.bring(key, 12)
-                self.assertEqual((studio.camera.view()["film"], studio.camera.busy()), ("Video saved", False))
+                self.assertIn(studio.camera.view()["film"], (cover.WHY["none"], cover.WHY["studio"]))
+                self.assertFalse(studio.camera.busy())
                 facts, video = self.facts(studio), studio.camera.last.path
                 sound = video.with_suffix(".wav")
                 self.assertEqual((facts["sound"]["file"], sound.stat().st_size > 2000), (sound.name, True))

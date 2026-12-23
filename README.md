@@ -97,11 +97,17 @@ The controller QR code and PIN give full control, so keep them private. **Forget
 2. Scan the code with the phone that will film. It has to be in the same Wi-Fi as the PC. Bluetooth is too slow for video.
 3. Safari warns you once, because the page comes from your PC and not from the internet. Tap **Show Details**, then visit the website, and allow the camera.
 
-From then on, Record films the take as well. The camera starts first, so the video covers the whole take, and it lands in `Videos\StageRig`. If the Wi-Fi drops, the phone films on and sends the rest later, so keep its page open until it says Ready. An iPhone needs iOS 16.4 or newer.
+From then on, Record films the take as well. The camera starts first, so the video covers the whole take. If the Wi-Fi drops, the phone films on and sends the rest later, so keep its page open until it says Ready. An iPhone needs iOS 16.4 or newer.
 
-Live's own sound of the take lands next to the video as a file of its own. To get it, StageRig records Live's output on an extra track named StageRig sound, and removes that track once the file is copied. If Live has no room for the track, you still get the video. Nobody has tried this part with a real Live yet, only with a stand-in.
+After Stop, the take opens on the phone you play with. You see the camera's picture, hear Live's sound, and the picture moves in where your playing stands out: on a fast run, a strong accent, an entry after a silence or a long build. Steady playing stays wide. Meanwhile the PC makes the finished video, 1080 x 1920 for a phone screen. **Save video** loads it onto your phone. If you hear the sound too early or too late, tap **Sound not in time?** and move it. StageRig remembers that for the next takes.
 
-**Test the camera** in the same window films up to five minutes and shows what arrived. We tested filming with Chrome's test picture only, not with a real iPhone.
+Everything lands in `Videos\StageRig`: the camera's video, Live's sound, and the finished video with `cover` in its name. StageRig never changes the first two. The finished video needs Studio, the add-on on the Song tab, so only Windows makes it. While you record another take it waits, and after a restart it goes on.
+
+To get Live's sound, StageRig records Live's output on an extra track named StageRig sound, and removes that track once the file is copied. If Live has no room for the track, you still get the camera's video.
+
+**Test the camera** in the same window films up to five minutes and shows what arrived.
+
+We tested filming with Chrome's test picture and a stand-in for Live. Nobody has tried it with a real iPhone or a real Live yet.
 
 The camera page uses an encrypted connection with a certificate that your PC makes for itself. It can film and send its videos, and nothing else.
 
@@ -164,7 +170,7 @@ python stagerig_app.py
 python -m unittest discover -s tests
 python tests/audit_ui.py
 python tests/ui_check.py        # needs playwright and Chrome
-python tests/camera_check.py    # the same, and cryptography
+python tests/camera_check.py    # the same, and cryptography, numpy and imageio-ffmpeg
 ```
 
 ```powershell
@@ -187,7 +193,7 @@ GitHub Actions runs these on every change. On Windows it also builds the two fil
 | `ui.html`, `song.js`, `song.css`, `band.html`, `connect.html`, `pair.html` | Controller, band view, pairing window and PIN page |
 | `awake.js` | Keeps phone screens on |
 | `camera.py`, `camera.html`, `camera.js`, `mediabunny.mjs` | The camera phone: its videos on the PC, its page, and the library that writes them |
-| `cover.py` | Gets Live's sound of a filmed take, and works out how it lines up with the video |
+| `cover.py`, `scripts/cover_*.py` | Get Live's sound of a filmed take, line it up with the video, choose where the picture moves in, and make the finished video |
 | `scripts/StageRig.iss` | Windows installer |
 
 ## Credits and license

@@ -151,6 +151,37 @@ class SoundTests(StageCase):
                 self.assertTrue(stage.keys.arm and drums.arm)
                 self.assertTidy(stage)
 
+    def test_the_played_notes_come_along_in_a_file_that_goes_away(self):
+        stage = self.stage()
+        number = self.filmed(stage)
+        stage.until("playing", 40)
+        report = stage.sound(number)
+        path = Path(report["notes"])
+        self.assertTrue(path.name.startswith("stagerig-notes-"))
+        clip = stage.keys.arrangement_clips[0]
+        played = [[clip.start_time + n.start_time, n.pitch] for n in clip.get_notes_extended(0, 128, 0, 999)]
+        self.assertTrue(played)
+        self.assertEqual([row[:2] for row in json.loads(path.read_text())], played)
+        self.assertEqual(report["bar"], 4)
+        facts = cover.line_up(report)
+        # In seconds of the sound, which begins a little before beat 64. Two beats are one second.
+        self.assertEqual([n[0] for n in facts["notes"]], [round((beat - report["start"]) / 2 + facts["notes"][0][0]
+                         - (played[0][0] - report["start"]) / 2, 3) for beat, _ in played])
+        self.assertEqual(facts["bars"][1] - facts["bars"][0], 2)
+        stage.until("review")
+        stage.live.ask("/stagerig/sound", number, 1)
+        stage.run(.3)
+        self.assertFalse(path.exists())
+
+    def test_a_take_without_a_place_for_its_notes_still_has_its_sound(self):
+        stage = self.stage()
+        with patch("stagerig_sound.tempfile.mkstemp", side_effect=OSError):
+            number = self.filmed(stage)
+            stage.until("playing", 40)
+        report = stage.sound(number)
+        self.assertEqual((report["notes"], bool(report["file"])), ("", True))
+        self.assertEqual(cover.line_up(report)["notes"], [])
+
     def test_a_take_that_is_not_filmed_leaves_the_set_alone(self):
         stage = self.stage()
         number = stage.record(64.0, end=72.0, quiet=0.0)

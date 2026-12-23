@@ -6,6 +6,8 @@ stop a take: if the sound can't be recorded, the take goes on without it and Sta
 """
 
 import json
+import os
+import tempfile
 import time
 
 
@@ -46,6 +48,7 @@ class Sound:
         self.files = set()       # The files that were on it before this take.
         self.over = False        # Nobody needs the track any more.
         self.reports = {}        # Take: what StageRig needs to know about its sound, as text.
+        self.notes = {}          # Take: the file with the notes that were played.
         self._forget_time()
 
     def handlers(self):
@@ -55,7 +58,7 @@ class Sound:
         """Without a number: can this bridge do it? With 1 after the number: StageRig has the file."""
         number = args[0] if args else 0
         if len(args) > 1 and args[1] == 1:
-            self.reports.pop(number, None)
+            self._forget(number)
             if number == self.number and not self.on:
                 self.over = True
             return None
@@ -172,8 +175,8 @@ class Sound:
         except Exception:
             return False
 
-    def finish(self):
-        """Say where the file is, and which place in it belongs to which place in the song."""
+    def finish(self, clips=()):
+        """Say where the file is, and which place in it belongs to which place in the song. clips: what was played."""
         if not self.on:
             return
         self.on = False
@@ -189,10 +192,38 @@ class Sound:
             self._tell(file=str(clip.file_path), rate=float(clip.sample_rate), length=int(clip.sample_length),
                        start=round(clip.start_time, 6), end=round(clip.end_time, 6),
                        marker=round(clip.start_marker, 6), warped=warped, warps=warps[:WARPS],
-                       cut=len(warps) > WARPS, tempo=round(self.tempo, 6), times=self.times)
+                       cut=len(warps) > WARPS, tempo=round(self.tempo, 6), times=self.times,
+                       notes=self._write_notes(clips),
+                       bar=self._song().signature_numerator * 4.0 / self._song().signature_denominator)
         except Exception as error:
             self._tell(why=str(error) if isinstance(error, ValueError) else NO_FILE)
             self.over = True
+
+    def _write_notes(self, clips):
+        """Put the played notes into a file, because they don't fit into a packet. The video moves with them."""
+        try:
+            rows = [[round(clip.start_time + n.start_time - clip.start_marker, 4), int(n.pitch), int(n.velocity),
+                     round(n.duration, 4)]
+                    for clip in clips if not clip.is_audio_clip and not clip.muted
+                    for n in clip.get_notes_extended(0, 128, -8192.0, 16384.0) if not n.mute]
+            if not rows:
+                return ""
+            handle, path = tempfile.mkstemp(".json", "stagerig-notes-")
+            with os.fdopen(handle, "w") as out:
+                json.dump(sorted(rows)[:20000], out)
+            self.notes[self.number] = path
+            return path
+        except Exception:
+            return ""  # Then the sound alone has to do.
+
+    def _forget(self, number):
+        self.reports.pop(number, None)
+        path = self.notes.pop(number, None)
+        if path:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
 
     def drop(self):
         """The take came to nothing."""
@@ -203,7 +234,7 @@ class Sound:
     def _tell(self, **facts):
         self.reports[self.number] = json.dumps(facts, separators=(",", ":"))
         for old in list(self.reports)[:-4]:
-            del self.reports[old]
+            self._forget(old)
 
     def remove(self):
         """Take our track out of the set. Live stands still. Whatever the player put on it keeps it there."""

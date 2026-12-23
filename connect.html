@@ -118,7 +118,7 @@ details { border-bottom:1px solid #373b42; padding:4px 0 }
         <button id="fix" hidden>Check again</button></div>
       <div class="row" id="netRow"><h2 id="route">Network</h2><p id="netStatus"></p>
         <button id="allow" hidden>Allow phone connections</button></div>
-      <div class="row" id="camRow" hidden><h2>Camera phone</h2><p id="camText"></p>
+      <div class="row" id="camRow" hidden><h2>Camera phone</h2><p id="camText"></p><p id="camNote"></p>
         <ul id="camLines"></ul>
         <video id="camVideo" controls playsinline preload="metadata" hidden></video>
         <button id="camTest">Test the camera</button>
@@ -211,6 +211,7 @@ function showFilm() {
     'Windows Firewall blocks the camera phone.';
   $('camAllow').hidden = cam.firewall_ok;
   $('camTest').hidden = !running && (!cam.ready || Boolean(test && test.state === 'sending'));
+  $('camNote').textContent = cam.on && cam.note || '';
   $('camTest').textContent = running ? 'Stop the test' : test ? 'Test again' : 'Test the camera';
   var lines = JSON.stringify(test && test.lines || []);
   if (lines !== camList) {

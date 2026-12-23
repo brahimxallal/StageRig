@@ -1,0 +1,235 @@
+"""Makes the finished video of one take. Runs once per video, in the Python of the add-on.
+
+A job comes as one line of JSON on stdin, and answers go as lines of JSON to stdout: first what the phone needs to show
+the take at once, then the progress, then the finished video. It ends as soon as stdin closes, so nothing goes on
+without StageRig. Paths and the words of errors never leave this process.
+"""
+
+import errno
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import threading
+import time
+
+# The embedded Python doesn't know this folder. It comes last, so nothing in it can hide a real package.
+sys.path.append(str(Path(__file__).resolve().parent))
+# ruff: noqa: E402
+import numpy as np
+
+import cover_plan
+
+RATE = 22050       # For listening only. The video gets the sound as Live recorded it.
+FPS = 30
+WIDE, HIGH = 1080, 1920
+SMALL = 96, 54
+FFMPEG = Path(sys.executable).parent / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
+CALM = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+IDLE = getattr(subprocess, "IDLE_PRIORITY_CLASS", 0)  # Live keeps the processor whenever it needs it.
+running = []
+
+
+class Failed(Exception):
+    pass
+
+
+def say(**message):
+    print(json.dumps(message, allow_nan=False), flush=True)
+
+
+def start(args, priority=CALM, **more):
+    program = str(FFMPEG) if FFMPEG.exists() else "ffmpeg"
+    process = subprocess.Popen(
+        [program, "-hide_banner", "-nostdin", "-y", *map(str, args)], stdin=subprocess.DEVNULL,
+        creationflags=priority | getattr(subprocess, "CREATE_NO_WINDOW", 0), **more)
+    running.append(process)
+    return process
+
+
+def run(args, priority=CALM):
+    """Returns what FFmpeg wrote to stdout and to stderr."""
+    process = start(args, priority, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    out, words = process.communicate()
+    if process.returncode:
+        raise problem(words)
+    return out, words
+
+
+def problem(words):
+    full = b"No space left on device" in words or b"error code: -28" in words
+    return OSError(errno.ENOSPC, "full") if full else Failed()
+
+
+def seconds_of(job, at):
+    """Which second of Live's sound belongs to a second of the camera's video."""
+    return (at * job["video_rate"] + job["ahead"]) / job["sound_rate"]
+
+
+def listen(job):
+    out, _ = run(["-v", "error", "-i", job["sound"], "-f", "f32le", "-ac", "2", "-ar", RATE, "pipe:1"])
+    sound = np.frombuffer(out[:len(out) // 8 * 8], "<f4").reshape(-1, 2)
+    if not len(sound):
+        raise Failed
+    return sound.mean(1), float(np.abs(sound).max())
+
+
+def look(job):
+    """One small grey picture a second. The camera makes a picture that stands alone that often, so this is quick."""
+    try:
+        out, words = run(["-v", "info", "-skip_frame", "nokey", "-i", job["video"], "-an", "-fps_mode", "passthrough",
+                          "-vf", "scale=%d:%d,format=gray,showinfo" % SMALL, "-f", "rawvideo", "pipe:1"])
+    except Failed:
+        return cover_plan.Motion()  # Then nobody knows what moves, and the moves go to the middle.
+    size = SMALL[0] * SMALL[1]
+    pictures = np.frombuffer(out[:len(out) // size * size], np.uint8).reshape(-1, SMALL[1], SMALL[0])
+    times = [float(t) for t in re.findall(rb"pts_time:\s*([\d.]+)", words)][:len(pictures)]
+    return cover_plan.Motion([seconds_of(job, t) for t in times], pictures[:len(times)])
+
+
+def preview(job):
+    """The camera's own pictures with Live's sound. Nothing is encoded but the sound, so it is there at once."""
+    later = -job["ahead"] / job["sound_rate"]
+    place = ["adelay=%d:all=1" % round(later * 1000)] if later > 0 else []
+    run(["-v", "error", "-itsscale", "%.9f" % (job["video_rate"] / job["sound_rate"]), "-i", job["video"],
+         *(["-ss", "%.4f" % -later] if later < 0 else []), "-i", job["sound"], "-map", "0:v:0", "-map", "1:a:0",
+         "-c:v", "copy", "-af", ",".join(["aresample=48000", *place]), "-c:a", "aac", "-b:a", "192k", "-ac", "2",
+         "-movflags", "+faststart", "-f", "mp4", job["preview"]])
+    return later
+
+
+def curve(keyframes):
+    """The zoom as an FFmpeg expression of the picture's number, which counts from 1. The same soft ramps as cover_plan.zoom_at()."""
+    ramps = [str(keyframes[0][1])]
+    for (a, low), (b, high) in zip(keyframes, keyframes[1:]):
+        if low != high:
+            ramps.append("%+.4f*(0*st(1,clip(((on-1)/%d-%.3f)/%.3f,0,1))+ld(1)^3*(ld(1)*(ld(1)*6-15)+10))" % (
+                high - low, FPS, a, b - a))
+    return "".join(ramps)
+
+
+def picture_filter(job, plan):
+    """The part that is kept, then the moves inside the camera's picture, and only then the black around it."""
+    long = plan["end"] - plan["start"]
+    steps = ["setpts=((T*%.9f%+.6f)/%.9f-%.6f)/TB" % (job["video_rate"], job["ahead"], job["sound_rate"], plan["start"]),
+             "fps=%d:start_time=0" % FPS, "trim=end=%.4f" % long]
+    frames = plan["keyframes"]
+    zoomed = [(a[0], b[0]) for a, b in zip(frames, frames[1:]) if max(a[1], b[1]) > 1]
+    if zoomed:
+        zoom, (x, y) = "(%s)" % curve(frames), plan["aim"]
+        left, top = "W*%.3f*(1-1/%s)" % (x, zoom), "H*%.3f*(1-1/%s)" % (y, zoom)
+        right, low = "%s+W/%s" % (left, zoom), "%s+H/%s" % (top, zoom)
+        corners = (left, top), (right, top), (left, low), (right, low)
+        steps.append("perspective=%s:interpolation=cubic:eval=frame:enable='%s'" % (
+            ":".join("x%d='%s':y%d='%s'" % (i, a, i, b) for i, (a, b) in enumerate(corners)),
+            "+".join("between(t,%.3f,%.3f)" % pair for pair in zoomed)))  # Elsewhere the picture passes untouched.
+    steps += ["scale=%d:%d:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos" % (WIDE, HIGH),
+              "pad=%d:%d:-1:-1" % (WIDE, HIGH), "setsar=1", "format=yuv420p"]
+    if plan["fade"]:
+        steps.append("fade=t=out:st=%.3f:d=0.8" % max(0, long - .8))
+    return ",".join(steps)
+
+
+def render(job, plan, peak):
+    long = plan["end"] - plan["start"]
+    sound = ["atrim=%.6f:%.6f" % (plan["start"], plan["end"]), "asetpts=PTS-STARTPTS", "aresample=48000",
+             "afade=d=0.01", "afade=t=out:st=%.3f:d=0.03" % max(0, long - .03)]
+    if peak > .89:  # Live can record louder than a video can hold. The rest of the sound stays as it was.
+        sound.insert(2, "volume=%.4f" % (.89 / peak))
+    script, part = Path(job["preview"]).with_suffix(".filter"), Path(job["part"])
+    script.write_text("[0:v:0]%s[v];[1:a:0]%s[a]" % (picture_filter(job, plan), ",".join(sound)), "utf-8")
+    threads = max(2, (os.cpu_count() or 2) // 2)
+    process = start([
+        "-v", "error", "-progress", "pipe:1", "-i", job["video"], "-i", job["sound"], "-/filter_complex", script,
+        "-map", "[v]", "-map", "[a]", "-filter_threads", threads, "-threads", threads, "-c:v", "libx264",
+        "-preset", "veryfast", "-crf", 19, "-maxrate", "20M", "-bufsize", "40M", "-profile:v", "high", "-g", 2 * FPS,
+        "-c:a", "aac", "-b:a", "256k", "-ac", 2, "-movflags", "+faststart", "-f", "mp4", part],
+        IDLE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    words, told = [], -1
+    reader = threading.Thread(target=lambda: words.append(process.stderr.read()), daemon=True)
+    reader.start()
+    for line in process.stdout:
+        done = re.match(rb"out_time_us=(\d+)", line)
+        percent = min(99, int(int(done[1]) / 1e4 / long)) if done else told
+        if percent > told:
+            told = percent
+            say(percent=percent)
+    process.wait()
+    reader.join()
+    script.unlink(missing_ok=True)
+    if process.returncode:
+        raise problem(words[0])
+    check(part, long)
+    for wait in [.2] * 150 + [0]:  # Windows waits for a phone that still loads the last one.
+        try:
+            os.replace(part, job["out"])
+            break
+        except PermissionError:
+            if not wait:
+                raise
+            time.sleep(wait)
+
+
+def check(path, long):
+    """Read the whole file once more before anybody is told that it is ready."""
+    _, words = run(["-v", "error", "-progress", "pipe:2", "-i", path, "-map", "0:v", "-map", "0:a", "-c", "copy",
+                    "-f", "null", "-"], IDLE)
+    ends = re.findall(rb"out_time_us=(\d+)", words)
+    if not ends or abs(int(ends[-1]) / 1e6 - long) > .25:
+        raise Failed
+
+
+def make(job):
+    results, errors = {}, []
+
+    def task(name, work):
+        try:
+            results[name] = work(job)
+        except Exception as error:
+            errors.append(error)
+
+    tasks = [threading.Thread(target=task, args=pair) for pair in (("sound", listen), ("motion", look), ("late", preview))]
+    for one in tasks:
+        one.start()
+    for one in tasks:
+        one.join()
+    if errors:
+        raise errors[0]
+    sound, peak = results["sound"]
+    covered = seconds_of(job, 0), seconds_of(job, job["video_seconds"])
+    plan = cover_plan.plan(sound, RATE, job.get("notes") or (), job.get("bars") or (), results["motion"], range_=covered)
+    say(preview={"plan": plan, "late": round(results["late"], 4)})
+    render(job, plan, peak)
+    say(done=True)
+
+
+def reason(error):
+    if isinstance(error, OSError) and error.errno == errno.ENOSPC:
+        return "space"
+    return str(error) if isinstance(error, ValueError) and str(error) in ("silent", "short") else "failed"
+
+
+def main():
+    job = json.loads(sys.stdin.readline())
+
+    def leave():
+        sys.stdin.read()
+        for process in running:
+            if process.poll() is None:
+                process.kill()
+        os._exit(1)
+
+    threading.Thread(target=leave, daemon=True).start()
+    try:
+        make(job)
+    except Exception as error:
+        for process in running:
+            if process.poll() is None:
+                process.kill()
+        say(error=reason(error))
+
+
+if __name__ == "__main__":
+    main()

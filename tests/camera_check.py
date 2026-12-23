@@ -1,22 +1,29 @@
 """Film a take of the demo with a real browser: python tests/camera_check.py [screenshot-folder]
 
-Chrome's test picture stands in for the camera of the phone. It shows that the pages, the secure connection and the
-video work together. It says nothing about Safari on an iPhone, which only the camera test in the StageRig window can.
-Needs `pip install playwright cryptography`. STAGERIG_BROWSER works as in ui_check.py.
+Chrome's test picture stands in for the camera of the phone, and a small synthesizer for Live. It shows that the pages,
+the secure connection, the video and its zooms work together. It says nothing about Safari on an iPhone, which only the
+camera test in the StageRig window can. Needs `pip install playwright cryptography numpy imageio-ffmpeg`.
+STAGERIG_BROWSER works as in ui_check.py.
 """
 import json
 import os
+import shutil
 import socket
 import sys
 import tempfile
 import threading
 import time
+import wave
 from pathlib import Path
 from unittest.mock import patch
 
+import numpy as np
+from imageio_ffmpeg import get_ffmpeg_exe
 from playwright.sync_api import sync_playwright
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import cover_plan
 import server
 
 SHOTS = Path(sys.argv[1]) if len(sys.argv) > 1 else None
@@ -60,13 +67,38 @@ def plays(page, path):
     }""", path)
 
 
+def live_plays(folder, began, seconds):
+    """What the bridge hands over after a take: the sound that Live recorded, the played notes, and when that was.
+    Steady playing at 120 beats a minute, and a run in the fourth bar."""
+    notes = [[n / 2, 60 + [0, 4, 7, 4][n % 4], 78 + n % 5, .4] for n in range(int(seconds * 4) - 4) if not 24 <= n < 28]
+    notes += [[12 + n / 6, 64 + 2 * n, 95 + n, .15] for n in range(12)]
+    rate = 48000
+    data = np.zeros(int(seconds * rate))
+    for beat, pitch, velocity, length in notes:
+        t = np.arange(int(rate * length)) / rate
+        at = int(beat / 2 * rate)
+        tone = np.sin(2 * np.pi * 440 * 2 ** ((pitch - 69) / 12) * t) * np.exp(-4 * t) * velocity / 400
+        data[at:at + len(t)] += tone[:len(data) - at]
+    with wave.open(str(folder / "live.wav"), "wb") as out:
+        out.setparams((1, 2, rate, 0, "NONE", ""))
+        out.writeframes((data * 32767).astype("<i2").tobytes())
+    (folder / "stagerig-notes-check.json").write_text(json.dumps(sorted(notes)))
+    return {"file": str(folder / "live.wav"), "notes": str(folder / "stagerig-notes-check.json"), "bar": 4, "start": 0,
+            "end": seconds * 2, "marker": 0, "warped": False, "tempo": 120, "warps": [], "length": len(data), "rate": rate,
+            "times": [[beat, began + beat / 2] for beat in range(int(seconds * 2))]}
+
+
 def main():
     folder = Path(tempfile.mkdtemp())
+    (folder / "bin").mkdir()
+    shutil.copy(get_ffmpeg_exe(), folder / "bin" / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg"))
+    os.environ["PATH"] = str(folder / "bin") + os.pathsep + os.environ["PATH"]
     here = [{"kind": "wifi", "label": "Wi-Fi LAN", "ip": "127.0.0.1", "url": "http://127.0.0.1:0"}]
     with patch.object(server, "RUNTIME_DIR", str(folder)), patch.object(server, "DEMO", True), \
             patch.object(server, "HTTP_PORT", 0), patch.object(server, "cached_endpoints", lambda port: here), \
             patch.object(server.Path, "home", return_value=folder), sync_playwright() as p:
         server.rig = rig = server.RigController()
+        rig.studio_python = lambda: [sys.executable]
         http = server.StageHTTPServer(("127.0.0.1", 0), server.Handler)
         server.HTTP_PORT = http.server_port
         here[0]["url"] = base = f"http://127.0.0.1:{http.server_port}"
@@ -135,12 +167,67 @@ def main():
         shot(phone, "no-wifi")
         time.sleep(2)
         context.set_offline(False)
-        time.sleep(1)
+        until(lambda: film.seconds > 11, "a take that is long enough")
+        rig.camera.wants_sound(film.key)
         player.click("#takeStop")
         until(lambda: film.state == "done", "the whole video")
-        player.wait_for_function("document.getElementById('takeFilm').textContent === 'Video saved'")
-        shot(player, "player-saved")
+        player.wait_for_function("document.getElementById('takeFilm').textContent === 'Saving the sound'")
+        shot(player, "player-saving")
         title(phone, "Ready")
+
+        # Live hands over its sound, and the take opens on the phone that started it, long before the video is ready.
+        stopped = time.monotonic()
+        rig.camera.take_sound(film.key, live_plays(folder, film.facts["began"] - film.wall + .4, film.seconds - 1), 0,
+                              lambda: None)
+        player.wait_for_selector("#cover", timeout=20000)
+        player.wait_for_function("document.getElementById('coverVideo').readyState > 1")
+        opened = time.monotonic() - stopped
+        shot(player, "player-watch")
+        made = rig.camera.covers.known[film.key].shown
+        assert any(zoom > 1 for _, zoom in made["plan"]["keyframes"]), made
+        player.click("#coverPlay")
+        moved = player.evaluate("""() => new Promise(done => {
+            const video = document.getElementById('coverVideo'), seen = [];
+            const look = () => {
+                seen.push([video.currentTime, new DOMMatrix(getComputedStyle(video).transform).a]);
+                video.paused ? done(seen) : requestAnimationFrame(look);
+            };
+            look();
+        })""")
+        begin = made["late"] + made["plan"]["start"]
+        assert max(zoom for _, zoom in moved) > 1.05, moved[::20]
+        for now, zoom in moved[1:-1]:  # The page draws a picture later than it reads the clock, at most.
+            right = [cover_plan.zoom_at(made["plan"]["keyframes"], now - begin - late) for late in (0, .05, .1)]
+            assert min(right) - .003 <= zoom <= max(right) + .003, (now - begin, zoom, right)
+        assert abs(moved[-2][0] - made["late"] - made["plan"]["end"]) < .3, moved[-2]
+        player.wait_for_selector("#coverSave", timeout=60000)
+        ready = time.monotonic() - stopped
+        assert player.inner_text("#coverText") == "Video ready"
+        shot(player, "player-ready-video")
+        width, height, seconds, light = plays(player, f"/api/cover/{film.key}/video")
+        assert (width, height) == (1080, 1920) and abs(seconds - made["plan"]["end"] + made["plan"]["start"]) < .1, seconds
+        with player.expect_download() as download:
+            player.click("#coverSave")
+        assert download.value.suggested_filename.endswith(" cover.mp4"), download.value.suggested_filename
+
+        # The player hears it a little late, and gets it again with the sound moved.
+        player.click("#coverSync")
+        player.click("#soundEarlier")
+        player.wait_for_function("document.getElementById('soundMs').textContent === '-10 ms'")
+        shot(player, "player-sync")
+        until(lambda: rig.camera.covers.view(film.key)["state"] == "ready", "the video with its sound moved", 60)
+        assert rig.camera.covers.view(film.key)["preview"] == 2
+        player.set_viewport_size({"width": 844, "height": 390})
+        shot(player, "player-watch-side")
+        player.set_viewport_size({"width": 390, "height": 844})
+        player.click("#tabMix")  # Another tab closes the video, and Watch opens it again.
+        assert not player.is_visible("#cover") and player.is_visible("#workspace")
+        player.click("#tabSong")
+        player.click("#takeListen")
+        player.wait_for_selector("#cover")
+        player.click("#coverClose")
+        assert not player.is_visible("#cover")
+
         assert film.facts["skipped"] < film.facts["frames"] / 5, film.facts
         assert film.facts["pause"] < 1, film.facts
         assert film.facts["unsure"] < 0.02, film.facts
@@ -171,7 +258,7 @@ def main():
         until(lambda: rig.performance.take in ("countIn", "recording"), "a take without the camera")
         browser.close()
         assert not errors, errors
-        print(json.dumps({"frames": film.facts["frames"], "skipped": film.facts["skipped"],
+        print(json.dumps({"opened": round(opened, 1), "ready": round(ready, 1), "frames": film.facts["frames"], "skipped": film.facts["skipped"],
                           "pause": round(film.facts["pause"], 3), "unsure": film.facts["unsure"]}))
         print("camera check passed")
         server.camera_off()

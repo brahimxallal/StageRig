@@ -1471,6 +1471,11 @@ class RigController:
         obs.inc("performs")
         kind = str(intent.get("type", ""))
 
+        if kind == "coverSound":
+            step = intent.get("ms")
+            if type(step) is int and abs(step) <= 100 and self.camera:
+                self.camera.move_sound(step)
+            return self.get_snapshot()
         if not self.connected and kind not in ("configure", "sync", "panic"):
             raise ValueError("Waiting for Ableton Live")
         with self.lock:
@@ -1685,6 +1690,14 @@ class RigController:
                         or (songs.carrier.work or {}).get("state") == "running" or songs.live.busy())
         except Exception:
             return True  # Nothing is known about them, so leave them alone.
+
+    def studio_python(self):
+        """How to start a script with the packages of Studio. None while Studio isn't there."""
+        studio = getattr(self.songs, "studio", None)
+        return [studio.tools / "python.exe", "-X", "utf8"] if studio and studio.state() == "ready" else None
+
+    def is_recording(self) -> bool:
+        return self.performance.recording or self.performance.take in ("countIn", "recording")
 
     def rest(self) -> int:
         """How much StageRig may do by itself now, without anybody noticing. For new_version.py."""
@@ -2039,7 +2052,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
             camera.cut(camera.test.key)
         return {"ok": True}
 
-    def _send_video(self, path: Path):
+    def _send_cover(self, asked: str, save: bool):
+        """The last take for the player's phone: what to show, the camera's pictures with Live's sound, or the video."""
+        key, _, kind = asked.partition("/")
+        covers = rig.camera and rig.camera.covers
+        shown = covers and key in covers.known and covers.known[key].shown
+        if kind == "plan" and shown:
+            self._send_json(shown)
+            return
+        file = covers and kind in ("video", "preview") and covers.file(key, kind)
+        if file:
+            self._send_video(file, file.name if save else "")
+        else:
+            self._refuse("This video is not here any more.", 404)
+
+    def _send_video(self, path: Path, name: str = ""):
         """Browsers ask for a part of a video at a time, and Safari plays none without that."""
         with path.open("rb") as stream:
             size = os.fstat(stream.fileno()).st_size
@@ -2057,6 +2084,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.send_header("Content-Range", f"bytes {first}-{last}/{size}")
             self.send_header("Accept-Ranges", "bytes")
             self.send_header("Content-Type", "video/mp4")
+            if name:
+                self.send_header("Content-Disposition", "attachment; filename*=UTF-8''" + urllib.parse.quote(name))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Length", str(last + 1 - first))
@@ -2232,6 +2261,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             text = f"{base}/pair/{self.server.pairing[role]}"
             self._send_bytes(qr_svg(text).encode("utf-8"), "image/svg+xml; charset=utf-8")
+            return
+        if path.startswith("/api/cover/"):
+            self._send_cover(path[11:], "save" in parsed.query)
             return
         if path == "/api/local/camera-test.mp4":
             film = self._is_local_pc() and rig.camera and rig.camera.test
@@ -2569,7 +2601,7 @@ def _camera_on() -> dict:
         return {"ok": True}
     camera = Camera(Path(RUNTIME_DIR, "camera"),
                     (Path.home() / "Videos" / "StageRig", Path.home() / "StageRig Videos"),
-                    rig._schedule_broadcast, rig.film_started, obs.log)
+                    rig._schedule_broadcast, rig.film_started, obs.log, rig.studio_python, rig.is_recording)
     try:
         certificate = camera.open(home_addresses())
         camera_srv = CameraServer((HOST, camera_port()), camera, certificate)

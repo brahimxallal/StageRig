@@ -506,6 +506,26 @@
   .take-line.num { font-size:22px; font-weight:600; color:var(--ink-1); white-space:nowrap }
   .take-actions { display:flex; gap:8px; margin-left:auto }
   .take-actions .cta { min-height:48px; min-width:80px; font-size:16px }
+  .cover { display:flex; flex-direction:column; flex:1; min-height:0; background:var(--surface) }
+  .cover-room { display:flex; flex:1; min-height:120px; align-items:center; justify-content:center; background:#000 }
+  .cover-view { position:relative; overflow:hidden; flex-shrink:0 }
+  .cover-view video { display:block; width:100%; height:100% }
+  .cover-play { position:absolute; inset:0; width:100%; height:100%; border:0; background:none; display:flex; align-items:center; justify-content:center; cursor:pointer }
+  .cover-play svg { width:72px; height:72px; padding:20px; border-radius:50%; background:rgba(0,0,0,.6); fill:#fff }
+  .cover-play.on svg { visibility:hidden }
+  .cover-place { width:calc(100% - 24px); height:40px; margin:0 12px; accent-color:var(--accent) }
+  .cover-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:0 12px 8px }
+  .cover-row > span:first-child { flex:1 1 100%; font-size:15px; color:var(--ink-1) }
+  .cover-row .cta { min-height:48px; font-size:15px; flex:1 1 auto }
+  #coverShift { flex-wrap:nowrap }
+  #coverShift .cta { padding:0 4px }
+  .cover-row .num { flex:0 0 72px; text-align:center }
+  @media(max-height:480px) and (min-width:640px) {
+    .cover { display:grid; grid-template-columns:minmax(0,1fr) 296px; grid-template-rows:auto auto minmax(0,1fr); align-items:start }
+    .cover-room { grid-row:1 / 4; height:100%; min-height:0; overflow:hidden }
+    #coverShift { max-height:100%; overflow-y:auto }
+  }
+  .shell.on-cover > .workspace,.shell.on-cover > .dock,.shell.on-cover > .plan-line,.shell.on-cover > .rec-panel { display:none }
   /* The Song tab's bottom row: what a tap on Record will do, and the transport. */
   .plan-line { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-shrink:0; min-height:44px; padding:4px 12px; border:0; border-top:1px solid var(--hairline); background:var(--surface); color:var(--ink-2); font:500 13px/1.3 var(--font-ui); text-align:left; cursor:pointer }
   .plan-line b { color:var(--ink-1); font-size:14px; flex-shrink:0 }
@@ -621,6 +641,24 @@
   <div id="rigNotice" class="install-bar" role="alert"><span id="noticeText"></span><button type="button" id="noticeOk">OK</button></div>
   <button id="cueStrip" class="cue-strip" hidden><span></span><span></span></button>
   <main id="workspace" class="workspace"></main>
+  <section id="cover" class="cover" aria-label="Video of your take" hidden>
+    <div class="cover-room"><div id="coverView" class="cover-view">
+      <video id="coverVideo" playsinline preload="auto"></video>
+      <button id="coverPlay" class="cover-play" type="button" aria-label="Play the video"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg></button>
+    </div></div>
+    <input id="coverPlace" class="cover-place" type="range" min="0" max="1" step="0.05" value="0" aria-label="Place in the video">
+    <div class="cover-row">
+      <span id="coverText" role="status"></span>
+      <a id="coverSave" class="cta primary" hidden>Save video</a>
+      <button id="coverAgain" class="cta primary" type="button" hidden>Try again</button>
+      <button id="coverSync" class="cta" type="button" aria-expanded="false">Sound not in time?</button>
+      <button id="coverClose" class="cta" type="button">Close</button>
+    </div>
+    <div id="coverShift" class="cover-row" hidden>
+      <button id="soundEarlier" class="cta" type="button">Sound earlier</button><span id="soundMs" class="num"></span><button id="soundLater" class="cta" type="button">Sound later</button>
+    </div>
+  </section>
+  <button id="coverLine" class="plan-line" type="button" hidden><span></span><b>Watch</b></button>
   <button id="planLine" class="plan-line" type="button" aria-expanded="false" hidden><span id="takeHelp"></span><b></b></button>
   <div id="recPanel" class="rec-panel" hidden>
     <div class="field"><label for="from">Record from</label><select id="from"><option value="start">Start of song</option><option value="playhead">Playhead</option></select></div>
@@ -1868,6 +1906,7 @@ function takeCommand(type, soundOnly) {
     intent.clapper = app.flash = takePrefs.clapper && canClap();
     intent.film = takePrefs.film && !soundOnly;
     if (type === 'recordTake') intent.from = takePrefs.from;
+    Cover.mine = intent.film;
   }
   haptic(16);
   app.takeBusy = true;
@@ -1959,11 +1998,14 @@ function updateTakeBar() {
   $('takeLine').className = 'take-line' + (number ? ' num' : '');
   setText('takeSay', say);
   // The video of this take. While nothing is wrong, "Filming" is all there is to say.
-  setText('takeFilm', film && !lost && phase !== 'countIn' && phase !== 'noFilm' ? film.film : '');
+  var watching = !$('cover').hidden;  // Then the same words are right above.
+  setText('takeFilm', film && !lost && !watching && phase !== 'countIn' && phase !== 'noFilm' ? film.film : '');
   var waiting = phase === 'playing' || phase === 'review';
   // Listen keeps its place while the take plays, so Keep and Redo don't move under a finger.
   $('takeListen').hidden = !waiting || lost;
-  $('takeListen').style.visibility = phase === 'playing' ? 'hidden' : '';
+  // A take that was filmed is watched, once there is something to see.
+  setText('takeListen', Cover.there() ? 'Watch' : 'Listen');
+  $('takeListen').style.visibility = watching || phase === 'playing' && !Cover.there() ? 'hidden' : '';
   $('takeKeep').hidden = $('takeRedo').hidden = !waiting || lost;
   $('takeStop').hidden = waiting || lost;
   $('takeSound').hidden = phase !== 'noFilm' || lost;
@@ -1972,11 +2014,127 @@ function updateTakeBar() {
   ['takeListen', 'takeKeep', 'takeRedo', 'takeStop', 'takeSound'].forEach(function(id) { $(id).disabled = app.takeBusy; });
 }
 
+// The video of the last take. The PC sends the camera's own pictures with Live's sound and says where to move in.
+// This page moves in while it plays, so nobody has to wait for the finished video, which gets the same moves.
+var Cover = {
+  mine: false,   // This phone started the take, so its video opens here by itself.
+  shown: '', seen: '', plan: null, from: 0, to: 0,
+  now: function() { return app.state.camera && app.state.camera.cover || null; },
+  there: function() { var c = this.now(); return Boolean(c && c.preview); },
+  zoom: function(second) {
+    var keys = this.plan.keyframes, before = keys[0];
+    for (var i = 0; i < keys.length; i++) {
+      if (keys[i][0] > second) {
+        var u = Math.min(1, Math.max(0, (second - before[0]) / (keys[i][0] - before[0])));
+        return before[1] + (keys[i][1] - before[1]) * u * u * u * (u * (u * 6 - 15) + 10);
+      }
+      before = keys[i];
+    }
+    return before[1];
+  },
+  open: function() {
+    $('cover').hidden = false;
+    document.querySelector('.shell').classList.add('on-cover');
+    this.load();
+    this.fit();
+  },
+  close: function() {
+    $('coverVideo').pause();
+    $('cover').hidden = true;
+    document.querySelector('.shell').classList.remove('on-cover');
+  },
+  load: function() {
+    var c = this.now(), video = $('coverVideo'), self = this;
+    if (!c || !c.preview || this.shown === c.key + c.preview) return;
+    var mark = this.shown = c.key + c.preview, address = '/api/cover/' + c.key + '/';
+    this.plan = null;
+    request(address + 'plan').then(function(made) {
+      if (self.shown !== mark) return;
+      self.plan = made.plan;
+      self.from = made.late + made.plan.start;
+      self.to = made.late + made.plan.end;
+      $('coverPlace').max = self.to - self.from;
+      video.style.transformOrigin = made.plan.aim[0] * 100 + '% ' + made.plan.aim[1] * 100 + '%';
+      video.src = address + 'preview?n=' + c.preview + '#t=' + self.from.toFixed(2);
+    }).catch(function() { self.shown = ''; });
+  },
+  // The picture as big as the space allows. What a move cuts off must end at its edges.
+  fit: function() {
+    var video = $('coverVideo'), room = $('coverView').parentNode;
+    var wide = video.videoWidth || 16, high = video.videoHeight || 9;
+    var size = Math.min(room.clientWidth / wide, room.clientHeight / high);
+    $('coverView').style.width = Math.floor(wide * size) + 'px';
+    $('coverView').style.height = Math.floor(high * size) + 'px';
+  },
+  play: function() {
+    var video = $('coverVideo');
+    if (!this.plan) return;
+    if (!video.paused) return video.pause();
+    if (takePhase() === 'playing') takeCommand('stopTake');  // Else Live and the phone play it together.
+    if (video.currentTime < this.from || video.currentTime > this.to - 0.1) video.currentTime = this.from;
+    video.play().catch(function() {});
+  },
+  draw: function() {
+    var video = $('coverVideo');
+    if (!Cover.plan) return;
+    var second = video.currentTime - Cover.from;
+    if (video.currentTime >= Cover.to && !video.paused) {
+      video.pause();
+      video.currentTime = Cover.from;
+      second = 0;
+    }
+    video.style.transform = 'scale(' + Cover.zoom(second).toFixed(5) + ')';
+    if (document.activeElement !== $('coverPlace') || !video.paused) $('coverPlace').value = second;
+    if (!video.paused) requestAnimationFrame(Cover.draw);
+  },
+  update: function(phase, song) {
+    var c = this.now(), open = !$('cover').hidden, taking = phase === 'countIn' || phase === 'recording';
+    if (open && (!c || taking)) { this.close(); open = false; }
+    if (c && c.preview && !taking && this.mine && this.seen !== c.key) {
+      this.seen = c.key;
+      if (!open && !$('backdrop').classList.contains('open')) { this.open(); open = true; }
+    }
+    if (open) this.load();
+    setText('coverText', c ? c.text : '');
+    $('coverSave').hidden = !c || c.state !== 'ready';
+    $('coverSave').classList.toggle('primary', phase !== 'review' && phase !== 'playing');  // First comes Keep or Redo.
+    if (c) $('coverSave').href = '/api/cover/' + c.key + '/video?save';
+    $('coverAgain').hidden = !c || !c.again;
+    setText('soundMs', (c && c.sound_ms > 0 ? '+' : '') + (c ? c.sound_ms : 0) + ' ms');
+    $('coverLine').hidden = !song || phase !== 'idle' || open || !c || !c.preview;
+    $('coverLine').firstElementChild.textContent = c ? c.text : '';
+  }
+};
+$('coverVideo').onloadedmetadata = window.onresize = function() { if (!$('cover').hidden) Cover.fit(); };
+$('coverVideo').onplay = $('coverVideo').onpause = function() {
+  var on = !$('coverVideo').paused;
+  $('coverPlay').classList.toggle('on', on);
+  $('coverPlay').setAttribute('aria-label', on ? 'Pause the video' : 'Play the video');
+  Cover.draw();
+};
+$('coverVideo').onseeked = function() { Cover.draw(); };
+$('coverPlay').onclick = function() { Cover.play(); };
+$('coverPlace').oninput = function() { if (Cover.plan) $('coverVideo').currentTime = Cover.from + Number(this.value); };
+['tabPerform', 'tabMix', 'tabSetlist', 'tabSong'].forEach(function(id) {
+  $(id).addEventListener('click', function() { Cover.close(); });
+});
+$('coverClose').onclick = function() { Cover.close(); updateTake(); };
+$('coverLine').onclick = function() { Cover.open(); updateTake(); };
+$('coverSync').onclick = function() {
+  $('coverShift').hidden = !$('coverShift').hidden;
+  this.setAttribute('aria-expanded', String(!$('coverShift').hidden));
+  Cover.fit();
+};
+$('soundEarlier').onclick = function() { perform({type:'coverSound', ms:-10}); };
+$('soundLater').onclick = function() { perform({type:'coverSound', ms:10}); };
+$('coverAgain').onclick = function() { perform({type:'coverSound', ms:0}); };
+
 // The take bar, and on the Song tab the bottom row and the recording options.
 function updateTake() {
   var s = app.state, phase = takePhase(), idle = phase === 'idle', song = app.tab === 'song';
   var chart = song && Song.onChart(), playing = Clock.playing();
   document.querySelector('.shell').classList.toggle('on-chart', chart);
+  Cover.update(phase, song);
   updateTakeBar();
   // While a take runs, its bar has the controls.
   $('dock').hidden = !song || !idle;
@@ -2079,7 +2237,7 @@ $('tabSong').onclick = function() { haptic(8); app.tab = 'song'; render(); };
 $('takeStop').onclick=function(){takeCommand('stopTake');};
 $('takeKeep').onclick=function(){takeCommand('keepTake');};
 $('takeRedo').onclick=function(){takeCommand('retake');};
-$('takeListen').onclick=function(){takeCommand('replayTake');};
+$('takeListen').onclick=function(){ if (Cover.there()) { Cover.open(); updateTake(); } else takeCommand('replayTake'); };
 $('takeSound').onclick=function(){takeCommand(app.state.take === 'review' ? 'retake' : 'recordTake', true);};
 $('cueStrip').onclick=function(){
   var now=cueState().now;

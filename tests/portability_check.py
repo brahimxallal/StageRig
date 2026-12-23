@@ -14,12 +14,14 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from unittest.mock import patch
 import wave
 
 ROOT = Path(__file__).resolve().parents[1]
 # ruff: noqa: E402
 sys.path.insert(0, str(ROOT))
+import cover
 import studio
 import studio_device
 
@@ -63,6 +65,42 @@ def write_setlist(folder):
     return version, wav
 
 
+def make_video(tools, home):
+    """A made-up take becomes a finished video, with the real process and a folder that has all kinds of letters."""
+    folder, videos = home / "camera", home / "Videos" / "StageRig"
+    folder.mkdir(parents=True)
+    videos.mkdir(parents=True)
+    video = videos / "Été 100% 'live' [1], take; 2.mp4"
+
+    def ffmpeg(*args):
+        return subprocess.run([tools / "ffmpeg.exe", "-hide_banner", "-y", *args], stderr=subprocess.PIPE, check=True).stderr
+
+    ffmpeg("-f", "lavfi", "-i", "testsrc2=s=1280x720:r=30:d=14", "-c:v", "libx264", "-g", "30", "-pix_fmt", "yuv420p", video)
+    ffmpeg("-f", "lavfi", "-i", "aevalsrc='.5*sin(2*PI*440*t)*exp(-6*mod(t,.25))':s=48000:d=12", "-c:a", "pcm_s24le",
+           video.with_suffix(".wav"))
+    notes = [[n / 4, 60 + n % 3, 80, .2] for n in range(47) if not 32 <= n < 36]
+    notes += [[8 + n / 12, 64 + n, 96 + n, .07] for n in range(12)]
+    facts = {"began": 1000.0, "rate": 1.0, "unsure": .001, "steady": True, "pause": .03, "seconds": 14.0,
+             "sound": {"file": video.with_suffix(".wav").name, "began": 1001.0, "rate": 1.0, "unsure": .001,
+                       "notes": sorted(notes), "bars": [0, 2, 4, 6, 8, 10, 12]}}
+    video.with_suffix(".json").write_text(json.dumps(facts), "utf-8")
+    covers = cover.Covers(folder, lambda: [tools / "python.exe", "-X", "utf8"], lambda: False)
+    begun, opened = time.monotonic(), None
+    covers.add("k", video, facts)
+    while covers.busy():
+        if not opened and covers.view("k")["preview"]:
+            opened = time.monotonic() - begun
+        assert time.monotonic() - begun < 300, covers.view("k")
+        time.sleep(.05)
+    view = covers.view("k")
+    assert view["text"] == "Video ready" and opened, view
+    assert any(zoom > 1 for _, zoom in covers.known["k"].shown["plan"]["keyframes"]), covers.known["k"].shown
+    words = subprocess.run([tools / "ffmpeg.exe", "-hide_banner", "-i", covers.file("k", "video")], stderr=subprocess.PIPE).stderr
+    assert b"1080x1920" in words and b"aac" in words, words
+    covers.close()
+    print(f"A take of 12 seconds: to watch after {opened:.1f} s, finished after {time.monotonic() - begun:.1f} s")
+
+
 def main():
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("--packaged", help="the _MEI folder of a running StageRig.exe")
@@ -93,7 +131,7 @@ def main():
                 shutil.copy2(source, app)
         # The add-on's own packages must win over anything in the app folder.
         (app / "numpy.py").write_text('raise SystemExit("A file in the app folder won over the add-on.")\n')
-        studio.SCRIPTS = app / "scripts"
+        studio.SCRIPTS = cover.SCRIPTS = app / "scripts"
         studio_device.AUDIO = app / "scripts" / "studio_audio.py"
 
         addon = studio.Studio(studio_device.studio_root(), home / "Music" / "StageRig")
@@ -121,6 +159,8 @@ def main():
                 with patch.object(studio_device.subprocess, "run") as run:
                     assert studio_device.probe(addon.tools)["provider"] == "cpu"
                     run.assert_not_called()
+
+            make_video(addon.tools, home)
 
             # The analysis itself, on a generated progression, with the add-on's Python.
             subprocess.run(
