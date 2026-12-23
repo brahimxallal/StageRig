@@ -937,8 +937,8 @@ class RigController:
         silenced = not new["connected"] and not new["song_time"] and old["song_time"]
         if (old["song_time"], old["count_in"]) != (new["song_time"], new["count_in"]) and not silenced:
             self.heard = time.monotonic()
-            clock = sse_event("clock", dict({k: new[k] for k in ("run", "tempo", "is_playing", "count_in")},
-                                            song_time=round(new["song_time"], 3)))
+            clock = sse_event("clock", {k: new[k] for k in (
+                "run", "song_time", "tempo", "is_playing", "count_in")})
         if any(q.band for q in self.sse_clients):
             before, view = band_view(old, ""), band_view(new, "")
             del before["song_time"], view["song_time"]

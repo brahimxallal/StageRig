@@ -206,10 +206,10 @@ class StreamTests(PageCase):
         with patch("time.monotonic", lambda: self.now):
             phone = self.rig.subscribe()
             self.drain(phone)
-            self.play(8.123456)
+            self.play(8.125)
             self.now += 0.25
             clock = dict(self.drain(phone))["clock"]
-            self.assertEqual((clock["song_time"], clock["sent"], clock["age"]), (8.123, 1000250, 250))
+            self.assertEqual((clock["song_time"], clock["sent"], clock["age"]), (8.125, 1000250, 250))
             self.rig.connected = False
             self.rig.performance.reset()
             self.rig._broadcast_now()
