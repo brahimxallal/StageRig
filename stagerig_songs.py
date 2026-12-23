@@ -49,6 +49,13 @@ def recording(clip):
     return re.split(r"[\\/]", str(clip.file_path or ""))[-1] if clip.is_audio_clip else ""
 
 
+def _holds_only(track, file):
+    """Nothing of the player's is on this track, so it may be deleted."""
+    lanes = [track] + list(getattr(track, "take_lanes", ()))
+    return (not len(track.devices) and not any(slot.has_clip for slot in getattr(track, "clip_slots", ()))
+            and all(recording(clip) == file for lane in lanes for clip in lane.arrangement_clips))
+
+
 def clip_mark(clip):
     """What a clip holds, to know it again later: its file, or a checksum of its notes."""
     if clip.is_audio_clip:
@@ -159,9 +166,8 @@ class Songs:
         self.session = random.randrange(1, 2 ** 31)
         self.count = self.plays = 0
         self.running = bool(song.is_playing or song.is_counting_in)
-        self.clip = any(hasattr(track, "create_audio_clip") for track in song.tracks)
-        self.data = hasattr(song, "set_data")
-        self.book, self.mine, self.why, self.found = {}, [], {}, []
+        self.clip = self.data = False
+        self.book, self.mine, self.twice, self.why, self.found = {}, [], set(), {}, []
         self.active = None                     # (track, note, why)
         self.seen, self.done = [], []
         self.work = self.job = self.search = self.told = None
@@ -175,6 +181,7 @@ class Songs:
             if hasattr(song, "add_%s_listener" % name):
                 getattr(song, "add_%s_listener" % name)(listener)
                 self.listeners.append((name, listener))
+        self._look()                           # a request may arrive before the first step
 
     def close(self):
         """Live drops the script. A request that still runs ends here."""
@@ -218,14 +225,14 @@ class Songs:
         if order.get("session") != self.session:
             self._finish(number, "set")
         elif order.get("do") == "cancel":
-            self._cancel(order.get("about"))
-            self._finish(number)
+            self._cancel(order.get("about"))   # no result of its own, it would push out the ones that count
         elif self.work:
             raise ValueError("Live is still loading a song. Try again in a moment.")
         else:
             self.job = self._start(order)
             self.work, self.cancelled = [number, order["do"], "start"], False
             self.seen = self.seen[-63:] + [number]
+            self._tell()                       # an answer to a poll must not be older than the request
         return 1, number
 
     def _start(self, order):
@@ -273,7 +280,7 @@ class Songs:
         now = time.perf_counter()
         if self.job is not None:
             self._go_on()
-        elif self.stale or now >= self.next_look:
+        elif now >= self.next_look:
             self.next_look = now + LOOK
             self._look()
             self._tell()
@@ -282,7 +289,7 @@ class Songs:
         self._tick(now)
 
     def _tracks_changed(self):
-        self.stale = True
+        self.stale, self.next_look = True, 0.0
 
     def _watch(self):
         """Counts the starts. A song that was chosen before a start must not load by itself."""
@@ -293,7 +300,8 @@ class Songs:
             self.next_look = 0.0
 
     def _tick(self, now):
-        moving = bool(self.active and self.song.is_playing and not self.song.is_counting_in)
+        moving = bool(self.active and self.active[0] is not None and self.song.is_playing
+                      and not self.song.is_counting_in)
         if moving and now >= self.next_tick or self.moving and not moving:
             self.next_tick = now + TICK
             self.moving = moving
@@ -323,6 +331,7 @@ class Songs:
     def _look(self):
         """Reads what is really there. Live is the only source for what is active."""
         try:
+            self.clip = any(hasattr(track, "create_audio_clip") for track in self.song.tracks)
             now = time.perf_counter()
             fresh = self.stale or now >= self.next_read
             if fresh:
@@ -345,7 +354,7 @@ class Songs:
 
     def _read_notes(self):
         """Finds the tracks that are provably ours: our note, known to this set, and not on a copy."""
-        book = _note(self.song) if self.data else None
+        book = _note(self.song) if hasattr(self.song, "set_data") else None
         self.data = book is not None
         self.book = book or {"v": 1, "tokens": [], "on": "", "mixed": 0}
         mine = []
@@ -356,12 +365,17 @@ class Songs:
                     mine.append((track, note))
         ids = [note["id"] for track, note in mine]
         self.mine = [(track, note) for track, note in mine if ids.count(note["id"]) == 1]
+        self.twice = {note["file"] for track, note in mine if ids.count(note["id"]) > 1}
 
     def _heard(self, heard):
         """The active song with the reason why it isn't heard as it should be."""
         on = [mine for mine in heard or self.mine if mine[1]["file"] == self.book["on"]]
         if not heard and not on:
-            return None
+            if not self.book["on"]:
+                return None
+            # The track of the song that was on is deleted or copied. The player reads it, we don't just forget.
+            lost = {"file": self.book["on"], "title": "", "bpm": 0.0, "beats": 0.0, "meter": [4, 4], "follows": False}
+            return None, lost, "two" if self.book["on"] in self.twice else "gone"
         track, note = heard[0] if len(heard) == 1 else (on or heard)[0]
         why = self.why[note["id"]]
         if why in ("", "routed"):
@@ -394,6 +408,8 @@ class Songs:
 
     def _whole(self, clip, note):
         """The clip is as long as it was. Live gives beats, and a clip that isn't warped keeps its seconds."""
+        if note["long"] is None:
+            return False                       # the import never finished
         beats = clip.end_time - clip.start_time
         if note["follows"]:
             return abs(beats - note["beats"]) * 60 / note["bpm"] < 0.25
@@ -441,7 +457,11 @@ class Songs:
 
     def _tell(self):
         """Sends the state if it is new. The count lets the app drop a packet that was overtaken."""
-        state = self._state()
+        try:
+            state = self._state()
+        except Exception:
+            self.stale = True                  # a track went away just now. A running request must not end here
+            return
         if state != self.told:
             self.told = state
             self.count += 1
@@ -513,17 +533,23 @@ class Songs:
                 if WAV.match(recording(clip)):
                     raise Refused("double", plain(track.name, 24))
                 name = plain(track.name, 24)
-                known = any(take["track"] == track.name and abs(take["start"] - clip.start_time) < 0.001
-                            and abs(take["end"] - clip.end_time) < 0.001 for take in takes)
-                empty = not clip.is_audio_clip and not len(clip.get_notes_extended(0, 128, 0.0, 1000000.0))
-                if not known and not empty and name not in music:
+                if name in music or any(take["track"] == track.name and abs(take["start"] - clip.start_time) < 0.001
+                                        and abs(take["end"] - clip.end_time) < 0.001 for take in takes):
+                    continue                   # reading the notes of a clip takes time, so only if it matters
+                if clip.is_audio_clip or len(clip.get_notes_extended(0, 128, 0.0, 1000000.0)):
                     music.append(name)
         tempo = song.master_track.mixer_device.song_tempo.automation_state != 0
         if (music or tempo) and not self.book["mixed"] and "other" not in order["agree"]:
             raise Refused("other", {"music": music[:3], "tempo": tempo})
 
     def _find(self, order):
-        """The track of ours with this recording, or None if it has to be added. Nothing is changed here."""
+        """The track of ours with this recording, or None if it has to be added.
+
+        A script that was closed during an import leaves an empty track of ours behind. That one goes first."""
+        for track, note in list(self.mine):
+            if (note["file"] == order["file"] and note["long"] is None and note.get("made")
+                    and not main_clips(track) and _holds_only(track, order["file"])):
+                self._delete(track)
         mine = [(track, note) for track, note in self.mine if note["file"] == order["file"]]
         whys = [self._wrong(track, note) for track, note in mine]
         for wanted in ("", "changed", "routed"):
@@ -540,7 +566,7 @@ class Songs:
     def _mendable(self, track, note):
         clip = self._clip(track, note)
         return (len(main_clips(track)) == 1 and abs(clip.loop_start) < 0.02
-                and (self._whole(clip, note) or bool(clip.warping) != note["follows"]))
+                and (note["long"] is None or self._whole(clip, note) or bool(clip.warping) != note["follows"]))
 
     def _stranger(self, order):
         """A track with this recording that isn't ours yet: (track, clip, alone), the best one first."""
@@ -561,15 +587,18 @@ class Songs:
 
     # A new track
 
-    def _claim(self, track, order):
-        """From now on this track is ours. The set learns it first, so that no note is ever without its number."""
+    def _claim(self, track, order, made):
+        """From now on this track is ours. The set learns it first, so that no note is ever without its number.
+
+        `made`: StageRig added the track. A track that the player brought is never deleted to make room."""
         note = {"v": 1, "id": "%012x" % random.getrandbits(48), "name": track.name, "follows": False,
-                "out": _output(track), "long": None, "used": 0}
+                "out": _output(track), "long": None, "used": 0, "made": made}
         note.update((key, order[key]) for key in ("file", "title", "seconds", "bpm", "beats", "meter"))
         self.book["tokens"].append(note["id"])
         self._save(self.song, self.book)
         self._save(track, note)
         self.mine.append((track, note))
+        self.why[note["id"]] = "gone"          # not ready until it was looked at
         return note
 
     def _save(self, thing, note):
@@ -623,7 +652,7 @@ class Songs:
         track = new[0]
         track.mute = True                      # before anything can be heard
         track.name = "StageRig: " + order["title"]
-        self._claim(track, order)
+        self._claim(track, order, True)
         if track.can_be_armed and track.arm:
             track.arm = False
         for other in armed:                    # a new track can take Arm and the selection away
@@ -638,7 +667,7 @@ class Songs:
         try:
             song = self.song
             new = [t for t in song.tracks if (t == track if track is not None else not any(t == old for old in before))]
-            if len(new) == 1 and not len(new[0].devices) and all(recording(c) == order["file"] for c in main_clips(new[0])):
+            if len(new) == 1 and _holds_only(new[0], order["file"]):
                 self._delete(new[0])
         except Exception as error:             # it stays, muted, and the next look tells what is wrong with it
             log.warning("StageRig couldn't remove a track: %s", error)
@@ -654,9 +683,9 @@ class Songs:
         """Deletes the song that was used longest ago. It must be untouched, silent and not needed soon."""
         takes = {take.get("song") for take in (self.take.takes() if self.take is not None else ())}
         spare = [(note["used"], place) for place, (track, note) in enumerate(self.mine)
-                 if track.mute and note["file"] not in (self.book["on"], order["file"]) and note["file"] not in takes
-                 and note["file"][9:21] not in order["keep"] and track.name == note["name"] and not len(track.devices)
-                 and not self._wrong(track, note)]
+                 if note.get("made") and track.mute and note["file"] not in (self.book["on"], order["file"])
+                 and note["file"] not in takes and note["file"][9:21] not in order["keep"]
+                 and track.name == note["name"] and _holds_only(track, note["file"]) and not self._wrong(track, note)]
         if not spare:
             raise Refused("room")
         self._delete(self.mine[min(spare)[1]][0])
@@ -688,8 +717,13 @@ class Songs:
         self._ready(order)
         found = self._find(order)
         if found is None:
-            self._stop_for_stranger(order)
-            found = yield from self._add(order)
+            old = self._stop_for_stranger(order)
+            if old is None:
+                yield from self._add(order)
+            elif _silent(old):                 # an older version's track is taken over, never a second copy
+                yield from self._take_over(old, order)
+            else:
+                raise Refused("found", plain(old.name, 24))
         elif self._wrong(*found) == "changed":
             yield from self._mend(*found)
         self._may(order)
@@ -746,14 +780,15 @@ class Songs:
         """Makes a track ours that already has the recording. If that fails, it is the player's again, as before."""
         clip = [c for c in main_clips(track) if recording(c) == order["file"]][0]
         before = [(clip, name, getattr(clip, name)) for name in ("warping", "looping", "muted")]
+        written = track.get_data(KEY, "")
         try:
-            note = self._claim(track, order)
+            note = self._claim(track, order, False)
             yield from self._mend(track, note)
         except Exception as error:
             self.mine = [mine for mine in self.mine if mine[0] != track]
             if not (yield from self._until(lambda: all([_put(*one) for one in before]))):
                 raise Refused("uncertain")
-            track.set_data(KEY, "")
+            track.set_data(KEY, written)
             raise error
         return track, note
 
@@ -761,6 +796,7 @@ class Songs:
         """Turns one song on and all others off, with tempo, meter and bar 1. It works completely or not at all."""
         song = self.song
         self._may(order)                       # the last moment to take it back
+        self._read_notes()                     # the player may have deleted a track meanwhile
         self.work[2] = "switch"
         if self.take is not None:
             self.take.leave()
@@ -778,8 +814,8 @@ class Songs:
             # Pressing Play uses start_time, but some versions of Live may show it late. Only Loop really moves it.
             if not at_start and (abs(song.current_song_time) >= 0.001 or getattr(song, "loop", False)):
                 raise Refused("cue", "loop" if getattr(song, "loop", False) else "")
-            if self.running:
-                raise Refused("playing")
+            if self.running or order["plays"] != self.plays:
+                raise Refused("playing" if self.running else "played")
             # Live sets the meter at the playhead, so both are remembered and changed at bar 1.
             speed = [(song, "tempo", float(song.tempo)), (song, "signature_numerator", song.signature_numerator),
                      (song, "signature_denominator", song.signature_denominator)]
@@ -837,6 +873,8 @@ class Songs:
         """No song is on afterwards, and the player's own set is as before."""
         self._ready(order)
         self.work[2] = "switch"
+        if self.take is not None:
+            self.take.leave()
         before = [(mine, "mute", bool(mine.mute)) for mine, _ in self.mine]
         try:
             for mine, _ in self.mine:
@@ -856,7 +894,7 @@ class Songs:
     def _follow(self, order):
         """The active song follows Live's tempo, or keeps its own."""
         self._ready(order)
-        if not self.active or not self.owns(self.active[0]):
+        if not self.active or self.active[0] is None or not self.owns(self.active[0]):
             raise Refused("gone")
         track = self.active[0]
         note = [note for mine, note in self.mine if mine == track][0]
@@ -865,18 +903,19 @@ class Songs:
             raise Refused("gone")
         self.work[2] = "switch"
         before = [(clip, "warping", bool(clip.warping)), (song, "tempo", float(song.tempo))]
+        was = note["follows"]
         try:
             song.tempo = note["bpm"]
             clip.warping = on
             if not (yield from self._until(lambda: bool(clip.warping) == on)):
                 raise Refused("warp")
             yield                              # Live sets the markers a moment after the switch
-            if on and not self._straight(clip, note):
+            if on and not (self._straight(clip, note) and self._whole(clip, dict(note, follows=True))):
                 raise Refused("warp")
             note["follows"] = on
             self._save(track, note)
         except Exception as error:
-            note["follows"] = not on if note["follows"] == on else note["follows"]
+            note["follows"] = was
             if not (yield from self._until(lambda: all([_put(*one) for one in before]))):
                 raise Refused("uncertain")
             raise error
