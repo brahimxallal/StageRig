@@ -38,6 +38,7 @@ button {background:none; color:inherit; font:inherit; padding:8px; border:1px so
 <script>
 var el = function(id) { return document.getElementById(id); };
 var beat = 0, sampled = 0, state, pulse = true;
+var slow = {rev: ''};  // Locators, notes and their order. The PC sends them again only when they change.
 var media = matchMedia('(prefers-reduced-motion: reduce)');
 el('toggle').hidden = media.matches;
 el('toggle').onclick = function() {
@@ -75,8 +76,10 @@ function render() {
 function refresh() {
   var ctl = window.AbortController ? new AbortController() : null;
   var limit = setTimeout(function() { if (ctl) ctl.abort(); }, 4000);
-  var req = fetch('/api/band', ctl ? {cache:'no-store', signal:ctl.signal} : {cache:'no-store'});
+  var req = fetch('/api/band?rev=' + slow.rev, ctl ? {cache:'no-store', signal:ctl.signal} : {cache:'no-store'});
   req.then(function(r) { if (r.status === 403) location.reload(); if (!r.ok) throw Error('Pair this phone again'); return r.json(); }).then(function(data) {
+    if (data.locators) slow = {rev:data.rev, locators:data.locators, notes:data.notes, order:data.order};
+    Object.assign(data, slow);
     if (!data.connected) throw Error('Waiting for Live');
     if (!state || !data.is_playing || state.song_time !== data.song_time) sampled = performance.now();
     state = data;

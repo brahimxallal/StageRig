@@ -362,6 +362,89 @@ def dead_link(browser, port, codes):
     band_page.wait_for_selector("#notes:not(:empty)", timeout=15000)
 
 
+def stream(browser):
+    """The page's state equals the PC's: after changes, after a lost patch and after a restart of the PC."""
+    import subprocess
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    script = Path(__file__).resolve().parent.parent / "server.py"
+
+    def start():
+        pc = subprocess.Popen([sys.executable, str(script), "--demo", "--port", str(port)],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for _ in range(100):
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=1).close()
+                return pc
+            except OSError:
+                time.sleep(0.05)
+        pc.kill()
+        raise AssertionError("The second demo server did not start.")
+
+    def same():
+        differs = """async () => {
+            const sorted = v => Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ?
+                Object.fromEntries(Object.keys(v).sort().map(k => [k, sorted(v[k])])) : v;
+            const pc = await (await fetch('/api/state')).json();
+            return Object.keys(pc).filter(k => JSON.stringify(sorted(pc[k])) !== JSON.stringify(sorted(app.state[k])));
+        }"""
+        deadline = time.monotonic() + 5
+        while page.evaluate(differs):
+            assert time.monotonic() < deadline, f"The page differs from the PC in {page.evaluate(differs)}"
+            page.wait_for_timeout(50)
+
+    pc = start()
+    page = browser.new_page(viewport={"width": 390, "height": 844})
+    page.set_default_timeout(10000)
+    try:
+        page.goto(f"http://127.0.0.1:{port}/")
+        page.wait_for_selector(".pad")
+        page.wait_for_function("app.sseOk")
+        for intent in ("{type: 'selectPatch', track: 2}", "{type: 'setParam', track: 2, param: 'volume', value: 0.4}",
+                       "{type: 'setDeviceParam', track: 2, device: 0, param: 1, value: 9}",
+                       "{type: 'transpose', step: 1}", "{type: 'setTempo', bpm: 96}",
+                       "{type: 'configure', ui: {showCues: true}}", "{type: 'jumpLocator', index: 2}",
+                       "{type: 'play'}"):
+            page.evaluate(f"perform({intent})")
+        page.wait_for_selector('.pad[data-index="2"][aria-pressed=true]')
+        page.wait_for_function("app.state.song_time > 49")  # Clock events move the position.
+        page.evaluate("perform({type: 'stop'})")
+        same()
+
+        # Lose one patch. The next one doesn't fit, and the page asks for everything once.
+        page.evaluate("""() => { const real = applyPatch; let lost = false;
+            applyPatch = patch => { if (lost) real(patch); else lost = true; };
+            connectSSE(); }""")
+        page.wait_for_function("app.sseOk")
+        asked = []
+        page.on("request", lambda r: asked.append(r.url) if r.url.endswith("/api/state") and r.resource_type == "fetch"
+                else None)
+        page.evaluate("perform({type: 'selectPatch', track: 1})")
+        page.wait_for_timeout(300)
+        assert page.locator('.pad[data-index="1"]').get_attribute("aria-pressed") == "false", "Nothing was lost."
+        page.evaluate("perform({type: 'setParam', track: 5, param: 'volume', value: 0.2})")
+        page.wait_for_selector('.pad[data-index="1"][aria-pressed=true]')
+        assert len(asked) == 1, f"The page asked for the state {len(asked)} times."
+        same()
+
+        run = page.evaluate("app.state.run")
+        pc.kill()
+        pc.wait()
+        page.get_by_text("Reconnecting to StageRig").wait_for()
+        pc = start()
+        page.wait_for_function(f"app.state.run !== '{run}' && app.sseOk")
+        page.wait_for_selector(".pad")
+        page.evaluate("perform({type: 'selectPatch', track: 3})")
+        page.wait_for_selector('.pad[data-index="3"][aria-pressed=true]')
+        same()
+    finally:
+        page.close()
+        pc.kill()
+        pc.wait()
+
+
 def main():
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -391,6 +474,7 @@ def main():
         one_error(page, base)
         dead_link(browser, port, server.http_srv.pairing)
         pairing(page, base)
+        stream(browser)
         assert not errors, errors
         browser.close()
     print("UI check passed.")
