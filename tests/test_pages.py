@@ -1,0 +1,395 @@
+"""How songs travel from the PC to the phones: a real server on a free port, invented songs, no user data."""
+
+import contextlib
+import gzip
+import http.client
+import json
+import os
+import queue
+import re
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import server
+
+ROOT = Path(server.__file__).resolve().parent
+
+
+class Songs:
+    """The public face of song.Songs, with one invented song."""
+
+    def __init__(self, folder):
+        self.seq = self.rev = 1
+        self.changed = lambda what: None
+        self.active = {"rendition": "r_aaaaaaaaaaaa", "rev": "1111111111", "title": "Northbound", "artist": "The Halden Trio"}
+        self.next = {"title": "Open Water", "percent": 0}
+        self.live = {"text": "Check tracks in Live"}
+        self.wav = Path(folder, "StageRig-aaaaaaaaaaaa.wav")
+        self.wav.write_bytes(b"RIFF" + bytes(100))
+        self.did = []  # Everything that was asked to change something.
+        self.fail = None
+
+    def tell(self, what="now"):
+        if what == "library":
+            self.rev += 1
+        else:
+            self.seq += 1
+        self.changed(what)
+
+    def now(self, role="control"):
+        view = {"seq": self.seq, "active": dict(self.active) if self.active else None}
+        if role != "band":
+            view.update(next=dict(self.next), live=dict(self.live), studio={"state": "ready"})
+        return view
+
+    def home(self, local=False):
+        return {"local": local, "songs": [{"title": f"Song {i}"} for i in range(200)]}
+
+    def find(self, text):
+        return [{"title": text}]
+
+    online = find
+
+    def places(self):
+        return {"places": []}
+
+    def chart(self, rendition, rev=""):
+        if rendition not in ("r_aaaaaaaaaaaa", "r_bbbbbbbbbbbb"):
+            return None
+        return {"rendition": rendition, "rev": "1111111111", "title": 'Road: "Home"/Été', "artist": "Marla Quist",
+                "chords": [[4.0, 8.0, 10, 10, "maj", 0]] * 100}
+
+    def file(self, rendition, kind):
+        if rendition != "r_aaaaaaaaaaaa":
+            return None
+        return self.wav if kind == "wav" else "[Verse]\nBb | Eb |"
+
+    def do(self, body, local=False):
+        if self.fail:
+            raise self.fail
+        self.did.append((body, local))
+        return {"ok": True}
+
+    def pc(self):
+        return {"space": {"free": 5000}}
+
+    def pc_do(self, body):
+        self.did.append((body, "pc"))
+        return {"ok": True}
+
+
+class PageCase(unittest.TestCase):
+    def setUp(self):
+        self.now = 1000.0
+        for target in (patch.object(server, "DEMO", True), patch.object(server, "obs"),
+                       patch.object(server, "ensure_ableton_osc_installed", return_value={}),
+                       patch.object(server, "demo_songs", return_value=None)):
+            target.start()
+            self.addCleanup(target.stop)
+        with patch.object(server.threading, "Thread"):  # No heartbeat or broadcaster: the test decides when.
+            self.rig = server.RigController()
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = folder.name
+        self.songs = Songs(self.folder)
+        self.rig.use_songs(self.songs)
+        self.http = server.StageHTTPServer(("127.0.0.1", 0), server.Handler)
+        serve = threading.Thread(target=self.http.serve_forever, args=(0.02,), daemon=True)
+        serve.start()
+        self.addCleanup(self.http.server_close)
+        self.addCleanup(self.http.shutdown)
+        patcher = patch.object(server, "rig", self.rig)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def request(self, method, path, body=None, who="control", headers=None):
+        """"pc" is this computer, "control" and "band" are paired phones, anything else is a stranger."""
+        connection = http.client.HTTPConnection("127.0.0.1", self.http.server_port, timeout=5)
+        self.addCleanup(connection.close)
+        send = dict(headers or {})
+        if who != "pc":
+            send["Host"] = "stage.test"
+            send["Cookie"] = "stagerig=" + self.http.pairing.get(who, "none")
+        if body is not None:
+            send["Content-Type"] = "application/json"
+            body = json.dumps(body)
+        connection.request(method, path, body, send)
+        return connection.getresponse()
+
+    def answer(self, *args, **kwargs):
+        response = self.request(*args, **kwargs)
+        return response.status, json.loads(response.read())
+
+    def stream(self, path, who="control"):
+        response = self.request("GET", path, who=who)
+        self.assertEqual(response.status, 200)
+        return response
+
+    @staticmethod
+    def event(response):
+        name = response.fp.readline().decode("utf-8")[len("event: "):].strip()
+        data = json.loads(response.fp.readline()[len("data: "):])
+        response.fp.readline()
+        return name, data
+
+    def play(self, beat):
+        self.rig.is_playing = True
+        self.rig.performance.song_time = beat
+        self.rig._broadcast_now()
+
+    @staticmethod
+    def drain(q):
+        events = []
+        with contextlib.suppress(queue.Empty):
+            while True:
+                message = q.get_nowait()
+                for block in server.stamp(message).split("\n\n")[:-1]:
+                    name, data = block.split("\n", 1)
+                    events.append((name[len("event: "):], json.loads(data[len("data: "):])))
+        return events
+
+
+class StreamTests(PageCase):
+    def test_only_phones_that_asked_hear_about_songs(self):
+        plain = self.stream("/api/events")
+        asking = self.stream("/api/events?songs=1")
+        self.assertEqual(self.event(plain)[0], "state")
+        self.assertEqual([self.event(asking)[0] for _ in range(3)], ["state", "song", "library"])
+        self.songs.next["percent"] = 40
+        self.songs.tell()
+        self.songs.tell("library")
+        self.rig._broadcast_now()
+        self.rig.raw_tracks[0]["volume"] = 0.2
+        self.rig._broadcast_now()
+        self.assertEqual(self.event(plain)[0], "patch")
+        name, data = self.event(asking)
+        self.assertEqual((name, data["next"]["percent"]), ("song", 40))
+        self.assertEqual(self.event(asking), ("library", {"rev": 2}))
+        self.assertEqual(self.event(asking)[0], "patch")
+
+    def test_the_band_hears_the_song_and_the_clock_and_nothing_else(self):
+        band = self.stream("/api/band/events", "band")
+        name, view = self.event(band)
+        self.assertEqual(name, "band")
+        self.assertIn("locators", view)
+        self.assertEqual(self.event(band), ("song", {"seq": 1, "active": self.songs.active}))
+        self.songs.next["percent"] = 90
+        self.songs.tell()  # Next alone is no news for the band.
+        self.rig._broadcast_now()
+        self.rig.raw_tracks[0]["volume"] = 0.2  # Nor is the mixer.
+        self.play(5.0)
+        name, view = self.event(band)  # Playing started.
+        self.assertEqual(name, "band")
+        self.assertNotIn("locators", view)
+        name, clock = self.event(band)
+        self.assertEqual((name, clock["song_time"]), ("clock", 5.0))
+        self.assertLessEqual({"sent", "age"}, set(clock))
+        self.songs.active = None
+        self.songs.tell()
+        self.rig._broadcast_now()
+        self.assertEqual(self.event(band), ("song", {"seq": 3, "active": None}))
+
+    def test_a_clock_says_how_old_its_position_is_and_stops_when_live_does(self):
+        with patch("time.monotonic", lambda: self.now):
+            phone = self.rig.subscribe()
+            self.drain(phone)
+            self.play(8.123456)
+            self.now += 0.25
+            clock = dict(self.drain(phone))["clock"]
+            self.assertEqual((clock["song_time"], clock["sent"], clock["age"]), (8.123, 1000250, 250))
+            self.rig.connected = False
+            self.rig.performance.reset()
+            self.rig._broadcast_now()
+            self.assertNotIn("clock", dict(self.drain(phone)))
+
+    def test_a_phone_that_fell_behind_still_gets_the_present_song(self):
+        phones = self.rig.subscribe(songs=True), self.rig.subscribe(songs=True, band=True)
+        for i in range(server.PHONE_QUEUE + 10):
+            if i == 3:
+                self.songs.active["title"] = "Open Water"
+                self.songs.tell()
+            self.play(i + 1.0)
+        for phone, picture in zip(phones, ("state", "band")):
+            events = self.drain(phone)
+            start = [name for name, _ in events].index(picture)
+            songs = [data for name, data in events[start:] if name == "song"]
+            self.assertEqual(songs[-1]["active"]["title"], "Open Water", picture)
+
+    def test_playing_a_song_costs_under_1_kb_a_second_and_rest_almost_nothing(self):
+        phones = self.rig.subscribe(songs=True), self.rig.subscribe(songs=True, band=True)
+        self.play(0.0)
+        for phone in phones:
+            self.drain(phone)
+
+        def bytes_of(phone):
+            total = 0
+            while not phone.empty():
+                total += len(server.stamp(phone.get_nowait()).encode())
+            return total
+
+        with patch("time.monotonic", lambda: self.now):
+            totals = [0, 0]
+            for tick in range(1, 68):  # Ten seconds of positions, one every 150 ms.
+                self.now += 0.15
+                self.play(tick * 0.15 * 118.0 / 60 + 1000)
+                totals = [t + bytes_of(p) for t, p in zip(totals, phones)]
+            for total in totals:
+                self.assertLess(total / (67 * 0.15), 1024)
+            for _ in range(67):
+                self.now += 0.15
+                self.rig._broadcast_now()  # Live stands still and says the same again.
+            self.assertEqual([bytes_of(p) for p in phones], [0, 0])
+
+    def test_an_unpaired_phone_loses_its_stream(self):
+        streams = [self.stream("/api/events?songs=1"), self.stream("/api/band/events", "band")]
+        with patch.object(server, "DEMO", True):
+            self.http.rotate_pairing()
+        self.songs.active = None
+        self.songs.tell()
+        self.play(3.0)
+        for response in streams:
+            rest = response.read()  # Ends, and holds nothing that happened after.
+            self.assertNotIn(b'"active":null', rest)
+            self.assertNotIn(b"clock", rest)
+
+
+class RequestTests(PageCase):
+    def test_the_band_reads_the_active_chart_only_and_changes_nothing(self):
+        status, chart = self.answer("GET", "/api/band/chart?r=r_aaaaaaaaaaaa&rev=1111111111", who="band")
+        self.assertEqual((status, chart["rendition"]), (200, "r_aaaaaaaaaaaa"))
+        status, other = self.answer("GET", "/api/band/chart?r=r_bbbbbbbbbbbb", who="band")
+        self.assertEqual((status, other["error"]), (404, "This song is no longer playing."))
+        for path in ("/api/songs", "/api/songs/chart?r=r_aaaaaaaaaaaa", "/api/songs/file?r=r_aaaaaaaaaaaa&as=wav",
+                     "/api/songs/pc", "/api/events?songs=1"):
+            self.assertEqual(self.answer("GET", path, who="band")[0], 403, path)
+        for path in ("/api/songs", "/api/songs/pc", "/api/studio", "/api/perform"):
+            self.assertEqual(self.answer("POST", path, {"do": "load"}, who="band")[0], 403, path)
+        self.assertEqual(self.answer("GET", "/api/band/chart?r=r_aaaaaaaaaaaa", who="stranger")[0], 403)
+        self.assertEqual(self.songs.did, [])
+        band = self.answer("GET", "/api/band", who="band")[1]
+        self.assertEqual(band["song"], {"seq": 1, "active": self.songs.active})
+
+    def test_the_pc_address_refuses_phones(self):
+        for method, body in (("GET", None), ("POST", {"do": "repair"})):
+            self.assertEqual(self.answer(method, "/api/songs/pc", body)[0], 403)
+        self.assertEqual(self.songs.did, [])
+        self.assertEqual(self.answer("GET", "/api/songs/pc", who="pc")[1], self.songs.pc())
+        self.assertEqual(self.answer("POST", "/api/songs/pc", {"do": "repair"}, who="pc")[0], 200)
+        self.assertEqual(self.songs.did, [({"do": "repair"}, "pc")])
+
+    def test_reading_never_changes_anything(self):
+        with patch.object(self.rig, "send_osc") as send:
+            for path in ("/api/songs", "/api/songs/find?q=open", "/api/songs/online?q=open", "/api/songs/places",
+                         "/api/songs/chart?r=r_aaaaaaaaaaaa", "/api/songs/file?r=r_aaaaaaaaaaaa&as=text",
+                         "/api/state?songs=1", "/api/studio"):
+                self.assertEqual(self.request("GET", path, who="pc").status, 200, path)
+        send.assert_not_called()
+        self.assertEqual((self.songs.did, self.songs.seq, self.songs.rev), ([], 1, 1))
+
+    def test_a_tap_reaches_the_songs_as_it_was_made(self):
+        tap = {"do": "load", "text": "open water", "tap": "t1"}
+        self.assertEqual(self.answer("POST", "/api/songs", tap), (200, {"ok": True}))
+        self.answer("POST", "/api/songs", tap, who="pc")
+        self.assertEqual(self.songs.did, [(tap, False), (tap, True)])
+        self.songs.fail = ValueError("Choose an available bar.")
+        self.assertEqual(self.answer("POST", "/api/songs", tap),
+                         (400, {"ok": False, "error": "Choose an available bar."}))
+        self.assertEqual(self.answer("POST", "/api/songs", {"do": "load"},
+                                     headers={"Origin": "http://elsewhere.test"})[0], 403)
+
+    def test_no_answer_names_a_folder_of_the_pc(self):
+        self.songs.fail = OSError(2, "No such file", self.folder + "/library.json")
+        seen = []
+        requests = [("POST", "/api/songs", {"do": "load"}), ("GET", "/api/songs/file?r=r_aaaaaaaaaaaa&as=wav", None),
+                    ("GET", "/api/songs", None), ("GET", "/api/songs/file?r=../../x&as=wav", None)]
+        for method, path, body in requests:
+            response = self.request(method, path, body)
+            seen.append(str(response.headers) + response.read().decode("utf-8", "replace"))
+        self.songs.wav.unlink()
+        response = self.request("GET", "/api/songs/file?r=r_aaaaaaaaaaaa&as=wav")
+        self.assertEqual(response.status, 404)
+        seen.append(response.read().decode())
+        for text in seen:
+            self.assertNotIn(os.path.basename(self.folder), text)
+            self.assertNotIn("library.json", text)
+
+    def test_downloads_have_clean_names(self):
+        for kind, extension, start in (("wav", "wav", b"RIFF"), ("text", "txt", b"[Verse]"),
+                                       ("chordpro", "cho", b"[Verse]")):
+            response = self.request("GET", "/api/songs/file?r=r_aaaaaaaaaaaa&as=" + kind)
+            self.assertTrue(response.read().startswith(start))
+            disposition = response.headers["Content-Disposition"]
+            self.assertIn(f'filename="Marla Quist - Road Home ?t?.{extension}"', disposition)
+            self.assertIn(f"filename*=UTF-8''Marla%20Quist%20-%20Road%20Home%20%C3%89t%C3%A9.{extension}", disposition)
+        self.assertEqual(self.answer("GET", "/api/songs/file?r=r_aaaaaaaaaaaa&as=exe")[0], 404)
+
+    def test_charts_are_kept_by_the_phone_and_long_answers_are_packed(self):
+        path = "/api/songs/chart?r=r_aaaaaaaaaaaa&rev="
+        gzipped = {"Accept-Encoding": "gzip, deflate"}
+        response = self.request("GET", path + "1111111111", headers=gzipped)
+        self.assertEqual(response.headers["Content-Encoding"], "gzip")
+        self.assertEqual(response.headers["Cache-Control"], "private, max-age=31536000, immutable")
+        self.assertEqual(response.headers["ETag"], '"1111111111"')
+        self.assertEqual(json.loads(gzip.decompress(response.read()))["rev"], "1111111111")
+        again = self.request("GET", path + "1111111111", headers={"If-None-Match": '"1111111111"'})
+        self.assertEqual((again.status, again.read()), (304, b""))
+        older = self.request("GET", path + "0000000000")
+        self.assertEqual(older.headers["Cache-Control"], "no-store")
+        self.assertIsNone(older.headers["Content-Encoding"])
+        self.assertEqual(self.answer("GET", "/api/songs/chart?r=r_000000000000")[0], 404)
+        short = self.request("GET", "/api/songs/places", headers=gzipped)
+        self.assertIsNone(short.headers["Content-Encoding"])
+        stream = self.request("GET", "/api/events", headers=gzipped)
+        self.assertIsNone(stream.headers["Content-Encoding"])
+        stream.close()
+
+    def test_song_files_of_the_page_are_checked_again_each_time(self):
+        for name in ("/song.js", "/song.css"):
+            response = self.request("GET", name, who="stranger")
+            self.assertEqual(response.headers["Cache-Control"], "no-cache")
+            self.assertTrue(response.read())
+            again = self.request("GET", name, headers={"If-None-Match": response.headers["ETag"]})
+            self.assertEqual((again.status, again.read()), (304, b""), name)
+
+    def test_without_songs_every_song_address_says_so(self):
+        self.rig.songs = None
+        not_ready = (503, {"ok": False, "error": "Songs are not ready yet."})
+        for path in ("/api/songs", "/api/songs/find?q=a", "/api/songs/chart?r=a", "/api/band/chart?r=a"):
+            self.assertEqual(self.answer("GET", path), not_ready, path)
+        self.assertEqual(self.answer("POST", "/api/songs", {"do": "load"}), not_ready)
+        self.assertNotIn("song", self.answer("GET", "/api/state?songs=1")[1])
+
+    def test_an_old_page_is_told_what_to_do(self):
+        told = "Reload this page. Covers are now under Song."
+        self.assertEqual(self.answer("GET", "/api/studio"), (200, {"message": told}))
+        self.assertEqual(self.answer("POST", "/api/studio", {"action": "studio_search"}),
+                         (400, {"ok": False, "error": told}))
+        self.assertEqual(self.answer("GET", "/api/cover.wav")[0], 404)
+
+    def test_state_names_the_songs_only_when_asked(self):
+        self.assertEqual(self.answer("GET", "/api/state?songs=1")[1]["song"]["next"], self.songs.next)
+        self.assertNotIn("song", self.answer("GET", "/api/state")[1])
+
+
+class PackagingTests(unittest.TestCase):
+    def test_the_page_key_changes_with_every_page_file(self):
+        key = server.page_key()
+        self.assertRegex(key, "^[0-9a-f]{8}$")
+        read = Path.read_bytes
+        for name in ("ui.html", "song.js", "song.css", "band.html"):
+            with patch.object(Path, "read_bytes",
+                              lambda path: read(path) + (b" " if path.name == name else b"")):
+                self.assertNotEqual(server.page_key(), key, name)
+
+    def test_the_song_pages_are_packaged(self):
+        build = (ROOT / "scripts/build-exe.ps1").read_text(encoding="utf-8")
+        for name in ("song.js", "song.css", "band.html"):
+            self.assertTrue((ROOT / name).is_file())
+            self.assertIsNotNone(re.search(re.escape(f"$root\\{name};."), build), name)
+
+
+if __name__ == "__main__":
+    unittest.main()
