@@ -613,7 +613,7 @@ class Songs:
             if state == "offline" and page:
                 ask.work = ""
                 return ""
-            if state == "changed" and page:
+            if state == "changed" and page and not self._entry(ask.version)["damaged"]:
                 ask.work, ask.phase = "check", "checking"
                 return ""
             if ask.version in self.carrier.coming():

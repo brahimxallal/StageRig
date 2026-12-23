@@ -91,6 +91,7 @@ def work(message):
         phases.insert(2, "separating")
     for phase in phases:
         steps = conf("steps", 3)
+        send(id=number, phase=phase)
         for step in range(steps):
             told = False
             while state["pace"] == "hold" or state["pace"] == "gentle" and phase == "separating":

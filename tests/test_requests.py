@@ -1,0 +1,689 @@
+"""From a tap to Live: what becomes of a request, whatever happens in between.
+
+The library, LiveSongs and the audio process are the real ones. Live itself and the add-on's tools are stand-ins.
+"""
+
+import json
+from pathlib import Path
+import random
+import sys
+import tempfile
+import threading
+import time
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import library as lib  # noqa: E402
+import song  # noqa: E402
+import studio  # noqa: E402
+from test_worker import behave, log, ready_studio  # noqa: E402
+
+
+class Clock:
+    """The real time, and tests can jump ahead."""
+
+    def __init__(self):
+        self.ahead = 0.0
+
+    def __call__(self):
+        return time.monotonic() + self.ahead
+
+
+class Live:
+    """StageRig's part inside Live. It answers when the test says so, as a packet that arrives later."""
+
+    def __init__(self):
+        self.session, self.n, self.plays, self.playing = 1, 0, 0, False
+        self.files, self.active, self.done, self.inbox = {}, None, [], []
+        self.loads, self.sent, self.code, self.slow, self.deaf = [], [], {}, False, False
+
+    def send(self, address, *args):
+        self.sent.append((address, *args))
+        if address in ("/stagerig/song", "/stagerig/stat*", "/live/song/stop_playing"):
+            self.inbox.append((address, args))
+
+    def answer(self):
+        """The packets that Live sends now."""
+        inbox, self.inbox = self.inbox, []
+        if self.deaf:
+            return []
+        out = []
+        for address, args in inbox:
+            if address == "/live/song/stop_playing":
+                self.playing = False
+                out.append(("/live/song/get/is_playing", (0,)))
+            elif address == "/stagerig/song":
+                if self.slow:
+                    self.inbox.append((address, args))
+                    continue
+                self.work(args[0], json.loads(args[1]))
+        return out + [self.state()]
+
+    def work(self, number, order):
+        if any(done[0] == number for done in self.done):
+            return
+        code, do = "", order["do"]
+        if order["session"] != self.session:
+            code = "cancelled"
+        elif do in ("load", "prepare", "place"):
+            if self.playing:
+                code = "playing"
+            elif order["plays"] != self.plays:
+                code = "played"
+            elif order["file"] in self.code and self.code[order["file"]] not in order["agree"]:
+                code = self.code[order["file"]]
+            else:
+                self.files[order["file"]] = order
+                if do != "prepare":
+                    self.active = order
+                    self.loads.append(order["title"])
+        elif do == "close":
+            self.active = None
+        self.done = (self.done + [[number, code, "gone" if code == "check" else ""]])[-8:]
+
+    def state(self):
+        self.n += 1
+        active = self.active and dict(file=self.active["file"], title=self.active["title"], bpm=self.active["bpm"],
+                                      beats=self.active["beats"], meter=self.active["meter"], follows=False, ok=True,
+                                      why="", meter_ok=True)
+        songs = [[f[9:21], "on" if self.active and self.active["file"] == f else "ready"] for f in self.files]
+        return ("/stagerig/stat_song", (1, json.dumps(dict(
+            session=self.session, n=self.n, plays=self.plays, free=not self.playing, clip=True, data=True, active=active,
+            songs=songs, more=0, found=[], work=None, done=self.done))))
+
+
+class World:
+    """A PC with StageRig, Live and the add-on."""
+
+    def __init__(self, folder, addon=True, **plan):
+        self.root, self.clock, self.live = Path(folder), Clock(), Live()
+        self.rig = SimpleNamespace(
+            lock=threading.RLock(), connected=True, is_playing=False, tempo=120.0, data={"songs": []}, send_osc=self.live.send)
+        self.jumps = []
+        self.rig.performance = SimpleNamespace(recording=False, take="idle", perform=self.perform, _locate=self.jumps.append)
+        self.studio = ready_studio(self.root / "app", **dict(dict(seconds=8), **plan))
+        if not addon:
+            (self.studio.tools / "installed").unlink()
+        self.library = lib.Library(self.root / "app" / "library", self.root / "Music")
+        self.songs = song.Songs(self.rig, self.library, self.studio, clock=self.clock)
+        self.songs.carrier.drives = lambda: []
+        self.errors = []
+        self.songs.log = lambda error, **more: self.errors.append(repr(error))
+        self.library.open()
+        self.library.setting("online", True)
+        self.hear(self.live.state())
+
+    def perform(self, intent):
+        assert intent == {"type": "stop"}
+        self.rig.is_playing = False
+        self.live.send("/live/song/stop_playing")
+        return True
+
+    def hear(self, *packets):
+        with self.rig.lock:
+            for address, args in packets:
+                if address == "/live/song/get/is_playing":
+                    self.rig.is_playing = bool(args[0])
+                self.songs.receive(address, args)
+
+    def step(self, poll=False):
+        """Live's packets arrive, and a second passes if the test says so."""
+        self.hear(*self.live.answer())
+        if poll:
+            with self.rig.lock:
+                self.songs.poll()
+
+    def seconds(self, count):
+        for _ in range(count):
+            self.clock.ahead += 1
+            self.step(poll=True)
+
+    def until(self, check, limit=10):
+        end, polled = time.monotonic() + limit, 0.0
+        while time.monotonic() < end:
+            now = time.monotonic()
+            self.step(poll=now - polled > 0.2)
+            polled = now if now - polled > 0.2 else polled
+            value = check()
+            if value:
+                return value
+            time.sleep(0.005)
+        raise AssertionError("Waited too long. Next: %s, errors: %s" % (self.next, self.errors))
+
+    def settle(self):
+        """Nothing is left to do."""
+        self.until(lambda: self.songs.job is None and not self.live.inbox and self.songs._pick() is None)
+
+    def play(self):
+        self.live.playing, self.live.plays = True, self.live.plays + 1
+        self.hear(("/live/song/get/is_playing", (1,)), self.live.state())
+
+    def stop(self):
+        self.live.playing = False
+        self.hear(("/live/song/get/is_playing", (0,)), self.live.state())
+
+    def at(self, beat):
+        self.hear(("/stagerig/position", (float(beat), 120.0, 1)))
+
+    def tap(self, do, **body):
+        return self.songs.do(dict(body, do=do))
+
+    def load(self, text, **body):
+        return self.tap("load", text=text, **body)["id"]
+
+    def save(self, *titles):
+        """Songs that are prepared, as after an evening with the add-on. Live has none of them."""
+        out = []
+        for title in titles:
+            self.load(title)
+            self.until(lambda: self.active == title)
+            out.append(self.songs.now()["active"]["rendition"])
+        self.live.active, self.live.files = None, {}
+        self.live.loads.clear()
+        self.step()
+        self.settle()
+        return out
+
+    def prepared(self):
+        return [row[1] for row in log(self.studio) if row[0] == "prepare"]
+
+    @property
+    def now(self):
+        return self.songs.now()
+
+    @property
+    def next(self):
+        return self.songs.now()["next"]
+
+    @property
+    def active(self):
+        active = self.songs.now()["active"]
+        return active and active["title"]
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True) if sys.version_info > (3, 10) \
+            else tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name) / "Bühne 音楽"
+        for patcher in (patch.object(studio, "WINDOWS", True), patch.object(studio, "STEM", None)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def world(self, **plan):
+        world = World(self.folder, **plan)
+        self.addCleanup(world.songs.close)
+        self.addCleanup(lambda: self.assertEqual(world.errors, []))
+        return world
+
+
+class NewSongTests(Case):
+    def test_a_new_title_is_found_prepared_and_loaded_by_itself(self):
+        w = self.world(step=0.02)
+        seen = []
+        w.songs.changed = lambda what: seen.append(what)
+        number = w.load("Alpha")
+        self.assertEqual((w.next["id"], w.next["title"], w.next["can_cancel"]), (number, "Alpha", True))
+        w.until(lambda: w.next and w.next["phase"] == "downloading" and w.next["percent"])
+        self.assertIsNone(w.now["active"])
+        w.until(lambda: w.active == "Alpha")
+        self.assertIsNone(w.next)
+        self.assertEqual(w.live.loads, ["Alpha"])
+        self.assertEqual(set(seen), {"now", "library"})
+
+    def test_the_same_tap_twice_is_one_request(self):
+        w = self.world(step=0.02)
+        first = w.tap("load", text="Alpha", tap="t1")
+        self.assertEqual(w.tap("load", text="Alpha", tap="t1"), first)
+        w.until(lambda: w.active == "Alpha")
+        w.settle()
+        self.assertEqual((w.live.loads, len(w.prepared())), (["Alpha"], 1))
+
+    def test_two_threads_with_the_same_tap_get_one_answer(self):
+        w = self.world(step=0.02)
+        answers = []
+        threads = [threading.Thread(target=lambda: answers.append(w.tap("load", text="Alpha", tap="t1"))) for _ in range(4)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self.assertEqual({a["id"] for a in answers}, {"q_1"})
+
+    def test_a_refused_tap_is_refused_again(self):
+        w = self.world()
+        for _ in range(2):
+            with self.assertRaisesRegex(ValueError, "Type a title"):
+                w.tap("load", text=" ", tap="t1")
+
+    def test_the_song_in_the_same_key_as_the_running_work_is_not_started_twice(self):
+        w = self.world(step=0.05)
+        w.load("Alpha")
+        w.until(lambda: w.next["percent"])
+        w.load("alpha")
+        w.until(lambda: w.active == "Alpha")
+        w.settle()
+        self.assertEqual(len(w.prepared()), 1)
+
+
+class GateTests(Case):
+    def test_gate_2_the_active_song_stays_and_a_replaced_one_never_loads(self):
+        """Prepare B while A is on, replace it with C, let the process die, renew the pairing: A stays, B never loads."""
+        w = self.world(step=0.03)
+        w.load("Alpha")
+        w.until(lambda: w.active == "Alpha")
+        w.play()
+        w.load("Beta")
+        w.until(lambda: w.next["phase"] == "downloading")
+        band = w.songs.now("band")
+        self.assertEqual((band["active"]["title"], set(band)), ("Alpha", {"seq", "active"}))
+        w.load("Gamma")
+        w.until(lambda: w.next["phase"] == "downloading")
+        w.studio.worker.proc.kill()
+        w.songs.forget()
+        w.until(lambda: w.next["phase"] == "prepared")
+        self.assertEqual((w.next["title"], w.next["button"], w.active), ("Gamma", "", "Alpha"))
+        w.stop()
+        w.seconds(3)
+        self.assertEqual((w.live.loads, w.active), (["Alpha"], "Alpha"))
+        w.tap("activate", id=w.next["id"], agree=w.next["code"])
+        w.until(lambda: w.active == "Gamma")
+        self.assertEqual(w.live.loads, ["Alpha", "Gamma"])
+        self.assertNotIn("Beta", str(w.library.data["recordings"]))
+
+    def test_gate_4_a_crash_in_the_graphics_card_goes_on_with_the_processor(self):
+        w = self.world(step=0.01, die=["*", "separating"])
+        song.save_device(w.studio.tools, "dml", "test")
+        with patch.object(studio, "STEM", ("https://example.com/stem.onnx", "0" * 64, 0)):
+            (w.studio.tools / "stem.onnx").write_bytes(b"x")
+            w.load("Alpha", want={"mute": ["bass"]})
+            w.until(lambda: song.device(w.studio.tools)["provider"] == "cpu")
+            behave(w.studio, seconds=8)
+            w.until(lambda: w.active == "Alpha")
+        self.assertEqual(w.studio.worker.provider, "cpu")
+
+    def test_gate_4_a_crash_elsewhere_never_changes_the_processor(self):
+        w = self.world(step=0.01, die=["*", "beat"])
+        song.save_device(w.studio.tools, "dml", "test")
+        w.load("Alpha")
+        w.until(lambda: w.next["phase"] == "failed")
+        self.assertEqual((w.next["text"], w.next["offer"]), ("Studio stopped twice. Tap Repair Studio on the PC.", "repair"))
+        self.assertEqual((song.device(w.studio.tools)["provider"], w.studio.worker.starts), ("dml", 2))
+
+    def test_gate_4_little_space_says_how_much(self):
+        w = self.world()
+        with patch("studio_device.free", return_value=100_000_000), patch.object(song, "free", return_value=100_000_000):
+            w.load("Alpha")
+            w.until(lambda: w.next["phase"] == "failed")
+        self.assertRegex(w.next["text"], r"^Free at least \d+50 MB on the PC|^Free at least \d+00 MB on the PC")
+        self.assertEqual(w.next["offer"], "space")
+        w.tap("retry", id=w.next["id"])
+        w.until(lambda: w.active == "Alpha")
+
+
+class TableTests(Case):
+    """Every event of the plan's table that is not in the classes above."""
+
+    def test_a_saved_song_needs_no_thread_and_no_process(self):
+        w = self.world(step=0.01)
+        w.save("Alpha")
+        w.songs.close()
+        w = self.world()
+        with patch.object(threading.Thread, "start", side_effect=AssertionError("a thread")), \
+                patch("subprocess.Popen", side_effect=AssertionError("a process")):
+            answer = w.tap("load", text="alpha")
+        self.assertEqual((answer["song"]["next"]["phase"], answer["chart"]["title"]), ("loading", "Alpha"))
+        self.assertEqual(json.loads([m for m in w.live.sent if m[0] == "/stagerig/song"][-1][2])["do"], "load")
+        w.until(lambda: w.active == "Alpha")
+
+    def test_a_saved_song_answers_while_the_songs_thread_writes(self):
+        w = self.world()
+        w.save("Alpha")
+        free, held = threading.Event(), threading.Event()
+
+        def writer():
+            with w.library.files:
+                held.set()
+                free.wait(10)
+
+        thread = threading.Thread(target=writer)
+        thread.start()
+        held.wait(5)
+        began = time.monotonic()
+        w.load("Alpha")
+        self.assertLess(time.monotonic() - began, 1)
+        free.set()
+        thread.join()
+        w.until(lambda: w.active == "Alpha")
+
+    def test_a_replaced_song_stops_within_two_seconds(self):
+        w = self.world(step=0.5, steps=30, deaf=True)
+        w.load("Alpha")
+        w.until(lambda: w.next["percent"])
+        began = time.monotonic()
+        behave(w.studio, seconds=8, step=0.01)
+        w.load("Beta")
+        w.until(lambda: "yt:beta0000000" in w.prepared())
+        self.assertLess(time.monotonic() - began, 4)
+        w.until(lambda: w.active == "Beta")
+        self.assertEqual(w.live.loads, ["Beta"])
+
+    def test_a_new_request_waits_until_live_has_answered_the_running_one(self):
+        w = self.world()
+        w.save("Alpha", "Beta")
+        w.live.slow = True
+        w.load("Alpha")
+        w.step()
+        w.load("Beta")
+        w.step()
+        self.assertEqual((w.next["title"], w.next["phase"], w.next["can_cancel"]), ("Beta", "loading", False))
+        w.live.slow = False
+        w.until(lambda: w.active == "Beta")
+        self.assertIsNone(w.next)
+
+    def test_cancel_stops_the_work_and_saves_nothing(self):
+        w = self.world(start=0.5, step=0.05)
+        number = w.load("Alpha")
+        w.until(lambda: w.studio.worker.starts)
+        w.tap("cancel", id=number)
+        self.assertIsNone(w.next)
+        w.settle()
+        w.tap("cancel", id=number)
+        self.assertEqual((w.library.data["versions"], w.live.loads, list((w.root / "Music").iterdir())), ({}, [], []))
+
+    def test_cancel_is_too_late_while_live_loads(self):
+        w = self.world()
+        w.save("Alpha")
+        w.live.slow = True
+        number = w.load("Alpha")
+        self.assertEqual(w.tap("cancel", id=number)["song"]["next"]["phase"], "loading")
+        w.live.slow = False
+        w.until(lambda: w.active == "Alpha")
+
+    def test_a_button_of_an_old_picture_is_refused(self):
+        w = self.world()
+        w.save("Alpha", "Beta")
+        w.play()
+        old = w.load("Alpha")
+        w.load("Beta")
+        for do in ("activate", "retry", "full_mix"):
+            with self.assertRaisesRegex(ValueError, "This song was replaced."):
+                w.tap(do, id=old)
+
+    def test_live_ran_since_the_tap_so_the_song_waits_for_a_button(self):
+        w = self.world(step=0.05)
+        number = w.load("Alpha")
+        w.until(lambda: w.next["percent"])
+        w.play()
+        w.stop()
+        w.until(lambda: w.next["phase"] == "prepared")
+        w.seconds(2)
+        self.assertEqual((w.live.loads, w.next["button"]), ([], "Load"))
+        w.tap("activate", id=number, agree=w.next["code"])
+        w.until(lambda: w.active == "Alpha")
+
+    def test_a_lost_connection_another_set_and_a_renewed_pairing_take_the_permission(self):
+        for event in ("reset", "set", "forget"):
+            with self.subTest(event):
+                w = self.world(step=0.05)
+                title = event.title()
+                w.load(title)
+                w.until(lambda: w.next["percent"])
+                if event == "set":
+                    w.live.session += 1
+                elif event == "forget":
+                    w.songs.forget()
+                else:
+                    with w.rig.lock:
+                        w.songs.reset()
+                w.until(lambda: w.next["phase"] == "prepared")
+                w.seconds(2)
+                self.assertEqual(w.live.loads, [])
+                w.tap("activate", id=w.next["id"], agree=w.next["code"])
+                w.until(lambda: w.active == title)
+                w.songs.close()
+
+    def test_a_question_of_live_is_shown_and_answered(self):
+        w = self.world()
+        version, = w.save("Alpha")
+        w.live.code[w.library.version(version)["file"]] = "check"
+        number = w.load("Alpha")
+        w.until(lambda: w.next["code"] == "check")
+        self.assertEqual((w.next["text"], w.next["button"], w.next["text_no"]),
+                         ("The recording of this song was removed in Live.", "Load a new copy", 1))
+        w.live.code.clear()
+        w.tap("activate", id=number, agree="check")
+        w.until(lambda: w.active == "Alpha")
+
+    def test_a_choice_is_remembered_for_the_typed_text(self):
+        entries = [dict(id=c * 11, title="Alpha" + t, channel="Band", duration=200) for c, t in (("a", " (Audio)"), ("b", ""))]
+        w = self.world(entries={"alpha": entries})
+        w.load("alpha")
+        w.until(lambda: w.active)
+        self.assertEqual(w.prepared(), ["yt:aaaaaaaaaaa"])
+        w.play()
+        w.load("alpha")
+        self.assertIsNone(w.next)  # It is on already.
+        w.stop()
+        w.live.slow = True
+        choices = w.tap("load", text="alpha")["song"]["next"]["choices"]
+        w.live.slow = False
+        w.tap("load", text="Alpha", choice=choices[1]["id"])
+        w.until(lambda: len(w.prepared()) == 2 and w.next is None)
+        w.settle()
+        self.assertEqual(w.library.match("alpha")["source"], "yt:bbbbbbbbbbb")
+        self.assertEqual(len(w.library.match("alpha")["choices"]), 2)
+
+    def test_nothing_certain_asks_the_player(self):
+        w = self.world(entries={"alpha one two three": [dict(id="a" * 11, title="Something", channel="X", duration=200)]})
+        w.load("alpha one two three")
+        w.until(lambda: w.next["phase"] == "choose")
+        w.settle()
+        self.assertEqual((w.prepared(), w.next["text"]), ([], ""))
+        w.tap("load", text="alpha one two three", choice=w.next["choices"][0]["id"])
+        w.until(lambda: w.active == "Aaaaaaaaaaa")
+
+    def test_the_process_dies_once_and_the_request_goes_on(self):
+        w = self.world(step=0.1)
+        number = w.load("Alpha")
+        w.until(lambda: w.next["percent"])
+        w.studio.worker.proc.kill()
+        w.until(lambda: w.active == "Alpha")
+        self.assertEqual((w.studio.worker.starts, number, w.live.loads), (2, "q_1", ["Alpha"]))
+
+    def test_a_song_goes_on_gently_while_live_plays_and_stands_still_during_a_take(self):
+        w = self.world(step=0.05, steps=10)
+        w.load("Alpha")
+        w.until(lambda: w.next["percent"])
+        w.play()
+        w.rig.performance.recording = True
+        w.step(poll=True)
+        w.until(lambda: w.next["phase"] == "paused")
+        self.assertEqual(w.songs._pace, "hold")
+        w.rig.performance.recording = False
+        w.until(lambda: w.next["phase"] == "prepared")
+        self.assertIn(["pace", "gentle"], log(w.studio))
+
+    def test_reasons_and_their_second_way(self):
+        w = self.world(error={"yt:alpha000000": "refused", "yt:beta0000000": "slow", "yt:gamma000000": "nonsense"},
+                       entries={"nothing": [], "long": [dict(id="l" * 11, title="long", channel="X", duration=2000)]})
+        for text, said, offer in (
+            ("Alpha", "This recording can't be downloaded. Choose another version.", ""),
+            ("Beta", "The download stopped. Tap Try again.", "retry"),
+            ("Gamma", "The song couldn't be prepared. Tap Try again.", "retry"),
+            ("nothing", "Nothing found. Add the artist, or paste a link.", ""),
+            ("long", "This recording is too long. Choose a shorter one.", ""),
+        ):
+            with self.subTest(text):
+                w.load(text)
+                w.until(lambda: w.next["phase"] == "failed")
+                self.assertEqual((w.next["text"], w.next["offer"], w.next["can_cancel"]), (said, offer, True))
+        behave(w.studio, offline=True)
+        w.load("Delta")
+        w.until(lambda: w.next["phase"] == "failed")
+        self.assertEqual((w.next["text"], w.next["offer"]), ("No internet on the PC. Saved songs still work.", "retry"))
+        behave(w.studio, seconds=8)
+        number = w.next["text_no"]
+        w.tap("retry", id=w.next["id"])
+        w.until(lambda: w.active == "Delta")
+        self.assertEqual(number, w.songs._said_no)
+
+    def test_without_online_search_nothing_leaves_the_pc(self):
+        w = self.world()
+        w.library.setting("online", False)
+        self.assertEqual(w.songs.online("Alpha"), [])
+        w.load("Alpha")
+        self.assertEqual((w.next["phase"], w.next["offer"]), ("failed", "online"))
+        self.assertEqual(w.studio.worker.starts, 0)
+        w.songs.pc_do({"do": "online", "on": True})  # The request goes on by itself.
+        w.until(lambda: w.active == "Alpha")
+
+    def test_a_request_waits_for_the_add_on_and_loads_only_if_live_was_not_used(self):
+        for used in (False, True):
+            with self.subTest(used):
+                w = self.world(addon=False)
+                title = "Used" if used else "Rested"
+                w.load(title)
+                self.assertEqual((w.next["phase"], w.next["offer"]), ("failed", "enable"))
+                if used:
+                    w.play()
+                    w.stop()
+                wait = threading.Event()
+
+                def install(stop, progress):
+                    wait.wait(5)
+                    (w.studio.tools / "installed").write_text(json.dumps(dict(pack=studio.PACK_ID)), encoding="utf-8")
+                    w.studio.look()
+
+                with patch.object(w.studio, "install", install):
+                    w.songs.pc_do({"do": "enable"})
+                    self.assertEqual((w.next["phase"], w.now["studio"]["state"]), ("tools", "installing"))
+                    wait.set()
+                    if used:
+                        w.until(lambda: w.next["phase"] == "prepared")
+                        w.seconds(2)
+                        self.assertEqual(w.live.loads, [])
+                    else:
+                        w.until(lambda: w.active == title)
+                w.songs.close()
+
+    def test_a_changed_file_is_checked_first(self):
+        w = self.world()
+        version, = w.save("Alpha")
+        path = w.root / "Music" / w.library.version(version)["file"]
+        w.live.slow = True
+        path.touch()
+        answer = w.tap("load", text="Alpha")
+        self.assertEqual(answer["song"]["next"]["phase"], "checking")
+        w.live.slow = False
+        w.until(lambda: w.active == "Alpha")
+        data = bytearray(path.read_bytes())
+        data[-1] ^= 1
+        path.write_bytes(data)
+        w.load("Alpha")
+        w.until(lambda: w.next and w.next["phase"] == "failed")
+        self.assertEqual((w.next["text"], w.next["offer"]), ("The recording was changed on this PC.", "retry"))
+        w.tap("retry", id=w.next["id"])
+        w.until(lambda: w.next is None)
+        self.assertNotEqual(w.library.version(version)["file"], path.name)
+        self.assertEqual(path.read_bytes(), bytes(data))
+
+    def test_a_missing_recording_shows_its_chart_and_is_made_again(self):
+        w = self.world()
+        version, = w.save("Alpha")
+        path = w.root / "Music" / w.library.version(version)["file"]
+        path.unlink()
+        w.load("Alpha")
+        w.until(lambda: w.active == "Alpha")
+        self.assertTrue(path.is_file())
+        w.live.active = None
+        w.step()
+        path.unlink()
+        (w.studio.tools / "installed").unlink()
+        w.load("Alpha")
+        self.assertEqual((w.next["phase"], w.next["text"], w.next["offer"], w.next["show"], w.next["rendition"]),
+                         ("failed", "The recording is missing on this PC.", "", True, version))
+        self.assertTrue(w.songs.chart(version)["chords"])
+
+    def test_closing_ends_the_process_and_leaves_nothing_half_saved(self):
+        w = self.world(step=0.05)
+        w.load("Alpha")
+        w.until(lambda: w.next["percent"])
+        proc = w.studio.worker.proc
+        w.songs.close()
+        w.songs.close()
+        self.assertIsNotNone(proc.poll())
+        self.assertEqual(list((w.root / "Music").iterdir()), [])
+
+
+class WalkTests(Case):
+    def test_a_random_evening_always_ends_in_a_clean_state(self):
+        for seed in range(3):
+            with self.subTest(seed=seed):
+                w, r = self.world(step=0.004, steps=2), random.Random(seed)
+                w.library.setting("advance", bool(seed % 2))
+                names = ["Alpha", "Beta", "Gamma", "Delta"]
+                for name in names[:3]:
+                    w.library.list_add(w.library.current(), {"title": name})
+                for _ in range(130):
+                    self.one_step(w, r, names)
+                    w.step(poll=r.random() < 0.3)
+                    self.assertTrue(w.active is None or w.active in names)
+                    time.sleep(r.random() * 0.02)
+                w.live.slow = w.live.deaf = False
+                w.rig.connected, w.rig.performance.recording = True, False
+                w.stop()
+                w.until(lambda: not w.next or w.next["phase"] != "loading")
+                w.load("Zulu")
+                w.until(lambda: w.active == "Zulu", 20)
+                w.settle()
+                self.assertIsNone(w.songs.ask)
+                self.assertIsNone(w.songs.job)
+                self.assertEqual(list((w.root / "Music").glob("*.part")) + list((w.root / "Music").glob(".*.part")), [])
+                for version in list(w.library.data["versions"]):
+                    self.assertTrue(w.library.verify(version))
+                w.songs.close()
+
+    def one_step(self, w, r, names):
+        kind, song_ = r.random(), w.next
+        try:
+            if kind < 0.35:
+                w.load(r.choice(names))
+            elif kind < 0.45 and song_ and song_["id"]:
+                w.tap("cancel", id=song_["id"])
+            elif kind < 0.55 and song_:
+                w.tap("activate", id=song_["id"], agree=song_["code"])
+            elif kind < 0.65:
+                w.play()
+                w.at(r.choice([4, 12, 100]))
+            elif kind < 0.78:
+                w.stop()
+            elif kind < 0.82:
+                w.live.deaf = not w.live.deaf
+            elif kind < 0.86:
+                w.rig.connected = not w.rig.connected
+                with w.rig.lock:
+                    (w.songs.sync if w.rig.connected else w.songs.reset)()
+            elif kind < 0.90 and w.studio.worker.proc:
+                w.studio.worker.proc.kill()
+            elif kind < 0.93:
+                w.songs.forget()
+            elif kind < 0.96:
+                w.live.session += 1
+                w.live.files, w.live.active, w.live.done = {}, None, []
+            elif kind < 0.98:
+                w.tap("prepare")
+            else:
+                w.clock.ahead += 3
+        except ValueError as refused:
+            self.assertTrue(str(refused))
+        except AttributeError:
+            if w.studio.worker.proc is not None:
+                raise
+
+
+if __name__ == "__main__":
+    unittest.main()
