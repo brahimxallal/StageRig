@@ -8,7 +8,7 @@ import json
 import random
 import re
 import time
-from collections import deque
+
 
 
 LOST = 0.5       # seconds after which a state of Live that doesn't know our request means the request is lost
@@ -92,13 +92,50 @@ def _words(code, detail):
     return text.replace("X", str(detail)) if code in ("double", "found") else text, button
 
 
+def _valid(state):
+    """Reject incomplete messages before replacing a confirmed song."""
+    if not isinstance(state, dict) or not KNOWN <= state.keys():
+        return False
+    if not all(type(state[k]) is int and state[k] >= 0 for k in ("session", "n", "plays")):
+        return False
+    if not all(type(state[k]) is bool for k in ("free", "clip", "data")):
+        return False
+    for key, size in (("songs", 2), ("done", 3)):
+        rows = state[key]
+        if not isinstance(rows, list) or any(not isinstance(row, list) or len(row) != size for row in rows):
+            return False
+    if any(not isinstance(name, str) or not isinstance(code, str) for name, code in state["songs"]):
+        return False
+    for number, code, detail in state["done"]:
+        if type(number) is not int or not isinstance(code, str):
+            return False
+        if isinstance(detail, dict):
+            if code != "other" or not isinstance(detail.get("music", []), list):
+                return False
+        elif not isinstance(detail, str):
+            return False
+    work = state["work"]
+    if work is not None and not (isinstance(work, list) and len(work) == 3 and type(work[0]) is int):
+        return False
+    active = state["active"]
+    return active is None or (isinstance(active, dict) and
+                               {"file", "title", "bpm", "beats", "meter", "follows", "ok", "why", "meter_ok"}
+                               <= active.keys() and isinstance(active["file"], str)
+                               and isinstance(active["why"], str) and isinstance(active["title"], str)
+                               and type(active["beats"]) in (int, float) and type(active["bpm"]) in (int, float)
+                               and isinstance(active["meter"], list) and len(active["meter"]) == 2
+                               and all(type(active[k]) is bool for k in ("ok", "follows", "meter_ok")))
+
+
 class LiveSongs:
     """Every call happens with the controller's lock held. Nothing here waits, reads the disk or starts a thread."""
 
     def __init__(self, send, library, changed, clock=time.monotonic):
-        self.send, self.library, self.changed, self.clock = send, library, changed, clock
+        self._send_osc, self.library, self.changed, self.clock = send, library, changed, clock
         self._number = random.randrange(1, 2 ** 30)
-        self._seen = deque(maxlen=64)   # requests of the page, so that a repeated tap stays one tap
+        self._seen = set()
+        self._past_sets = set()
+        self._past_end = False
         self._session = None            # the script in Live; another set or a restart of Live makes a new one
         self._count = 0                 # number of its last state, to drop a packet that was overtaken
         self._live = None               # its last state, None without a connection
@@ -109,6 +146,12 @@ class LiveSongs:
         self._uncertain = False         # after a failed way back nothing loads without a tap
         self._told = None
         self._forget_bridge()
+
+    def send(self, *args):
+        try:
+            self._send_osc(*args)
+        except OSError:
+            pass  # A later status, not a successful send, confirms delivery.
 
     def _forget_bridge(self):
         self._bridge = ""               # StageRig's part in Live: "" not known yet, "new", "old" or "none"
@@ -122,9 +165,9 @@ class LiveSongs:
         if address == "/stagerig/stat_song":
             try:
                 state = json.loads(args[1]) if len(args) == 2 and args[0] == 1 else {}
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, RecursionError):
                 state = {}
-            if isinstance(state, dict) and KNOWN <= set(state):
+            if _valid(state):
                 self._read(state)
                 self._tell()
             return True
@@ -132,6 +175,11 @@ class LiveSongs:
             if len(args) > 1 and args[0] == 0 and self._out and args[1] == self._out["number"]:
                 self._out["refused"] = True   # Live was busy, or can't read it. The next state decides
             return True
+        if address == "/stagerig/position" and len(args) == 3:
+            active = self._active or self._manual
+            self._past_end = bool(active and args[2] and type(args[0]) in (int, float)
+                                  and args[0] > active["beats"])
+            self._tell()
         if address == "/stagerig/status":
             self._missing = 0
             self._polls += 1
@@ -153,6 +201,7 @@ class LiveSongs:
             if self._missing > 4:
                 self._bridge = "none"
         self._alive = False
+        self._stop_timeout()
         self._go_on()
         self._tell()
 
@@ -164,6 +213,7 @@ class LiveSongs:
         """The connection is lost. The last song stays, but nothing loads by itself any more."""
         self._live = None
         self._forget_bridge()
+        self._past_end = False
         self._lose_permit()
         if self._next and self._next["state"] == "loading":
             self._next["state"] = "prepared"
@@ -175,7 +225,15 @@ class LiveSongs:
     def expire(self):
         """What was tapped before must not load by itself any more."""
         self._lose_permit()
+        self._stop_run("")
+        if self._out and self._out["request"]:
+            self._cancel()
         self._tell()
+
+    def _stop_timeout(self):
+        song = self._next
+        if song and song["until"] and self.clock() >= song["until"]:
+            self._lose_permit()
 
     def _lose_permit(self, played=False):
         """A song that wasn't sent to Live yet waits for a tap from now on."""
@@ -188,9 +246,14 @@ class LiveSongs:
     def _read(self, live):
         """A new state of the script in Live."""
         new = live["session"] != self._session
-        if not new and live["n"] < self._count:
+        if live["session"] in self._past_sets or not new and live["n"] < self._count:
             return
         first = self._session is None
+        if new and not first:
+            self._past_sets.add(self._session)
+        self._stop_timeout()
+        if live["free"] or new:
+            self._past_end = False
         self._live, self._heard, self._bridge = live, self.clock(), "new"
         self._session, self._count = live["session"], live["n"]
         if new:
@@ -204,6 +267,8 @@ class LiveSongs:
             self._stop_run(STOPPED)
         self._read_active()
         if self._out:
+            if self._out["plays"] != live["plays"] or not live["free"]:
+                self._out["again"] = False
             self._follow_request()
         self._go_on()
 
@@ -211,6 +276,7 @@ class LiveSongs:
         """The old set is gone, with everything Live was asked to do there."""
         out, self._out = self._out, None
         self._manual, self._uncertain, self._note = None, False, ""
+        self._keep = []
         self._stop_run("Another Live set was opened.")
         if first:
             return
@@ -249,7 +315,8 @@ class LiveSongs:
             order.update(plays=plays, agree=agree, keep=self._keep, title=version["title"][:48],
                          **{key: version[key] for key in ("file", "bytes", "seconds", "bpm", "beats", "meter")})
         self._out = {"number": self._number, "do": do, "request": request, "version": version and version["id"],
-                     "text": json.dumps(order), "at": 0.0, "tries": 0, "again": True, "cancel": False, "refused": False}
+                     "text": json.dumps(order), "plays": self._live["plays"],
+                     "at": 0.0, "tries": 0, "again": True, "cancel": False, "refused": False}
         self._post(self._out)
 
     def _post(self, out):
@@ -348,7 +415,7 @@ class LiveSongs:
         elif out or live["work"]:
             if out and not out["cancel"] and out["version"] != song["id"]:
                 self._cancel()          # the player's song goes first, but Live has to answer before
-        elif live["free"] or self.clock() >= song["until"]:
+        elif live["free"]:
             plays = song["permit"][1]
             song.update(permit=None, until=0.0)
             self._send(song["do"], song["request"], version, plays, song["agree"])
@@ -376,9 +443,9 @@ class LiveSongs:
         if request in self._seen:
             return                      # the same tap once more, its answer was lost
         version_id, title = body.get("id"), body.get("title")
-        if version_id is not None and self.library.version(version_id) is None:
+        if version_id is not None and (not isinstance(version_id, str) or self.library.version(version_id) is None):
             raise ValueError(TEXTS["file"][0])
-        self._seen.append(request)
+        self._seen.add(request)
         if self._out and self._out["request"] and self._out["version"] != version_id:
             self._cancel()
         self._next = {"request": request, "id": None, "title": str(title or ""), "artist": "", "state": "preparing",
@@ -427,6 +494,7 @@ class LiveSongs:
         code = self._shown(song)[0]
         if agree != code and (agree in QUESTIONS or code in QUESTIONS):
             raise ValueError("Something changed in Live. Look at the song again.")
+        # The coordinator checks the chart end and sends Stop. A recording can outlast its chart.
         if code in ("data", "none"):
             self._by_hand(song)
             return
@@ -437,7 +505,7 @@ class LiveSongs:
         elif code in QUESTIONS:
             song["do"] = "place"
         song.update(code="", message="", button="", state="loading", played=False, permit=self._now(),
-                    until=self.clock() + STOPPING)
+                    until=0.0 if self._live["free"] else self.clock() + STOPPING)
         if not self._live["free"]:
             self.sync()                 # StageRig may have stopped Live just now
         self._go_on()
@@ -460,6 +528,7 @@ class LiveSongs:
         self.send("/live/song/set/tempo", float(version["bpm"]))
         self.send("/live/song/set/signature_numerator", int(version["meter"][0]))
         self.send("/live/song/set/signature_denominator", int(version["meter"][1]))
+        self._active = None
         self._manual = {key: version[key] for key in
                         ("id", "file", "title", "artist", "key", "revision", "bpm", "beats", "meter")}
         self._manual.update(follows=False, ok=True, why="", meter_ok=True)
@@ -498,6 +567,8 @@ class LiveSongs:
         if not isinstance(ids, list) or not 1 <= len(ids) <= 100 or not all(isinstance(i, str) for i in ids):
             raise ValueError("Choose up to 100 songs.")
         code = self._reach()
+        if self._run and self._run["running"]:
+            raise ValueError("Stop preparing songs first.")
         if code or not self._live["clip"]:
             raise ValueError({"offline": "Live isn't connected.", "none": "StageRig isn't running inside Live.",
                               "old": "Close and reopen Ableton Live once. StageRig was updated."}.get(
@@ -544,7 +615,7 @@ class LiveSongs:
     def _stop_run(self, message):
         if self._run and self._run["running"]:
             self._run.update(running=False, message=message)
-            if self._out and self._out["do"] == "prepare":
+            if self._out and self._out["do"] == "prepare" and self._live:
                 self._cancel()
 
     def _stop(self, body):
@@ -554,8 +625,13 @@ class LiveSongs:
 
     def busy(self):
         """Live may be silent for a while because it adds a recording. That is no lost connection."""
-        work = self._out or self._live and self._live["work"]
-        return bool(work and self.clock() - self._heard < SILENT)
+        if not self._live or self.clock() - self._heard >= SILENT:
+            return False
+        work = self._live["work"]
+        if work:
+            return work[2] == "import"
+        # The push just before the blocking call may also have been lost.
+        return bool(self._out and self._out["do"] in ("load", "prepare"))
 
     def active_id(self):
         song = self._active or self._manual
@@ -574,6 +650,8 @@ class LiveSongs:
 
     def _shown(self, song):
         """Code, sentence and button of a song that waits. What passes by itself is not stored."""
+        if song["state"] == "prepared" and self._live and not self._live["free"] and self._active:
+            return "playing", "", "Stop and load" if self._past_end else ""
         if song["code"] or song["state"] != "prepared":
             return song["code"], song["message"], song["button"]
         code = self._reach()
