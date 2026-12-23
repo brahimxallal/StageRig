@@ -462,6 +462,167 @@ def songs(browser, base):
     page.close()
 
 
+def setlists(browser, base):
+    """Setlists from the phone: every change, every slip that was thought of, a bad link and a second phone."""
+    songs = server.rig.songs
+    songs.close()
+    songs = server.rig.songs = server.DemoSongs(server.rig)
+    songs.changed = lambda what: server.rig._changed.set()
+    calm = (songs.active, songs.next, server.rig.is_playing)
+    pages = []
+    for _ in range(2):
+        page = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True).new_page()
+        page.set_default_timeout(5000)
+        page.goto(base + "/")
+        page.wait_for_selector(".pad")
+        page.click("#tabSong")
+        page.wait_for_selector(".row .pick")
+        pages.append(page)
+    page, other = pages
+    tapped = []
+    page.on("request", lambda r: tapped.append(r.post_data_json) if r.method == "POST" else None)
+
+    def titles(p):
+        return p.locator("#lists .row .pick b").all_inner_texts()
+
+    def both(text):
+        """The change is on both phones, and Live was left alone."""
+        page.locator(".guide", has_text=text).wait_for()
+        page.wait_for_function("!document.querySelector('.guide').textContent.includes('Saving')")
+        rows = [r["title"] for r in songs.home()["set"]["songs"]]
+        for p in pages:  # Recent songs may follow below.
+            p.wait_for_function("""wanted => { const got = Array.from(document.querySelectorAll('#lists .row .pick b'), b => b.textContent);
+                return wanted.every((title, i) => got[i] === title); }""", arg=rows)
+        assert (songs.active, songs.next, server.rig.is_playing) == calm, "Editing a setlist changed something in Live."
+
+    def turn(selector):
+        """To another sheet. Its rows take no taps for the first moment."""
+        page.click(selector)
+        page.wait_for_timeout(450)
+
+    def show(name):
+        look(page, name)
+        for width in (390, 320):
+            page.set_viewport_size({"width": width, "height": 568})
+            cut = page.evaluate("""Array.from(document.querySelectorAll('#lists button, #songLoad'))
+                .filter(b => b.scrollWidth > b.clientWidth + 1).map(b => b.textContent)""")
+            assert not cut, f"{name} at {width}: {cut} are cut off"
+        page.set_viewport_size({"width": 390, "height": 844})
+
+    start = titles(page)
+    assert len(start) == 18
+    # A double tap on Edit opens and closes the sheet. One on a song picks it and lets go of it again.
+    page.dblclick('[data-act="editSet"]')
+    assert page.locator("#songLoad").inner_text() == "Load"
+    turn('[data-act="editSet"]')
+    show("set-edit")
+    page.dblclick('.pick[data-value="i_4"]')
+    page.locator(".guide", has_text="Tap a song to move it").wait_for()
+    assert not tapped, f"A slip on a song did {tapped}"
+    before = page.locator('.pick[data-value="i_4"]').bounding_box()
+    page.click('.pick[data-value="i_4"]')
+    page.wait_for_selector(".put")
+    assert page.locator('.pick[data-value="i_4"]').bounding_box() == before, "Picking a song moved the rows."
+    show("set-picked")
+
+    # Two taps move a song to any place. Undo brings it back.
+    page.click('.put[data-value="1"]')
+    both("Moved to 02: Second Street Shuffle.")
+    assert titles(page)[:3] == [start[0], start[4], start[1]]
+    page.click('[data-act="undoSet"]')
+    page.wait_for_function("!document.querySelector('[data-act=undoSet]')")
+    assert titles(page) == start
+
+    # A double tap on Take out takes one song out, not two, and doesn't undo it either.
+    page.click('.pick[data-value="i_2"]')
+    page.dblclick('[data-act="outSong"]')
+    both("Took out After Hours.")
+    assert titles(page) == start[:2] + start[3:]
+
+    # The answer to a tap gets lost: the phone asks again, and the PC does it once.
+    page.route("**/api/songs", lambda route: (route.fetch(), route.abort()), times=1)
+    page.fill("#songInput", "My own tune")
+    page.keyboard.press("Enter")
+    both("Added My own tune.")
+    assert titles(page).count("My own tune") == 1
+    # While a slow PC hasn't answered, further taps wait and what is typed stays.
+    held = []
+    page.route("**/api/songs", lambda route: held.append(route), times=1)
+    page.click('.pick[data-value="i_0"]')
+    page.click('.put[data-value="3"]')
+    page.locator(".guide", has_text="Saving…").wait_for()
+    count = len(tapped)
+    page.click('[data-act="outSong"]')
+    page.fill("#songInput", "mari")
+    page.keyboard.press("Enter")
+    assert len(tapped) == count and page.input_value("#songInput") == "mari"
+    held[0].continue_()
+    page.locator(".row", has_text="Marigold").wait_for()
+    page.wait_for_function("document.querySelector('.guide').textContent.includes('Moved to 04: Northbound.')")
+    show("set-add")
+    page.click('.row:has-text("Marigold") .fix')
+    both("Added Marigold.")
+    assert page.evaluate("[document.activeElement.id, $('songInput').value]") == ["songInput", ""]
+
+    # The other phone loses an answer, and still ends up with the same setlist.
+    other.route("**/api/songs", lambda route: route.abort(), times=1)
+    page.click('.pick[data-value="i_6"]')
+    page.click('[data-act="outSong"]')
+    both("Took out Harbour Lights")
+    # It loads a song: that must not pull the sheet away here, where a tap would then jump in the song.
+    other.click('.pick[data-value="i_7"]')
+    other.wait_for_selector(".map .bar")
+    page.wait_for_function("document.getElementById('nextLine').textContent.includes('Sundial')")
+    assert page.locator(".guide").is_visible()
+    songs.do({"do": "close"})
+    other.wait_for_selector(".head.set")
+
+    # Rename, make one, fill it and go back, with double taps where a song row appears next.
+    page.click('[data-act="nameSet"]')
+    assert page.input_value("#songInput") == "Tonight"
+    show("set-name")
+    page.fill("#songInput", "Saturday")
+    page.click("#songLoad")
+    both("Renamed Tonight to Saturday.")
+    turn('[data-act="editSet"]')
+    turn('[data-act="sets"]')
+    page.fill("#songInput", "Friday")
+    page.keyboard.press("Enter")
+    page.locator(".guide", has_text="Type a title to add a song.").wait_for()
+    assert page.evaluate("document.activeElement.id") == "songInput", "The keyboard closed before the first title."
+    show("set-new")
+    page.keyboard.type("Sundial")
+    page.keyboard.press("Enter")
+    both("Added Sundial.")
+    turn('[data-act="editSet"]')
+    turn('[data-act="sets"]')
+    show("set-all")
+    assert not page.locator('[data-act="undoSet"]').count(), "Undo is offered where nobody sees what it does."
+    page.locator(".row", has_text="Saturday").dblclick()
+    page.wait_for_selector(".head.set")
+    page.evaluate("document.querySelector('#lists .row .pick').click()")  # The second tap, just as the songs appear.
+    other.locator(".head.set", has_text="Saturday").wait_for()
+    page.wait_for_timeout(300)
+    assert not any(t["do"] != "set" for t in tapped), "A double tap on a setlist loaded a song."
+
+    # Deleting is one tap at the end of the sheet, and one tap brings everything back.
+    kept = titles(page)
+    turn('[data-act="editSet"]')
+    page.click('[data-act="deleteSet"]')
+    page.locator(".guide", has_text="Deleted Saturday.").wait_for()
+    other.locator(".head.set", has_text="Friday").wait_for()
+    page.click('[data-act="undoSet"]')
+    page.locator(".row.on", has_text="Saturday").wait_for()
+    turn('[data-act="back"]')
+    assert titles(page) == kept
+    band = browser.new_page()
+    band.goto(base + "/band")
+    band.wait_for_selector("#cues", state="visible")
+    assert not band.locator("[data-act$=Set], [data-act$=Song]").count(), "Bandmates got controls."
+    for p in (band, page, other):
+        p.close()
+
+
 def late_answer(browser, base):
     """An answer held up on a bad link must not replace newer news from the PC."""
     page = browser.new_page(viewport={"width": 390, "height": 844})
@@ -753,6 +914,7 @@ def main():
         pairing(page, base)
         stream(browser)
         songs(browser, base)
+        setlists(browser, base)
         assert not errors, errors
         browser.close()
     print("UI check passed.")
