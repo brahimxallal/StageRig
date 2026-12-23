@@ -21,7 +21,10 @@
 - Song tab: type a title or paste a link, and StageRig prepares the recording with its chord chart and loads it into Live.
 - Mute instruments, change key or tempo and correct chords by hand. The band view shows the chart.
 - Saved songs open without internet. Setlists travel on a USB drive and open with the portable version.
+- Make, name, open and delete setlists on the phone, and add, move or take out songs. Undo takes changes back.
 - Studio, an optional download on the PC of about 150 MB, plus 136 MB for muting instruments. Searches go to YouTube.
+- The StageRig window on the PC says when a newer version is out and links to it. It asks GitHub at most once a
+  day, never while you play, and you can turn it off.
 - Uninstalling removes downloads, caches and pairing keys. Your recordings, songs, chords, setlists and rig stay.
 
 ### Changed

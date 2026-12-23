@@ -67,6 +67,7 @@ The **Song** tab gets a recording ready to play in Live and shows its chords. Ty
 - Chords, key, tempo and sections are estimates, so check them before a gig.
 - A song you prepared once opens again without internet and without Studio.
 - Put your songs in a setlist, then take it to another PC on a USB drive. Open it there with the portable `StageRig.exe`. Once a song is copied you can pull the drive out.
+- Tap the setlist's name to switch or make one, and **Edit** to change its songs. Nothing you tap on a song there loads it.
 - Songs can be up to 12 minutes long, 15 minutes from a link.
 
 ### What Studio downloads

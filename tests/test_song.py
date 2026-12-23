@@ -368,7 +368,9 @@ class SetlistTests(Case):
 
     def test_setlists_can_be_changed(self):
         w = self.world()
-        rows = self.fill(w, "Alpha", "Beta")["songs"]
+        self.fill(w, "Alpha", "Beta")
+        w.until(lambda: w.songs.home()["set"]["songs"][0]["fix"])  # The look at Studio runs beside the answer.
+        rows = w.songs.home()["set"]["songs"]
         self.assertEqual((rows[0]["state"], rows[0]["fix"]), ("missing", "prepare"))
         home = w.tap("set", op="move", item=rows[1]["id"], to=0)["home"]
         self.assertEqual([s["title"] for s in home["set"]["songs"]], ["Beta", "Alpha"])
