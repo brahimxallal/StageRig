@@ -464,10 +464,14 @@ class Performance:
         changed = could != self.can_record
         waiting = self._waiting
         if waiting:
-            if take_id != waiting["id"]:
+            # A Redo that failed at once comes back as the first take, with the reason.
+            failed = message and waiting["action"] == "redo" and take_id == self._take_id
+            if take_id != waiting["id"] and not failed:
                 return changed  # Sent before Live had our request.
             self._waiting = None
-            if waiting["action"] == "record" and self._take_id:
+            if failed:
+                waiting, self._span = None, waiting["before"][2]
+            elif waiting["action"] == "record" and self._take_id:
                 self._over.add(self._take_id)  # The bridge kept it before recording again.
         elif take_id:
             now = "playing" if self.playing else self.take
@@ -603,6 +607,10 @@ class Performance:
             if self.take == "review":
                 flash, after = self._choices.get(self._take_id, (False, 0))
                 self._tap_once("keep", int(flash), after)
+                if not after and self._take_id:
+                    # Keep puts the playhead at the start. A Record tapped right away must not plan from the end.
+                    self.song_time = self._span[0]
+                    self._located = (0, self.song_time, time.monotonic() + .5)
         elif self.take == "review" and not self.playing:
             self._tap_once("replay")
 

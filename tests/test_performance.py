@@ -242,6 +242,21 @@ class TakeTests(Take):
         self.tap("keepTake")
         self.assertEqual(self.asked()[0], "keep")
 
+    def test_a_redo_that_fails_at_once_says_why(self):
+        first = self.review()
+        self.tap("retake")
+        self.assertTrue(self.stat("review", first, message="Stop playback first."))
+        self.assertEqual((self.p.take, self.p.error), ("review", "Stop playback first."))
+        self.now += 4
+        self.p.poll()
+        self.assertEqual(self.p.error, "Stop playback first.")
+
+    def test_record_right_after_keep_plans_from_the_take(self):
+        self.review()
+        self.p.receive("/live/song/get/current_song_time", [150.0])  # Played on into the gap before Fly.
+        self.tap("keepTake")
+        self.assertEqual(self.p.snapshot()["plan"]["song"], "Blue Moon")
+
     def test_late_and_repeated_reports_change_nothing(self):
         number = self.record()
         self.assertFalse(self.stat("idle", 0))  # The poll answered before the request arrived.
