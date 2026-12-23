@@ -221,7 +221,13 @@ class DemoSongs:
             handler = getattr(self, "_do_" + kind, None)
             if not handler:
                 raise ValueError("Unknown action.")
-            return dict(ok=True, **(handler(body) or {}))
+            tap = body.get("tap")
+            if tap and tap in self.taps:  # The phone asked again: the same answer, nothing twice.
+                return dict(ok=True, **dict(self.taps[tap], song=self.now()))
+            answer = handler(body) or {}
+            if tap:
+                self.taps[tap] = answer
+            return dict(ok=True, **answer)
 
     def _reply(self):
         return dict(song=self.now())

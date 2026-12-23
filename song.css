@@ -116,7 +116,7 @@
   .title { border-right:var(--edge) }
   .tools { border-bottom:var(--edge) }
   .hero { border-bottom:0; border-right:var(--edge) }
-  .hero > div { padding:8px 12px }
+  .hero > div { padding:8px 12px; justify-content:center }
   .chart.open .panel { grid-column:1/-1; grid-row:2/-1 }
 }
 
@@ -165,4 +165,6 @@
 .chart.big .title button { grid-row:1; grid-column:1; border-bottom:var(--edge) }
 .chart.big .title #songStart { grid-column:2 }
 .chart.big .title b,.chart.big .title .meta { grid-column:1/-1; padding:0 12px; white-space:normal }
+/* A short phone with large text keeps its height for the chord. */
+@media (max-height:600px) { .chart.big .title b { -webkit-line-clamp:1 } .big-text .next .open small { display:none } }
 @media (prefers-reduced-motion:reduce) { .song *, .next * { transition:none !important; animation:none !important; scroll-behavior:auto !important } }
