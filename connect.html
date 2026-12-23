@@ -42,8 +42,16 @@ button:focus-visible,a:focus-visible,summary:focus-visible,select:focus-visible 
 #pin { font-size:26px; font-weight:500; letter-spacing:.08em; user-select:all }
 #pinLabel { font-weight:600; font-size:14px }
 #noNet { padding:44px 0 }
+#code[hidden] ~ #title { margin-top:24px }
 #version,.mono { font:500 12px "IBM Plex Mono",monospace; font-variant-numeric:tabular-nums; letter-spacing:0 }
 #version { color:#b6bcc6 }
+#camera { min-width:0 }
+#steps { text-align:left; margin:16px 0 0; padding-left:22px; color:#4d4d49; font-size:14px }
+#steps li { margin-top:6px }
+#camOn,#camOff { margin-top:16px }
+#camOn { background:#141517; color:#fff; border-color:#141517 }
+#camLines { list-style:none; margin:10px 0 0; padding:0; font-size:14px; color:#b6bcc6 }
+#camVideo { display:block; width:100%; max-height:300px; margin-top:12px; background:#000 }
 .checks { display:flex; flex-direction:column; justify-content:center; gap:20px }
 .row { border-top:1px solid #373b42; padding-top:16px }
 .row h2::before { content:""; display:inline-block; width:9px; height:9px; background:#f5b700; margin-right:10px; border-radius:50% }
@@ -82,12 +90,20 @@ details { border-bottom:1px solid #373b42; padding:4px 0 }
       <div class="roles" role="group" aria-label="Access">
         <button id="control" aria-pressed="true">Controller</button>
         <button id="band" aria-pressed="false">Band view</button>
+        <button id="camera" aria-pressed="false" hidden>Camera</button>
       </div>
       <img id="code" width="240" height="240" alt="Scan to control StageRig" hidden>
       <h2 id="noNet">Looking for a network…</h2>
       <h2 id="title">Scan with your phone</h2>
       <p id="hint">Join the same network as this PC. Keep this code private.</p>
       <select id="network" aria-label="Connection for this code" hidden></select>
+      <ol id="steps" hidden>
+        <li>Scan the code with the phone that will film. It must be in the same Wi-Fi as this PC.</li>
+        <li>Safari warns you once, because the page comes from this PC and not from the internet. Tap Show Details, then visit this website.</li>
+        <li>Tap Allow for the camera. Put the phone on its side.</li>
+      </ol>
+      <button id="camOn" hidden>Turn on the camera</button>
+      <button id="camOff" hidden>Turn off the camera</button>
       <details id="manual" hidden>
         <summary>Can’t scan? Connect manually</summary>
         <p>Type this address in the phone’s browser, then enter the PIN.</p>
@@ -102,6 +118,11 @@ details { border-bottom:1px solid #373b42; padding:4px 0 }
         <button id="fix" hidden>Check again</button></div>
       <div class="row" id="netRow"><h2 id="route">Network</h2><p id="netStatus"></p>
         <button id="allow" hidden>Allow phone connections</button></div>
+      <div class="row" id="camRow" hidden><h2>Camera phone</h2><p id="camText"></p>
+        <ul id="camLines"></ul>
+        <video id="camVideo" controls playsinline preload="metadata" hidden></video>
+        <button id="camTest">Test the camera</button>
+        <button id="camAllow" hidden>Allow the camera phone</button></div>
       <p id="rigNotice" role="alert"></p>
       <p id="feedback" role="status"></p>
       <div class="row" id="newRow" hidden><h2 id="newName"></h2><p id="newHow"></p>
@@ -133,8 +154,14 @@ details { border-bottom:1px solid #373b42; padding:4px 0 }
 </main>
 <script>
 var $ = function(id) { return document.getElementById(id); };
-var role = 'control', network = [], pins = {}, busy = false, stopped = false, looks = true, release = '', timer;
+var role = 'control', network = [], pins = {}, cam = {}, camList = '', busy = false, stopped = false, looks = true, release = '', timer;
 function showCode() {
+  var film = role === 'camera', lan = cam.addresses || [];
+  $('camera').setAttribute('aria-pressed', film);
+  $('steps').hidden = !film || !cam.on || cam.here;
+  $('camOff').hidden = !film || !cam.on;
+  $('camOn').hidden = !film || cam.on;
+  if (film) return showCamera(lan);
   var url = $('network').value;
   $('noNet').hidden = !!url;
   $('network').hidden = $('code').hidden = !url;
@@ -155,9 +182,56 @@ function showCode() {
     if ($('code').getAttribute('src') !== src) $('code').src = src;
   }
 }
+// The camera phone gets an address of its own, because browsers want a secure page for a camera.
+function showCamera(lan) {
+  $('control').setAttribute('aria-pressed', false);
+  $('band').setAttribute('aria-pressed', false);
+  $('manual').hidden = $('network').hidden = true;
+  $('noNet').hidden = !cam.on || lan.length > 0;
+  $('noNet').textContent = 'No Wi-Fi yet';
+  $('title').hidden = false;
+  $('title').textContent = cam.on ? (cam.here ? 'The camera phone is here' : 'Scan with the phone that films') : 'Film with a second phone';
+  $('hint').textContent = !cam.on ? 'Put an iPhone on a stand. It films every take by itself, and the video comes to this PC. There is nothing to install, and nothing goes online.' :
+    lan.length ? '' : 'Connect this PC to your Wi-Fi or turn on its hotspot. Bluetooth is too slow for video.';
+  $('code').hidden = !cam.on || !lan.length;
+  if (lan.length) {
+    // The address of the network that is chosen for the other phones, if the camera can use it.
+    var other = ($('network').value.match(/\/\/([\d.]+):/) || [])[1];
+    var src = '/api/qr.svg?role=camera&text=' + encodeURIComponent(lan.indexOf(other) >= 0 ? other : lan[0]);
+    $('code').alt = 'Camera QR code';
+    if ($('code').getAttribute('src') !== src) $('code').src = src;
+  }
+}
+function showFilm() {
+  $('camRow').hidden = !cam.on;
+  if (!cam.on) return;
+  var test = cam.test, running = Boolean(test && test.state === 'running');
+  $('camRow').classList.toggle('ok', cam.ready && cam.firewall_ok);
+  $('camText').textContent = cam.firewall_ok ? cam.text + (cam.ready && cam.picture ? ' ' + cam.picture + '.' : '') + ' Videos are saved in ' + cam.folder + '.' :
+    'Windows Firewall blocks the camera phone.';
+  $('camAllow').hidden = cam.firewall_ok;
+  $('camTest').hidden = !running && (!cam.ready || Boolean(test && test.state === 'sending'));
+  $('camTest').textContent = running ? 'Stop the test' : test ? 'Test again' : 'Test the camera';
+  var lines = JSON.stringify(test && test.lines || []);
+  if (lines !== camList) {
+    camList = lines;
+    $('camLines').innerHTML = '';
+    (test && test.lines || []).forEach(function(text) {
+      $('camLines').appendChild(document.createElement('li')).textContent = text;
+    });
+  }
+  var video = Boolean(test && test.video);
+  if (video === $('camVideo').hidden) {
+    $('camVideo').hidden = !video;
+    if (video) $('camVideo').src = '/api/local/camera-test.mp4?' + Date.now();
+    else $('camVideo').removeAttribute('src');
+  }
+}
 function updateNetwork(net) {
   var list = net.endpoints;
   pins = net.pins || {};
+  cam = net.camera || {};
+  $('camera').hidden = !net.camera;
   if (JSON.stringify(network) !== JSON.stringify(list)) {
     var old = $('network').value;
     $('network').innerHTML = '';
@@ -169,6 +243,7 @@ function updateNetwork(net) {
   }
   $('noNet').textContent = 'No network yet';
   showCode();
+  showFilm();
   showVersions(net.versions);
 }
 function showVersions(v) {
@@ -265,6 +340,10 @@ function action(name) {
 }
 $('control').onclick = function() { role = 'control'; showCode(); };
 $('band').onclick = function() { role = 'band'; showCode(); };
+$('camera').onclick = function() { role = 'camera'; showCode(); };
+$('camOn').onclick = $('camAllow').onclick = function() { action('camera-on'); };
+$('camOff').onclick = function() { action('camera-off'); };
+$('camTest').onclick = function() { action(cam.test && cam.test.state === 'running' ? 'camera-stop' : 'camera-test'); };
 $('network').onchange = showCode;
 $('copy').onclick = function() {
   var button = this;

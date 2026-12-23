@@ -28,8 +28,8 @@ if (-not (Test-Path -LiteralPath $python)) {
 }
 & $python -c "import sys; sys.exit(sys.version_info[:2] != (3, 12) or sys.maxsize <= 2**32)"
 if ($LASTEXITCODE) { throw 'Use Python 3.12 x64 in tools\build-env.' }
-& $python -m pip install --disable-pip-version-check --quiet 'pyinstaller==6.22.3'
-if ($LASTEXITCODE) { throw 'Could not prepare PyInstaller.' }
+& $python -m pip install --disable-pip-version-check --quiet 'pyinstaller==6.22.3' 'cryptography==51.0.1' 'cffi==2.1.1' 'pycparser==3.12'
+if ($LASTEXITCODE) { throw 'Could not prepare PyInstaller and the package for the camera.' }
 
 $source = Get-Content -Raw -LiteralPath "$root\server.py"
 if ($source -notmatch '(?m)^VERSION\s*=\s*["''](\d+\.\d+\.\d+)["'']') { throw 'Expected VERSION in server.py.' }
@@ -60,6 +60,7 @@ VSVersionInfo(ffi=FixedFileInfo(filevers=($tuple), prodvers=($tuple)), kids=[
         '--add-data',"$root\ui.html;.",'--add-data',"$root\connect.html;.",
         '--add-data',"$root\band.html;.",'--add-data',"$root\awake.js;.",'--add-data',"$root\pair.html;.",'--add-data',"$root\fonts\fonts.css;fonts",
         '--add-data',"$root\fonts\*.woff2;fonts",
+        '--add-data',"$root\camera.html;.",'--add-data',"$root\camera.js;.",'--add-data',"$root\mediabunny.mjs;.",
         '--add-data',"$root\scripts\studio_audio.py;scripts",
         '--add-data',"$root\scripts\song_audio.py;scripts",'--add-data',"$root\scripts\studio_daemon.py;scripts",
         '--add-data',"$root\studio_device.py;.",'--add-data',"$root\song.py;.",'--add-data',"$root\chords.py;.",'--add-data',"$root\song.js;.",'--add-data',"$root\song.css;.",

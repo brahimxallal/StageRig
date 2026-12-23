@@ -25,7 +25,7 @@ def rig_stub(sent):
         last_rx_mono=time.monotonic(), last_track_sig=("Keys", "Piano"),
         raw_tracks={0: {"arm": False}, 1: {"arm": True}},
         device_params={(1, 0): {"names": ["Space"]}},
-        _schedule_broadcast=Mock(),
+        _schedule_broadcast=Mock(), camera=None,
     )
 
 

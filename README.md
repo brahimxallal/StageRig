@@ -91,6 +91,18 @@ Searches go to YouTube. While online search is on, what you type in the song fie
 
 The controller QR code and PIN give full control, so keep them private. **Forget paired devices** in the pairing window disconnects every phone and makes new codes. The connection is not encrypted.
 
+## Filming with a second phone
+
+1. In the StageRig window on the PC, choose **Camera** and **Turn on the camera**. Windows asks once to allow the connection.
+2. Scan the code with the phone that will film. It has to be in the same Wi-Fi as the PC. Bluetooth is too slow for video.
+3. Safari warns you once, because the page comes from your PC and not from the internet. Tap **Show Details**, then visit the website, and allow the camera.
+
+From then on, Record films the take as well. The camera starts first, so the video covers the whole take, and it lands in `Videos\StageRig`. The video has no sound yet. If the Wi-Fi drops, the phone films on and sends the rest later, so keep its page open until it says Ready. An iPhone needs iOS 16.4 or newer.
+
+**Test the camera** in the same window films up to five minutes and shows what arrived. We tested filming with Chrome's test picture only, not with a real iPhone.
+
+The camera page uses an encrypted connection with a certificate that your PC makes for itself. It can film and send its videos, and nothing else.
+
 ## Your saved rig
 
 Snapshots, songs and settings are in `rig_data.json` next to StageRig. A copy of the last good version is kept as `rig_data.json.bak`, and Settings has Export and Import.
@@ -124,6 +136,7 @@ Uninstalling removes StageRig, Studio and its downloads, the cache and the phone
 | What | Where |
 | :--- | :--- |
 | Recordings | `Music\StageRig` |
+| Videos | `Videos\StageRig` |
 | Song list, your chords and setlists | `%LOCALAPPDATA%\StageRig\library` |
 | Saved rig | `rig_data.json` in the StageRig folder |
 | Setlists you took along | `StageRig Setlists` on the drive or in Documents |
@@ -132,7 +145,7 @@ Delete those folders yourself if you want everything gone. With the portable ver
 
 ## Run from source
 
-Python 3.9 or newer, with no other packages needed.
+Python 3.9 or newer. Only the camera phone needs another package: `pip install cryptography`.
 
 ```bash
 git clone https://github.com/brahimxallal/StageRig.git
@@ -149,6 +162,7 @@ python stagerig_app.py
 python -m unittest discover -s tests
 python tests/audit_ui.py
 python tests/ui_check.py        # needs playwright and Chrome
+python tests/camera_check.py    # the same, and cryptography
 ```
 
 ```powershell
@@ -170,6 +184,7 @@ GitHub Actions runs these on every change. On Windows it also builds the two fil
 | `studio.py`, `studio_device.py`, `scripts/studio_*.py`, `scripts/song_audio.py`, `chords.py` | Studio and the chord analysis |
 | `ui.html`, `song.js`, `song.css`, `band.html`, `connect.html`, `pair.html` | Controller, band view, pairing window and PIN page |
 | `awake.js` | Keeps phone screens on |
+| `camera.py`, `camera.html`, `camera.js`, `mediabunny.mjs` | The camera phone: its videos on the PC, its page, and the library that writes them |
 | `scripts/StageRig.iss` | Windows installer |
 
 ## Credits and license

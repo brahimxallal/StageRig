@@ -625,6 +625,7 @@
   <div id="recPanel" class="rec-panel" hidden>
     <div class="field"><label for="from">Record from</label><select id="from"><option value="start">Start of song</option><option value="playhead">Playhead</option></select></div>
     <div class="field"><label for="bars">Count-in</label><select id="bars"><option value="0">Off</option><option value="1">1 bar</option><option value="2">2 bars</option><option value="4">4 bars</option></select></div>
+    <label id="filmLabel" class="check" hidden><input type="checkbox" id="film">Film the take with the camera phone</label>
     <label id="clapLabel" class="check"><input type="checkbox" id="clapper">Flash screen and add a muted sync click on Keep</label>
   </div>
   <div id="dock" class="dock" role="group" aria-label="Transport" hidden><div id="nextLine" class="next"></div><button id="toStart" type="button">Back to start</button><button id="metro" type="button" aria-pressed="false">Metronome</button><button id="play" type="button">Play</button><button id="record" class="record" type="button">Record</button></div>
@@ -634,12 +635,14 @@
       <div class="take-text">
         <div class="take-head"><i id="takeDot" class="take-dot" aria-hidden="true"></i><span id="takeTitle"></span><span id="takeSong" class="take-song"></span></div>
         <span id="takeLine" class="take-line"></span>
+        <span id="takeFilm" class="take-line"></span>
       </div>
     </div>
     <div class="take-actions">
       <button id="takeListen" class="cta" type="button">Listen</button>
       <button id="takeKeep" class="cta primary" type="button">Keep</button>
       <button id="takeRedo" class="cta" type="button">Redo</button>
+      <button id="takeSound" class="cta" type="button">Record sound only</button>
       <button id="takeStop" class="cta record" type="button">Stop</button>
     </div>
   </div>
@@ -1829,7 +1832,7 @@ function connectPedal() {
 
 /* === Recording === */
 // "Record from" and the count-in are the player's habits, so this phone remembers them.
-var takePrefs = {from: 'start', bars: 2, clapper: false};
+var takePrefs = {from: 'start', bars: 2, clapper: false, film: true};
 try { Object.assign(takePrefs, JSON.parse(localStorage.getItem('stagerig_take'))); } catch (e) {}
 function setTakePref(key, value) {
   takePrefs[key] = value;
@@ -1839,13 +1842,21 @@ function setTakePref(key, value) {
 
 function takePhase() {
   var s = app.state, take = s.take || 'idle';
+  if (s.film_failed) return 'noFilm';
   if (take === 'review' && s.take_info && s.take_info.playing) return 'playing';
   return take === 'idle' && s.recording ? 'recording' : take;
 }
 function canClap() {
   return Boolean(app.state.demo || app.state.can_import) && !matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
-function takeCommand(type) {
+// What the camera phone is doing, for the line above Record. Empty without one.
+function filmText() {
+  var camera = app.state.camera;
+  if (!camera || !takePrefs.film) return '';
+  if (camera.state === 'sending' || camera.state === 'short') return camera.film;
+  return camera.text || (camera.ready ? 'Camera ready.' : '');
+}
+function takeCommand(type, soundOnly) {
   var onTake = /Take$|^retake$/.test(type);
   // The second tap of a double tap must not hit what the button has become.
   if (app.takeBusy || onTake && Date.now() - app.takeSince < 400) return;
@@ -1855,6 +1866,7 @@ function takeCommand(type) {
   if (type === 'recordTake' || type === 'retake') {
     intent.bars = takePrefs.bars;
     intent.clapper = app.flash = takePrefs.clapper && canClap();
+    intent.film = takePrefs.film && !soundOnly;
     if (type === 'recordTake') intent.from = takePrefs.from;
   }
   haptic(16);
@@ -1878,12 +1890,14 @@ function planText() {
   if (!s.can_record) return 'Close and reopen Ableton Live once, then record. StageRig was updated.';
   if (s.is_playing) return 'Stop playback, then tap Record.';
   if (!plan) return 'Records from the ' + (playhead ? 'playhead' : 'start of the song') + '. Tap Stop when you finish.';
+  var film = filmText();
+  film = film && ' ' + film;
   var first = barOf(playhead ? s.song_time : plan.start), song = plan.song ? plan.song + ', ' : '';
   var ends = plan.end !== null && lastBar(plan.end) >= first;
   var bars = ends ? 'bars ' + first + ' to ' + lastBar(plan.end) : 'from bar ' + first;
   var text = song ? song + bars : bars.charAt(0).toUpperCase() + bars.slice(1);
-  if (!ends) return text + '. No end found, so tap Stop when you finish.';
-  return text + (plan.sure ? '. Stops by itself.' : '. Stops after your last note.');
+  if (!ends) return text + '. No end found, so tap Stop when you finish.' + film;
+  return text + (plan.sure ? '. Stops by itself.' : '. Stops after your last note.') + film;
 }
 
 function setText(id, text) { if ($(id).textContent !== text) $(id).textContent = text; }
@@ -1902,19 +1916,25 @@ function updateTakeBar() {
   var shown = phase === 'playing' ? 'review' : phase === 'idle' || !lost ? phase : 'lost';
   if (shown !== app.takeShown) { app.takeShown = shown; app.takeSince = Date.now(); }
   $('takeBar').hidden = phase === 'idle';
-  var title = '', song = info.song || '', line = '', count = '', number = false, say = '';
+  var title = '', song = info.song || '', line = '', count = '', number = false, say = '', film = s.camera;
   if (phase !== 'idle' && lost) {
     title = app.linkDown ? 'Phone offline' : 'Live is not answering';
     song = '';
-    line = phase === 'review' ? 'Your take is waiting in Live.' :
+    line = phase === 'review' ? 'Your take is waiting in Live.' : phase === 'noFilm' ? '' :
       phase === 'playing' ? 'Playback goes on in Live by itself.' : 'Recording goes on in Live by itself.';
+    say = title + '. ' + line;
+  } else if (phase === 'noFilm') {
+    title = 'Not recording';
+    song = '';
+    line = s.film_failed;
     say = title + '. ' + line;
   } else if (phase === 'countIn') {
     var left = Math.ceil((app.countEnd - Date.now()) / 1000 * (s.tempo || 120) / 60 - 0.05);
     count = left > 0 ? String(left) : '';
     title = say = 'Counting in';
     song = '';
-    line = left > 0 ? (left === 1 ? 'beat left' : 'beats left') : 'Starting';
+    line = left > 0 ? (left === 1 ? 'beat left' : 'beats left') : film && film.state === 'asked' ? film.film : 'Starting';
+    if (left <= 0 && film && film.state === 'asked') title = say = 'Get ready';
   } else if (phase === 'recording') {
     title = say = 'Recording';
     if (typeof info.start === 'number') {
@@ -1938,14 +1958,18 @@ function updateTakeBar() {
   setText('takeLine', line);
   $('takeLine').className = 'take-line' + (number ? ' num' : '');
   setText('takeSay', say);
+  // The video of this take. While nothing is wrong, "Filming" is all there is to say.
+  setText('takeFilm', film && !lost && phase !== 'countIn' && phase !== 'noFilm' ? film.film : '');
   var waiting = phase === 'playing' || phase === 'review';
   // Listen keeps its place while the take plays, so Keep and Redo don't move under a finger.
   $('takeListen').hidden = !waiting || lost;
   $('takeListen').style.visibility = phase === 'playing' ? 'hidden' : '';
   $('takeKeep').hidden = $('takeRedo').hidden = !waiting || lost;
   $('takeStop').hidden = waiting || lost;
-  setText('takeStop', phase === 'countIn' ? 'Cancel' : 'Stop');
-  ['takeListen', 'takeKeep', 'takeRedo', 'takeStop'].forEach(function(id) { $(id).disabled = app.takeBusy; });
+  $('takeSound').hidden = phase !== 'noFilm' || lost;
+  setText('takeStop', phase === 'countIn' || phase === 'noFilm' ? 'Cancel' : 'Stop');
+  $('takeStop').classList.toggle('record', phase !== 'noFilm');
+  ['takeListen', 'takeKeep', 'takeRedo', 'takeStop', 'takeSound'].forEach(function(id) { $(id).disabled = app.takeBusy; });
 }
 
 // The take bar, and on the Song tab the bottom row and the recording options.
@@ -1970,6 +1994,8 @@ function updateTake() {
   $('bars').value = takePrefs.bars;
   $('clapLabel').hidden = !canClap();
   $('clapper').checked = takePrefs.clapper;
+  $('filmLabel').hidden = !s.camera;
+  $('film').checked = takePrefs.film;
 }
 
 $('planLine').onclick = function() { app.recordOpen = !app.recordOpen; updateTake(); };
@@ -1980,6 +2006,7 @@ $('metro').onclick = function() { perform({type:'metronome', on:!app.state.metro
 $('from').onchange = function() { setTakePref('from', this.value); };
 $('bars').onchange = function() { setTakePref('bars', Number(this.value)); };
 $('clapper').onchange = function() { setTakePref('clapper', this.checked); };
+$('film').onchange = function() { setTakePref('film', this.checked); };
 
 function openSettingsDialog() {
   request('/api/health').catch(function() { return null; }).then(function(h) {
@@ -2053,6 +2080,7 @@ $('takeStop').onclick=function(){takeCommand('stopTake');};
 $('takeKeep').onclick=function(){takeCommand('keepTake');};
 $('takeRedo').onclick=function(){takeCommand('retake');};
 $('takeListen').onclick=function(){takeCommand('replayTake');};
+$('takeSound').onclick=function(){takeCommand(app.state.take === 'review' ? 'retake' : 'recordTake', true);};
 $('cueStrip').onclick=function(){
   var now=cueState().now;
   if(now) openNotes(now);

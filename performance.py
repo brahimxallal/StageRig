@@ -31,6 +31,7 @@ def _prepare_click():
 
 
 _TAKE_TAPS = ("recordTake", "retake", "stopTake", "keepTake", "replayTake")
+FILM_WAIT = 5  # Seconds the camera phone has for its first picture.
 _TAKE_RANK = {"countIn": 0, "recording": 1, "playing": 2, "review": 2, "idle": 3}
 
 
@@ -56,6 +57,9 @@ class Performance:
         self._over = set()            # Ids that are finished. Late reports about them are ignored.
         self._told = set()            # (id, state) whose message was shown.
         self._has_takes = demo        # The bridge can run takes.
+        self._film_wait = None        # A record or redo that waits for the camera: (kind, intent, film, deadline)
+        self._film = None             # The film of the running take: [film, take id, take has begun]
+        self.film_failed = ""         # Why the camera didn't start. The player decides how to go on.
         self.reset()
         if demo:
             self.root, self.scale = 2, "Minor"
@@ -249,7 +253,8 @@ class Performance:
             "recording": self.recording,
             "metronome": self.metronome,
             "send_names": self.send_names,
-            "take": self.take,
+            "take": "countIn" if self._film_wait else self.take,
+            "film_failed": self.film_failed,
             "take_step": self.take_step,
             "take_info": None if self.take == "idle" else
             {"playing": self.playing, "song": song, "start": start, "end": None if end < 0 else end},
@@ -286,6 +291,9 @@ class Performance:
         changed = False
         if self._waiting and now >= self._waiting["deadline"]:
             self._give_up("Live didn't confirm recording. Check Live and try again.")
+            changed = True
+        if self._film_wait and now >= self._film_wait[3]:
+            self._no_film("The camera did not start.")
             changed = True
         if self.demo:
             return changed
@@ -505,6 +513,13 @@ class Performance:
             self.take_step += 1
             self._tapped = None
         self.take, self.playing, self._take_id = take, playing, take_id
+        if self._film and not self._waiting:
+            if take_id == self._film[1] and take in ("recording", "review"):
+                self._film[2] = True
+            if take not in ("countIn", "recording"):
+                film, _, begun = self._film
+                self._film = None
+                self.rig.camera.cut(film, begun)  # A take that was cancelled while counting in leaves no video.
 
     def _give_up(self, message):
         """Live did not take a record or redo: show what was there before."""
@@ -529,6 +544,47 @@ class Performance:
         else:
             return False
         return True
+
+    # --- The camera phone ---
+    # Its first picture comes before Live counts in, so the video always covers the whole take.
+
+    def _film_first(self, kind, intent):
+        """True if this record or redo has to wait for the camera."""
+        camera = self.rig.camera
+        if intent.get("film") is not True or not camera or not camera.expected():
+            return False
+        trouble = camera.trouble()
+        if trouble:
+            self._no_film(trouble)
+            return True
+        song = self._span[2] if kind == "retake" else self._plan("start")["name"]
+        self._film_wait = (kind, intent, camera.roll(song), time.monotonic() + FILM_WAIT)
+        self.take_step += 1
+        return True
+
+    def _no_film(self, why):
+        self._stop_waiting()
+        self.film_failed = why
+        self.take_step += 1
+
+    def _stop_waiting(self):
+        if self._film_wait:
+            film, self._film_wait = self._film_wait[2], None
+            self.rig.camera.cut(film, False)
+
+    def film_started(self, film):
+        """The camera is filming. Everything is checked again, because Live may have moved on meanwhile."""
+        if not self._film_wait or self._film_wait[2] != film:
+            return
+        kind, intent, _, _ = self._film_wait
+        self._film_wait = None
+        try:
+            self._begin(kind, intent, film)
+        except ValueError as e:
+            self.error = str(e)
+        if not self._film:
+            self.rig.camera.cut(film, False)
+        self.take_step += 1
 
     # --- Taps ---
 
@@ -562,8 +618,9 @@ class Performance:
             self._ask("/stagerig/take", "keep", 1, after)
             return True
 
-    def _start_take(self, action, values, span, choices):
+    def _start_take(self, action, values, span, choices, film):
         """Send record or redo and show the count-in at once."""
+        self._film = film and [film, self._request + 1, False]
         before = (self.take, self.playing, self._span)
         self.error = ""
         self._count_end = 0.0
@@ -588,21 +645,17 @@ class Performance:
     def _take_tap(self, kind, intent):
         if "step" in intent and intent["step"] != self.take_step:
             return  # Tapped on an old picture.
-        rolling = self.take in ("countIn", "recording")
-        if kind == "recordTake":
-            if rolling:
-                return
-            self._record(intent)
-        elif kind == "retake":
-            if rolling:
-                return
-            if self.take != "review":
-                raise ValueError("There is no take to redo.")
-            flash = self._flash_wanted(intent)
-            after = self._choices.get(self._take_id, (False, 0))[1]
-            self._start_take("redo", (self._bars(intent),), self._span, (flash, after))
+        rolling = self.take in ("countIn", "recording") or self._film_wait
+        if kind in ("recordTake", "retake"):
+            if not rolling:
+                self.film_failed = ""
+                self._begin(kind, intent)
         elif kind == "stopTake":
-            if rolling or self.playing:
+            if self._film_wait or self.film_failed:
+                self._stop_waiting()
+                self.film_failed = ""
+                self.take_step += 1
+            elif rolling or self.playing:
                 self._tap_once("stop")
         elif kind == "keepTake":
             if rolling:
@@ -617,7 +670,19 @@ class Performance:
         elif self.take == "review" and not self.playing:
             self._tap_once("replay")
 
-    def _record(self, intent):
+    def _begin(self, kind, intent, film=None):
+        """Check a record or redo, let the camera go first, then start it."""
+        if kind == "retake":
+            if self.take != "review":
+                raise ValueError("There is no take to redo.")
+            flash = self._flash_wanted(intent)
+            after = self._choices.get(self._take_id, (False, 0))[1]
+            if film or not self._film_first(kind, intent):
+                self._start_take("redo", (self._bars(intent),), self._span, (flash, after), film)
+        else:
+            self._record(intent, film)
+
+    def _record(self, intent, film):
         if not self.can_record:
             raise ValueError("Close and reopen Ableton Live once, then record. StageRig was updated.")
         if self.rig.is_playing and not self.playing:
@@ -627,12 +692,14 @@ class Performance:
         bars = self._bars(intent)
         flash = self._flash_wanted(intent)
         origin = "playhead" if intent.get("from") == "playhead" else "start"
+        if not film and self._film_first("recordTake", intent):
+            return
         plan = self._plan(origin)
         start = self.song_time if plan["start"] < 0 else plan["start"]
         self._move_on()
         values = (plan["start"], plan["end"], plan["limit"], plan["quiet"], bars)
         self._start_take("record", values, (start, plan["end"], plan["name"]),
-                         (flash, int(origin == "playhead")))
+                         (flash, int(origin == "playhead")), film)
 
     def _stop(self):
         if self._has_takes and (self.take in ("countIn", "recording") or self.playing):
@@ -648,6 +715,8 @@ class Performance:
             if number:
                 self._over.add(number)
         self._waiting = None
+        self._stop_waiting()
+        self.film_failed = ""
         self._set_take("idle", False, self._take_id)
         self.recording = False
         self._send("/live/song/set/record_mode", 0)
@@ -657,7 +726,7 @@ class Performance:
 
     def _busy(self):
         # With the bridge, record armed in Live while stopped is no take: Play switches it off.
-        return self.take in ("countIn", "recording") or (
+        return self._film_wait or self.take in ("countIn", "recording") or (
             self.recording and (self.rig.is_playing or not self._has_takes))
 
     def perform(self, intent):

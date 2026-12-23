@@ -1,0 +1,620 @@
+"""The camera phone: a second phone that films every take and sends the video to this PC.
+
+Browsers hand out a camera only to a secure page, so the camera page has an HTTPS port of its own. The pages for
+playing stay as they are. Until somebody turns the camera on in the StageRig window, nothing here opens a port,
+starts a thread or writes a file.
+"""
+
+import datetime
+import errno
+import ipaddress
+import json
+import math
+import os
+import re
+import secrets
+import shutil
+import threading
+import time
+from pathlib import Path
+
+POLL = 5.0          # Seconds a question of the phone waits for news.
+SILENT = 8.0        # A phone that has said nothing for longer is out of reach.
+PATIENCE = 600.0    # How long the PC waits for the rest of a video.
+TEST_SECONDS = 300
+PIECE = 2 * 1024 * 1024
+ROOM = 1024 ** 3    # Bytes that must be free on the disk before filming.
+FILM_LIMIT = 8 * 1024 ** 3
+DAYS = 820          # Apple refuses certificates that are valid for more than 825 days.
+
+# What the player reads on the phone they play with, while the camera phone can't film.
+TROUBLE = {
+    "asking": "Tap Allow on the camera phone.",
+    "denied": "The camera phone may not use its camera. Its page says what to do.",
+    "taken": "Another app uses the camera. Close it on the camera phone.",
+    "old": "The camera phone needs iOS 16.4 or newer.",
+    "hidden": "Open the StageRig page on the camera phone again.",
+    "broken": "The camera stopped working. Reload the page on the camera phone.",
+    "away": "The camera phone does not answer. Check its Wi-Fi and its StageRig page.",
+    "full": "The disk of the PC is almost full. Free 1 GB to film.",
+    "blocked": "The PC may not save videos. The StageRig window shows the folder.",
+}
+CODECS = {"avc": "H.264", "vp9": "VP9", "av1": "AV1"}
+# Why a video is shorter than its take.
+WHY = {
+    "hidden": "The camera phone left the page.",
+    "ended": "The phone took its camera away.",
+    "memory": "The Wi-Fi was too slow, and the phone ran out of room.",
+    "error": "The phone could not go on filming.",
+    "closed": "The page on the camera phone was closed.",
+    "lost": "The camera phone did not come back.",
+    "restart": "StageRig was started again.",
+}
+
+
+def make_certificate(path, addresses, now=None):
+    """Write this PC's own certificate and key to one file, and say whether the file is new.
+
+    It names only addresses of this PC and can't vouch for anybody else. Addresses add up, because a phone asks
+    again about every new certificate.
+    """
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    path = Path(path)
+    wanted = [str(ipaddress.ip_address(a)) for a in addresses]
+    key, known = None, []
+    try:
+        old = path.read_bytes()
+        key = serialization.load_pem_private_key(old, None)
+        certificate = x509.load_pem_x509_certificate(old)
+        names = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        known = [str(a) for a in names.get_values_for_type(x509.IPAddress)]
+        # Older versions of the package only have the time without a zone.
+        ends = getattr(certificate, "not_valid_after_utc", None) or certificate.not_valid_after.replace(
+            tzinfo=datetime.timezone.utc)
+        if set(wanted) <= set(known) and ends - now > datetime.timedelta(days=30):
+            return False
+    except (OSError, ValueError, x509.ExtensionNotFound):
+        pass
+    key = key or ec.generate_private_key(ec.SECP256R1())
+    names = list(dict.fromkeys(wanted + known))[:32] or ["127.0.0.1"]
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "StageRig camera")])
+    certificate = (
+        x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(days=1))
+        .not_valid_after(now + datetime.timedelta(days=DAYS - 1))
+        .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address(a)) for a in names]), False)
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), True)
+        .add_extension(x509.KeyUsage(True, False, False, False, False, False, False, False, False), True)
+        .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), False)
+        .sign(key, hashes.SHA256()))
+    _write_private(path, key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                           serialization.NoEncryption())
+                   + certificate.public_bytes(serialization.Encoding.PEM))
+    return True
+
+
+def _write_private(path, data):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    part = path.with_suffix(".tmp")
+    with open(part, "wb", opener=lambda p, f: os.open(p, f, 0o600)) as out:
+        out.write(data)
+    os.replace(part, path)
+
+
+def fit_clock(samples):
+    """Where the phone's clock stands on the PC's: (seconds at phone 0, seconds per phone second, how unsure).
+
+    Each sample is (phone ms, PC seconds, ms for there and back). A trip over Wi-Fi can only be late, so the quickest
+    one of every five seconds counts. A line through those takes out that two clocks never run equally fast.
+    """
+    best = {}
+    for phone, pc, trip in samples:
+        slot = int(phone // 5000)
+        if trip >= 0 and (slot not in best or trip < best[slot][2]):
+            best[slot] = (phone / 1000, pc, trip / 1000)
+    if not best:
+        return None
+    quickest = min(trip for _, _, trip in best.values())
+    good = [s for s in best.values() if s[2] <= quickest * 3 + .004]
+    middle = sum(s[0] for s in good) / len(good)
+    rate, offset = 1.0, min(good, key=lambda s: s[2])
+    offset = offset[1] - offset[0]
+    if len(good) >= 4 and max(s[0] for s in good) - min(s[0] for s in good) >= 20:
+        ahead = [s[1] - s[0] for s in good]
+        mean = sum(ahead) / len(ahead)
+        spread = sum((s[0] - middle) ** 2 for s in good)
+        slope = sum((s[0] - middle) * (a - mean) for s, a in zip(good, ahead)) / spread
+        if abs(slope) < .0005:
+            rate, offset = 1 + slope, mean - slope * middle
+    off = max(abs(offset + rate * s[0] - s[1]) for s in good)
+    return offset, rate, max(quickest / 2, off)
+
+
+def _clock_text(seconds):
+    return f"{int(seconds) // 60}:{int(seconds) % 60:02d}"
+
+
+def _size_text(size):
+    return f"{size / 1e9:.1f} GB" if size >= 1e9 else f"{max(1, round(size / 1e6))} MB"
+
+
+def _number(value, low, high, fallback=0.0):
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return fallback
+    return min(high, max(low, value))
+
+
+class Film:
+    """One video on its way from the phone to this PC."""
+
+    def __init__(self, key, part, title="", test=False):
+        self.key, self.part, self.title, self.test = key, Path(part), title or "", test
+        self.lock = threading.Lock()  # For the file, so that writing never holds up the rest.
+        self.state = "asked"          # asked, filming, sending, then done, short or gone
+        self.adopted = False          # From before a restart of StageRig.
+        self.size = 0
+        self.total = 0
+        self.seconds = 0.0            # How much of the video is here.
+        self.began = time.monotonic()
+        self.cut = 0.0
+        self.heard = time.monotonic()
+        self.wall = time.time() - time.perf_counter()
+        self.page = ""                # The page that makes it.
+        self.path = None
+        self.why = ""                 # Set if it is shorter than its take.
+        self.took = 0.0               # Seconds from the end of the take to the whole video.
+        self.facts = {}
+
+    def write(self, at, data, seconds):
+        """Add a piece if it is the next one. Returns the size so far, which tells the phone where to go on."""
+        with self.lock:
+            if self.state in ("done", "short", "gone") or at != self.size or self.size + len(data) > FILM_LIMIT:
+                return self.size
+            self.part.parent.mkdir(parents=True, exist_ok=True)
+            with open(self.part, "r+b" if self.part.exists() else "wb") as out:
+                out.seek(at)
+                try:
+                    out.write(data)
+                    out.flush()
+                except OSError:
+                    out.truncate(at)
+                    raise
+            self.size += len(data)
+            self.seconds = max(self.seconds, seconds)
+            return self.size
+
+
+class Camera:
+    """What the camera phone should do, what it says, and the videos it sends. server.py speaks HTTPS for it."""
+
+    def __init__(self, folder, places, changed=lambda: None, started=lambda key: None,
+                 log=lambda *a, **more: None):
+        self.folder = Path(folder)
+        self.places = [Path(p) for p in places]  # Where videos may go, best first.
+        self.videos = self.places[0]
+        self.changed, self.started, self.log = changed, started, log
+        self.cond = threading.Condition()
+        self.on = False
+        self.code = ""
+        self.error = ""        # Why it could not be turned on.
+        # Goes up with every change the phone has to hear about, and never back when StageRig starts again.
+        self.number = int(time.time())
+        self.page = self.phone = ""
+        self.heard = -math.inf
+        self.told = {}         # What the phone said last.
+        self.roll_key = None   # The film the phone should be making now.
+        self.films = {}        # Films that are not complete yet, oldest first.
+        self.ended = []        # Keys of the last films that are complete.
+        self.last = None       # The last film of a take, for its result.
+        self.test = None
+        self.stuck = ""        # "full" or "blocked" while videos can't be saved.
+        self._room_checked = -math.inf
+        self._shown = None
+
+    # --- Turning on and off ---
+
+    @staticmethod
+    def was_on(folder):
+        try:
+            return json.loads(Path(folder, "camera.json").read_text("ascii")).get("on") is True
+        except (OSError, ValueError, AttributeError):
+            return False
+
+    def open(self, addresses):
+        """Get the code and the certificate ready. Returns the certificate's path."""
+        try:
+            code = json.loads((self.folder / "camera.json").read_text("ascii"))["code"]
+            if re.fullmatch(r"[\w-]{24}", code):
+                self.code = code
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        self.code = self.code or secrets.token_urlsafe(18)
+        certificate = self.certificate
+        make_certificate(certificate, addresses)
+        self._find_place()
+        self._adopt()
+        self.on = True
+        self._save()
+        return certificate
+
+    @property
+    def certificate(self):
+        return self.folder / "certificate.pem"
+
+    def close(self):
+        """The player turned the camera off."""
+        with self.cond:
+            self.on = False
+            self._forget_phone()
+        self._save()
+        self.changed()
+
+    def forget(self):
+        """Every phone has to scan again."""
+        with self.cond:
+            self.code = secrets.token_urlsafe(18)
+            self._forget_phone()
+        self._save()
+        self.changed()
+
+    def _forget_phone(self):
+        self.page = self.phone = ""
+        self.heard = -math.inf
+        self.told = {}
+        self._news()
+
+    def _save(self):
+        _write_private(self.folder / "camera.json", json.dumps({"on": self.on, "code": self.code}).encode("ascii"))
+
+    def _find_place(self):
+        """Windows can keep unknown apps out of the Videos folder. Then the next place has to do."""
+        for place in self.places:
+            try:
+                place.mkdir(parents=True, exist_ok=True)
+                probe = place / "StageRig.tmp"
+                probe.write_bytes(b"")
+                probe.unlink()
+                self.videos = place
+                return
+            except OSError as e:
+                self.log("camera-folder", error=type(e).__name__)
+        self.stuck = "blocked"
+
+    def _adopt(self):
+        """Videos that were on their way when StageRig stopped. The phone may still have the rest."""
+        for note in sorted(self.videos.glob("*.part.json")):
+            part = note.with_suffix("")
+            try:
+                about = json.loads(note.read_text("utf-8"))
+                film = Film(str(about["key"]), part, str(about["title"]))
+                film.size = part.stat().st_size if part.exists() else 0
+                film.state, film.adopted = "sending", True
+                film.seconds = _number(about.get("seconds"), 0, 86400)
+                self.films[film.key] = film
+            except (OSError, ValueError, KeyError, TypeError):
+                note.unlink()
+
+    def _note(self, film):
+        """A few words next to an unfinished video, for a start of StageRig that knows nothing about it."""
+        if not film.test:
+            note = Path(str(film.part) + ".json")
+            note.write_text(json.dumps({"key": film.key, "title": film.title, "seconds": film.seconds}), "utf-8")
+
+    def _news(self):
+        self.number += 1
+        self.cond.notify_all()
+
+    # --- For the take ---
+
+    def here(self):
+        return self.on and time.monotonic() - self.heard < SILENT
+
+    def expected(self):
+        """A phone is set up to film. Someone who closed its page doesn't want a video."""
+        return self.on and bool(self.page) and self.told.get("state") != "left"
+
+    def trouble(self):
+        """Why the phone can't film now, in the player's words. Empty if it can."""
+        state = self.told.get("state", "")
+        if not self.here():
+            return TROUBLE["hidden" if state == "hidden" else "away"]
+        self._check_room()
+        return TROUBLE.get(state) or TROUBLE.get(self.stuck, "")
+
+    def _check_room(self):
+        now = time.monotonic()
+        if now - self._room_checked < 5:
+            return
+        self._room_checked = now
+        try:
+            free = shutil.disk_usage(self.videos).free
+        except OSError:
+            return  # It can still be made, and writing says what is wrong.
+        if free < ROOM:
+            self.stuck = "full"
+        elif not self.films:  # Otherwise the next piece of a video shows whether it can be saved again.
+            self.stuck = ""
+
+    def roll(self, title="", test=False):
+        """Ask the phone to film. It answers through started(key) once its first picture is in the video."""
+        with self.cond:
+            if self.roll_key:
+                self._cut(self.roll_key, True)
+            key = secrets.token_hex(8)
+            folder = self.folder if test else self.videos
+            film = Film(key, folder / ("test.part" if test else f"{key}.part"), title, test)
+            if test:
+                for old in (film.part, film.part.with_suffix(".mp4")):
+                    old.unlink(missing_ok=True)
+                self.test = film
+            else:
+                self.last = film
+            self.films[key] = film
+            self.roll_key = key
+            self._news()
+        self.changed()
+        return key
+
+    def cut(self, key, keep=True):
+        """The take is over. Without keep nothing of the video stays."""
+        with self.cond:
+            self._cut(key, keep)
+        self.changed()
+
+    def _cut(self, key, keep):
+        if self.roll_key == key:
+            self.roll_key = None
+        film = self.films.get(key)
+        if film:
+            film.cut = film.heard = time.monotonic()
+            if keep and film.state != "asked":
+                film.state = "sending"
+            else:
+                self._drop(film)
+        self._news()
+
+    def _drop(self, film):
+        with film.lock:
+            film.state = "gone"
+            self.films.pop(film.key, None)
+            if self.last is film:
+                self.last = None
+            for path in (film.part, Path(str(film.part) + ".json")):
+                try:
+                    path.unlink()
+                except OSError:
+                    pass
+
+    def tick(self):
+        """Once a second."""
+        now = time.monotonic()
+        test = self.test
+        if test and test.key == self.roll_key and now - test.began > TEST_SECONDS:
+            self.cut(test.key)
+        for film in list(self.films.values()):
+            if film.state == "sending" and now - film.heard > PATIENCE:
+                self._finish(film, "lost")
+        view = self.view()
+        if view != self._shown:
+            self._shown = view
+            self.changed()
+
+    def busy(self):
+        return bool(self.films)
+
+    # --- What the phone says ---
+
+    def talk(self, body):
+        """The phone tells how it is, and gets what it should do. With "wait" the answer comes when there is news."""
+        page, phone = (str(body.get(k, ""))[:40] for k in ("page", "phone"))
+        begun = closed = None
+        with self.cond:
+            if page and (body.get("hello") is True or not self.page):  # Or StageRig was started again.
+                rolling = self.films.get(self.roll_key)
+                if rolling and phone != self.phone and rolling.state == "filming" and self.here():
+                    return {"elsewhere": True, "filming": True}
+                if phone == self.phone and page != self.page:
+                    # The page was loaded again, and what the old one had not sent is gone.
+                    closed = [f for f in self.films.values() if f.state != "asked" and not f.adopted]
+                self.page, self.phone = page, phone
+                self.log("camera-phone")
+                self._news()
+            elif not page or page != self.page:
+                return {"elsewhere": True}
+            if body.get("state") == "left":
+                closed = [f for f in self.films.values() if f.page == page]
+            self.heard = time.monotonic()
+            if "state" in body:
+                self.told = {
+                    "state": str(body["state"])[:20], "browser": str(body.get("browser", ""))[:200],
+                    "width": int(_number(body.get("width"), 0, 10000)),
+                    "height": int(_number(body.get("height"), 0, 10000)),
+                    "fps": round(_number(body.get("fps"), 0, 1000)), "codec": str(body.get("codec", ""))[:10]}
+            film = self.films.get(str(body.get("rolling", "")))
+            if film and film.state == "asked":
+                film.state, film.page = "filming", page
+                begun = film
+        for film in closed or ():
+            if film.key == self.roll_key:
+                with self.cond:
+                    self.roll_key = None
+            self._finish(film, "closed")
+        if begun:
+            self._note_quietly(begun)
+            if not begun.test:
+                self.started(begun.key)
+        self.changed()
+        if body.get("wait") is True:
+            until = time.monotonic() + POLL
+            with self.cond:
+                while self.number == body.get("seen") and page == self.page and time.monotonic() < until:
+                    self.cond.wait(max(0.0, until - time.monotonic()))
+                if page != self.page:
+                    return {"elsewhere": True}
+        with self.cond:
+            return {"seen": self.number, "roll": self.roll_key, "films": list(self.films)}
+
+    def _note_quietly(self, film):
+        try:
+            film.part.parent.mkdir(parents=True, exist_ok=True)
+            self._note(film)
+        except OSError as e:
+            self.log("camera-note", error=type(e).__name__)
+
+    def piece(self, key, at, data, seconds=0, total=0):
+        """Add a piece of a film. Returns (size so far, reason it was not saved). None if this PC doesn't want the film any more."""
+        film = self.films.get(key)
+        if not film:
+            return None
+        film.heard = time.monotonic()
+        film.total = max(film.total, total)  # The phone knows it once it has stopped.
+        try:
+            size = film.write(at, data, _number(seconds, 0, 86400))
+        except OSError as e:
+            self.stuck = "full" if e.errno == errno.ENOSPC else "blocked"
+            self.log("camera-write", error=type(e).__name__)
+            return film.size, self.stuck
+        self.stuck = ""
+        return size, ""
+
+    def done(self, body):
+        """The phone has sent a whole film. Returns like piece()."""
+        key = str(body.get("key", ""))
+        film = self.films.get(key)
+        if not film:
+            return (0, "") if key in self.ended else None
+        size = int(_number(body.get("size"), 0, FILM_LIMIT))
+        film.total, film.heard = size, time.monotonic()
+        if film.size != size:
+            return film.size, "more"
+        numbers = {k: _number(body.get(k), 0, 1e9) for k in ("seconds", "width", "height", "frames", "skipped", "pause")}
+        film.seconds = numbers["seconds"]
+        samples = [s for s in body.get("clock") or () if isinstance(s, list) and len(s) == 3
+                   and all(_number(n, -1e15, 1e15, None) is not None for n in s)][:4000]
+        clock = fit_clock(samples)
+        film.facts = {k: int(v) if k != "seconds" and k != "pause" else v for k, v in numbers.items()}
+        film.facts.update(title=film.title, codec=str(body.get("codec", ""))[:10])
+        if clock:
+            offset, rate, unsure = clock
+            began = offset + rate * _number(body.get("began"), -1e15, 1e15) / 1000
+            jumped = abs(time.time() - time.perf_counter() - film.wall)
+            film.facts.update(began=began + film.wall, unsure=round(unsure, 4), rate=rate, steady=jumped < .01)
+        why = str(body.get("why", ""))
+        self._finish(film, why if why in WHY else "restart" if film.adopted and not film.cut else "")
+        return size, ""
+
+    # --- The finished file ---
+
+    def _finish(self, film, why=""):
+        """Give a video its name. With a reason it is shorter than its take."""
+        with film.lock:
+            if film.key not in self.films or film.state in ("done", "short", "gone"):
+                return
+            if film.size and film.seconds:
+                try:
+                    film.path = film.part.with_suffix(".mp4") if film.test else self._free_name(film.title)
+                    os.replace(film.part, film.path)
+                    if not film.test:
+                        Path(str(film.part) + ".json").unlink(missing_ok=True)
+                        film.path.with_suffix(".json").write_text(json.dumps(
+                            dict(film.facts, seconds=film.seconds, whole=not why), indent=1), "utf-8")
+                except OSError as e:
+                    self.log("camera-name", error=type(e).__name__)
+                    film.path = film.path if film.path and film.path.exists() else film.part
+                film.state = "short" if why else "done"
+            else:
+                film.state = "short"
+                why = why or "error"
+            film.why = why
+            film.took = time.monotonic() - (film.cut or time.monotonic())
+        with self.cond:
+            self.films.pop(film.key, None)
+            self.ended = (self.ended + [film.key])[-20:]
+            self._news()
+        self.log("camera-film", state=film.state, why=why, seconds=round(film.seconds, 1), size=film.size)
+        self.changed()
+
+    def _free_name(self, title):
+        words = " ".join(re.sub(r'[\x00-\x1f\x7f\\/:*?"<>|]+', " ", title).split()).strip(" .")[:80] or "Take"
+        name = time.strftime("%Y-%m-%d %H-%M ") + words
+        path, n = self.videos / f"{name}.mp4", 2
+        while path.exists():
+            path, n = self.videos / f"{name} {n}.mp4", n + 1
+        return path
+
+    # --- What people see ---
+
+    def view(self):
+        """For the phones of the player: whether the camera can film, and what became of the last video."""
+        if not self.on or not (self.last or self.expected()):
+            return None
+        trouble = self.trouble() if self.expected() else ""
+        return {"ready": self.expected() and not trouble, "text": trouble,
+                "film": self._film_text(self.last) if self.last else "",
+                "state": self.last.state if self.last else ""}
+
+    def _film_text(self, film):
+        away = not self.here()
+        if film.state == "asked":
+            return "Starting the camera"
+        if film.state == "filming":
+            return "The camera phone is out of reach. It films on and sends the video later." if away else "Filming"
+        if film.state == "sending":
+            if self.stuck:
+                return "The PC can't save the video. Free some space on its disk, and the rest comes by itself."
+            if away:
+                return "The camera phone is out of reach. The rest of the video comes when it is back."
+            share = f", {min(99, 100 * film.size // film.total)} %" if film.total else ""
+            return "Saving the video" + share
+        if film.state == "done":
+            return "Video saved"
+        if film.size:
+            return f"The video ends at {_clock_text(film.seconds)}. {WHY[film.why]}"
+        return f"No video of this take. {WHY[film.why]}"
+
+    def window(self):
+        """For the StageRig window on the PC."""
+        out = {"on": self.on, "error": self.error, "here": self.here(), "text": "", "test": None, "ready": False}
+        if not self.on:
+            return out
+        out["ready"] = self.expected() and not self.trouble()
+        out["text"] = "Ready to film." if out["ready"] else self.trouble() if self.expected() else \
+            "Scan the code with the phone that will film."
+        out["folder"] = str(self.videos)
+        if self.told.get("width") and out["here"]:
+            out["picture"] = f"{self.told['width']} × {self.told['height']}, {self.told['fps']} pictures a second"
+        if self.test and self.test.state != "gone":
+            out["test"] = self._test_view(self.test)
+        return out
+
+    def _test_view(self, film):
+        if film.state == "asked":
+            return {"state": "running", "lines": ["Starting the camera"]}
+        if film.state == "filming":
+            return {"state": "running", "lines": [
+                f"Filming, {_clock_text(time.monotonic() - film.began)}. {_size_text(film.size)} are here.",
+                f"It stops by itself after {TEST_SECONDS // 60} minutes. That is the best test. You can stop earlier."]}
+        if film.state == "sending":
+            return {"state": "sending", "lines": [self._film_text(film)]}
+        facts = film.facts
+        lines = ["The whole video arrived." if film.state == "done" else self._film_text(film)]
+        if facts:
+            frames, seconds = facts["frames"], max(.1, facts["seconds"])
+            lines += [
+                f"Length {_clock_text(seconds)}, {_size_text(film.size)}, ready {max(0, film.took):.0f} s after the stop.",
+                f"Picture {facts['width']} × {facts['height']}, {frames / seconds:.1f} pictures a second, {CODECS.get(facts['codec'], facts['codec'])}.",
+                f"{facts['skipped']} pictures left out. The longest pause was {facts['pause']:.2f} s.",
+                f"The clocks of phone and PC agree to {facts['unsure'] * 1000:.0f} ms." if "unsure" in facts
+                else "The clocks of phone and PC could not be compared."]
+        browser = self.told.get("browser", "")
+        # Safari no longer tells the version of iOS, but its own number is the same.
+        phone = re.search(r"(Android) (\d+)|Version/([\d.]+).*(Safari)", browser)
+        if phone:
+            lines.append(f"Phone: {phone[1] or phone[4]} {phone[2] or phone[3]}.")
+        return {"state": film.state, "lines": lines, "video": bool(film.path)}

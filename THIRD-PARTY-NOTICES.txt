@@ -16,6 +16,15 @@ Python 3.12, the latest 3.12 release on the build machine
 PyInstaller 6.22.3, start program
   GPL version 2 or later, with an exception that allows it in programs under any license.
   https://github.com/pyinstaller/pyinstaller
+cryptography 51.0.1, makes the certificate for the camera page
+  Apache 2.0 or BSD 3-Clause. https://github.com/pyca/cryptography
+  It contains OpenSSL (Apache 2.0) and uses cffi 2.1.1 (MIT No Attribution,
+  https://github.com/python-cffi/cffi) and pycparser 3.12 (BSD 3-Clause,
+  https://github.com/eliben/pycparser).
+Mediabunny 1.66.8, writes the video on the camera phone (mediabunny.mjs, unchanged)
+  Mozilla Public License 2.0, Copyright (c) 2026-present, Vanilagy and contributors.
+  Source code: https://github.com/Vanilagy/mediabunny/tree/v1.66.8
+  The license: https://mozilla.org/MPL/2.0/
 Inno Setup 7, in StageRig-Setup.exe only
   Inno Setup License. https://github.com/jrsoftware/issrc
 AbletonOSC, commit 0ca68214bd62c9b5cb641ca34006cfd70ba94430

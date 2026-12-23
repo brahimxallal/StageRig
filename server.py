@@ -11,6 +11,7 @@ import re
 import secrets
 import shutil
 import socket
+import ssl
 import struct
 import subprocess
 import sys
@@ -24,6 +25,7 @@ from pathlib import Path
 
 import ableton_setup
 import live_picture
+from camera import PIECE, Camera, make_certificate
 from demo_songs import DemoSongs
 from library import atomic_write_json
 from new_version import ALONE, BUSY, CLOSED, IDLE, NewVersion
@@ -563,6 +565,7 @@ class RigController:
     heard = 0.0  # When the position that was last sent arrived.
     song_seq = library_rev = band_song = None  # What the phones have been told about songs.
     versions = None  # Brings StageRig up to date. The demo never does.
+    camera = None    # The camera phone, once somebody has turned it on.
     touched = -60.0  # When a phone last asked for something.
 
     def __init__(self):
@@ -881,6 +884,11 @@ class RigController:
         # May be called with the lock held, so it only wakes the broadcasting thread.
         songs.changed = lambda what: self._changed.set()
         songs.log = lambda error, **more: obs.record_error("songs", error, **more)
+
+    def film_started(self, film: str) -> None:
+        with self.lock:
+            self.performance.film_started(film)
+        self._schedule_broadcast(immediate=True)
 
     def song_now(self, role="control") -> dict:
         with self.lock:
@@ -1257,11 +1265,12 @@ class RigController:
         except Exception as exc:
             obs.record_error("transport-poll", exc)
         self.tell_songs("poll")
-        try:
-            if self.versions:
-                self.versions.tick()
-        except Exception as exc:
-            obs.record_error("update", exc)  # The checks below matter more.
+        for name, part in (("update", self.versions), ("camera", self.camera)):
+            try:
+                if part:
+                    part.tick()
+            except Exception as exc:
+                obs.record_error(name, exc)  # The checks below matter more.
         if DEMO or tick % 3:
             return
         self._retry_load()
@@ -1414,6 +1423,7 @@ class RigController:
             buses, tracks = self._build_buses_and_tracks()
             return {
                 **self.performance.snapshot(),
+                "camera": self.camera and self.camera.view(),
                 "demo": DEMO,
                 "page": self.page,
                 "storage_error": self.storage_error,
@@ -1680,12 +1690,13 @@ class RigController:
         """How much StageRig may do by itself now, without anybody noticing. For new_version.py."""
         live = self.connected or ableton_setup.live_running()
         music = self.is_playing or self.performance.recording or self.performance.take != "idle"
-        if live and music or time.monotonic() - self.touched < 60 or self._songs_at_work():
+        if (live and music or time.monotonic() - self.touched < 60 or self._songs_at_work()
+                or self.camera and self.camera.busy()):
             return BUSY
         if live or HTTP_PORT != 8765:  # Setup finds StageRig only on its usual port.
             return IDLE
         with self.sse_lock:
-            return CLOSED if self.sse_clients else ALONE
+            return CLOSED if self.sse_clients or self.camera and self.camera.here() else ALONE
 
     def health(self) -> dict:
         with self.lock:
@@ -2011,6 +2022,54 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             shutil.copyfileobj(stream, self.wfile)
 
+    def _test_camera(self, start: bool) -> dict:
+        camera = rig.camera
+        if not camera:
+            return {"ok": False, "error": "Turn the camera on first."}
+        running = camera.test and camera.test.key == camera.roll_key
+        if start and not running:
+            with rig.lock:
+                error = "Finish the take first." if rig.performance.take in ("countIn", "recording") else \
+                    "" if camera.expected() and not camera.trouble() else \
+                    camera.trouble() if camera.expected() else "Scan the code with the camera phone first."
+                if error:
+                    return {"ok": False, "error": error}
+                camera.roll(test=True)
+        elif not start and running:
+            camera.cut(camera.test.key)
+        return {"ok": True}
+
+    def _send_video(self, path: Path):
+        """Browsers ask for a part of a video at a time, and Safari plays none without that."""
+        with path.open("rb") as stream:
+            size = os.fstat(stream.fileno()).st_size
+            asked = re.fullmatch(r"bytes=(\d+)-(\d*)", self.headers.get("Range", ""))
+            first = int(asked[1]) if asked else 0
+            last = min(size - 1, int(asked[2] or size - 1)) if asked else size - 1
+            if first > last:
+                self.send_response(416)
+                self.send_header("Content-Range", f"bytes */{size}")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+                return
+            self.send_response(206 if asked else 200)
+            if asked:
+                self.send_header("Content-Range", f"bytes {first}-{last}/{size}")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Type", "video/mp4")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Length", str(last + 1 - first))
+            self.end_headers()
+            stream.seek(first)
+            left = last + 1 - first
+            while left > 0:
+                data = stream.read(min(left, 256 * 1024))
+                if not data:
+                    break
+                self.wfile.write(data)
+                left -= len(data)
+
     def _stream(self, songs=False, band=False):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -2157,17 +2216,29 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "endpoints": eps,
                 "pins": self.server.show_pins(),
                 "versions": rig.versions and rig.versions.page(),
+                "camera": None if DEMO else camera_window(),
             })
             return
         if path == "/api/qr.svg":
             qs = urllib.parse.parse_qs(parsed.query)
             base = qs.get("text", [""])[0]
             role = qs.get("role", ["control"])[0]
+            if role == "camera" and rig.camera and base in home_addresses():
+                self._send_bytes(qr_svg(f"https://{base}:{camera_port()}/pair/{rig.camera.code}").encode("utf-8"),
+                                 "image/svg+xml; charset=utf-8")
+                return
             if role not in self.server.pairing or not re.fullmatch(rf"http://(?:[0-9]{{1,3}}[.]){{3}}[0-9]{{1,3}}:{HTTP_PORT}", base):
                 self._send_json({"error": "Invalid pairing address"}, 400)
                 return
             text = f"{base}/pair/{self.server.pairing[role]}"
             self._send_bytes(qr_svg(text).encode("utf-8"), "image/svg+xml; charset=utf-8")
+            return
+        if path == "/api/local/camera-test.mp4":
+            film = self._is_local_pc() and rig.camera and rig.camera.test
+            if film and film.path:
+                self._send_video(film.path)
+            else:
+                self._refuse("There is no test video.", 404)
             return
         if path.startswith("/fonts/"):
             fname = os.path.basename(path)
@@ -2302,9 +2373,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if action == "versions-now":
                 self._send_json(rig.versions.now())
                 return
+            if action == "camera-on":
+                answer = camera_on()
+                if answer["ok"]:
+                    ensure_firewall_rule_elevated(camera_port(), wait=True)
+                self._send_json(answer)
+                return
+            if action == "camera-off":
+                camera_off()
+                self._send_json({"ok": True})
+                return
+            if action in ("camera-test", "camera-stop"):
+                self._send_json(self._test_camera(action == "camera-test"))
+                return
             if action == "forget":
                 rig.tell_songs("forget")
                 self.server.rotate_pairing()
+                if rig.camera:
+                    rig.camera.forget()
                 self._send_json({"ok": True})
                 return
             if action == "shutdown":
@@ -2317,6 +2403,212 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
 
         self._send_json({"error": "not found"}, 404)
+
+
+# --- The camera phone ---
+# Browsers hand out a camera only to a secure page. This second server speaks HTTPS and knows nothing but the camera:
+# its own code, its own cookie, and no way to the mixer, the songs or the PC.
+
+class CameraServer(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 16
+    MOST = 24  # Connections at once. One phone uses about four.
+
+    def __init__(self, address, camera, certificate):
+        self.camera = camera
+        self.secure = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.secure.minimum_version = ssl.TLSVersion.TLSv1_2
+        self.secure.load_cert_chain(certificate)
+        self.free = threading.BoundedSemaphore(self.MOST)
+        super().__init__(address, CameraHandler)
+
+    def process_request(self, request, client_address):
+        if not self.free.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.free.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            # In the thread of this one connection, so that a slow phone can't hold up the others.
+            request.settimeout(10)
+            try:
+                request = self.secure.wrap_socket(request, server_side=True)
+            except (OSError, ValueError):  # No HTTPS, or a browser that is still asking about the certificate.
+                self.shutdown_request(request)
+                return
+            super().process_request_thread(request, client_address)
+        finally:
+            self.free.release()
+
+    def handle_error(self, request, client_address):
+        error = sys.exc_info()[1]
+        if not isinstance(error, OSError):
+            obs.record_error("camera-request", error)
+
+
+class CameraHandler(Handler):
+    timeout = 60  # Seconds without a word before a connection is closed.
+    FILES = {"/camera.js": "text/javascript", "/awake.js": "text/javascript", "/mediabunny.mjs": "text/javascript"}
+    # The page may talk to this PC only.
+    PAGE_RULES = (("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; "
+                   "media-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"),)
+
+    def _role(self):
+        try:
+            cookie = SimpleCookie(self.headers.get("Cookie", "")).get("stagerig_camera")
+            if cookie and secrets.compare_digest(cookie.value.encode(), self.server.camera.code.encode()):
+                return "camera"
+        except http.cookies.CookieError:
+            pass
+        return None
+
+    def do_GET(self):
+        path, _, _ = self.path.partition("?")
+        if path == "/pair/" + self.server.camera.code:
+            self.send_response(303)
+            self.send_header("Set-Cookie", f"stagerig_camera={self.server.camera.code}; "
+                                           "Secure; HttpOnly; SameSite=Lax; Max-Age=31536000; Path=/")
+            self.send_header("Location", "/")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+        elif path == "/" or path.startswith("/pair/"):  # Without the code the page says what to do.
+            self._send_bytes(Path(ASSET_DIR, "camera.html").read_bytes(), "text/html; charset=utf-8",
+                             headers=self.PAGE_RULES)
+        elif path in self.FILES:
+            data = Path(ASSET_DIR, path[1:]).read_bytes()
+            tag = f'"{hashlib.sha256(data).hexdigest()[:16]}"'
+            if not self._unchanged(tag, "no-cache"):
+                self._send_bytes(data, self.FILES[path] + "; charset=utf-8", cache="no-cache",
+                                 headers=(("ETag", tag),))
+        elif path == "/icon.svg":
+            self._send_bytes(ICON_SVG, "image/svg+xml")
+        elif path.startswith("/fonts/") and Path(FONTS_DIR, os.path.basename(path)).is_file():
+            kind = "text/css; charset=utf-8" if path.endswith(".css") else "font/woff2"
+            self._send_bytes(Path(FONTS_DIR, os.path.basename(path)).read_bytes(), kind, cache="public, max-age=86400")
+        elif path == "/api/clock" and self._role():
+            self._send_json({"pc": time.perf_counter()})
+        else:
+            self._refuse("not found", 404)
+
+    def do_POST(self):
+        path, _, query = self.path.partition("?")
+        kind = "application/octet-stream" if path == "/api/piece" else "application/json"
+        if (not self._role() or self.headers.get("Origin") != "https://" + self.headers.get("Host", "")
+                or self.headers.get_content_type() != kind):
+            self._discard_body()
+            self.close_connection = True
+            self._refuse("Scan the code in the StageRig window on the PC.", 403)
+            return
+        camera = self.server.camera
+        try:
+            if path == "/api/piece":
+                asked = urllib.parse.parse_qs(query)
+                key, at, seconds, total = (asked.get(k, ["0"])[0] for k in ("key", "at", "seconds", "of"))
+                answer = camera.piece(key, int(at), self._read_piece(), float(seconds), int(total))
+            else:
+                body = self._read_json()
+                if not isinstance(body, dict):
+                    raise ValueError("Expected an object")
+                if path == "/api/camera":
+                    self._send_json(camera.talk(body))
+                    return
+                answer = camera.done(body) if path == "/api/done" else None
+        except (ValueError, TypeError) as e:
+            obs.record_error("camera", e)
+            self.close_connection = True
+            self._refuse("StageRig could not read this message.", 400)
+            return
+        if answer is None:
+            self._refuse("gone", 410)
+        else:
+            self._send_json({"size": answer[0], "trouble": answer[1]}, 507 if answer[1] in ("full", "blocked") else 200)
+
+    def _read_piece(self):
+        size = int(self.headers.get("Content-Length", "0"))
+        if not 0 < size <= PIECE:
+            raise ValueError("A piece has the wrong size")
+        self.connection.settimeout(self.body_wait)
+        try:
+            data = self.rfile.read(size)
+        except OSError:
+            data = b""
+        finally:
+            self.connection.settimeout(self.timeout)
+        if len(data) < size:
+            raise ValueError("A piece stopped halfway")
+        return data
+
+
+camera_srv = None
+camera_lock = threading.Lock()  # For turning it on and off.
+
+
+def camera_port() -> int:
+    return HTTP_PORT + 2  # The next one belongs to the demo.
+
+
+def home_addresses() -> list:
+    """Where a phone in the same network finds this PC. Bluetooth is too slow for video."""
+    return [ep["ip"] for ep in cached_endpoints(HTTP_PORT) if ep["kind"] not in ("bluetooth", "vpn", "virtual")]
+
+
+def camera_on() -> dict:
+    with camera_lock:
+        return _camera_on()
+
+
+def _camera_on() -> dict:
+    global camera_srv
+    if camera_srv:
+        return {"ok": True}
+    camera = Camera(Path(RUNTIME_DIR, "camera"),
+                    (Path.home() / "Videos" / "StageRig", Path.home() / "StageRig Videos"),
+                    rig._schedule_broadcast, rig.film_started, obs.log)
+    try:
+        certificate = camera.open(home_addresses())
+        camera_srv = CameraServer((HOST, camera_port()), camera, certificate)
+    except ImportError:
+        return {"ok": False, "error": "The camera needs one more package. Run: pip install cryptography"}
+    except OSError as e:
+        obs.record_error("camera-on", e)
+        return {"ok": False, "error": f"The camera could not start. Another program may use port {camera_port()}."}
+    threading.Thread(target=camera_srv.serve_forever, name="camera", daemon=True).start()
+    rig.camera = camera
+    rig._schedule_broadcast()
+    obs.log("camera-on", port=camera_port())
+    return {"ok": True}
+
+
+def camera_off() -> None:
+    global camera_srv
+    with camera_lock:
+        if camera_srv:
+            rig.camera.close()
+            camera_srv.shutdown()
+            camera_srv.server_close()
+            camera_srv = rig.camera = None
+            rig._schedule_broadcast()
+
+
+def camera_window() -> dict:
+    """What the StageRig window shows. A new address of this PC goes into the certificate here."""
+    camera, web = rig.camera, camera_srv
+    if not camera or not web:
+        return {"on": False}
+    addresses = home_addresses()
+    try:
+        if make_certificate(camera.certificate, addresses):
+            web.secure.load_cert_chain(camera.certificate)  # Counts from the next connection.
+    except OSError as e:
+        obs.record_error("camera-certificate", e)
+    return dict(camera.window(), port=camera_port(), addresses=addresses,
+                firewall_ok=check_firewall_ok(camera_port()))
 
 
 def quit_now(by_player: bool = False) -> None:
@@ -2339,6 +2631,9 @@ def run_server(port: int = HTTP_PORT) -> None:
     except OSError as e:
         obs.record_error("http-bind", e, port=HTTP_PORT)
         raise SystemExit(f"HTTP port {HTTP_PORT} is already in use: {e}")
+    if not DEMO and Camera.was_on(Path(RUNTIME_DIR, "camera")):
+        # By itself, because Windows takes seconds to tell this PC's addresses.
+        threading.Thread(target=camera_on, name="camera-start", daemon=True).start()
     obs.log("server-started", host=HOST, port=HTTP_PORT, frozen=IS_FROZEN, osc_send=OSC_SEND_PORT, osc_recv=OSC_RECV_PORT)
     try:
         http_srv.serve_forever()

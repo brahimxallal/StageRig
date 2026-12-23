@@ -1,0 +1,532 @@
+"""The camera phone, with a stand-in for the phone. No real network but this computer's own address."""
+
+import contextlib
+import datetime
+import errno
+import http.client
+import io
+import json
+import random
+import socket
+import ssl
+import tempfile
+import threading
+import time
+import unittest
+import warnings
+from pathlib import Path
+from unittest.mock import Mock, patch
+
+import camera
+import server
+from camera import Camera, fit_clock, make_certificate
+from tests.test_pages import PageCase
+from tests.test_performance import Take
+
+try:
+    from cryptography import x509
+except ImportError:
+    x509 = None
+
+
+class ClockTests(unittest.TestCase):
+    def test_slow_trips_and_a_fast_clock_are_taken_out(self):
+        dice = random.Random(1)
+        samples = []
+        for second in range(300):
+            there, back = .002 + abs(dice.gauss(0, .004)), .002 + abs(dice.gauss(0, .001))
+            if second % 7 == 0:
+                there += .2  # A trip that was held up on its way to the PC.
+            phone = 50 + second
+            samples.append([(phone + (there + back) / 2) * 1000, 7000 + phone * 1.00008 + there, (there + back) * 1000])
+        offset, rate, unsure = fit_clock(samples)
+        self.assertAlmostEqual(rate, 1.00008, delta=.00001)
+        for phone in (50, 200, 349):
+            self.assertLess(abs(offset + rate * phone - 7000 - phone * 1.00008), .003)
+        self.assertLess(unsure, .01)
+
+    def test_a_clock_that_jumped_is_not_trusted(self):
+        samples = [[s * 1000, 900 + s + (3 if s > 60 else 0), 4] for s in range(120)]
+        self.assertGreater(fit_clock(samples)[2], 1)
+        self.assertIsNone(fit_clock([]))
+        self.assertEqual(fit_clock([[2000, 12, 6]]), (10, 1.0, .003))
+
+
+@unittest.skipUnless(x509, "needs cryptography")
+class CertificateTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name, "certificate.pem")
+
+    def names(self):
+        certificate = x509.load_pem_x509_certificate(self.path.read_bytes())
+        san = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        return {str(a) for a in san.get_values_for_type(x509.IPAddress)}
+
+    def test_addresses_add_up_and_nothing_else_makes_a_new_one(self):
+        now = datetime.datetime.now(datetime.timezone.utc)
+        self.assertTrue(make_certificate(self.path, ["192.0.2.4"], now))
+        first = self.path.read_bytes()
+        self.assertFalse(make_certificate(self.path, ["192.0.2.4"], now))
+        self.assertFalse(make_certificate(self.path, [], now))
+        self.assertEqual(self.path.read_bytes(), first)
+        self.assertTrue(make_certificate(self.path, ["192.0.2.9"], now))
+        self.assertEqual(self.names(), {"192.0.2.4", "192.0.2.9"})
+        self.assertEqual(self.path.read_bytes().split(b"-----END")[0], first.split(b"-----END")[0])  # The same key.
+        self.assertTrue(make_certificate(self.path, [], now + datetime.timedelta(days=camera.DAYS - 20)))
+        self.path.write_text("damaged")
+        self.assertTrue(make_certificate(self.path, ["192.0.2.4"], now))
+
+    def test_it_speaks_only_for_this_pc(self):
+        make_certificate(self.path, ["192.0.2.4"])
+        certificate = x509.load_pem_x509_certificate(self.path.read_bytes())
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            life = certificate.not_valid_after - certificate.not_valid_before
+        self.assertLessEqual(life.days, 825)
+        self.assertFalse(certificate.extensions.get_extension_for_class(x509.BasicConstraints).value.ca)
+        usage = certificate.extensions.get_extension_for_class(x509.KeyUsage).value
+        self.assertFalse(usage.key_cert_sign)
+
+
+class Phone(unittest.TestCase):
+    """A camera whose clock only moves when a test says so."""
+
+    def setUp(self):
+        self.now = 1000.0
+        self.clock = Mock(wraps=time, monotonic=lambda: self.now, perf_counter=lambda: self.now,
+                          time=lambda: self.now + 5e8)
+        for target in (patch.object(camera, "time", self.clock), patch.object(camera, "make_certificate"),
+                       patch.object(camera, "POLL", 0)):
+            target.start()
+            self.addCleanup(target.stop)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+        self.started = []
+        self.camera = self.start()
+
+    def start(self):
+        made = Camera(self.folder / "camera", [self.folder / "videos", self.folder / "other"], started=self.started.append)
+        made.open([])
+        return made
+
+    def say(self, page="one", phone="p", **more):
+        return self.camera.talk({"page": page, "phone": phone, "state": "ready", **more})
+
+    def film(self, title="Blue Moon", **more):
+        """A film whose first picture is there."""
+        self.say(hello=True)
+        key = self.camera.roll(title, **more)
+        self.assertEqual(self.say()["roll"], key)
+        self.say(rolling=key)
+        return key
+
+    def finish(self, key, size, **more):
+        return self.camera.done({"key": key, "size": size, "seconds": 3.5, "frames": 105, "width": 1920, "height": 1080,
+                                 "began": 2000, "clock": [[2000, 900, 4]], "codec": "avc", **more})
+
+    def videos(self):
+        return sorted(p.name.split(" ", 2)[-1] for p in (self.folder / "videos").iterdir())
+
+
+class FilmTests(Phone):
+    def test_a_take_becomes_a_video_with_its_song_and_its_place_in_time(self):
+        key = self.film()
+        self.assertEqual(self.started, [key])
+        self.assertEqual(self.camera.view()["film"], "Filming")
+        self.assertEqual(self.camera.piece(key, 0, b"abcd", 2), (4, ""))
+        self.camera.cut(key)
+        self.assertIsNone(self.say()["roll"])
+        self.assertTrue(self.camera.busy())
+        self.camera.piece(key, 4, b"ef", 3.5, 8)
+        self.assertEqual(self.camera.view()["film"], "Saving the video, 75 %")
+        self.assertEqual(self.finish(key, 8), (6, "more"))
+        self.camera.piece(key, 6, b"gh", 3.5, 8)
+        self.assertEqual(self.finish(key, 8), (8, ""))
+        self.assertEqual(self.finish(key, 8), (0, ""))  # The answer got lost, so the phone asks again.
+        self.assertEqual((self.camera.view()["film"], self.camera.busy()), ("Video saved", False))
+        self.assertEqual(self.videos(), ["Blue Moon.json", "Blue Moon.mp4"])
+        self.assertEqual(self.camera.last.path.read_bytes(), b"abcdefgh")
+        facts = json.loads(self.camera.last.path.with_suffix(".json").read_text())
+        self.assertEqual((facts["began"], facts["unsure"], facts["whole"], facts["seconds"]), (900 + 5e8, .002, True, 3.5))
+
+    def test_pieces_that_come_twice_or_too_early_do_no_harm(self):
+        key = self.film()
+        self.assertEqual(self.camera.piece(key, 4, b"late"), (0, ""))
+        self.camera.piece(key, 0, b"abcd")
+        self.assertEqual(self.camera.piece(key, 0, b"abcd"), (4, ""))
+        self.assertEqual(self.camera.piece(key, 4, b"ef"), (6, ""))
+        self.assertEqual(self.camera.films[key].part.read_bytes(), b"abcdef")
+        self.assertIsNone(self.camera.piece("unknown", 0, b"abcd"))
+
+    def test_a_take_that_never_began_leaves_nothing(self):
+        key = self.film()
+        self.camera.piece(key, 0, b"abcd")
+        self.camera.cut(key, False)
+        self.assertNotIn(key, self.say()["films"])
+        self.assertIsNone(self.camera.piece(key, 4, b"ef"))
+        self.assertEqual(self.videos(), [])
+        self.assertEqual(self.camera.view()["film"], "")
+        self.camera.cut(self.camera.roll("Fly"))  # The phone had not even started.
+        self.assertFalse(self.camera.busy())
+
+    def test_two_takes_with_one_name_keep_both_videos(self):
+        for data in (b"one", b"two"):
+            key = self.film('A/B: "C"?')
+            self.camera.piece(key, 0, data, 1)
+            self.camera.cut(key)
+            self.finish(key, 3)
+        self.assertEqual([n for n in self.videos() if n.endswith("mp4")], ["A B C 2.mp4", "A B C.mp4"])
+
+    def test_a_full_disk_loses_nothing(self):
+        key = self.film()
+        self.camera.piece(key, 0, b"abcd", 1)
+        real = open
+
+        class Full(io.FileIO):
+            def write(self, data):
+                super().write(data[:1])
+                raise OSError(errno.ENOSPC, "full")
+
+        with patch("builtins.open", lambda p, m: Full(p, m) if str(p).endswith(".part") else real(p, m)):
+            self.assertEqual(self.camera.piece(key, 4, b"efgh"), (4, "full"))
+        self.assertEqual(self.camera.trouble(), camera.TROUBLE["full"])
+        self.camera.cut(key)
+        self.assertIn("Free some space", self.camera.view()["film"])
+        self.assertEqual(self.camera.piece(key, 4, b"efgh", 2), (8, ""))
+        self.finish(key, 8)
+        self.assertEqual(self.camera.last.path.read_bytes(), b"abcdefgh")
+
+    def test_little_room_stops_the_camera_before_it_films(self):
+        self.say(hello=True)
+        with patch.object(camera.shutil, "disk_usage", return_value=Mock(free=5e8)):
+            self.now += 6
+            self.say()
+            self.assertEqual(self.camera.view()["text"], camera.TROUBLE["full"])
+        self.now += 6
+        self.say()
+        self.assertTrue(self.camera.view()["ready"])
+
+    def test_a_folder_that_windows_protects_is_replaced(self):
+        (self.folder / "videos").rmdir()
+        (self.folder / "videos").write_text("a file is in the way")
+        self.camera = self.start()
+        self.assertEqual(self.camera.videos, self.folder / "other")
+
+
+class TroubleTests(Phone):
+    def test_nothing_is_said_about_a_camera_nobody_uses(self):
+        self.assertIsNone(self.camera.view())
+        self.say(hello=True)
+        self.assertEqual(self.camera.view(), {"ready": True, "text": "", "film": "", "state": ""})
+        self.say(state="left")
+        self.assertIsNone(self.camera.view())
+        self.assertFalse(self.camera.expected())
+
+    def test_the_player_reads_what_is_wrong(self):
+        self.say(hello=True, state="denied")
+        self.assertEqual(self.camera.view()["text"], camera.TROUBLE["denied"])
+        self.say(state="ready")
+        self.now += camera.SILENT + 1
+        self.assertEqual(self.camera.view()["text"], camera.TROUBLE["away"])
+        changed = self.camera.changed = Mock()
+        self.camera.tick()
+        self.camera.tick()
+        self.assertEqual(changed.call_count, 1)  # The phones hear about it once.
+
+    def test_a_break_in_the_wifi_only_delays_the_video(self):
+        key = self.film()
+        self.camera.piece(key, 0, b"abcd", 2)
+        self.now += 60
+        self.assertIn("films on and sends the video later", self.camera.view()["film"])
+        self.camera.cut(key)
+        self.assertIn("comes when it is back", self.camera.view()["film"])
+        self.now += camera.PATIENCE - 1
+        self.camera.tick()
+        self.assertIsNone(self.say()["roll"])
+        self.assertEqual(self.camera.piece(key, 4, b"ef", 3.5), (6, ""))
+        self.finish(key, 6)
+        self.assertEqual(self.camera.view()["film"], "Video saved")
+
+    def test_a_phone_that_never_comes_back_leaves_what_it_sent(self):
+        key = self.film()
+        self.camera.piece(key, 0, b"abcd", 83.2)
+        self.camera.cut(key)
+        self.now += camera.PATIENCE + 1
+        self.camera.tick()
+        self.assertEqual(self.camera.view()["film"], "The video ends at 1:23. The camera phone did not come back.")
+        self.assertFalse(json.loads(self.camera.last.path.with_suffix(".json").read_text())["whole"])
+
+    def test_a_reloaded_page_ends_its_film_but_can_make_the_next(self):
+        key = self.film()
+        self.camera.piece(key, 0, b"abcd", 5)
+        self.assertIsNone(self.say("two", hello=True)["roll"])
+        self.assertEqual(self.camera.view()["film"], "The video ends at 0:05. The page on the camera phone was closed.")
+        self.assertEqual(self.say("one"), {"elsewhere": True})
+        self.assertTrue(self.camera.view()["ready"])
+
+    def test_a_closed_page_ends_its_film(self):
+        key = self.film()
+        self.say(state="left")
+        self.assertNotIn(key, self.camera.films)
+        self.assertEqual(self.camera.view()["film"], "No video of this take. The page on the camera phone was closed.")
+
+    def test_a_second_phone_takes_over_but_not_during_a_take(self):
+        key = self.film()
+        self.assertEqual(self.say("two", "q", hello=True), {"elsewhere": True, "filming": True})
+        self.camera.piece(key, 0, b"abcd", 5)
+        self.camera.cut(key)
+        self.assertIn("seen", self.say("two", "q", hello=True))
+        self.assertEqual(self.say("one"), {"elsewhere": True})
+        self.finish(key, 4)  # The first phone still brings its video home.
+        self.assertEqual(self.camera.view()["film"], "Video saved")
+
+    def test_a_restart_of_stagerig_finds_the_video_again(self):
+        key = self.film()
+        self.camera.piece(key, 0, b"abcd", 5)
+        self.camera = self.start()
+        answer = self.say(rolling=key)
+        self.assertEqual((answer["roll"], answer["films"]), (None, [key]))
+        self.assertEqual(self.camera.piece(key, 4, b"ef", 6), (6, ""))
+        self.finish(key, 6)
+        self.assertEqual(self.videos(), ["Blue Moon.json", "Blue Moon.mp4"])
+
+    def test_forgetting_phones_needs_a_new_scan(self):
+        self.say(hello=True)
+        before = self.camera.code
+        self.assertEqual(self.start().code, before)
+        self.camera.forget()
+        self.assertNotEqual(self.camera.code, before)
+        self.assertFalse(self.camera.expected())
+        self.assertTrue(Camera.was_on(self.folder / "camera"))
+        self.camera.close()
+        self.assertFalse(Camera.was_on(self.folder / "camera"))
+
+    def test_the_camera_test_ends_by_itself_and_says_what_arrived(self):
+        self.say(hello=True)
+        key = self.camera.roll(test=True)
+        self.say(rolling=key, browser="iPhone Version/26.1 Mobile/15E148 Safari/604.1")
+        self.assertEqual(self.started, [])  # No take waits for it.
+        self.camera.piece(key, 0, b"abcd", 5)
+        self.assertEqual(self.camera.window()["test"]["state"], "running")
+        self.now += camera.TEST_SECONDS + 1
+        self.camera.tick()
+        self.assertIsNone(self.camera.roll_key)
+        self.finish(key, 4, skipped=2, pause=.1)
+        test = self.camera.window()["test"]
+        self.assertEqual((test["state"], test["video"]), ("done", True))
+        self.assertIn("Picture 1920 × 1080, 30.0 pictures a second, H.264.", test["lines"])
+        self.assertIn("Phone: Safari 26.1.", test["lines"])
+        self.assertEqual(self.videos(), [])
+
+
+class TakeWithCamera(Take):
+    """The recorder and the camera together. The camera's part is a stand-in."""
+
+    def setUp(self):
+        super().setUp()
+        self.camera = self.rig.camera = Mock()
+        self.camera.trouble.return_value = ""
+        self.camera.roll.side_effect = ["film1", "film2"]
+
+    def test_the_camera_films_before_live_counts_in(self):
+        self.tap("recordTake", film=True)
+        self.assertEqual((self.sent, self.p.snapshot()["take"]), ([], "countIn"))
+        self.camera.roll.assert_called_once_with("Blue Moon")
+        self.tap("recordTake", film=True)  # A second tap.
+        self.p.film_started("other")
+        self.assertEqual(self.sent, [])
+        self.p.film_started("film1")
+        self.assertEqual(self.asked(), ("record", 0.0, 128.0, 144.0, 2.0, 2))
+        number = self.number()
+        for state in ("countIn", "recording"):
+            self.stat(state, number)
+        self.camera.cut.assert_not_called()
+        self.stat("playing", number)
+        self.stat("review", number)
+        self.camera.cut.assert_called_once_with("film1", True)
+        self.tap("retake", film=True)
+        self.p.film_started("film2")
+        self.assertEqual(self.asked(), ("redo", 2))
+
+    def test_a_cancelled_count_in_leaves_no_video(self):
+        self.tap("recordTake", film=True)
+        self.tap("stopTake")
+        self.camera.cut.assert_called_once_with("film1", False)
+        self.p.film_started("film1")
+        self.assertEqual((self.sent, self.p.snapshot()["take"]), ([], "idle"))
+        self.tap("recordTake", film=True)
+        self.p.film_started("film2")
+        self.stat("countIn", self.number())
+        self.stat("idle", 0)
+        self.camera.cut.assert_called_with("film2", False)
+
+    def test_a_camera_that_cannot_film_leaves_the_choice_to_the_player(self):
+        self.camera.trouble.return_value = "Tap Allow on the camera phone."
+        self.tap("recordTake", film=True)
+        self.assertEqual(self.p.snapshot()["film_failed"], "Tap Allow on the camera phone.")
+        self.assertEqual((self.sent, self.p.take), ([], "idle"))
+        self.tap("recordTake", film=False)
+        self.assertEqual((self.p.snapshot()["film_failed"], self.asked()[0]), ("", "record"))
+
+    def test_a_camera_that_says_nothing_does_not_hold_up_the_player(self):
+        self.review()
+        self.sent.clear()
+        self.tap("retake", film=True)
+        self.now += 6
+        self.assertTrue(self.p.poll())
+        state = self.p.snapshot()
+        self.assertEqual((state["film_failed"], state["take"]), ("The camera did not start.", "review"))
+        self.camera.cut.assert_called_once_with("film1", False)
+        self.tap("stopTake")
+        self.assertEqual((self.p.snapshot()["film_failed"], self.p.take), ("", "review"))
+
+    def test_live_can_change_its_mind_while_the_camera_starts(self):
+        self.tap("recordTake", film=True)
+        self.rig.is_playing = True
+        self.p.film_started("film1")
+        self.assertEqual((self.sent, self.p.error), ([], "Stop playback first."))
+        self.camera.cut.assert_called_once_with("film1", False)
+
+    def test_panic_keeps_what_was_filmed(self):
+        self.tap("recordTake", film=True)
+        self.p.film_started("film1")
+        self.stat("recording", self.number())
+        self.p.panic()
+        self.camera.cut.assert_called_once_with("film1", True)
+
+    def test_without_a_camera_nothing_changes(self):
+        self.camera.expected.return_value = False
+        self.tap("recordTake", film=True)
+        self.assertEqual(self.asked()[0], "record")
+        self.rig.camera = None
+        self.stat("review", self.number())
+        self.tap("retake", film=True)
+        self.assertEqual(self.asked()[0], "redo")
+
+
+@unittest.skipUnless(x509, "needs cryptography")
+class SecureTests(PageCase):
+    """The real HTTPS server on this computer's own address."""
+
+    def setUp(self):
+        super().setUp()
+        self.data = Path(self.folder)
+        with socket.create_server(("127.0.0.1", 0)) as free:
+            port = free.getsockname()[1]
+        here = [{"kind": "wifi", "ip": "127.0.0.1"}, {"kind": "bluetooth", "ip": "192.0.2.8"}]
+        for target in (patch.object(server, "RUNTIME_DIR", self.folder), patch.object(server, "HOST", "127.0.0.1"),
+                       patch.object(server, "rig", self.rig), patch.object(server, "camera_port", lambda: port),
+                       patch.object(server, "cached_endpoints", lambda _: here),
+                       patch.object(server.Path, "home", return_value=self.data / "home")):
+            target.start()
+            self.addCleanup(target.stop)
+        self.port = port
+
+    def turn_on(self):
+        self.assertEqual(server.camera_on(), {"ok": True})
+        self.addCleanup(server.camera_off)
+        return self.rig.camera
+
+    def phone(self, method, path, body=None, trust=True, **headers):
+        secure = ssl.create_default_context()
+        if trust:
+            secure.load_verify_locations(self.data / "camera" / "certificate.pem")
+        connection = http.client.HTTPSConnection("127.0.0.1", self.port, timeout=5, context=secure)
+        self.addCleanup(connection.close)
+        kind = "application/octet-stream" if isinstance(body, bytes) else "application/json"
+        send = {"Origin": f"https://127.0.0.1:{self.port}", "Content-Type": kind,
+                "Cookie": "stagerig_camera=" + self.rig.camera.code, **headers}
+        connection.request(method, path, body if isinstance(body, bytes) or body is None else json.dumps(body), send)
+        response = connection.getresponse()
+        return response.status, response.read(), response
+
+    def test_nothing_is_there_until_somebody_turns_it_on(self):
+        threads = threading.active_count()
+        self.assertEqual(server.camera_window(), {"on": False})
+        self.assertFalse((self.data / "camera").exists())
+        self.assertIsNone(self.rig.get_snapshot()["camera"])
+        with self.assertRaises(OSError):
+            socket.create_connection(("127.0.0.1", self.port), 1).close()
+        self.assertEqual(threading.active_count(), threads)
+
+    def test_a_browser_that_does_not_know_the_certificate_refuses_it(self):
+        self.turn_on()
+        with self.assertRaises(ssl.SSLCertVerificationError):
+            self.phone("GET", "/", trust=False)
+        self.assertEqual(self.phone("GET", "/")[0], 200)  # Known, it is right for this address to the letter.
+        with contextlib.closing(socket.create_connection(("127.0.0.1", self.port), 5)) as plain:
+            plain.sendall(b"GET / HTTP/1.1\r\n\r\n")
+            with contextlib.suppress(ConnectionError):
+                self.assertNotIn(b"HTTP/", plain.recv(100))
+
+    def test_the_code_opens_the_camera_and_nothing_else(self):
+        camera_ = self.turn_on()
+        status, _, response = self.phone("GET", "/pair/" + camera_.code, Cookie="")
+        self.assertEqual((status, response.headers["Location"]), (303, "/"))
+        for word in ("Secure", "HttpOnly", "SameSite=Lax"):
+            self.assertIn(word, response.headers["Set-Cookie"])
+        self.assertIsNone(self.phone("GET", "/pair/wrong", Cookie="")[2].headers["Set-Cookie"])
+        self.assertEqual(self.phone("GET", "/api/clock")[0], 200)
+        self.assertEqual(self.phone("GET", "/api/clock", Cookie="")[0], 404)
+        for path in ("/api/state", "/api/songs", "/api/network", "/connect", "/server.py", "/fonts/../server.py"):
+            self.assertEqual(self.phone("GET", path)[0], 404, path)
+        self.assertEqual(self.phone("POST", "/api/perform", {"type": "panic"})[0], 410)
+        # Its cookie is worth nothing on the pages for playing, and theirs nothing here.
+        self.assertEqual(self.request("GET", "/api/state", who="x", headers={"Cookie": "stagerig=" + camera_.code}).status, 403)
+        self.assertEqual(self.phone("GET", "/api/clock", Cookie="stagerig_camera=" + self.http.pairing["control"])[0], 404)
+
+    def test_other_websites_and_wrong_pieces_are_turned_away(self):
+        camera_ = self.turn_on()
+        hello = {"page": "a", "phone": "b", "hello": True, "state": "ready"}
+        self.assertEqual(self.phone("POST", "/api/camera", hello, Origin="https://example.com")[0], 403)
+        self.assertEqual(self.phone("POST", "/api/camera", hello, Cookie="")[0], 403)
+        self.assertEqual(self.phone("POST", "/api/camera", hello)[0], 200)
+        key = camera_.roll("Song")
+        self.phone("POST", "/api/camera", {**hello, "hello": False, "rolling": key})
+        self.assertEqual(self.phone("POST", f"/api/piece?key={key}&at=0&seconds=1", b"")[0], 400)
+        self.assertEqual(self.phone("POST", f"/api/piece?key={key}&at=x", b"abc")[0], 400)
+        status, body, _ = self.phone("POST", f"/api/piece?key={key}&at=0&seconds=1", b"abc")
+        self.assertEqual((status, json.loads(body)), (200, {"size": 3, "trouble": ""}))
+        self.assertEqual(self.phone("POST", "/api/piece?key=other&at=0", b"abc")[0], 410)
+        self.assertEqual(self.phone("POST", "/api/camera", ["a"])[0], 400)
+
+    def test_the_window_offers_only_networks_that_are_fast_enough(self):
+        self.turn_on()
+        window = server.camera_window()
+        self.assertEqual((window["addresses"], window["port"]), (["127.0.0.1"], self.port))
+        self.assertEqual(self.request("GET", "/api/qr.svg?role=camera&text=127.0.0.1", who="pc").status, 200)
+        self.assertEqual(self.request("GET", "/api/qr.svg?role=camera&text=192.0.2.8", who="pc").status, 400)
+        self.assertEqual(self.request("GET", "/api/qr.svg?role=camera&text=127.0.0.1").status, 403)
+        self.assertEqual(self.request("GET", "/api/local/camera-test.mp4").status, 404)
+
+    def test_the_test_video_can_be_played_in_parts(self):
+        self.turn_on().test = Mock(path=self.data / "test.mp4")
+        (self.data / "test.mp4").write_bytes(b"0123456789")
+        for asked, status, body in (("", 200, b"0123456789"), ("bytes=2-4", 206, b"234"), ("bytes=7-", 206, b"789"),
+                                    ("bytes=20-", 416, b"")):
+            response = self.request("GET", "/api/local/camera-test.mp4", who="pc", headers={"Range": asked})
+            self.assertEqual((response.status, response.read()), (status, body))
+
+    def test_an_update_waits_for_the_video(self):
+        camera_ = self.turn_on()
+        self.rig.connected = False
+        with patch.object(server.ableton_setup, "live_running", return_value=False), \
+                patch.object(self.rig, "_songs_at_work", return_value=False), patch.object(server, "HTTP_PORT", 8765):
+            self.rig.touched = -1e9
+            self.assertEqual(self.rig.rest(), server.ALONE)
+            camera_.talk({"page": "a", "phone": "b", "hello": True, "state": "ready"})
+            self.assertEqual(self.rig.rest(), server.CLOSED)
+            camera_.roll("Song")
+            self.assertEqual(self.rig.rest(), server.BUSY)
+
+    def test_a_missing_package_is_named(self):
+        with patch.object(camera, "make_certificate", side_effect=ImportError):
+            self.assertIn("pip install cryptography", server.camera_on()["error"])
+        self.assertIsNone(self.rig.camera)
+
+
+if __name__ == "__main__":
+    unittest.main()
