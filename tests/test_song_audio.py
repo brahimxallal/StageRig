@@ -25,7 +25,8 @@ NUMPY = importlib.util.find_spec("numpy")
 if NUMPY:
     import numpy as np
     import studio_daemon
-    from song_audio import FPS, RATE, decide, frames_of, hear, measure, render
+    import song_audio
+    from song_audio import FPS, RATE, decide, frames_of, harmony, hear, listen, measure, render, tuning_of
     from studio_audio import Mix, Networks, Trouble, separate
 
 WISH = {"offset": 0.0, "downbeat": None, "bpm": None, "factor": 1.0, "lock": True, "meter": None, "pitch": 0, "mute": []}
@@ -424,6 +425,89 @@ class Protocol(unittest.TestCase):
         path = self.folder / "x.npy"
         path.write_bytes(studio_daemon.header(3) + np.arange(6, dtype="<i2").tobytes())
         self.assertEqual(np.load(path).tolist(), [[0, 1], [2, 3], [4, 5]])
+
+
+def tones(chords, detune=0.0, second=1.0, bass=True):
+    """(chord part, bass part) as int16 stereo: one chord of `second` seconds per entry, None is silence."""
+    t = np.arange(round(second * RATE)) / RATE
+    fade = np.minimum(1, np.minimum(t, second - t) / 0.01) * np.exp(-t)
+
+    def note(key):
+        pitch = 440 * 2 ** ((key + detune - 69) / 12)
+        return fade * sum(np.sin(2 * np.pi * pitch * h * t) * 0.5**h for h in range(1, 6))
+
+    def part(which):
+        blocks = [sum(note(key) for key in chord[which]) if chord else np.zeros(len(t)) for chord in chords]
+        return np.repeat(np.rint(np.concatenate(blocks) * 3500).astype("<i2")[:, None], 2, axis=1)
+
+    return part(0), part(1)
+
+
+@unittest.skipUnless(NUMPY, "Optional Studio analysis dependency")
+class Harmony(unittest.TestCase):
+    C, F, G, AM = ([60, 64, 67], [36]), ([60, 65, 69], [41]), ([59, 62, 67], [43]), ([60, 64, 69], [45])
+
+    def hear(self, chords, parts=True, detune=0.0, meter=(4, 4)):
+        """The chart of chords that last two beats each at 120 BPM, as (root, bass, quality, beats)."""
+        chord, bass = tones(chords, detune)
+        chart = {"meter": list(meter), "start": 0.0, "beats": len(chords) * 2.0, "map": [[0.0, 0.0], [len(chords) * 2.0, len(chords)]]}
+        tuning = tuning_of(chord + bass)
+        heard = [listen(x, tuning) for x in (chord, bass)] if parts else None
+        found = harmony(chart, listen(chord + bass, tuning), heard)
+        spans = found["chords"]
+        self.assertEqual((spans[0][0], spans[-1][1]), (0, chart["beats"]))
+        for one, two in zip(spans, spans[1:]):
+            self.assertEqual(one[1], two[0])
+        self.assertTrue(all(0 <= span[5] <= 1 for span in spans))
+        self.assertEqual(found["tier"], "pro" if parts else "fast")
+        return found, [(root, low, quality, end - begin) for begin, end, root, low, quality, _ in spans]
+
+    def test_plain_chords_and_the_key(self):
+        for parts in (True, False):
+            with self.subTest(parts=parts):
+                found, spans = self.hear([self.C, self.AM, self.F, self.G, self.C, self.C], parts)
+                self.assertEqual(spans, [(0, 0, "maj", 2), (9, 9, "min", 2), (5, 5, "maj", 2), (7, 7, "maj", 2), (0, 0, "maj", 4)])
+                self.assertEqual((found["tonic"], found["mode"]), (0, "major"))
+
+    def test_sevenths(self):
+        chords = [([60, 64, 67, 71], [36]), ([57, 60, 64, 67], [45]), ([62, 65, 69, 72], [38]), ([59, 62, 65, 67], [43])]
+        _, spans = self.hear(chords)
+        self.assertEqual([s[:3] for s in spans], [(0, 0, "maj7"), (9, 9, "min7"), (2, 2, "min7"), (7, 7, "7")])
+
+    def test_inversions(self):
+        # The bass is decided once per chord and bar, so C and C/E get a bar each.
+        over_e = (self.C[0], [40])
+        _, spans = self.hear([self.C, self.C, over_e, over_e, self.F, (self.G[0], [47])])
+        self.assertEqual([s[:3] for s in spans], [(0, 0, "maj"), (0, 4, "maj"), (5, 5, "maj"), (7, 11, "maj")])
+
+    def test_a_minor_key(self):
+        dm, e = ([57, 62, 65], [38]), ([56, 59, 64], [40])
+        found, _ = self.hear([self.AM, dm, self.AM, e, self.AM, self.F, e, self.AM])
+        self.assertEqual((found["tonic"], found["mode"]), (9, "minor"))
+
+    def test_an_instrument_between_the_keys(self):
+        _, spans = self.hear([self.C, self.F, self.G, self.C], parts=False, detune=0.4)
+        self.assertEqual([s[:3] for s in spans], [(0, 0, "maj"), (5, 5, "maj"), (7, 7, "maj"), (0, 0, "maj")])
+
+    def test_silence_is_a_rest(self):
+        _, spans = self.hear([self.C, self.G, None, None, self.C, self.G])
+        self.assertIn((-1, -1, "maj", 4), spans)
+
+    def test_a_walking_bass_does_not_change_the_chord(self):
+        beats = np.arange(17) / 2
+        score = np.zeros((16, len(song_audio.STATES)))
+        path = np.zeros(16, int)  # state 0: C major over C
+        bass = np.zeros((16, 12, 12))
+        for step, low in enumerate([0, 0, 4, 4, 7, 7, 9, 9] * 2):
+            bass[step, 0, low] = 5
+        spans = song_audio._spans(beats, path, score, bass, beats[:-1] % 4, np.zeros(16, bool), np.ones(16), (0, 1))
+        self.assertEqual([s[:5] for s in spans], [[0.0, 8.0, 0, 0, "maj"]])
+
+    def test_sections(self):
+        quiet, loud = tones([self.C] * 16)[1], tones([self.G] * 16)[0]
+        data = np.concatenate([quiet, loud, quiet])
+        chart = {"meter": [4, 4], "start": 0.0, "beats": 96.0, "map": [[0.0, 0.0], [96.0, 48.0]]}
+        self.assertEqual(song_audio.sections(data, chart), [[0.0, 32.0, "A"], [32.0, 64.0, "B"], [64.0, 96.0, "A"]])
 
 
 class Answer(io.BytesIO):

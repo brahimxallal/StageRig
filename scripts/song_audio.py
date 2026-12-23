@@ -880,6 +880,7 @@ BASS = _table("""
 """, 12)
 CHANGE = np.array([2.0, 4.0, 7.0, 8.0])  # price of a new chord on the first, a strong, a weak beat and between beats
 OWN = 0.2  # weight of the key
+ROOT = (0.1, 0.4)  # head start of the root as bass note, in the mix and in separated parts
 SURE = ((0.65, 0.8), (1.0, 0.55))  # from the lead of a chord over the next one to the share that was right
 
 # Every chord with each of its first four notes in the bass: root, place in QUALITIES, bass above the root.
@@ -977,6 +978,10 @@ def harmony(chart, full, parts=None, offset=0.0, step=lambda: None):
     step()
     key = _key(_best_path(score, cost), strong)
     path = _best_path(score + OWN * _usual(*key), cost)
+    # The scores know bass lines that walk away from the root. What is heard over the whole chord decides, though, so a
+    # steady third in the bass is an inversion.
+    lowest = evidence[:, :, 24:] + 0.1 * bass_score
+    lowest[:, :, 0] += ROOT[tier]
     # How much of what sounds belongs to the chord that was chosen.
     at = np.arange(len(path)), STATES[path, 0]
     tones = np.array([np.isin(np.arange(12), tones) for tones in TONES.values()])[STATES[path, 1]]
@@ -986,7 +991,7 @@ def harmony(chart, full, parts=None, offset=0.0, step=lambda: None):
         "analysis": ANALYSIS,
         "tonic": key[0],
         "mode": key[1],
-        "chords": _spans(beats, path, score, bass_score, place, _silent(chords, 0.04 if tier else 0.01), belongs, SURE[tier]),
+        "chords": _spans(beats, path, score, lowest, place, _silent(chords, 0.04 if tier else 0.01), belongs, SURE[tier]),
     }
 
 def _silent(chords, limit):
@@ -997,7 +1002,7 @@ def _silent(chords, limit):
     return (np.median(around, 1) < 0.5 * np.median(strongest)) | (level < limit * np.percentile(level, 90))
 
 
-def _spans(beats, path, score, bass_score, place, silent, belongs, sure):
+def _spans(beats, path, score, lowest, place, silent, belongs, sure):
     """[start, end, root, bass, quality, confidence] without gaps. The bass is decided once per chord and bar, so a
     walking bass line doesn't change the chord."""
     root, q, _ = STATES[path].T
@@ -1018,7 +1023,7 @@ def _spans(beats, path, score, bass_score, place, silent, belongs, sure):
             tones = np.array(TONES[quality][:4])
             weight = np.where(place[begin:i] % 1 < 0.01, 1.0, 0.5)
             weight[0] *= 2
-            low = (r + int(tones[(weight @ bass_score[begin:i, r, tones]).argmax()])) % 12
+            low = (r + int(tones[(weight @ lowest[begin:i, r, tones]).argmax()])) % 12
         if rows and rows[-1][2:] == [r, low, quality]:
             rows[-1][1] = beats[i]
             leads[-1] += list(margin[begin:i])
