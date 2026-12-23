@@ -1,5 +1,6 @@
 import argparse
 import http.client
+import importlib
 import json
 import os
 import subprocess
@@ -61,6 +62,48 @@ def open_desktop_window(url: str) -> None:
     webbrowser.open(url)
 
 
+def preload():
+    """Read every Python module out of StageRig.exe now.
+
+    A module is otherwise read from the EXE when something first needs it, which fails once a portable
+    StageRig's USB drive is unplugged. Extension modules and pages are already unpacked on the PC.
+    """
+    try:
+        from pyimod02_importers import pyz_archive  # exists only inside the EXE
+    except ImportError:
+        return
+    for name in list(pyz_archive.toc):
+        try:
+            importlib.import_module(name)
+        except Exception:
+            pass  # meant for another system
+
+
+def close_songs():
+    """End the Studio worker, so it doesn't keep working or writing after StageRig is gone."""
+    songs = getattr(server.rig, "songs", None)
+    if songs:
+        try:
+            songs.close()
+        except Exception as exc:
+            server.obs.record_error("songs-close", exc)
+
+
+def serve(port: int):
+    leave = os._exit
+
+    def close_and_leave(code):
+        close_songs()
+        leave(code)
+
+    os._exit = close_and_leave  # Quit ends the process this way, which skips "finally".
+    try:
+        server.run_server(port)
+    finally:
+        os._exit = leave
+        close_songs()
+
+
 def main():
     p = argparse.ArgumentParser(description="StageRig")
     p.add_argument("--port", type=int)
@@ -97,7 +140,8 @@ def main():
             open_desktop_window(url)
         threading.Thread(target=_open_when_ready, daemon=True).start()
 
-    server.run_server(port)
+    preload()
+    serve(port)
 
 
 if __name__ == "__main__":

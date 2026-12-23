@@ -1,10 +1,20 @@
 name: Cover Studio
 
-# Downloads about 300 MB, so it only runs when the audio tools change.
+# Downloads about 300 MB, so it only runs when the audio tools change. ci.yml checks the add-on on every change.
 on:
   workflow_dispatch:
   push:
-    paths: [studio.py, scripts/studio_audio.py, tests/studio_check.py, .github/workflows/studio.yml]
+    paths:
+      - studio.py
+      - studio_device.py
+      - song.py
+      - chords.py
+      - scripts/studio_audio.py
+      - scripts/studio_daemon.py
+      - scripts/song_audio.py
+      - tests/studio_check.py
+      - tests/song_check.py
+      - .github/workflows/studio.yml
 
 permissions:
   contents: read

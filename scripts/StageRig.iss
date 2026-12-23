@@ -26,6 +26,8 @@ WizardStyle=modern dynamic
 
 [Files]
 Source: "..\dist\StageRig.exe"; DestDir: "{app}"; Flags: replacesameversion
+Source: "..\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"
+Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"
 
 [Icons]
 Name: "{userprograms}\StageRig"; Filename: "{app}\StageRig.exe"
@@ -33,6 +35,19 @@ Name: "{userdesktop}\StageRig"; Filename: "{app}\StageRig.exe"
 
 [Run]
 Filename: "{app}\StageRig.exe"; Flags: nowait skipifsilent
+
+; Uninstalling takes what can be downloaded or made again, and the phones' pairing keys.
+; The player's work stays: recordings, song list, chords typed over charts, setlists and rig_data.json.
+[UninstallDelete]
+Type: filesandordirs; Name: "{localappdata}\StageRig\runtime"
+Type: filesandordirs; Name: "{localappdata}\StageRig\cache"
+Type: filesandordirs; Name: "{app}\runtime"
+Type: dirifempty; Name: "{localappdata}\StageRig"
+Type: dirifempty; Name: "{app}"
+
+[Messages]
+ConfirmUninstall=Remove %1 from this PC?%n%nStudio, its downloads and the phone pairing are removed. Your recordings, songs, chord corrections and rig stay.
+UninstalledAll=%1 was removed. Your recordings stay in Music\StageRig.
 
 [Code]
 // The original portable release had no version resource or installer registration.

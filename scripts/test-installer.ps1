@@ -31,7 +31,7 @@ $src = Join-Path $test 'test download'
 New-Item -ItemType Directory -Path "$test\dist","$test\scripts",$src,$app -Force | Out-Null
 try {
     Copy-Item -LiteralPath $payload.FullName -Destination "$test\dist"
-    Copy-Item -LiteralPath "$root\stagerig.ico" -Destination $test
+    Copy-Item -LiteralPath "$root\stagerig.ico","$root\LICENSE","$root\THIRD-PARTY-NOTICES.txt" -Destination $test
     # Keep installation and migration logic, but disable profile registration, shortcuts and startup.
     $iss = Get-Content -Raw -LiteralPath "$PSScriptRoot\StageRig.iss"
     $iss = $iss.Replace('UsePreviousAppDir=yes', "UsePreviousAppDir=no`nUninstallable=no`nCreateUninstallRegKey=no")

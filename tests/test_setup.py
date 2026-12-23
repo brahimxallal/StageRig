@@ -3,6 +3,7 @@
 import os
 import shutil
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -12,6 +13,9 @@ from unittest.mock import patch
 
 import ableton_setup
 import server
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import mark_exe  # noqa: E402
 
 
 class UpdateTests(unittest.TestCase):
@@ -127,6 +131,41 @@ class UpdateTests(unittest.TestCase):
             self.assertEqual(ableton_setup.install(self.bundle)["status"], "blocked")
             self.assert_untouched()
         self.assertEqual(ableton_setup.install(self.bundle)["status"], "updated")
+
+
+class MarkExeTests(unittest.TestCase):
+    def test_sets_the_flag_and_keeps_the_checksum_right(self):
+        program = bytearray(512)
+        program[:2], program[128:132] = b"MZ", b"PE\0\0"
+        struct.pack_into("<I", program, 60, 128)
+        struct.pack_into("<H", program, 128 + 22, 0x0022)
+        program += b"appended archive"
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "StageRig.exe"
+            path.write_bytes(program)
+            mark_exe.mark(path)
+            once = path.read_bytes()
+            mark_exe.mark(path)
+            self.assertEqual(path.read_bytes(), once)
+            self.assertEqual(struct.unpack_from("<H", once, 150)[0], 0x0422)
+            # Windows' own rule: add 16-bit words with carry, leave out the field, add the length.
+            total = 0
+            for i in range(0, len(once), 2):
+                if not 216 <= i < 220:
+                    total += int.from_bytes(once[i:i + 2], "little")
+                    total = (total & 0xFFFF) + (total >> 16)
+            self.assertEqual(struct.unpack_from("<I", once, 216)[0], total + len(once))
+            path.write_bytes(b"plain text")
+            with self.assertRaises(SystemExit):
+                mark_exe.mark(path)
+
+
+class UninstallTests(unittest.TestCase):
+    def test_uninstall_takes_downloads_and_keys_and_keeps_the_players_work(self):
+        script = (Path(__file__).resolve().parents[1] / "scripts" / "StageRig.iss").read_text(encoding="utf-8")
+        section = script.split("[UninstallDelete]")[1].split("\n[")[0]
+        removed = [line.split('"')[1] for line in section.splitlines() if line.startswith("Type: filesandordirs")]
+        self.assertEqual(sorted(removed), [r"{app}\runtime", r"{localappdata}\StageRig\cache", r"{localappdata}\StageRig\runtime"])
 
 
 @unittest.skipUnless(sys.platform == "win32", "lists Windows processes")
