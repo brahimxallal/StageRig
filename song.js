@@ -89,6 +89,7 @@ var Song = (function() {
   var chart = null, charts = {}, view = 'list', follow = true, editing = false, edit = null, panel = '', asked = null, askTimer = null;
   var hits = null, ideas = [], typed = '', ideaTimer = null, places = null, pc = null, charts_only = false, wrong = false;
   var drawn = {}, want = 0, touched = 0, pressed = 0, said = '';
+  var picked = '', naming = false, saving = 0, turned = 0, asking = false, news = null;  // Setlists, see below.
   var mine = {style:'Pro', instrument:0, capo:{}, match:false};
   try { Object.assign(mine, JSON.parse(localStorage.getItem('stagerig_reading') || '{}')); } catch (e) {}
 
@@ -148,18 +149,24 @@ var Song = (function() {
     if (chart === c) return paint();
     var fresh = !chart || chart.rendition !== c.rendition;
     chart = c;
-    if (fresh) { follow = true; asked = null; editing = false; panel = ''; return go('chart'); }
+    // A song that another phone loads never pulls the setlist away from the finger that edits it.
+    if (fresh) { follow = true; asked = null; editing = false; panel = ''; return go(onSets(view) ? view : 'chart'); }
     if (root) build();
   }
+  function onSets(where) { return where === 'edit' || where === 'sets'; }
   function go(where) {
+    var turn = root && where !== view && (onSets(where) || onSets(view));
     view = where;
     if (!root) return;
+    if (turn) { turned = performance.now(); picked = ''; naming = false; empty(); }
     if (!band) {
       id('songList').hidden = view === 'chart' && Boolean(chart);
-      id('songForm').hidden = view !== 'list' && view !== 'chart';  // A sheet has only its own buttons.
+      id('songForm').hidden = view !== 'list' && view !== 'chart' && !onSets(view);  // The other sheets have only their own buttons.
+      field();
     }
     id('songChart').hidden = view !== 'chart' || !chart;
     if (id('songChart').hidden) list(); else build();
+    if (turn) id('lists').scrollTop = 0;
     dock();
   }
   // The bottom row and the take bar belong to the page. They follow what the Song tab shows.
@@ -428,22 +435,31 @@ var Song = (function() {
   function closeEdit() { panel = ''; edit = null; tools(); fit(); paint(); }
 
   // --- Commands ---
-  function send(url, body) {
+  // twice: ask once more if no answer came. Only for a body with a tap, which the PC does not carry out again.
+  function send(url, body, twice) {
     return request(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}).then(function(r) {
       if (!r.ok) { notify(r.error || 'That didn’t work. Try again.'); return null; }
-      if (r.home) library = r.home;
+      if (r.home) keep(r.home);
       if (r.places) places = r.places;
       if (r.chart) charts[r.chart.rendition + ' ' + r.chart.rev] = r.chart;
       if (r.song) onNow(r.song); else list();
       return r;
-    }).catch(function() { notify('Connection lost. Check the pairing window.'); return null; });
+    }).catch(function() {
+      if (twice) return send(url, body);
+      notify('Connection lost. Check the pairing window.');
+      return null;
+    });
   }
   function post(body) { return send('/api/songs', body); }
   function tapId() { return Math.random().toString(36).slice(2); }
+  function empty() {
+    typed = ''; hits = null; ideas = [];
+    clearTimeout(ideaTimer);
+    if (!band) id('songInput').value = '';
+  }
   function load(what) {
-    typed = ''; hits = null; ideas = []; wrong = false;
-    var input = id('songInput');
-    input.value = ''; input.blur();
+    empty(); wrong = false;
+    id('songInput').blur();
     if (plays() && now.active) go('chart'); else go('list');
     id('lists').scrollTop = 0;  // What happens to this song is at the top.
     what.do = 'load'; what.tap = tapId();
@@ -550,6 +566,37 @@ var Song = (function() {
     chartsOnly: function(v) { charts_only = Boolean(v); list(); },
     place: function(v) { go('list'); post({do:'take', set:library.set.id, place:v, charts:charts_only}); },
     found: function(v) { go('list'); post({do:'open', found:v}); },
+    // Setlists
+    sets: function() { go('sets'); },
+    editSet: function() { go(view === 'edit' ? 'list' : 'edit'); },
+    openList: function(v) {
+      if (v === library.set.id) return go('list');
+      changeSet('open', {set:v}).then(function(r) { if (r && view === 'sets') go('list'); });
+    },
+    pickSong: function(v) {
+      if (saving) return;
+      if (naming) ACTS.keepName();
+      picked = picked === v ? '' : v;
+      list();
+    },
+    putSong: function(v) { changeSet('move', {item:picked, to:Number(v)}); },
+    outSong: function() { changeSet('remove', {item:picked}); },
+    addSong: function(v) {
+      var song = (hits || library.recent).filter(function(s) { return s.id === v; })[0];
+      if (hits) id('songInput').focus();
+      if (song) changeSet('add', {item:v, text:song.title, artist:song.artist});
+    },
+    addIdea: function(v) { id('songInput').focus(); changeSet('add', {text:v}); },
+    undoSet: function() { changeSet('undo', {no:library.undo.no}); },
+    nameSet: function() {
+      naming = true; picked = '';
+      empty(); field(); list();
+      var input = id('songInput');
+      input.value = library.set.name;
+      input.focus(); input.select();
+    },
+    keepName: function() { naming = false; empty(); field(); list(); },
+    deleteSet: function() { changeSet('delete').then(function(r) { if (r && view === 'edit') go('sets'); }); },
     pcPanel: function() { pc = null; go('pc'); loadPc(); },
     pc: function(v) {
       var i = v.indexOf(':'), what = i < 0 ? v : v.slice(0, i), body = {do:what};
@@ -590,6 +637,88 @@ var Song = (function() {
     var status = next.text || PHASES[next.phase] || '';
     return html + line(esc(status) + (next.percent ? ' <span class="num">' + next.percent + '%</span>' : ''), buttons, next.phase === 'failed' ? 'bad' : '');
   }
+
+  // --- Setlists: open another one, make one, and change the open one ---
+  // No tap here loads a song. One tap on a song only picks it, so a slip changes nothing, and Undo takes back the rest.
+  function changeSet(op, more) {
+    if (saving) return Promise.resolve(null);  // One change at a time. What the page shows is what the PC has.
+    var typing = id('songInput').value;
+    saving = performance.now();
+    setTimeout(list, 400);
+    return send('/api/songs', Object.assign({do:'set', op:op, set:library.set.id, tap:tapId()}, more), true).then(function(r) {
+      var missed = news;
+      saving = 0; news = null;
+      if (!r) { refresh(); list(); return r; }
+      picked = '';
+      if (id('songInput').value === typing) empty();  // Not what was typed since.
+      if (library.undo) say(library.undo.text);
+      if (missed) refresh(missed);
+      list();
+      return r;
+    });
+  }
+  // The field on top finds a song, adds one or takes a name. The keyboard may stay open from one to the next.
+  function field() {
+    var way = naming ? ['Setlist name', 'Save'] : view === 'sets' ? ['Name of a new setlist', 'Create'] : view === 'edit' ? ['Song to add', 'Add'] :
+      ['Title or link', plays() ? 'Prepare next' : 'Load'];
+    id('songInput').placeholder = way[0];
+    id('songInput').setAttribute('aria-label', view === 'list' || view === 'chart' ? 'Song title or link' : way[0]);
+    id('songLoad').textContent = way[1];
+  }
+  function submit(text) {
+    if (!text) return;
+    if (naming) id('songInput').blur(); else if (onSets(view)) id('songInput').focus();  // The keyboard stays for the next title.
+    if (view === 'sets') return changeSet('new', {name:text}).then(function(r) { if (r && view === 'sets') go('edit'); });
+    if (naming) return changeSet('name', {name:text}).then(function(r) { if (r && naming) ACTS.keepName(); });
+    if (view === 'edit') return changeSet('add', {text:text});
+    load({text:text});
+  }
+  function two(n) { return n < 10 ? '0' + n : String(n); }
+  // Always on top: where you are, Undo, and one line that keeps its height, so no row moves under the finger.
+  function sheetTop(head, buttons, bold, hint, act) {
+    // Among the setlists only a deleted one comes back. Nobody would see a song move there.
+    var late = saving && performance.now() - saving > 350, undo = view === 'edit' || library.undo && library.undo.deleted ? library.undo : null;
+    var lead = late ? 'Saving…' : bold ? '<b>' + esc(bold) + '</b>' : undo ? esc(undo.text) : '';
+    return '<div class="top"><div class="head">' + head + (undo ? button('undoSet', 'Undo') : '') + buttons + '</div><div class="guide"><span>' +
+      (lead ? '<span>' + lead + '</span>' : '') + '<small>' + hint + '</small></span>' + (act || '') + '</div></div>';
+  }
+  function pickRow(s, nr, act, cls, cell) {
+    var meta = [s.key, s.bpm ? Math.round(s.bpm) : ''].filter(Boolean).join('  ');
+    return '<div class="row ' + cls + '"><button class="pick" data-act="' + act + '" data-value="' + esc(s.id) + '"' + (act === 'pickSong' ? ' aria-pressed="' + (s.id === picked) + '"' : '') +
+      '><span class="nr num">' + nr + '</span><b>' + esc(s.title) + '</b><small><span class="num">' + esc(meta) + '</span>' + (meta && s.artist ? '  ' : '') + esc(s.artist) + '</small></button>' + cell + '</div>';
+  }
+  function addRow(s) { return pickRow(s, '', 'addSong', '', button('addSong', 'Add', s.id, 'fix')); }
+  function editSheet() {
+    var set = library.set, song = set.songs.filter(function(s) { return s.id === picked; })[0];
+    if (!song) picked = '';  // The other phone took it out.
+    var top = '<b>' + esc(set.name) + '</b>', done = button('editSet', 'Done');
+    if (naming) return sheetTop(top, done, '', 'Type the new name.', button('keepName', 'Cancel')) + editRows(set, song);
+    if (!hits) return sheetTop(top, done, song && song.title, song ? 'Tap Put here at its new place.' : set.total ? 'Tap a song to move it or take it out.' : 'Type a title to add a song.',
+      song ? button('outSong', 'Take out') : '') + editRows(set, song);
+    return sheetTop(top, done, '', 'Tap a song to add it.') + results('addIdea', hits.map(addRow).join('') ||
+      '<p class="note">Not in your saved songs. Tap Add to put the title in the setlist.</p>');
+  }
+  function editRows(set, song) {
+    return set.songs.map(function(s, i) {
+      return pickRow(s, two(i + 1), 'pickSong', 'edit', song && s !== song ?
+        '<button class="put" data-act="putSong" data-value="' + i + '" aria-label="Put here: ' + esc(song.title) + ' becomes ' + two(i + 1) + '">Put here</button>' : '');
+    }).join('') + (library.recent.length ? '<div class="head"><b>Recent</b></div>' + library.recent.map(addRow).join('') : '') +
+      '<div class="head"><b>This setlist</b></div>' + group('', 'two', button('nameSet', 'Rename') + button('deleteSet', 'Delete setlist'));
+  }
+  function setsSheet() {
+    return sheetTop(button('back', 'Back') + '<b>Setlists</b>', '', '', 'Tap a setlist to open it.') + library.sets.slice().reverse().map(function(s) {
+      var on = s.id === library.set.id;
+      return '<div class="row' + (on ? ' on' : '') + '"><button class="pick plain" data-act="openList" data-value="' + esc(s.id) + '"><b>' + esc(s.name) + '</b><small>' +
+        '<span class="num">' + s.total + '</span> ' + (s.total === 1 ? 'song' : 'songs') + (on ? '  <span class="state">Open now</span>' : '') + '</small></button></div>';
+    }).join('') + group('', 'one', button('openSet', 'Open setlist from a drive'));
+  }
+  // What fits the typed text: saved songs, then ideas from the internet.
+  function results(act, saved) {
+    return saved + (ideas.length ? '<h3>Online. Searches go to YouTube.</h3>' + ideas.map(function(text) {
+      return '<div class="row"><button class="pick plain" data-act="' + act + '" data-value="' + esc(text) + '"><b>' + esc(text) + '</b></button></div>';
+    }).join('') : '');
+  }
+
   function sheetHead(title) { return '<div class="head sheet">' + button('back', 'Back') + '<b>' + title + '</b></div>'; }
   function takeSheet() {
     var p = places, html = sheetHead('Take setlist');
@@ -637,6 +766,7 @@ var Song = (function() {
     if (view === 'take') return put('lists', takeSheet());
     if (view === 'open') return put('lists', openSheet());
     if (view === 'pc') return put('lists', pcSheet());
+    if (onSets(view)) return library && put('lists', view === 'edit' ? editSheet() : setsSheet());
     var html = '', next = now.next && now.next.source === 'player' ? now.next : null, live = now.live || {};
     if (live.text) html += line(esc(live.text), live.check ? button('check', 'Check again') : '', 'bad');
     if (live.prepare) html += line(esc(live.prepare.text || 'Preparing in Live') + ' <span class="num">' + live.prepare.done + ' of ' + live.prepare.of + '</span>',
@@ -644,26 +774,22 @@ var Song = (function() {
     if (now.active) html += line('Now: <b>' + esc(now.active.title) + '</b>', button('show', 'Show chart'), 'now');
     if (next) html += pending(next);
     if (hits) {
-      html += hits.map(function(s) { return row(s, ''); }).join('') || '<p class="note">Not in your saved songs. Tap Load to find it.</p>';
-      if (ideas.length) html += '<h3>Online. Searches go to YouTube.</h3>' + ideas.map(function(text) {
-        return '<div class="row"><button class="pick plain" data-act="idea" data-value="' + esc(text) + '"><b>' + esc(text) + '</b></button></div>';
-      }).join('');
+      html += results('idea', hits.map(function(s) { return row(s, ''); }).join('') || '<p class="note">Not in your saved songs. Tap Load to find it.</p>');
     } else if (library) html += setlist();
     put('lists', html);
   }
   function setlist() {
     var set = library.set, html = library.trouble ? '<p class="note bad">' + esc(library.trouble) + '</p>' : '';
     if (!set.total && library.found.length === 1) html += found(library.found[0], 'Open ');
-    html += '<div class="head"><b>' + esc(set.name) + '</b><span><span class="num">' + set.offline + ' of ' + set.total + '</span> offline</span></div>';
+    html += '<div class="head set"><button class="name" data-act="sets" aria-label="' + esc(set.name) + ', change setlist"><b>' + esc(set.name) + '</b></button><span>' + (set.total ? '<span class="num">' + set.offline + ' of ' + set.total + '</span> offline' : '') + '</span>' + button('editSet', 'Edit') + '</div>';
     if (set.missing.length) html += '<p class="note">Not ready: ' + esc(set.missing.join(', ')) + '</p>';
     var work = set.work;
     if (work) html += line(esc(work.text || (work.kind === 'prepare' ? 'Preparing ' : 'Copying ') + work.title) +
       (work.state === 'running' ? ' <span class="num">' + work.done + ' of ' + work.total + '</span>' : ''),
-      work.state === 'running' || work.state === 'waiting' ? button('stopWork', 'Stop') : '', work.state === 'failed' ? 'bad' : '');
-    html += set.songs.map(function(s, i) { return row(s, ('0' + (i + 1)).slice(-2)); }).join('');
-    if (!set.total) html += '<p class="note">The setlist is empty.</p>';
-    html += group('', '', (set.missing.length ? button('prepare', 'Prepare setlist') : button('stage', 'Prepare in Live')) +
-      button('take', 'Take setlist') + button('openSet', 'Open setlist'));
+      work.state === 'running' || work.state === 'waiting' ? button('stopWork', 'Stop') : work.state === 'failed' && work.kind === 'open' ? button('openSet', 'Open setlist') : '', work.state === 'failed' ? 'bad' : '');
+    html += set.songs.map(function(s, i) { return row(s, two(i + 1)); }).join('');
+    if (set.total) html += group('', 'two', (set.missing.length ? button('prepare', 'Prepare setlist') : button('stage', 'Prepare in Live')) + button('take', 'Take setlist'));
+    else html += '<p class="note">The setlist is empty.</p>' + group('', 'two', button('editSet', 'Add songs') + button('openSet', 'Open setlist from a drive'));
     if (library.recent.length) html += '<div class="head"><b>Recent</b></div>' + library.recent.map(function(s) { return row(s, ''); }).join('');
     if (library.local) html += group('', 'one', button('pcPanel', 'This PC'));
     return html;
@@ -687,7 +813,8 @@ var Song = (function() {
   function search(text) {
     typed = text; ideas = [];
     clearTimeout(ideaTimer);
-    if (!text) { hits = null; return list(); }
+    if (!text || naming || view === 'sets') { hits = null; return list(); }
+    picked = '';
     request('/api/songs/find?q=' + encodeURIComponent(text)).then(function(r) { if (text === typed) { hits = r.items; list(); } }).catch(function() {});
     // With online search off, no part of the title leaves the PC.
     if (!studio().online || text.length < 3 || /:\/\//.test(text)) return;
@@ -723,6 +850,8 @@ var Song = (function() {
     root = id('song'); drawn = {};
     root.onclick = function(e) {
       var b = e.target.closest('button'), act = b && b.dataset.act;
+      // The second tap of a double tap must not hit a row of the page that just appeared.
+      if (performance.now() - turned < 400 && e.target.closest('#lists .row')) return;
       if (act && ACTS[act]) return ACTS[act](b.dataset.value, b);
       var cell = e.target.closest('.bar');
       if (!cell || band || (e.detail && performance.now() - pressed > 500)) return;  // A long press never jumps.
@@ -736,21 +865,39 @@ var Song = (function() {
     map.onscroll = id('songChart').onscroll = function() { if (performance.now() - touched < 1000 && Math.abs(this.scrollTop - want) > 2) setFollow(false); };
     if (!band) {
       id('songStart').onclick = function() { setFollow(true); takeCommand('toStart'); };
-      id('songForm').onsubmit = function(e) { e.preventDefault(); var text = id('songInput').value.trim(); if (text) load({text:text}); };
+      id('songForm').onsubmit = function(e) { e.preventDefault(); submit(id('songInput').value.trim()); };
       id('songInput').oninput = function() { search(this.value.trim()); };
       refresh();
     }
     if (document.fonts && document.fonts.load) document.fonts.load('700 20px "Space Grotesk"').then(function() { fit(); paint(); });
+    empty(); picked = ''; naming = false;
     view = band || now.active ? 'chart' : 'list';
     pick(); go(view); transport();
     if (chart) notice();
   }
-  function refresh() {
-    if (root && !band) request('/api/songs').then(function(h) { if (h && h.set) { library = h; list(); drawPanel(); } }).catch(function() {});
+  // Answers can overtake each other. Only a restarted PC counts from the beginning again.
+  function known(rev) { return Boolean(library && library.run === app.state.run && library.rev >= rev); }
+  function keep(home) {
+    if (known(home.rev + 1)) return;
+    home.run = app.state.run;
+    library = home;
+  }
+  // told: what the PC says it has. One request at a time, and a lost one is repeated, so every phone ends up with
+  // the same setlist. Nothing is asked when the answer to a tap brought it already.
+  function refresh(told) {
+    if (!root || band || told && known(told.rev)) return;
+    if (asking || saving) { news = told || {rev:Infinity}; return; }
+    asking = true;
+    request('/api/songs').then(function(h) { if (h && h.set) { keep(h); list(); drawPanel(); } return true; }).catch(function() { return false; }).then(function(ok) {
+      var missed = news;
+      asking = false; news = null;
+      if (!ok) setTimeout(function() { if (root.isConnected) refresh(); }, 2000);
+      else if (missed) refresh(missed);
+    });
   }
   function transport() {
     if (!root) return;
-    if (!band) id('songLoad').textContent = plays() ? 'Prepare next' : 'Load';
+    if (!band) field();
     if (chart && drawn.by !== undefined && drawn.by !== shift()) build(); else tools();
     pick();
   }
