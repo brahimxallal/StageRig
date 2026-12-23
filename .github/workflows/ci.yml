@@ -29,12 +29,6 @@ jobs:
       - run: ruff check .
       - run: python -m compileall -q .
       - run: python -m unittest discover -s tests -p "test_*.py"
-      - name: Embedded Studio CPU and offline replay
-        if: runner.os == 'Windows'
-        env:
-          STAGERIG_FORCE_CPU: "1"
-          PYTHONUTF8: "1"
-        run: python tests/portability_check.py
       - run: python tests/audit_ui.py
       - name: Validate QR SVG generator
         run: |
@@ -86,6 +80,34 @@ jobs:
           python -m venv tools\build-env
           powershell -ExecutionPolicy Bypass -File scripts/build-exe.ps1 -Iscc $env:ISCC
           if ($LASTEXITCODE) { throw 'Build failed.' }
+      - name: Keep the Studio add-on downloads
+        uses: actions/cache@v4
+        with:
+          path: addon-cache
+          key: studio-addon-${{ hashFiles('studio.py') }}
+          restore-keys: studio-addon-
+      # The add-on runs the app's scripts from the folder the EXE unpacks. Only this shows what is in there.
+      - name: Studio add-on from the packaged app
+        env:
+          STAGERIG_ADDON_CACHE: ${{ github.workspace }}\addon-cache
+          PYTHONUTF8: "1"
+        run: |
+          $unpacked = Join-Path $env:RUNNER_TEMP 'unpacked'
+          New-Item -ItemType Directory -Force $unpacked | Out-Null
+          $saved = $env:TEMP, $env:TMP
+          $env:TEMP = $unpacked
+          $env:TMP = $unpacked
+          Start-Process dist\StageRig.exe -ArgumentList '--demo','--background','--port','8766'
+          $env:TEMP, $env:TMP = $saved
+          try {
+            foreach ($i in 1..60) { try { Invoke-RestMethod http://127.0.0.1:8766/api/health -TimeoutSec 5 | Out-Null; break } catch { Start-Sleep -Milliseconds 500 } }
+            $mei = Get-ChildItem $unpacked -Directory -Filter '_MEI*' | Select-Object -First 1
+            if (-not $mei) { throw 'StageRig.exe did not start, or did not unpack into the expected folder.' }
+            python tests/portability_check.py --packaged $mei.FullName
+            if ($LASTEXITCODE) { throw 'The add-on failed with the scripts from the packaged app.' }
+          } finally {
+            try { Invoke-RestMethod http://127.0.0.1:8766/api/local/shutdown -Method Post -ContentType application/json -Body '{}' -TimeoutSec 10 | Out-Null } catch { Write-Output 'StageRig was not running.' }
+          }
       - name: Test Setup in a separate folder
         run: |
           gh release download v1.0.0 -R brahimxallal/StageRig -p StageRig.exe -D old
@@ -106,19 +128,59 @@ jobs:
           foreach ($i in 1..60) { try { Invoke-RestMethod "$base/api/health" -TimeoutSec 10 | Out-Null; break } catch { Start-Sleep -Milliseconds 500 } }
           # New connections, so each request runs in its own short-lived thread.
           foreach ($i in 1..60) { $health = Invoke-RestMethod "$base/api/health" -DisableKeepAlive -TimeoutSec 10 }
-          foreach ($page in '/', '/connect', '/band', '/awake.js', '/api/health', '/fonts/fonts.css', '/api/network', '/api/state') {
+          foreach ($page in '/', '/connect', '/band', '/song.js', '/song.css', '/awake.js', '/api/health', '/fonts/fonts.css', '/api/network', '/api/state') {
             if ((Invoke-WebRequest "$base$page" -TimeoutSec 20).StatusCode -ne 200) { throw "$page failed" }
           }
           if ($exe.HasExited) { throw 'StageRig crashed.' }
           if (-not $health.osc_install.ok) { throw 'AbletonOSC was not installed.' }
           $body = '{"type":"configure","songs":[{"name":"Kept"}]}'
           Invoke-RestMethod "$base/api/perform" -Method Post -ContentType application/json -Body $body | Out-Null
+          # What Studio and songs leave behind, as stand-ins.
+          $data = "$env:LOCALAPPDATA\StageRig"
+          foreach ($file in "$data\runtime\studio-2\installed", "$data\cache\s_0\source.npy", "$data\library\library.json",
+              "$env:USERPROFILE\Music\StageRig\kept.wav") {
+            New-Item -ItemType Directory -Force (Split-Path $file) | Out-Null
+            if (-not (Test-Path $file)) { Set-Content -Encoding ascii $file 'x' }
+          }
+          if (-not (Test-Path "$app\runtime\pairing.json")) { throw 'No pairing keys to remove.' }
           Setup "$app\unins000.exe"
           Start-Sleep 3
+          foreach ($gone in "$data\runtime", "$data\cache", "$app\runtime") { if (Test-Path $gone) { throw "Uninstall left $gone" } }
+          foreach ($kept in "$data\library\library.json", "$env:USERPROFILE\Music\StageRig\kept.wav") {
+            if (-not (Test-Path $kept)) { throw "Uninstall removed $kept" }
+          }
           if (-not $exe.HasExited) { throw 'Uninstall left StageRig running.' }
           foreach ($file in $links + "$app\StageRig.exe") { if (Test-Path $file) { throw "Uninstall left $file" } }
           if ((Get-Content -Raw "$app\rig_data.json") -notmatch 'Kept') { throw 'Uninstall removed the saved rig.' }
           Write-Output 'Install, use and uninstall passed.'
+      - name: Update from the last beta keeps the rig and the pairing
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\StageRig"
+          $base = 'http://127.0.0.1:8765'
+          function Setup([string]$file) {
+            $p = Start-Process -FilePath $file -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru -Wait
+            if ($p.ExitCode) { throw "$file returned $($p.ExitCode)" }
+          }
+          function StartStageRig {
+            Start-Process "$app\StageRig.exe" -ArgumentList '--background','--no-uac'
+            foreach ($i in 1..60) { try { return Invoke-RestMethod "$base/api/health" -TimeoutSec 5 } catch { Start-Sleep -Milliseconds 500 } }
+            throw 'StageRig did not start.'
+          }
+          gh release download v2.0.0-beta.3 -R brahimxallal/StageRig -p StageRig-Setup.exe -D beta
+          if ($LASTEXITCODE) { throw 'Could not download the last beta.' }
+          Setup "$PWD\beta\StageRig-Setup.exe"
+          StartStageRig | Out-Null
+          Invoke-RestMethod "$base/api/perform" -Method Post -ContentType application/json -Body '{"type":"configure","songs":[{"name":"FromBeta"}]}' | Out-Null
+          $keys = (Get-FileHash "$app\runtime\pairing.json").Hash
+          Setup "$PWD\dist\StageRig-Setup.exe"
+          StartStageRig | Out-Null
+          if ((Get-FileHash "$app\runtime\pairing.json").Hash -ne $keys) { throw 'The update changed the pairing keys.' }
+          if ((Get-Content -Raw "$app\rig_data.json") -notmatch 'FromBeta') { throw 'The update lost the rig.' }
+          Setup "$app\unins000.exe"
+      - name: Portable StageRig on a USB stick that is pulled out
+        run: |
+          powershell -ExecutionPolicy Bypass -File scripts/test-portable.ps1
+          if ($LASTEXITCODE) { throw 'Portable test failed.' }
       - uses: actions/upload-artifact@v4
         with:
           name: StageRig-windows

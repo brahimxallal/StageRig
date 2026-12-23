@@ -89,6 +89,7 @@ class QuitTests(unittest.TestCase):
 
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(1, str(ROOT / "tests"))
 
 
 def imported(path, lazy=True):
@@ -161,6 +162,18 @@ class PackagedFilesTests(unittest.TestCase):
             osc_bundle.prepare_bundle(dest)
             needed = {p.name for p in local_modules([ROOT / "stagerig_bridge.py"])}
             self.assertEqual(sorted(n for n in needed if not (dest / n).is_file()), [])
+
+
+class PortableFixtureTests(unittest.TestCase):
+    @unittest.skipUnless((ROOT / "setlist_folder.py").is_file(), "songs are not joined yet")
+    def test_the_usb_test_writes_a_setlist_that_stagerig_accepts(self):
+        import portability_check
+        import setlist_folder
+
+        with tempfile.TemporaryDirectory() as tmp:
+            version, wav = portability_check.write_setlist(Path(tmp))
+            self.assertEqual(setlist_folder.read_manifest(tmp)["songs"][0]["version"]["id"], version)
+            self.assertTrue(wav.is_file())
 
 
 class NoticeTests(unittest.TestCase):
