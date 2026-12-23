@@ -6,6 +6,7 @@ Needs `pip install playwright cryptography`. STAGERIG_BROWSER works as in ui_che
 """
 import json
 import os
+import socket
 import sys
 import tempfile
 import threading
@@ -90,13 +91,18 @@ def main():
         window.click("#camera")
         window.wait_for_selector("#camOn")
         shot(window, "window-off")
-        assert server.camera_on() == {"ok": True}
+        # Windows hands out ports in order, so the browser may already have the one that would be next.
+        with socket.create_server(("127.0.0.1", 0)) as free:
+            port = free.getsockname()[1]
+        server.camera_port = lambda: port
+        answer = server.camera_on()
+        assert answer == {"ok": True}, answer
         window.wait_for_selector("#steps", timeout=8000)
         window.wait_for_function("document.getElementById('code').naturalWidth > 0")
         shot(window, "window-code")
 
         # The camera phone, upright and then on its side.
-        secure = f"https://127.0.0.1:{server.camera_port()}"
+        secure = f"https://127.0.0.1:{port}"
         context = browser.new_context(ignore_https_errors=True, viewport={"width": 390, "height": 844})
         phone = watch(context.new_page())
         phone.goto(secure + "/")
