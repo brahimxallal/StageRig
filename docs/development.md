@@ -1,0 +1,46 @@
+# Development
+
+## Run from source
+
+Python 3.9 or newer. Only the camera phone needs another package: `pip install cryptography`.
+
+```bash
+git clone https://github.com/brahimxallal/StageRig.git
+cd StageRig
+python setup.py --install
+python stagerig_app.py
+```
+
+`python setup.py --doctor` checks the ports, AbletonOSC and the Windows firewall rule. On macOS and Linux the server and tests run, but nobody has tested them with Live.
+
+## Tests and build
+
+```bash
+python -m unittest discover -s tests
+python tests/audit_ui.py
+python tests/ui_check.py        # needs playwright and Chrome
+python tests/camera_check.py    # the same, and cryptography, numpy and imageio-ffmpeg
+```
+
+```powershell
+# Builds dist\StageRig.exe and dist\StageRig-Setup.exe. Needs Python 3.12 and Inno Setup 7.
+powershell -ExecutionPolicy Bypass -File scripts/build-exe.ps1
+```
+
+GitHub Actions runs these on every change. On Windows it also builds the two files, runs the download tools with them, installs, updates and uninstalls, and pulls a virtual USB drive from under the portable version.
+
+| File | Purpose |
+| :--- | :--- |
+| `server.py` | Rig state, AbletonOSC link and web server |
+| `performance.py` | Locators, recording, transpose and demo timeline |
+| `stagerig_bridge.py`, `stagerig_take.py`, `stagerig_sound.py`, `stagerig_follow.py` | Run inside Live next to AbletonOSC: the bridge, recording, Live's sound for a video, and following the set |
+| `set_songs.py`, `live_picture.py`, `demo_take.py` | Song starts and ends, the set as the phones see it, and recording in the demo |
+| `new_version.py`, `self_update.py` | Look for a newer StageRig, and download, check and install it when nobody needs StageRig |
+| `ableton_setup.py`, `osc_bundle.py` | Find Live and install a verified AbletonOSC |
+| `song.py`, `library.py`, `setlist_folder.py`, `live_songs.py`, `stagerig_songs.py` | Songs: the work, what is saved, lists on a drive, and loading into Live |
+| `studio.py`, `studio_device.py`, `scripts/studio_*.py`, `scripts/song_audio.py`, `chords.py` | The download tools and the chord analysis |
+| `ui.html`, `song.js`, `song.css`, `band.html`, `connect.html`, `pair.html` | Controller, band view, pairing window and PIN page |
+| `awake.js` | Keeps phone screens on |
+| `camera.py`, `camera.html`, `camera.js`, `mediabunny.mjs` | The camera phone: its videos on the PC, its page, and the library that writes them |
+| `cover.py`, `scripts/cover_*.py` | Get Live's sound of a filmed take, line it up with the video, choose where the picture moves in, and make the finished video |
+| `scripts/StageRig.iss` | Windows installer |
