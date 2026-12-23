@@ -55,7 +55,12 @@ summary::after { content:"+"; font-size:20px }
 details[open] summary::after { content:"−" }
 details p { margin:0 0 14px }
 details { border-bottom:1px solid #373b42; padding:4px 0 }
+#newRow h2::before { display:none }
+#newRow a { margin-top:10px }
+#versions { border:0; border-top:1px solid #373b42; padding:4px 0 0 }
+#versions summary { min-height:44px; color:#b6bcc6; font-size:14px }
 #feedback,#rigNotice { color:#f5b700 }
+#feedback:empty,#rigNotice:empty { margin-top:-20px }
 [hidden] { display:none!important }
 @media(max-width:690px) {
   .console { grid-template-columns:100% }
@@ -99,6 +104,13 @@ details { border-bottom:1px solid #373b42; padding:4px 0 }
         <button id="allow" hidden>Allow phone connections</button></div>
       <p id="rigNotice" role="alert"></p>
       <p id="feedback" role="status"></p>
+      <div class="row" id="newRow" hidden><h2 id="newName"></h2><p id="newHow"></p>
+        <a id="newPage" target="_blank" rel="noopener noreferrer">Open the page</a></div>
+      <details id="versions" hidden>
+        <summary id="versionsTitle"></summary>
+        <p>While this window is open and nothing is playing, StageRig asks GitHub once a day which versions are out. The request names only StageRig. GitHub sees your internet address, like any website you open. StageRig never downloads or installs a version by itself.</p>
+        <button id="versionsTurn"></button>
+      </details>
     </section>
   </div>
   <details>
@@ -120,7 +132,7 @@ details { border-bottom:1px solid #373b42; padding:4px 0 }
 </main>
 <script>
 var $ = function(id) { return document.getElementById(id); };
-var role = 'control', network = [], pins = {}, busy = false, stopped = false, timer;
+var role = 'control', network = [], pins = {}, busy = false, stopped = false, looks = true, timer;
 function showCode() {
   var url = $('network').value;
   $('noNet').hidden = !!url;
@@ -156,6 +168,19 @@ function updateNetwork(net) {
   }
   $('noNet').textContent = 'No network yet';
   showCode();
+  showVersions(net.versions);
+}
+function showVersions(v) {
+  $('versions').hidden = !v;
+  $('newRow').hidden = !v || !v.release;
+  if (!v) return;
+  looks = v.on;
+  $('versionsTitle').textContent = v.on ? 'Looks for new versions once a day' : 'Doesn’t look for new versions';
+  $('versionsTurn').textContent = v.on ? 'Turn off' : 'Turn on and look now';
+  $('newName').textContent = 'StageRig ' + v.release + ' is out';
+  $('newHow').textContent = v.file === 'StageRig.exe' ? 'Download StageRig.exe from the page. Then quit StageRig and replace the old file. Your saved rig stays.' :
+    v.file ? 'Download ' + v.file + ' from the page and open it when you are not playing. Your saved rig stays.' : '';
+  if (v.page) $('newPage').href = v.page;
 }
 function display(h) {
   var osc = h.osc_install, on = h.osc_connected;
@@ -242,6 +267,7 @@ $('forget').onclick=function(){
     action('forget');
   }
 };
+$('versionsTurn').onclick = function() { action(looks ? 'versions-off' : 'versions-on'); };
 $('quit').onclick = function() { action('shutdown'); };
 document.querySelectorAll('[data-action]').forEach(function(b) { b.onclick = function() { action(b.dataset.action); }; });
 refresh();
