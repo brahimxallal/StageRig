@@ -96,14 +96,24 @@ class PageCase(unittest.TestCase):
         self.folder = folder.name
         self.songs = Songs(self.folder)
         self.rig.use_songs(self.songs)
+        patcher = patch.object(server, "rig", self.rig)
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.http = server.StageHTTPServer(("127.0.0.1", 0), server.Handler)
+        self.http.daemon_threads = False  # So that closing waits until no request still uses the rig.
         serve = threading.Thread(target=self.http.serve_forever, args=(0.02,), daemon=True)
         serve.start()
         self.addCleanup(self.http.server_close)
         self.addCleanup(self.http.shutdown)
-        patcher = patch.object(server, "rig", self.rig)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.addCleanup(self.end_streams)
+
+    def end_streams(self):
+        """An unpaired phone's stream ends with its next message."""
+        with patch.object(server, "DEMO", True):
+            self.http.rotate_pairing()
+        with self.rig.sse_lock:
+            for q in self.rig.sse_clients:
+                q.put_nowait(server.Message(""))
 
     def request(self, method, path, body=None, who="control", headers=None):
         """"pc" is this computer, "control" and "band" are paired phones, anything else is a stranger."""
@@ -294,6 +304,8 @@ class RequestTests(PageCase):
         self.assertEqual(self.answer("POST", "/api/songs", tap), (200, {"ok": True}))
         self.answer("POST", "/api/songs", tap, who="pc")
         self.assertEqual(self.songs.did, [(tap, False), (tap, True)])
+        self.assertEqual(self.answer("POST", "/api/songs", {"do": "load", "text": "a" * 70000})[0], 400)
+        self.assertEqual(len(self.songs.did), 2)
         self.songs.fail = ValueError("Choose an available bar.")
         self.assertEqual(self.answer("POST", "/api/songs", tap),
                          (400, {"ok": False, "error": "Choose an available bar."}))

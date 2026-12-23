@@ -2018,6 +2018,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._refuse("Open this on the StageRig PC.", 403)
         elif not rig.songs:
             self._refuse("Songs are not ready yet.", 503)
+        elif int(self.headers.get("Content-Length", "0")) > 64 * 1024:
+            self._refuse("That is too much text at once.", 400)
         else:
             try:
                 self._send_json(rig.songs.pc_do(body) if path == "/api/songs/pc" else rig.songs.do(body, local=local))
