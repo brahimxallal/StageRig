@@ -1,4 +1,5 @@
 import argparse
+import contextlib
 import http.server
 import json
 import math
@@ -19,6 +20,7 @@ from http.cookies import SimpleCookie
 from pathlib import Path
 
 import ableton_setup
+import live_picture
 from performance import Performance
 from qr_svg import qr_svg
 from studio import CoverStudio
@@ -504,6 +506,10 @@ RUN_ID = secrets.token_hex(4)
 
 
 class RigController:
+    # The set as stagerig_follow.py reports it. None with an older bridge or without one: then we ask Live
+    # track by track, and send changes by track number.
+    picture = None
+
     def __init__(self):
         self.lock = threading.RLock()
         self.send_lock = threading.Lock()
@@ -659,8 +665,19 @@ class RigController:
             return
         pkt = osc_encode(address, *args)
         with self.send_lock:
-            self.send_sock.sendto(pkt, (OSC_HOST, OSC_SEND_PORT))
+            try:
+                self.send_sock.sendto(pkt, (OSC_HOST, OSC_SEND_PORT))
+            except ConnectionError:
+                # Windows reports a closed Live only now, for an earlier packet. This one was not sent yet.
+                try:
+                    self.send_sock.sendto(pkt, (OSC_HOST, OSC_SEND_PORT))
+                except ConnectionError as e:
+                    obs.record_error("osc-send", e, address=address)
         obs.inc("osc_tx")
+
+    @property
+    def follows(self) -> bool:
+        return self.picture is not None
 
     def request_full_sync(self, reason: str = "manual", reset_sig: bool = True) -> None:
         if DEMO:
@@ -668,15 +685,18 @@ class RigController:
         self.performance.sync()
         obs.inc("resyncs")
         obs.log("sync-requested", reason=reason)
-        if reset_sig:
-            with self.lock:
+        with self.lock:
+            if self.picture:
+                self.picture.renew()
+            elif reset_sig:
                 self.last_track_sig = None
                 self.listened_tracks.clear()
                 self.send_slots_ok = {0: True, 1: True}
         self.send_osc("/live/test")
         self.send_osc("/live/song/get/tempo")
         self.send_osc("/live/song/get/is_playing")
-        self.send_osc("/live/song/get/track_names")
+        if not self.follows:
+            self.send_osc("/live/song/get/track_names")
         self.send_osc("/live/song/get/scenes/name")
         self.send_osc("/live/song/start_listen/tempo")
         self.send_osc("/live/song/start_listen/is_playing")
@@ -831,11 +851,15 @@ class RigController:
 
             if self.performance.receive(addr, args):
                 changed = True
+            elif addr in live_picture.ADDRESSES:
+                changed = self._read_picture(addr, args)
+            elif self.follows and addr.startswith(("/live/track/get/", "/live/device/get/", "/live/song/get/track_names")):
+                pass  # The picture has all of this, and it never means a neighbour.
             elif addr == "/live/error":
                 msg = str(args[0]) if args else "Unknown AbletonOSC error"
                 obs.record_live_error(msg)
                 low = msg.lower()
-                if "send" in low or "index" in low:
+                if not self.follows and ("send" in low or "index" in low):
                     if "1" in low and self.send_slots_ok.get(1):
                         self.send_slots_ok[1] = False
                     elif "0" in low and self.send_slots_ok.get(0):
@@ -1018,41 +1042,73 @@ class RigController:
         if changed:
             self._schedule_broadcast(immediate=False)
 
+    def _read_picture(self, addr, args) -> bool:
+        """Messages of stagerig_follow.py. From its first one on, nothing is asked or sent by track number."""
+        if args[0] != 1 and addr != "/stagerig/put":
+            return False  # Live couldn't answer. The question comes again.
+        before = self.picture
+        if addr == "/stagerig/stat_follow" and (before is None or args[1] not in {before.instance, *before.over}):
+            over = before.over | {before.instance} if before else frozenset()
+            self.picture = live_picture.LivePicture(self, args[1], args[2], over)
+            obs.log("live-followed", instance=args[1])
+            if before:
+                # Another set, or the script was started again. Either way Live dropped our listeners.
+                self.performance.reset()
+                obs.inc("set_switches")
+                self.request_full_sync("live-set")
+        return self.follows and self.picture.receive(addr, args)
+
     def _heartbeat_loop(self) -> None:
         tick = 0
         while self._running:
             time.sleep(1.0)
             tick += 1
             try:
-                with self.lock:
-                    if self.connected and self.performance.poll():
-                        self._schedule_broadcast()
-            except Exception as exc:
-                obs.record_error("transport-poll", exc)
-            if DEMO or tick % 3:
-                continue
-            self._retry_load()
-            now = time.monotonic()
-            with self.lock:
-                age = (now - self.last_rx_mono) if self.last_rx_mono > 0 else 999.0
-                if self.connected and age > 10.0:
-                    self.connected = False
-                    self.performance.reset()
-                    self.last_track_sig = None
-                    obs.log("osc-disconnected", level="warn", silence_s=round(age, 1))
-                    self._schedule_broadcast(immediate=True)
-            try:
-                self.send_osc("/live/song/get/track_names")
-                if not self.connected and tick % 15 == 0:
-                    info = ableton_setup.discover()
-                    selected = os.path.join(info["directories"][0], "AbletonOSC")
-                    if (selected != self.osc_install.get("path") or not self.osc_install.get("ok")
-                            or not os.path.isfile(os.path.join(selected, "__init__.py"))):
-                        self.osc_install = ensure_ableton_osc_installed()
-                if tick % 9 == 0 and self.connected:
-                    self._refresh_routings_and_devices()
+                self._heartbeat(tick)
             except Exception as e:
+                # No error may end the thread that notices when Live comes and goes.
                 obs.record_error("heartbeat", e)
+
+    def _heartbeat(self, tick: int) -> None:
+        try:
+            with self.lock:
+                if self.connected and self.performance.poll():
+                    self._schedule_broadcast()
+        except Exception as exc:
+            obs.record_error("transport-poll", exc)
+        if DEMO or tick % 3:
+            return
+        self._retry_load()
+        now = time.monotonic()
+        silent = False
+        with self.lock:
+            age = (now - self.last_rx_mono) if self.last_rx_mono > 0 else 999.0
+            if self.connected and age > 10.0:
+                self.connected = False
+                self.picture = None
+                self.performance.reset()
+                self.last_track_sig = None
+                obs.log("osc-disconnected", level="warn", silence_s=round(age, 1))
+                self._schedule_broadcast(immediate=True)
+            elif self.picture and self.last_rx_mono - self.picture.seen > 5.0:
+                # Live answers everything else. Better the old way than a picture that stands still.
+                self.picture = None
+                silent = True
+        if silent:
+            self.request_full_sync("picture-silent")
+        if self.follows:
+            return
+        if not self.connected:
+            self.send_osc("/stagerig/stat*")  # Before the track names, so that Live isn't asked for every track.
+        self.send_osc("/live/song/get/track_names")
+        if not self.connected and tick % 15 == 0:
+            info = ableton_setup.discover()
+            selected = os.path.join(info["directories"][0], "AbletonOSC")
+            if (selected != self.osc_install.get("path") or not self.osc_install.get("ok")
+                    or not os.path.isfile(os.path.join(selected, "__init__.py"))):
+                self.osc_install = ensure_ableton_osc_installed()
+        if tick % 9 == 0 and self.connected:
+            self._refresh_routings_and_devices()
 
     @staticmethod
     def _primary_device(t):
@@ -1065,6 +1121,8 @@ class RigController:
 
     def shift_tracks(self):
         """Playable tracks with their keyboard, or None while Live is still describing the set."""
+        if self.picture and not self.picture.complete:
+            return None
         tracks = list(self.raw_tracks.values())
         described = len(tracks) == self.num_tracks and all(
             t["has_midi_input"] is not None
@@ -1190,6 +1248,29 @@ class RigController:
                 "songs": self.data["songs"],
             }
 
+    def _sends(self) -> list:
+        return [name for slot, name in enumerate(("send_a", "send_b")) if self.send_slots_ok.get(slot, True)]
+
+    def _disarm(self, tracks) -> list:
+        """Changes that disarm these tracks. Live skips what is off already, and may be a tap ahead of the picture."""
+        return [(t["index"], "arm", False) for t in tracks if t["arm"] or self.follows]
+
+    def _change(self, changes) -> None:
+        """Carry out [(track, what, value), ...]. "what" is a mixer control, or (device, parameter)."""
+        if self.picture:
+            self.picture.put(changes)  # All of it or nothing. The phones see it once Live has done it.
+            return
+        for idx, what, value in changes:
+            if isinstance(what, tuple):
+                self.send_osc("/live/device/set/parameter/value", idx, *what, value)
+                self.device_params[idx, what[0]]["values"][what[1]] = value
+                continue
+            if what in ("send_a", "send_b"):
+                self.send_osc("/live/track/set/send", idx, int(what == "send_b"), value)
+            else:
+                self.send_osc("/live/track/set/" + what, idx, value)
+            self.raw_tracks[idx][what] = value if isinstance(value, bool) else round(value, 4)
+
     def perform(self, intent: dict) -> dict:
         obs.inc("performs")
         kind = str(intent.get("type", ""))
@@ -1212,29 +1293,17 @@ class RigController:
                 if intent.get("expectedName", target["raw_name"]) != target["raw_name"]:
                     raise ValueError("The Live set changed. Choose a patch again.")
                 bus = target["bus"]
-                if exclusive or not target["arm"]:
+                new_arm = exclusive or not target["arm"]
+                if new_arm:
                     self.performance.sync_shift(arming={idx}, again=True)  # In tune before it can sound.
+                changes = [(idx, "arm", new_arm)]
+                if new_arm and target["mute"]:
+                    changes.append((idx, "mute", False))
                 if exclusive:
-                    self.send_osc("/live/track/set/arm", idx, 1)
-                    self.raw_tracks[idx]["arm"] = True
-                    if self.raw_tracks[idx]["mute"]:
-                        self.send_osc("/live/track/set/mute", idx, 0)
-                        self.raw_tracks[idx]["mute"] = False
-                    disarmed = []
-                    for sib in tracks:
-                        if sib["bus"] == bus and sib["index"] != idx and sib["arm"]:
-                            self.send_osc("/live/track/set/arm", sib["index"], 0)
-                            self.raw_tracks[sib["index"]]["arm"] = False
-                            disarmed.append(sib["index"])
-                    obs.log("patch-selected", mode="solo", bus=bus, armed=idx, disarmed=disarmed)
-                else:
-                    new_arm = not self.raw_tracks[idx]["arm"]
-                    self.send_osc("/live/track/set/arm", idx, 1 if new_arm else 0)
-                    self.raw_tracks[idx]["arm"] = new_arm
-                    if new_arm and self.raw_tracks[idx]["mute"]:
-                        self.send_osc("/live/track/set/mute", idx, 0)
-                        self.raw_tracks[idx]["mute"] = False
-                    obs.log("patch-toggled", mode="layer", bus=bus, track=idx, arm=new_arm)
+                    changes += self._disarm(t for t in tracks if t["bus"] == bus and t["index"] != idx)
+                self._change(changes)
+                obs.log("patch-selected" if exclusive else "patch-toggled", mode="solo" if exclusive else "layer",
+                        bus=bus, track=idx, arm=new_arm, disarmed=[c[0] for c in changes if c[1:] == ("arm", False)])
             self._schedule_broadcast(immediate=True)
             return self.get_snapshot()
 
@@ -1243,40 +1312,20 @@ class RigController:
             param = str(intent["param"])
             val = intent["value"]
             with self.lock:
-                t = self.raw_tracks.get(idx)
-                if not t:
+                if idx not in self.raw_tracks:
                     raise ValueError(f"Track {idx} not found")
-                if param == "volume":
-                    fv = max(0.0, min(1.0, float(val)))
-                    self.send_osc("/live/track/set/volume", idx, fv)
-                    t["volume"] = round(fv, 4)
-                elif param == "send_a" and self.send_slots_ok.get(0, True):
-                    fv = max(0.0, min(1.0, float(val)))
-                    self.send_osc("/live/track/set/send", idx, 0, fv)
-                    t["send_a"] = round(fv, 4)
-                elif param == "send_b" and self.send_slots_ok.get(1, True):
-                    fv = max(0.0, min(1.0, float(val)))
-                    self.send_osc("/live/track/set/send", idx, 1, fv)
-                    t["send_b"] = round(fv, 4)
-                elif param == "mute":
-                    bv = bool(val)
-                    self.send_osc("/live/track/set/mute", idx, 1 if bv else 0)
-                    t["mute"] = bv
-                elif param == "solo":
-                    bv = bool(val)
-                    self.send_osc("/live/track/set/solo", idx, 1 if bv else 0)
-                    t["solo"] = bv
-                elif param == "arm":
-                    bv = bool(val)
-                    if bv:
+                if param == "volume" or param in self._sends():
+                    self._change([(idx, param, max(0.0, min(1.0, float(val))))])
+                elif param in ("arm", "mute", "solo"):
+                    if param == "arm" and val:
                         self.performance.sync_shift(arming={idx}, again=True)
-                    self.send_osc("/live/track/set/arm", idx, 1 if bv else 0)
-                    t["arm"] = bv
+                    self._change([(idx, param, bool(val))])
             self._schedule_broadcast(immediate=False)
             return {"ok": True}
 
         if kind == "fetchMacros":
-            self.request_device_params(int(intent["track"]), int(intent.get("device", 0)))
+            if not self.follows:
+                self.request_device_params(int(intent["track"]), int(intent.get("device", 0)))
             return {"ok": True}
 
         if kind == "setDeviceParam":
@@ -1289,9 +1338,7 @@ class RigController:
                 if (not dp or not math.isfinite(fv) or p_idx < 0
                         or any(p_idx >= len(dp[k]) for k in ("values", "mins", "maxs"))):
                     raise ValueError("Refresh device parameters.")
-                fv = max(dp["mins"][p_idx], min(dp["maxs"][p_idx], fv))
-                self.send_osc("/live/device/set/parameter/value", t_idx, d_idx, p_idx, fv)
-                dp["values"][p_idx] = fv
+                self._change([(t_idx, (d_idx, p_idx), max(dp["mins"][p_idx], min(dp["maxs"][p_idx], fv)))])
             self._schedule_broadcast(immediate=False)
             return {"ok": True}
 
@@ -1315,8 +1362,9 @@ class RigController:
                 self.is_playing = False
                 for idx, t in self.raw_tracks.items():
                     if t["has_midi_input"]:
-                        self.send_osc("/live/track/set/arm", idx, 0)
-                        t["arm"] = False
+                        # One by one, so that a track that is just gone doesn't keep the others armed.
+                        with contextlib.suppress(ValueError):
+                            self._change([(idx, "arm", False)])
             obs.log("panic-triggered", level="warn")
             self._schedule_broadcast(immediate=True)
             return self.get_snapshot()
@@ -1347,7 +1395,7 @@ class RigController:
 
                 if not target_set or (not armed_names and target_set != armed_indices):
                     raise ValueError("No matching tracks in this Live set.")
-                skipped = 0
+                skipped, changes = 0, []
                 for raw_nm, lv in levels.items():
                     idx = by_name.get(raw_nm)
                     if idx not in target_set:
@@ -1361,33 +1409,20 @@ class RigController:
                             skipped += 1
                         else:
                             value = min(macro["max"], max(macro["min"], float(saved["value"])))
-                            self.send_osc("/live/device/set/parameter/value", idx, macro["device"], macro["param"], value)
-                            self.device_params[idx, macro["device"]]["values"][macro["param"]] = value
-                    if "volume" in lv:
-                        v = max(0.0, min(1.0, float(lv["volume"])))
-                        self.send_osc("/live/track/set/volume", idx, v)
-                        self.raw_tracks[idx]["volume"] = round(v, 4)
-                    if "send_a" in lv and self.send_slots_ok.get(0, True):
-                        v = max(0.0, min(1.0, float(lv["send_a"])))
-                        self.send_osc("/live/track/set/send", idx, 0, v)
-                        self.raw_tracks[idx]["send_a"] = round(v, 4)
-                    if "send_b" in lv and self.send_slots_ok.get(1, True):
-                        v = max(0.0, min(1.0, float(lv["send_b"])))
-                        self.send_osc("/live/track/set/send", idx, 1, v)
-                        self.raw_tracks[idx]["send_b"] = round(v, 4)
+                            changes.append((idx, (macro["device"], macro["param"]), value))
+                    changes += [(idx, name, max(0.0, min(1.0, float(lv[name]))))
+                                for name in ("volume", *self._sends()) if name in lv]
 
-                # Racks are set. Only now may a new Pitch effect move them one slot.
+                if not self.follows:
+                    self._change(changes)  # Racks first. A new Pitch effect may move them one slot.
+                    changes = []
                 self.performance.sync_shift(arming=target_set, again=True)
                 for idx in target_set:
-                    self.send_osc("/live/track/set/arm", idx, 1)
-                    self.raw_tracks[idx]["arm"] = True
+                    changes.append((idx, "arm", True))
                     if self.raw_tracks[idx]["mute"]:
-                        self.send_osc("/live/track/set/mute", idx, 0)
-                        self.raw_tracks[idx]["mute"] = False
-                for t in tracks:
-                    if t["index"] not in target_set and t["arm"]:
-                        self.send_osc("/live/track/set/arm", t["index"], 0)
-                        self.raw_tracks[t["index"]]["arm"] = False
+                        changes.append((idx, "mute", False))
+                changes += self._disarm(t for t in tracks if t["index"] not in target_set)
+                self._change(changes)
 
                 self.performance.error = (
                     "Some rack controls changed in Live, so their saved positions were left alone." if skipped else "")
@@ -1460,6 +1495,7 @@ class RigController:
             "rig_notice": self.storage_error or self.recovered,
             "osc_connected": self.connected,
             "last_osc_rx_ms": age_ms,
+            "live_follow": self.picture.stats if self.picture else None,
             "buses": len(buses),
             "tracks": len(tracks),
             "sse_clients": sse_n,
