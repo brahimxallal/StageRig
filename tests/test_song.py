@@ -611,6 +611,109 @@ class GrabTests(Case):
         self.assertEqual((w.live.loads, w.active), (["Alpha"], "Alpha"))  # The first one lines up the set, the others wait in it.
         w.until(lambda: all(r["live"] for r in w.songs.home()["set"]["songs"]))
 
+    def over(self, w):
+        w.until(lambda: w.songs.run is None and not w.library.wanted())
+        w.settle()
+        return [(r["title"], r["state"]) for r in w.songs.home()["set"]["songs"]]
+
+    def test_two_links_are_two_songs(self):
+        w = self.world()
+        w.tap("grab", text="https://youtu.be/aaaaaaaaaaa")
+        w.tap("grab", text="https://youtu.be/bbbbbbbbbbb")
+        self.assertEqual(self.over(w), [("Bbbbbbbbbbb", "offline"), ("Aaaaaaaaaaa", "offline")])
+        w.tap("grab", text="https://youtu.be/ccccccccccc")
+        self.assertEqual(len(self.over(w)), 3)
+        w.tap("grab", text="https://youtu.be/aaaaaaaaaaa")
+        self.assertEqual((self.over(w)[0][0], len(w.prepared())), ("Aaaaaaaaaaa", 3))
+
+    def test_the_same_title_again_does_not_start_over(self):
+        w = self.world(step=0.05)
+        w.tap("grab", text="Alpha")
+        w.tap("grab", text="Beta")
+        w.until(lambda: w.now["work"]["title"] == "Alpha" and w.now["work"]["percent"] > 20)
+        w.tap("grab", text="alpha")
+        self.over(w)
+        self.assertEqual(w.prepared(), ["yt:alpha000000", "yt:beta0000000"])
+
+    def test_another_song_of_the_artist_is_not_the_typed_one(self):
+        def hit(i, title):
+            return [dict(id=i * 11, title=title, channel="Michael Jackson", duration=200)]
+        w = self.world(entries={"ben michael jackson": hit("a", "Ben"), "bad michael jackson": hit("b", "Bad")})
+        w.tap("grab", text="ben michael jackson")
+        self.over(w)
+        w.tap("grab", text="bad michael jackson")
+        self.over(w)
+        self.assertEqual(w.prepared(), ["yt:" + "a" * 11, "yt:" + "b" * 11])
+
+    def test_a_refused_recording_makes_way_for_the_next_one(self):
+        entries = [dict(id=c * 11, title=t, channel="Band", duration=200) for c, t in (("a", "Alpine"), ("b", "Alpine Two"))]
+        w = self.world(entries={"alp": entries, "Alpine Band": entries}, error={"yt:" + "a" * 11: "refused"})
+        self.assertIn("Alpine Band", w.songs.online("alp"))
+        w.tap("grab", text="Alpine Band")                            # A suggestion, so nothing was searched for it yet.
+        self.assertEqual([state for _, state in self.over(w)], ["offline"])
+        self.assertEqual(w.prepared(), ["yt:" + "a" * 11, "yt:" + "b" * 11])
+        entries = [dict(id=c * 11, title="Gone", channel="Band", duration=200) for c in "cd"]
+        behave(w.studio, seconds=8, entries={"gone": entries}, error={"yt:" + c * 11: "refused" for c in "cd"})
+        w.tap("grab", text="gone")
+        self.assertEqual(self.over(w)[0][1], "failed")               # Each one is tried once, then the row says why.
+
+    def test_versions_of_a_suggestion(self):
+        entries = [dict(id=c * 11, title=t, channel="Band", duration=200) for c, t in (("a", "Alpine"), ("b", "Alpine Two"))]
+        w = self.world(entries={"alp": entries, "Alpine Band": entries})
+        w.songs.online("alp")
+        item = w.tap("grab", text="Alpine Band")["item"]
+        self.over(w)
+        self.assertEqual((self.row(w)["title"], [c["title"] for c in w.tap("others", item=item)["choices"]]),
+                         ("Alpine", ["Alpine Two"]))
+
+    def test_a_full_disk_does_not_end_the_queue(self):
+        w = self.world(step=0.02)
+        w.tap("grab", text="Alpha")
+        w.until(w.prepared)
+        with patch.object(lib, "write_file", side_effect=OSError(28, "No space left on device")):
+            w.until(lambda: self.row(w)["state"] == "failed")
+            w.settle()
+        w.errors.clear()
+        w.tap("grab", text="Beta")
+        self.assertEqual(self.over(w)[0], ("Beta", "offline"))
+
+    def test_songs_that_cannot_be_saved_are_not_made(self):
+        w = self.world(step=0.05)
+        w.tap("grab", text="Alpha")
+        w.until(w.prepared)
+        w.songs.close()
+        for name, held in (("in use", None), ("no folder", OSError())):
+            with self.subTest(name), patch.object(lib, "_lock_file", side_effect=[held]):
+                library = lib.Library(w.library.root, w.library.output)
+                again = song.Songs(w.rig, library, w.studio, clock=w.clock)
+                self.addCleanup(again.close)
+                again.carrier.drives = lambda: []
+                again._begin()
+                w.until(lambda: again.run is None and again.thread is None or again._pick() is None)
+                self.assertEqual(library.trouble, lib.IN_USE if held is None else lib.NO_FOLDER)
+                self.assertEqual(len(w.prepared()), 1)
+
+    def test_a_tap_does_not_wait_for_the_next_try(self):
+        w = self.world(offline=True)
+        w.tap("grab", text="Alpha")
+        w.until(lambda: w.songs.run.again > w.clock())
+        behave(w.studio, seconds=8)
+        w.songs.run.again = w.clock() + 300
+        w.tap("grab", text="Beta")
+        self.assertEqual(self.over(w), [("Beta", "offline"), ("Alpha", "offline")])
+
+    def test_two_songs_close_together_are_both_in_live(self):
+        w = self.world()
+        first, second = w.save("Alpha", "Beta")
+        w.live.slow = True                                           # Live is still at the first one.
+        w.tap("grab", item=first)
+        w.step()
+        w.tap("grab", item=second)
+        w.step()
+        w.live.slow = False
+        w.until(lambda: w.seconds(1) or all(r["live"] for r in w.songs.home()["set"]["songs"]))
+        self.assertEqual(w.active, "Alpha")
+
     def test_while_live_plays_it_joins_and_play_starts_it(self):
         w = self.world()
         w.tap("grab", text="Alpha")

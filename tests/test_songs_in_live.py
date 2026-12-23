@@ -340,14 +340,14 @@ class Switching(unittest.TestCase):
         self.song.begin(8)
         self.tick(3)
         for state in ("idle", "playing"):   # also while a take is being played back
-            self.takes.state = state
+            self.takes.state, self.takes.jobs = state, ["play back"] * (state == "playing")
             self.load(2 if state == "idle" else 3, op="prepare")
             new = self.song.tracks[-1]
             self.assertTrue(self.song.running)
             self.assertEqual((len(self.stage.starts), self.song.tempo, one.mute, new.mute), (1, 120, False, True))
             self.assertTrue(self.keys.arm)
             self.assertIs(self.song.view.selected_track, self.keys)
-        self.takes.state = "recording"
+        self.takes.state, self.takes.jobs = "recording", []
         self.load(4, "take", op="prepare")
         self.assertTrue(self.status()["take"])
         self.takes.state = "idle"
@@ -355,6 +355,36 @@ class Switching(unittest.TestCase):
         self.stage.most_tracks = len(self.song.tracks)
         self.load(4, "room", op="prepare")
         self.assertTrue(self.song.running)
+
+    def test_a_full_set_plays_on(self):
+        self.load()
+        self.song.begin(8)
+        self.stage.most_tracks = len(self.song.tracks)
+        self.load(2, "room", play=True)
+        self.tick(5)
+        self.assertTrue(self.song.running)
+        self.assertEqual(self.status()["active"]["file"], self.version(1)["file"])
+
+    def test_the_song_that_is_heard_stays_as_the_player_set_it(self):
+        self.load()
+        clip = self.song.tracks[-1].arrangement_clips[0]
+        self.song.begin(8)
+        clip.muted = clip.looping = True
+        self.load(op="prepare")
+        self.assertTrue(clip.muted and clip.looping and self.song.running)
+        self.load(play=True)                             # The player's own Play puts it right.
+        self.assertFalse(clip.muted or clip.looping)
+
+    def test_a_loop_of_the_song_before_does_not_hold_the_next_one(self):
+        self.load()
+        self.song.loop = True
+        self.load(play=True)                             # The player loops this very song. That stays.
+        self.assertTrue(self.song.loop)
+        self.load(2, play=True)
+        self.assertFalse(self.song.loop)
+        self.song.loop, self.stage.failure = True, "cue"
+        self.load(3, "cue", play=True)
+        self.assertTrue(self.song.loop)
 
     def test_play_switches_a_running_set(self):
         self.load()
@@ -403,6 +433,11 @@ class Switching(unittest.TestCase):
         self.assertEqual(self.stage.stopped_clips, 1)
         self.assertFalse(self.song.back_to_arranger)
         self.assertTrue(self.song.running)
+        # Also when they were stopped before the tap: nothing of the Arrangement is heard while this is lit.
+        self.keys.playing_slot_index, self.song.back_to_arranger = -2, True
+        self.load(2, play=True)
+        self.tick(5)
+        self.assertFalse(self.song.back_to_arranger)
 
     def test_older_live_12_adds_a_song_through_the_session(self):
         self.stage.missing = {"Channel.create_audio_clip"}

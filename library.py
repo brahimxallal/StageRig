@@ -54,6 +54,7 @@ MADE_KEYS = ("offset", "downbeat", "meter", "factor", "bpm", "lock", "pitch", "m
 CHANGED = "This song changed. Tap the chord again."
 NEWER = "Your songs were saved by a newer StageRig. Update StageRig to change them."
 IN_USE = "StageRig is already running on this PC."
+NO_FOLDER = "The PC can't open StageRig's folders for songs. Check the drive with your Music folder, then restart StageRig."
 REBUILT = "The song list was damaged and has been rebuilt. Your lists are missing."
 OUTDATED = "The list changed meanwhile. Check it before you undo."
 
@@ -609,11 +610,22 @@ def alike(asked, words):
     return sum(near) / len(near) if near else 0.0
 
 
-def same_name(query, name):
-    """A whole title with its artist and a few typing slips. Numbers must be right: "Part 2" is not "Part 3"."""
-    if len(query) < 8 or len(query.split()) < 2 or re.findall(r"\d+", query) != re.findall(r"\d+", name):
-        return False
-    return difflib.SequenceMatcher(None, query, name).ratio() >= 0.88
+def same_name(query, title, artist):
+    """A whole title with its artist and a few typing slips. Short words, numbers and first letters must be right, because
+    "Bad" is not "Ben" and "Part 2" is not "Part 3". When in doubt it is another song, and the internet knows which."""
+    asked, title, artist = query.split(), title.split(), artist.split()
+
+    def slip(a, b):
+        return min(len(a), len(b)) > 4 and a[0] == b[0] and difflib.SequenceMatcher(None, a, b).ratio() >= 0.84
+
+    def meant(word, words):  # "Closer" is not a slip of "Close".
+        return any(word == w or slip(word, w) and not (word.startswith(w) or w.startswith(word)) for w in words)
+
+    def by(word):
+        return any(word == w or slip(word, w) for w in artist)
+
+    return (len(query) >= 8 and all(meant(w, asked) for w in title) and all(meant(w, title) or by(w) for w in asked)
+            and any(by(w) for w in asked) and 2 * sum(any(w == a or slip(w, a) for a in asked) for w in artist) >= len(artist))
 
 
 def _count(text, group):
@@ -919,14 +931,15 @@ class Library:
         with self.files:
             if self.opened:
                 return True
+            why = IN_USE
             try:
                 for folder in (self.root / "charts", self.root / "edits", self.output):
                     folder.mkdir(parents=True, exist_ok=True)
                 self._held = _lock_file(self.root / "library.lock")
             except OSError:
-                self._held = None
+                self._held, why = None, NO_FOLDER
             if self._held is None:
-                self.read_only, self.trouble = True, IN_USE
+                self.read_only, self.trouble = True, why
             data, rebuilt, damaged = self._load()
             docs = self._load_edits()
             if not data["lists"]:
@@ -1296,7 +1309,8 @@ class Library:
 
     def match(self, text, wish=None):
         """What a Load of this text means: a saved version, a recording, a link, or nothing yet."""
-        out = {"version": "", "recording": "", "source": "", "offset": 0.0, "choices": [], "sure": False}
+        # near: found only because a few typing slips count for nothing.
+        out = {"version": "", "recording": "", "source": "", "offset": 0.0, "choices": [], "sure": False, "near": False}
         if "://" in str(text):
             address, offset = youtube_link(text)
             out.update(source="yt:" + address[-11:], offset=float(offset), sure=True)
@@ -1321,14 +1335,15 @@ class Library:
             if searched and searched["explicit"]:
                 return take(searched["recording"], True, searched["choices"])
             asked = [w for w in query.split() if w in KEEP]
-            equal = {}
+            equal, right = {}, False
             for title, artist, _, used, vid in self._find_index():
-                if query and all(w in title.split() for w in asked) and (
-                        self._score(query, title, artist, ()) >= 4
-                        or same_name(query, title + " " + artist) or same_name(query, artist + " " + title)):
+                exact = self._score(query, title, artist, ()) >= 4
+                if query and all(w in title.split() for w in asked) and (exact or same_name(query, title, artist)):
                     rid = self.data["versions"][vid]["recording"]
                     equal[rid] = max(used, equal.get(rid, 0))
+                    right = right or exact
             if equal:
+                out["near"] = not right
                 order = sorted(equal, key=lambda r: (equal[r], r), reverse=True)
                 choices = [
                     {"source": recordings[r]["source"], "title": recordings[r]["title"],
@@ -1935,12 +1950,19 @@ class Library:
             def same(row):
                 if new["version"] and row["version"]:
                     return new["version"] == row["version"]
+                if "://" in new["text"] + row["text"]:  # All of them have the same title until they are here.
+                    return new["text"] == row["text"]
                 return bool(names & {fold(row["text"]), fold(row["title"] + " " + row["artist"])})
 
             old = next((row for row in rows if same(row)), None)
             if old:
                 rows.remove(old)
-                new = dict(old, get=new["get"]) if old["version"] or not new["version"] else dict(new, id=old["id"])
+                if new["version"] and not old["version"]:
+                    new["id"] = old["id"]
+                elif old["version"] or old["get"]:  # One that is on its way keeps its turn.
+                    new = dict(old, get=new["get"] and (old["get"] or new["get"]))
+                else:                               # It didn't work before, so it is looked for again.
+                    new = dict(old, get=new["get"], source=new["source"], recording=new["recording"])
             else:
                 del rows[MAX_ITEMS - 1:]  # The oldest one goes. It stays among the saved songs.
                 self._undoable(setlist, "Added %s." % self._title(new), lambda: self._take_row(setlist, new["id"]))

@@ -137,6 +137,7 @@ class Songs:
         self._taps = OrderedDict()              # tap -> [time, done, reply, refusal]
         self._picks = OrderedDict()             # "c_7" -> (request, recording)
         self._ideas = OrderedDict()             # typed text -> (time, suggestions, {suggestion: recording})
+        self._refused = set()                   # recordings that the site doesn't give away
         self._idea = None                       # the suggestion that waits for the songs thread
         self._errands = deque()                 # small steps on the disk
         self._refines = []                      # versions whose Pro chart the player asked for
@@ -546,8 +547,8 @@ class Songs:
         with self.lock:
             self._marks[ask.item] = live
             self._why.pop(ask.item, None)
-            if self.run and self.run.item == ask.item and self.job and self.job.kind == "row":
-                self.job.stop.set()  # The one in work may be the wrong recording.
+            if (ask.explicit or saved) and self.run and self.run.item == ask.item and self.job and self.job.kind == "row":
+                self.job.stop.set()  # The one in work is the wrong recording. The same title once more changes nothing.
         if ask.explicit:
             self._picked[ask.item] = ask.source
             self._learn(ask)
@@ -566,7 +567,11 @@ class Songs:
         """"Wrong song?": what else was found for a row."""
         ask = self._read_row(body.get("item"))
         found = self._others.get(ask.item) or ([] if "://" in ask.text else self.library.match(ask.text)["choices"])
-        self._offer(ask, [c for c in found if c["source"] != ask.source])
+        found = [c for c in found if c["source"] != ask.source]
+        if not found and "://" not in ask.text and self.online(ask.text):  # Nobody has searched for this one yet.
+            with self.lock:
+                found = [c for c in self._ideas[lib.fold(ask.text)][2].values() if c["source"] != ask.source]
+        self._offer(ask, found)
         return {"item": ask.item, "choices": ask.choices}
 
     def _do_play(self, body):
@@ -586,7 +591,9 @@ class Songs:
     def _go(self):
         """Something in the list is wanted. The songs thread sees to it."""
         with self.lock:
-            if not self.run and self.library.wanted():
+            if self.run:
+                self.run.again = 0.0  # The internet may be back. A tap doesn't wait for the next try.
+            elif self.library.wanted():
                 self.run = Run()
         self._wake()
 
@@ -604,7 +611,7 @@ class Songs:
                 return
             live, now = self.live.state(), self._mark()
             fits = then is not None and (now[1] is None or then == now)
-            if fits and not self._playing and not self._taking() and not live["next"]:
+            if fits and not self._playing and not self._taking() and not live["next"] and not self.live.coming():
                 self._count += 1
                 self._played = item
                 self.live.perform("chooseSong", {"request": "q_%d" % self._count, "id": version, "title": "",
@@ -674,12 +681,12 @@ class Songs:
         ask.version, ask.source = found["version"], found["source"]
         if found["offset"]:
             ask.wish = dict(ask.wish, offset=found["offset"])
-        if not ask.source:
+        if not ask.source or found["near"] and "://" not in ask.text:
             with self.lock:
-                for _, _, titles in self._ideas.values():
-                    if ask.text in titles:
-                        found = dict(found, choices=list(titles.values()))
-                        ask.source, ask.seconds = titles[ask.text]["source"], titles[ask.text]["seconds"]
+                idea = next((titles[ask.text] for _, _, titles in self._ideas.values() if ask.text in titles), None)
+            if idea and idea["source"] not in self._refused:
+                ask.source, ask.seconds, ask.version = idea["source"], idea["seconds"], self._saved(idea["source"], ask.wish)
+                ask.title, ask.artist = lib.tidy(idea["title"], idea["artist"])
         self._offer(ask, found["choices"])
 
     def _offer(self, ask, choices):
@@ -1314,7 +1321,7 @@ class Songs:
 
     def _waits(self, now):
         """Whether something can go on that had to wait. A few comparisons when songs aren't used."""
-        if self.thread:
+        if self.thread and self.thread.is_alive():
             return False
         if self._later and self._pace == "full":
             self._later = False
@@ -1396,7 +1403,7 @@ class Songs:
         with self.lock:
             if self.closed:
                 return
-            if self.thread is None:
+            if self.thread is None or not self.thread.is_alive():
                 self.thread = threading.Thread(target=self._work, name="songs", daemon=True)
                 self.thread.start()
             self.work.notify_all()
@@ -1448,7 +1455,8 @@ class Songs:
         if self._idea and not self._idea.stop.is_set() and self._pace != "hold":
             return self._idea
         if run and self._may(run.wait) and self.clock() >= run.again:
-            wanted = self.library.wanted()
+            # What can't be saved isn't made either. It would never end.
+            wanted = [] if self.library.read_only else self.library.wanted()
             return Job("row", Ask(item=wanted[0][1]["id"], setlist=wanted[0][0])) if wanted else Job("end")
         if self._refines and ready and self._pace == "full":
             return Job("refine", version=self._refines[0], asked=True)
@@ -1484,6 +1492,14 @@ class Songs:
         return song and song["id"]
 
     def _do_job(self, job):
+        """Nothing may end this thread, not even a full disk at the moment when a failure is written down."""
+        try:
+            self._try_job(job)
+        except Exception as error:
+            self.log(error, action=job.kind)
+            self._tell("now", "library")
+
+    def _try_job(self, job):
         try:
             getattr(self, "_job_" + job.kind)(job)
         except (Stopped, lib.Halt):
@@ -1497,7 +1513,7 @@ class Songs:
             self._failed(job, "failed")
         except ValueError as error:
             self._failed(job, "failed", text=str(error))
-        except Exception as error:  # Nothing may end this thread. The request says that it failed.
+        except Exception as error:  # The request says that it failed.
             self.log(error, action=job.kind)
             self._failed(job, "failed")
 
@@ -1575,13 +1591,16 @@ class Songs:
         """The row says why, and the other songs go on. Without internet they wait until it is back."""
         said, offer = WHY.get(code, WHY["failed"])
         said = text or (said % amount if code == "space" else said)
+        another = code == "refused" and self._another(job.ask)
         wanted = {row["id"] for _, row in self.library.wanted()}
         with self.rig.lock, self.lock:
             run, now, ask = self.run, self.clock(), self._serves(job)
             if ask:
                 self._fail(ask, code, amount, text)
             run.crashes = run.crashes + 1 if code == "twice" else 0
-            if code == "old" and not run.renewed:
+            if another:
+                rows = set()
+            elif code == "old" and not run.renewed:
                 run.renewed = True
                 rows = set()
             elif code == "offline":
@@ -1597,6 +1616,24 @@ class Songs:
         if rows:
             self.library.set_rows(rows, get=0)
         self._tell("now", "library")
+
+    def _another(self, ask):
+        """The site refuses the recording that StageRig picked. Then the next one that was found takes its place, or the
+        title is searched if that never happened. What the player picked stays, and the row says what is wrong."""
+        if ask.explicit or ask.version or "://" in ask.text:
+            return False
+        with self.lock:
+            self._refused.add(ask.source)
+            found = self._others.get(ask.item)
+            left = [c for c in found or () if c["source"] not in self._refused]
+        if found and not left:
+            return False
+        fields = {"source": ""}
+        if left:
+            title, artist = lib.tidy(left[0]["title"], left[0]["artist"])
+            fields = {"source": left[0]["source"], "title": title, "artist": artist}
+        self.library.set_rows({ask.item}, **fields)
+        return True
 
     # The jobs
 
@@ -1760,6 +1797,7 @@ class Songs:
         ask = job.ask
         entries = self._call(job, "search", text=ask.text)
         found = lib.rank(ask.text, entries) if isinstance(entries, list) else []
+        found = [c for c in found if c["source"] not in self._refused] or found
         if not found:
             longer = [e for e in entries or () if isinstance(e, dict) and type(e.get("duration")) in (int, float)]
             raise Trouble("too_long" if longer and all(e["duration"] > 720 for e in longer) else "not_found")

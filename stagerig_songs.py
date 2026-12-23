@@ -536,11 +536,11 @@ class Songs:
     # Checks
 
     def _busy(self):
-        if (self.song.record_mode or self.song.session_record
-                or self.take is not None and (self.take.state in ("countIn", "recording")
-                                               or getattr(self.take, "jobs", None))):
+        take = self.take.state if self.take is not None else ""
+        if (self.song.record_mode or self.song.session_record or take in ("countIn", "recording")
+                or take and take != "playing" and getattr(self.take, "jobs", None)):
             return "take"
-        return "playing" if self.running or self.take is not None and self.take.state == "playing" else ""
+        return "playing" if self.running or take == "playing" else ""
 
     def _may(self, order):
         """Ends the request if the player took it back, or if Live was started since the tap and that matters.
@@ -568,7 +568,7 @@ class Songs:
         song = self.song
         if any(getattr(track, "playing_slot_index", -1) >= 0 for track in song.tracks):
             song.stop_all_clips(0)
-            _put(song, "back_to_arranger", False)
+        _put(song, "back_to_arranger", False)  # also lit by loops that were stopped before, and the song is silent then
         if hasattr(song, "start_time"):
             song.start_playing()
         else:
@@ -703,8 +703,9 @@ class Songs:
             if self._busy():                   # no track goes away while the player hears the set
                 if not order["stop"]:
                     raise Refused("room")
+                self._spare(order)             # and it goes on if there is none to give
                 yield from self._stop(order)
-            self._make_room(order)
+            self._delete(self._spare(order))
             yield
             self._may(order)
             added = self._new_track(order)
@@ -814,8 +815,8 @@ class Songs:
             self.book["tokens"].remove(token)
             self._save(self.song, self.book)
 
-    def _make_room(self, order):
-        """Deletes the song that was used longest ago. It must be untouched, silent and not needed soon."""
+    def _spare(self, order):
+        """The song that was used longest ago and may go. It must be untouched, silent and not needed soon."""
         takes = {take.get("song") for take in (self.take.takes() if self.take is not None else ())}
         spare = [(note["used"], place) for place, (track, note) in enumerate(self.mine)
                  if note.get("made") and track.mute and note["file"] not in (self.book["on"], order["file"])
@@ -823,7 +824,7 @@ class Songs:
                  and track.name == note["name"] and _holds_only(track, note["file"]) and not self._wrong(track, note)]
         if not spare:
             raise Refused("room")
-        self._delete(self.mine[min(spare)[1]][0])
+        return self.mine[min(spare)[1]][0]
 
     def _mend(self, track, note):
         """Lets the recording play as it is: switched on, not looped, and warped only if it follows Live."""
@@ -856,8 +857,8 @@ class Songs:
         if found is None:
             self._check_stranger(order)
             yield from self._add(order)
-        elif self._wrong(*found) == "changed":
-            yield from self._mend(*found)
+        elif self._wrong(*found) == "changed" and (found[0].mute or not self._busy()):
+            yield from self._mend(*found)      # never the one that the player hears. Play puts it right
         self._may(order)
 
     def _load(self, order):
@@ -869,6 +870,8 @@ class Songs:
         if found is None:
             found = yield from self._add(order)
         elif self._wrong(*found) == "changed":
+            if order["stop"] and not found[0].mute:
+                yield from self._stop(order)
             yield from self._mend(*found)
         if order["stop"]:
             yield from self._stop(order)       # only now, so the music goes on until the song is there
@@ -939,10 +942,13 @@ class Songs:
         places = [(song, name, float(getattr(song, name))) for name in ("start_time", "current_song_time")
                   if hasattr(song, name)]
         speed = []
+        loop = [(song, "loop", True)] if self.book["on"] != note["file"] and getattr(song, "loop", False) else []
         try:
             for mine, _ in self.mine:
                 if mine != track and not mine.mute:
                     mine.mute = True
+            for thing, name, _ in loop:        # It was for the song before, and this one would never get past it.
+                setattr(thing, name, False)
             for thing, name, _ in places:
                 setattr(thing, name, 0.0)
             at_start = yield from self._until(lambda: all(abs(getattr(song, name)) < 0.001 for _, name, _ in places))
@@ -967,7 +973,7 @@ class Songs:
                 raise Refused("switch")
             self._remember(track, note)
         except Exception:
-            if not (yield from self._back(before, speed, places)):
+            if not (yield from self._back(before, speed, places + loop)):
                 raise Refused("uncertain")
             raise
 

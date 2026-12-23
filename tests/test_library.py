@@ -157,9 +157,15 @@ class PureTests(unittest.TestCase):
     def test_a_saved_song_is_found_with_typing_mistakes(self):
         for query, title, same in (
             ("mirors justn timberlak", "mirrors justin timberlake", True), ("halelujah lenard cohen", "hallelujah leonard cohen", True),
-            ("part 2 nova", "part 3 nova", False), ("halo", "hello", False), ("open water band", "open door band", False),
+            ("part 2 nova", "part 3 nova", False), ("open water band", "open door band", False),
+            ("nova part 2", "part 2 nova", True), ("closer band", "close band", False), ("mirrors", "mirrors band", False),
+            ("bad michael jackson", "ben michael jackson", False), ("halo beyonce", "hello beyonce", False),
+            ("home michael buble", "hope michael buble", False), ("stay rihanna", "say rihanna", False),
+            ("fire bruce springsteen", "wire bruce springsteen", False), ("bad michal jackson", "bad michael jackson", True),
         ):
-            self.assertEqual(lib.same_name(query, title), same, query)
+            words = title.split()
+            cut = -2 if len(words) > 2 and words[-1] not in ("nova", "band") else -1
+            self.assertEqual(lib.same_name(query, " ".join(words[:cut]), " ".join(words[cut:])), same, query)
 
     def test_links(self):
         self.assertEqual(lib.youtube_link("https://youtu.be/aaaaaaaaaaa?t=1m5s"),

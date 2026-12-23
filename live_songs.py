@@ -475,11 +475,14 @@ class LiveSongs:
         go = body.get("go") if body.get("go") in ("play", "stop") else ""
         if self._out and self._out["request"] and self._out["version"] != version_id:
             self._cancel()
+        before = self._next
         self._next = {"request": request, "id": None, "title": str(title or ""), "artist": "", "state": "preparing",
                       "code": "", "message": "", "button": "", "do": "load", "agree": "", "go": go,
                       "quiet": body.get("quiet") is True, "permit": self._permit(go)}
         if version_id is not None:
             self.ready(request, version_id)
+        if before and before["quiet"] and before["id"] not in (None, version_id):
+            self.add(before["id"])      # it still joins the set, after the player's song
 
     def ready(self, request, version_id):
         """The song is prepared. An answer for a song that nobody waits for any more changes nothing."""
@@ -670,6 +673,10 @@ class LiveSongs:
             return work[2] == "import"
         # The push just before the blocking call may also have been lost.
         return bool(self._out and self._out["do"] in ("load", "prepare"))
+
+    def coming(self):
+        """Whether a song that nobody tapped Play for is on its way to become the active one. The pages don't see it."""
+        return bool(self._next and self._next["quiet"])
 
     def active_id(self):
         song = self._active or self._manual
