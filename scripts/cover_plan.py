@@ -1,17 +1,25 @@
 """Where the picture of a take moves in, and where it stays wide. Needs numpy, so it runs in the add-on.
 
-Only what was played in this take counts, never its title, a style or a fixed row of bars. Everything is measured
-against what is usual around it: a run counts after calm playing and not in the middle of other runs. No move at all
-is a good answer. All times are seconds in Live's sound file, until plan() counts from the first second that is kept.
+What was played in this take decides when and how far, never its title, a style or a fixed second. Everything is
+measured against what is usual around it: a run counts after calm playing and not in the middle of other runs.
+
+The edit is the one a player makes by hand. It opens close on the hands, moves in quickly on what stands out and comes
+back when it lands, goes deepest on the biggest moment, creeps in where the playing is calm, and fades out. All times
+are seconds in Live's sound file, until plan() counts from the first second that is kept.
 """
 
 import numpy as np
 
 HOP = .05          # Seconds between two values of a curve.
 AROUND = 10.0      # Seconds before and after that show what is usual.
-COST = 1.0         # What a move must be worth.
-DEEPEST = .16
-SHALLOWEST = .035
+COST = .8          # What a move must be worth.
+DEEPEST = 1.0      # The picture twice as big. The biggest moment gets it if the film is sharp enough.
+SHALLOWEST = .05
+OPENING = .55      # How close it is with the first notes.
+SLOW = .14         # The most that a slow push comes closer.
+QUICK = .13        # Seconds for a quick move in, and for going back.
+CUT = .03          # Seconds that no picture lies between.
+BIG = 30.0         # Seconds before and after in which only one moment is the biggest.
 TOGETHER = .04     # Seconds within which notes are one chord.
 QUIET = -50        # dB below the loudest place that count as silence.
 
@@ -112,15 +120,20 @@ def salience(rows, level, sure):
     return .75 * (.6 * faster + .7 * louder + .5 * harder), faster
 
 
-def _bar_after(bars, second, limit):
-    return next((b for b in bars if second < b <= limit), None)
+def _landing(rows, bars, low, high):
+    """The strongest note between two seconds. The first of a bar feels a little stronger than it is."""
+    some = rows[(rows[:, 0] >= low) & (rows[:, 0] <= high)]
+    if not len(some):
+        return None
+    first = np.abs(np.subtract.outer(some[:, 0], bars)).min(1, initial=1) < .08
+    return float(some[np.argmax(some[:, 1] + .15 * first), 0])
 
 
-def _gestures(rows, curve, bars):
-    """Licks, accents and builds: a push to their top, and back when they land."""
-    out = []
+def _gestures(rows, curve, faster, bars):
+    """Accents and runs. The picture is close with the accent, or with the first note of the run, until it lands."""
+    out, struck = [], rows[:, 0]
     for i in range(1, len(curve) - 1):
-        if not (curve[i] > .8 and curve[i - 1] <= curve[i] > curve[i + 1]):
+        if not (curve[i] > .6 and curve[i - 1] <= curve[i] > curve[i + 1]):
             continue
         low, a, b = max(.35 * curve[i], .4), i, i
         while a > 0 and curve[a - 1] >= low and i - a < 5 / HOP:
@@ -129,21 +142,22 @@ def _gestures(rows, curve, bars):
             b += 1
         if any(curve[i] < curve[j] for j in range(a, b + 1)):
             continue  # Part of a bigger one.
-        part = rows[(rows[:, 0] >= a * HOP - .1) & (rows[:, 0] <= b * HOP + .1)]
-        if not len(part):
+        close = np.flatnonzero(np.abs(struck - i * HOP) <= .4)
+        if not len(close):
             continue
-        close = part[np.abs(part[:, 0] - i * HOP) <= .4]
-        close = close if len(close) else part
-        peak = close[np.argmax(close[:, 1] + 1e-3 * close[:, 0]), 0]
-        first, last = part[0, 0], max(part[-1, 0], b * HOP)
-        land = _bar_after(bars, max(peak + .3, last - .5), peak + 2)
-        if land is not None:
-            landing = rows[np.abs(rows[:, 0] - land) < .08]
-            if len(landing) and landing[:, 1].max() > close[:, 1].max() + .05:
-                peak, land = landing[0, 0], None  # The landing itself is the top. Arrive close, and go later.
-        end = land if land is not None else max(last + .3, peak + .6)
-        out.append({"kind": "lick", "from": min(first, peak - .5), "peak": peak, "hold": 0.0,
-                    "to": max(end, peak + .45), "score": float(curve[i])})
+        first = last = close[np.argmax(rows[close, 1] + 1e-3 * struck[close])]
+        run = faster[i] >= 1 and len(close) > 3
+        if run:  # As long as the notes follow each other as closely as in its middle.
+            first = last = close[np.argmin(np.abs(struck[close] - i * HOP))]
+            pace = 1.6 * np.median(np.diff(struck[close]))
+            while first > 0 and struck[first] - struck[first - 1] <= pace and i * HOP - struck[first - 1] < 1.2:
+                first -= 1
+            while last < len(rows) - 1 and struck[last + 1] - struck[last] <= pace and struck[last + 1] - i * HOP < 1.2:
+                last += 1
+        close, last = struck[first], struck[last]
+        land = _landing(rows, bars, max(last + .05, close + .5), max(last, close) + 1.2) or max(last + .3, close + .9)
+        out.append({"kind": "run" if run else "accent", "from": close - QUICK, "in": close, "out": land - QUICK, "to": land,
+                    "score": float(curve[i])})
     return out
 
 
@@ -159,10 +173,11 @@ def _entrances(rows, level):
         breaks = np.flatnonzero(np.diff(after[:, 0]) > 1.6)
         phrase = after[breaks[0] if len(breaks) else -1, 3] - second
         push = min(1.4, max(.5, phrase * .25))
-        out.append({"kind": "entrance", "from": second - .5, "peak": second + push, "hold": min(1.5, phrase * .2),
-                    "to": second + push + min(1.5, phrase * .2) + 1.4, "score": 1.4 + .5 * min(2.5, silence / 4)})
+        back = second + push + min(1.5, phrase * .2)
+        out.append({"kind": "entrance", "from": second - .5, "in": second + push, "out": back, "to": back + 1.4,
+                    "score": 1.4 + .5 * min(2.5, silence / 4)})
     for one in out:  # Where every phrase starts after a rest, that is nothing special.
-        others = sum(abs(one["peak"] - other["peak"]) < 15 for other in out) - 1
+        others = sum(abs(one["in"] - other["in"]) < 15 for other in out) - 1
         one["score"] -= .35 * others
     return out
 
@@ -179,7 +194,7 @@ def _swells(level, faster):
         gain = slow[top] - max(slow[a], floor)
         most = np.flatnonzero((slow[a:top] > slow[a] + .15 * gain) & (slow[a:top] < slow[a] + .85 * gain))
         if gain >= 6 and len(most) * HOP >= 2 and slow[a] > floor and faster[a:top].mean() < 1:
-            out.append({"kind": "swell", "from": a * HOP, "peak": top * HOP, "hold": .3, "to": top * HOP + 1.8,
+            out.append({"kind": "swell", "from": a * HOP, "in": top * HOP, "out": top * HOP, "to": top * HOP + 2 * QUICK,
                         "score": 1.1 + min(1.5, (gain - 6) / 6)})
     return out
 
@@ -200,7 +215,7 @@ def _repeated(rows, moves):
     """The same lick again is less of an event, unless it is played in another way."""
     seen = []
     for move in moves:
-        shape = rows[(rows[:, 0] >= move["peak"] - 1.5) & (rows[:, 0] <= move["peak"] + .5), :3]
+        shape = rows[(rows[:, 0] >= move["in"] - .5) & (rows[:, 0] <= move["to"] + .1), :3]
         if len(shape) < 3:
             continue
         again = sum(bool(_alike(old, shape) > .65) for old in seen)
@@ -219,7 +234,7 @@ def choose(moves):
         for j in range(i):
             rest = move["from"] - moves[j]["to"]
             if rest >= .3:
-                value = best[j][0] + move["score"] - COST - np.exp(-rest / 3)
+                value = best[j][0] + move["score"] - COST - .5 * np.exp(-rest / 2)
                 if value > worth:
                     worth, before = value, j
         best.append((worth, before))
@@ -230,6 +245,46 @@ def choose(moves):
             taken.append(moves[i])
             i = best[i][1]
     return taken[::-1]
+
+
+def _opening(rows, bars, start, end):
+    """Close with the first note, and wide with a strong one a little later."""
+    first = next((s for s in rows[:, 0] if s >= start), None)
+    if first is None or first + 2 > end:
+        return []
+    first = max(first, start + CUT)
+    land = _landing(rows, bars, first + 1.2, min(first + 2.8, end)) or first + 2
+    return [{"kind": "opening", "from": first - CUT, "in": first, "out": land - QUICK, "to": land, "score": 0.0}]
+
+
+def _biggest(moves, end):
+    """The one that stands out most for a long time before and after goes deepest, and takes its time to go back."""
+    quick = [m for m in moves if m["kind"] in ("accent", "run")]
+    big = [m for m in quick if all(
+        (m["score"], -m["in"]) >= (o["score"], -o["in"]) for o in quick if abs(o["in"] - m["in"]) < BIG)]
+    for move in big:
+        after = min((o["from"] for o in moves if o["from"] > move["in"]), default=end + .3)
+        if move["kind"] == "accent":
+            move["out"] = move["in"]
+        move.update(big=True, to=max(move["to"], min(move["out"] + 1, after - .3)))
+
+
+def _creeps(rows, bars, moves, start, end):
+    """Where nothing stands out for long, the picture comes closer slowly, and is wide again with a strong note."""
+    out = []
+    edges_ = [start, *(s for m in moves for s in (m["from"], m["to"])), end]
+    for before, after in zip(edges_[::2], edges_[1::2]):
+        while True:
+            struck = rows[(rows[:, 0] >= before + 2) & (rows[:, 0] <= after - 2), 0]
+            if len(struck) < 3 or struck[-1] - struck[0] < 8:
+                break
+            begin = struck[0]
+            to = _landing(rows, bars, begin + 8 + QUICK, min(begin + 14, after - 2))
+            if to is None:
+                break
+            out.append({"kind": "creep", "from": begin, "in": to - QUICK, "out": to - QUICK, "to": to, "score": 0.0})
+            before = to + 1
+    return out
 
 
 def ease(u):
@@ -262,15 +317,15 @@ class Motion:
             noise = np.median(changes) + 3 * np.median(np.abs(changes - np.median(changes))) + 3
             self.changes = np.maximum(changes - noise, 0)
 
-    def aim(self):
-        """The point to move in on, so that a deep move has the middle of everything that moves in its middle."""
+    def aim(self, deepest=DEEPEST):
+        """The point to move in on, so that the deepest move has the middle of everything that moves in its middle."""
         if self.changes is None or not self.changes.sum() > 0:
             return [.5, .5]
         seen = np.minimum(self.changes, np.percentile(self.changes[self.changes > 0], 90)).sum(0)
         rows, columns = seen.shape
         middle = [float(np.sum(seen.sum(axis) * (np.arange(n) + .5) / n) / seen.sum())
                   for axis, n in ((0, columns), (1, rows))]
-        part = 1 / (1 + DEEPEST)
+        part = 1 / (1 + deepest)
         return [round(min(1.0, max(0.0, (m - part / 2) / (1 - part))), 3) for m in middle]
 
     def hidden(self, move, zoom, aim):
@@ -288,12 +343,46 @@ class Motion:
 
 
 def _depth(move, motion, aim, limit):
-    """How close a move goes. Never faster than feels calm, and never past the edge of what moves."""
-    deep = min(DEEPEST, limit, .05 + .045 * (move["score"] - 1),
-               .28 * (move["peak"] - move["from"]), .32 * (move["to"] - move["peak"] - move["hold"]))
-    while deep >= SHALLOWEST and motion.hidden(move, 1 + deep, aim) > .15:
-        deep -= .01
+    """How close a move goes. The more something stands out in the sound, the closer.
+
+    The picture has a say only where a move would miss the player: what stays in it has to move about as much as the rest.
+    """
+    kind, score = move["kind"], move["score"]
+    deep = min(limit, OPENING if kind == "opening" else min(SLOW, .0125 * (move["in"] - move["from"])) if kind == "creep"
+               else SLOW if kind == "swell" else min(.33, .08 + .1 * score) if kind == "entrance"
+               else min(1.0, .4 + .4 * score) if move.get("big") else min(.4, .16 + .14 * score))
+    while deep >= SHALLOWEST and motion.hidden(move, 1 + deep, aim) > 1 - .7 / (1 + deep) ** 2:
+        deep -= .02
     return deep
+
+
+def even(times):
+    """When the camera really took its pictures. It is as even as a clock, but a phone notes each time some milliseconds
+    early or late. By those notes, a video would skip some pictures and show others twice as long.
+
+    Returns rows of (until, first, step): before that second, each picture belongs to the nearest first + k * step.
+    Where the camera changes its pace a new row begins, and a row without a step leaves the times as they are.
+    """
+    times, rows = np.asarray(times, float), []
+
+    def line(a, b):
+        t, first, step = times[a:b], 0.0, 0.0
+        if b - a >= 30:
+            gaps = np.diff(t)
+            k = np.r_[0, np.cumsum(np.maximum(1, np.round(gaps / np.median(gaps))))]
+            for _ in range(2):
+                step, first = np.polyfit(k, t, 1)
+                k = np.round((t - first) / step)
+            if np.abs(t - first - k * step).max() > .4 * step or (np.diff(k) < 1).any():
+                first = step = 0.0
+                if b - a >= 60:
+                    line(a, (a + b) // 2)
+                    line((a + b) // 2, b)
+                    return
+        rows.append((float((times[b - 1] + times[b]) / 2) if b < len(times) else np.inf, float(first), float(step)))
+
+    line(0, len(times))
+    return rows
 
 
 def plan(sound, rate, notes=(), bars=(), motion=None, limit=DEEPEST, range_=None):
@@ -313,35 +402,47 @@ def plan(sound, rate, notes=(), bars=(), motion=None, limit=DEEPEST, range_=None
     end = min(high, len(sound) / rate, (loud[-1] + 1) * HOP + .6)
     if end - start < 1:
         raise ValueError("short")
-    moves, trace = [], []
+    # Where the sound goes on, somebody stopped in the middle of the song, and picture and sound fade out together.
+    going = end < (loud[-1] + 1) * HOP + .3
+    last = rows[-1, 0] if len(rows) else end - 1
+    fade = 3.0 if going else min(3.0, max(.8, end - last - .1))
+    fade = min(fade, (end - start) / 4)
+    calm = end - fade
+    moves, taken = [], []
     if len(rows) >= 4:
         curve, faster = salience(rows, level, sure)
-        moves = _gestures(rows, curve, bars) + _entrances(rows, level) * sure + _swells(level, faster)
-    begin = rows[0, 0] if len(rows) else 0
-    for move in moves:  # At the start nobody knows yet what is usual.
-        if move["kind"] == "lick":
-            move["score"] *= min(1, max(0, (move["from"] - begin) / 6))
-    moves = sorted((m for m in moves if m["from"] >= start and m["to"] <= end + .5), key=lambda m: m["from"])
-    _repeated(rows, moves)
-    taken, aim = choose(moves), motion.aim()
-    keyframes = [[0.0, 1.0]]
+        taken = _opening(rows, bars, start, calm)
+        moves = _entrances(rows, level) * sure + _swells(level, faster)
+        moves += [m for m in _gestures(rows, curve, faster, bars)  # The top of a long build is a part of it.
+                  if not any(o["kind"] == "swell" and o["from"] < m["in"] < o["to"] + 1 for o in moves)]
+        for move in moves:  # At the start nobody knows yet what is usual.
+            if move["kind"] in ("accent", "run"):
+                move["score"] *= min(1, max(0, (move["from"] - rows[0, 0]) / 6))
+        opening, ready = taken[:], taken[0]["to"] + .3 if taken else start
+        moves = sorted((m for m in moves if m["from"] >= ready and m["to"] <= calm), key=lambda m: m["from"])
+        _repeated(rows, moves)
+        taken += choose(moves)
+        _biggest(taken, calm)
+        slow = _creeps(rows, bars, taken, start, calm)
+        moves = sorted(opening + moves + slow, key=lambda m: m["from"])
+        taken += slow
+    aim, keyframes, trace = motion.aim(limit), [[0.0, 1.0]], []
     for move in moves:
         deep, why = 0.0, "stays wide: nothing special enough"
-        if move in taken:
+        if any(move is one for one in taken):
             deep = _depth(move, motion, aim, limit)
-            why = "moves in" if deep >= SHALLOWEST else "stays wide: a move would cut off what happens"
+            why = "moves in" if deep >= SHALLOWEST else "stays wide: a move would miss the player"
         if deep >= SHALLOWEST:
-            for second, zoom in ((move["from"], 1), (move["peak"], 1 + deep), (move["peak"] + move["hold"], 1 + deep),
-                                 (min(move["to"], end), 1)):
-                second = round(second - start, 3)
+            for second, zoom in ((move["from"], 1), (move["in"], 1 + deep), (move["out"], 1 + deep), (move["to"], 1)):
+                second = round(float(second - start), 3)
                 if second > keyframes[-1][0]:
-                    keyframes.append([second, round(zoom, 3)])
-        trace.append({"second": round(move["peak"] - start, 2), "kind": move["kind"], "score": round(move["score"], 2),
-                      "again": move.get("again", 0), "zoom": round(1 + max(0, deep), 3), "why": why})
+                    keyframes.append([second, round(float(zoom), 3)])
+        trace.append({"second": round(float(move["in"] - start), 2), "kind": move["kind"], "why": why,
+                      "score": round(float(move["score"]), 2), "again": move.get("again", 0),
+                      "zoom": round(float(1 + max(0, deep)), 3)})
     if end - start > keyframes[-1][0]:
-        keyframes.append([round(end - start, 3), 1.0])
-    # An ending that dies away may fade. One that is cut off sharply must stay sharp.
-    tail = level[int(max(start, end - 2.5) / HOP):int(end / HOP)]
-    fades = len(tail) > 20 and tail[:10].mean() - tail[-14:-10].mean() > 15 and np.diff(_smooth(tail, .2)).min() > -4
-    return {"schema": 1, "curve": "smootherstep", "start": round(start, 4), "end": round(end, 4), "fade": bool(fades),
+        keyframes.append([round(float(end - start), 3), 1.0])
+    light = min(.6, max(.2, rows[0, 0] - start)) if len(rows) else .4
+    return {"schema": 2, "curve": "smootherstep", "start": round(float(start), 4), "end": round(float(end), 4),
+            "fade_in": round(float(light), 2), "fade_out": round(float(fade), 2), "cut": bool(going),
             "notes": bool(sure), "aim": aim, "keyframes": keyframes, "trace": trace}

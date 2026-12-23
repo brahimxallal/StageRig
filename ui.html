@@ -2106,6 +2106,8 @@ var Cover = {
       second = 0;
     }
     video.style.transform = 'scale(' + Cover.zoom(second).toFixed(5) + ')';
+    var plan = Cover.plan, left = Cover.to - Cover.from - second;  // The finished one has its fades in the picture already.
+    video.style.opacity = video.paused || !plan.fade_in ? 1 : Math.max(0, Math.min(1, second / plan.fade_in, left / plan.fade_out)).toFixed(3);
     if (document.activeElement !== $('coverPlace') || !video.paused) $('coverPlace').value = second;
     if (!video.paused) requestAnimationFrame(Cover.draw);
   },

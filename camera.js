@@ -1,6 +1,7 @@
 // The camera page. This phone films while the PC records a take, and sends the video there while it films.
 // The PC says what to do in the answers to /api/camera. A video travels in pieces, and each one is kept here
-// until the PC has said that it is saved, so a break in the Wi-Fi costs nothing.
+// until the PC has said that it is saved, so a break in the Wi-Fi costs nothing. When the PC has made the finished video,
+// this page loads it, so that one tap puts it on the phone.
 (function() {
 'use strict';
 var PIECE = 1024 * 1024;
@@ -43,6 +44,11 @@ var lib = null, stream = null, camera = {}, opening = 0;
 var known = {};          // What each camera of this phone films in, so that it is tried out only once.
 var films = [], rolling = null, wake = function() {};
 var samples = [], sent = [];
+var made = {videos: [], making: false};  // What the PC has finished, newest first.
+var clip = null;         // The finished video that is loaded here, or on its way.
+var tapped = -1e9;       // When Save video was tapped.
+var came = '';           // What became of that: shared, closed, download, or the name of an error.
+var saved = remembered('stagerig_camera_saved', '-').split(' ');
 
 /* === Talking to the PC === */
 // A stalled network neither answers nor fails, so every request gets a time limit.
@@ -102,6 +108,8 @@ function set(next) {
 function follow(answer) {
   if (answer.seen < seen) return;  // Overtaken by a newer one.
   seen = answer.seen;
+  made = {videos: answer.videos || [], making: answer.making};
+  choose();
   films.slice().forEach(function(f) { if (answer.films.indexOf(f.key) < 0) f.drop(); });
   if (rolling && answer.roll !== rolling.key) rolling.stop('');
   if (answer.roll && answer.roll !== asked && state === 'ready' && !rolling) {
@@ -427,6 +435,8 @@ function film(key) {
   };
   films.push(f);
   rolling = f;
+  clip = null;  // The memory is for the film now. The finished video is loaded again afterwards.
+  came = '';
   render();
   video.requestVideoFrameCallback(picture);
 }
@@ -466,6 +476,75 @@ async function send() {
   }
 }
 
+/* === The finished video === */
+// The newest one that is not on this phone yet. The last one that was saved stays until then, so it can be saved again.
+// One that the PC no longer has, because its sound was moved or its take was recorded again, must not be saved any more.
+function choose() {
+  if (clip && !made.videos.some(function(v) { return v.version === clip.version; })) clip = null;
+  var next = made.videos.find(function(v) { return saved.indexOf(v.version) < 0; });
+  if (next && (!clip || clip.version !== next.version)) {
+    clip = Object.assign({parts: [], got: 0, file: null}, next);
+    came = '';
+  }
+}
+// A phone opens its list of apps only right after a tap, so the whole video has to be here before.
+async function load() {
+  for (;;) {
+    var v = clip;
+    if (!v || v.file || v.size > MEMORY || link !== 'on' || films.length) { await sleep(500); continue; }
+    var ctl = new AbortController(), limit = setTimeout(function() { ctl.abort(); }, 30000);
+    try {
+      var r = await fetch('/api/video/' + v.key + '/' + v.version, {cache: 'no-store', signal: ctl.signal,
+        headers: {Range: 'bytes=' + v.got + '-' + (Math.min(v.size, v.got + PIECE) - 1)}});
+      if (r.status !== 206) throw new Error('The PC answered ' + r.status);
+      var part = await r.blob();
+      v.parts.push(part);
+      v.got += part.size;
+      if (v.got >= v.size) {
+        v.file = new File(v.parts, v.name, {type: 'video/mp4'});
+        v.parts = [];
+      }
+      render();
+    } catch (e) { await sleep(2000); } finally { clearTimeout(limit); }
+  }
+}
+function save() {
+  var v = clip;
+  if (performance.now() - tapped < 1500) return;  // A second tap while the list of apps opens.
+  tapped = performance.now();
+  function done(how) {
+    came = how;
+    tell({save: how});
+    if ((how === 'shared' || how === 'download') && saved.indexOf(v.version) < 0) saved = saved.concat(v.version).slice(-20);
+    try { localStorage.setItem('stagerig_camera_saved', saved.join(' ')); } catch (e) {}
+    choose();
+    render();
+  }
+  function download() {
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(v.file);
+    a.download = v.name;
+    a.click();
+    setTimeout(function() { URL.revokeObjectURL(a.href); }, 60000);
+    done('download');
+  }
+  if (v.plain || !navigator.canShare || !navigator.canShare({files: [v.file]})) return download();
+  navigator.share({files: [v.file]}).then(function() { done('shared'); }, function(e) {
+    v.plain = e.name !== 'AbortError';  // Then the next tap downloads it.
+    done(v.plain ? e.name : 'closed');
+  });
+}
+// What to do now, and after the tap where the video is.
+function advice() {
+  var how = apple ? 'Tap Save video. A list opens. Choose Save Video there, and it is in Photos.' : 'Tap Save video.';
+  return came === 'shared' ? ['Video saved', 'Look in Photos, or in the app that you chose. You can film the next take.'] :
+    came === 'download' ? ['Video downloaded', apple ? 'It is in the Files app, under Downloads. Open it there, tap the share button, then Save Video.' :
+      'Look in the downloads of this phone. You can film the next take.'] :
+    came === 'closed' ? ['Not saved yet', how] :
+    came ? ['Not saved yet', 'The phone did not open its list (' + came + '). Tap Save video once more to download it.'] :
+    ['Your video is ready', how];
+}
+
 /* === What this page shows === */
 var MESSAGES = {
   start: ['One moment', ''],
@@ -489,12 +568,22 @@ function quality() {
     }[camera.limit] || '');
 }
 function clock(seconds) { return Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60) + 100).slice(1); }
+// The finished video itself, over the picture of the camera, which goes on below it.
+var watched = null;
+function watch(v) {
+  if (v === watched) return;
+  if (watched) URL.revokeObjectURL(el('clip').src);
+  watched = v;
+  if (v) el('clip').src = URL.createObjectURL(v.file);
+  else el('clip').removeAttribute('src');
+  el('clip').hidden = !v;
+}
 function show(id, text) {
   if (el(id).textContent !== text) el(id).textContent = text;
   el(id).hidden = !text;
 }
 function render() {
-  var title, text, go = '', body = 'message', time = '';
+  var title, text, go = '', body = 'message', time = '', here = clip && clip.file, fresh = here && saved.indexOf(clip.version) < 0;
   var left = films.filter(function(f) { return f !== rolling; }).reduce(function(sum, f) { return sum + f.size - f.sent; }, 0);
   if (link === 'pair') {
     title = 'Scan the code';
@@ -503,6 +592,10 @@ function render() {
     title = link === 'busy' ? 'Another phone is filming' : 'Another phone is the camera now';
     text = link === 'busy' ? 'You can switch when the take is over.' : 'Only one phone films at a time.';
     go = 'Use this phone';
+  } else if (!films.length && (fresh || here && came)) {
+    body = fresh ? 'clip' : 'ready';
+    title = advice()[0];
+    text = advice()[1];
   } else if (state !== 'ready') {
     title = MESSAGES[state][0];
     text = MESSAGES[state][1];
@@ -521,6 +614,12 @@ function render() {
     body = 'waiting';
     title = 'Saving the video';
     text = 'Keep this page open.' + (left > 1e6 ? ' ' + Math.ceil(left / 1e6) + ' MB to go.' : '');
+  } else if (made.making || clip && !here) {
+    body = 'ready';
+    title = 'Ready';
+    text = !clip || here ? 'The PC is making your video. It comes to this phone by itself, so keep this page open.' :
+      clip.size > MEMORY ? 'Your video is too big for this page. Save it with the phone you play with.' :
+      'Your video is on its way, ' + Math.floor(100 * clip.got / clip.size) + ' %.';
   } else {
     body = 'ready';
     title = 'Ready';
@@ -528,8 +627,11 @@ function render() {
       'Turn the phone on its side for a wide picture. If the page does not turn with it, switch off the rotation lock.' :
       'Press Record on the phone you play with.');
   }
+  if (here && !go && !rolling && !films.length && link !== 'pair') go = fresh ? 'Save video' : 'Save again';
+  el('go').className = go === 'Save again' ? '' : 'primary';
   document.body.className = body;
-  video.hidden = body === 'message';
+  el('view').hidden = video.hidden = body === 'message';
+  watch(body === 'clip' ? clip : null);
   show('title', title);
   show('text', text);
   show('time', time);
@@ -538,6 +640,7 @@ function render() {
 }
 
 el('go').onclick = function() {
+  if (/^Save/.test(el('go').textContent)) return save();
   if (link === 'elsewhere' || link === 'busy') {
     link = 'new';
     hello = true;
@@ -573,5 +676,6 @@ render();
 listen();
 compare();
 send();
+load();
 openCamera();
 })();

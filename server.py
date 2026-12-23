@@ -34,7 +34,7 @@ from qr_svg import qr_svg
 from song import Songs
 
 VERSION = "2.0.0"
-RELEASE = VERSION + " beta 5"
+RELEASE = VERSION
 OWN_PITCH = "StageRig Pitch"  # Same name as in stagerig_bridge.py, which runs inside Live.
 DEMO = False
 
@@ -2525,6 +2525,13 @@ class CameraHandler(Handler):
             self._send_bytes(Path(FONTS_DIR, os.path.basename(path)).read_bytes(), kind, cache="public, max-age=86400")
         elif path == "/api/clock" and self._role():
             self._send_json({"pc": time.perf_counter()})
+        elif path.startswith("/api/video/") and self._role():
+            asked, camera = path.split("/")[3:], self.server.camera
+            made = any(asked == [v["key"], v["version"]] for v in camera.finished()["videos"]) and camera.covers.done.get(asked[0])
+            if made:
+                self._send_video(made.out)
+            else:
+                self._refuse("This video is not here any more.", 404)
         else:
             self._refuse("not found", 404)
 

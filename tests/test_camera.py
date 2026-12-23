@@ -268,6 +268,60 @@ class FilmTests(Phone):
         self.assertEqual(self.camera.videos, self.folder / "other")
 
 
+class FinishedTests(Phone):
+    """The finished videos go to the phone that films, because they are posted from there."""
+
+    def make(self, key):
+        """What the PC does after a take: the maker writes the video and says so."""
+        made = cover.Cover(key, self.folder / "videos" / f"{key}.mp4", {})
+        made.taken = self.taken.index(key)
+        made.out.write_bytes(b"0123456789")
+        self.camera.covers.done[key] = made
+        self.camera._made()
+
+    def take(self, **more):
+        key = self.film(**more)
+        self.camera.cut(key)
+        self.camera.piece(key, 0, b"film", 3.5)
+        self.finish(key, 4)
+        self.taken.append(key)
+        return key
+
+    def setUp(self):
+        super().setUp()
+        self.taken = []
+
+    def offered(self):
+        return [v["key"] for v in self.say()["videos"]]
+
+    def test_the_phone_hears_of_every_finished_video_newest_first(self):
+        first, second = self.take(), self.take()
+        self.assertEqual(self.offered(), [])
+        before = self.say()["seen"]
+        self.make(second)
+        self.make(first)  # The older take was ready later.
+        self.assertGreater(self.say()["seen"], before)  # A phone that waits for news gets its answer.
+        self.assertEqual(self.offered(), [second, first])
+        newest = self.say()["videos"][0]
+        self.assertEqual((newest["name"], newest["size"]), (f"{second} cover.mp4", 10))
+        same = self.say()["seen"]
+        self.camera._made()  # Only the percent went up.
+        self.assertEqual(self.say()["seen"], same)
+        (self.folder / "videos" / f"{first} cover.mp4").unlink()
+        self.assertEqual(self.offered(), [second])
+
+    def test_a_take_that_was_recorded_again_is_not_offered(self):
+        first = self.take()
+        self.make(first)
+        again = self.film(instead=first)
+        self.camera.cut(again, False)  # Cancelled while Live counted in, so the first one stays.
+        self.assertEqual(self.offered(), [first])
+        again = self.take(instead=first)
+        self.assertEqual(self.offered(), [])
+        self.make(again)
+        self.assertEqual(self.offered(), [again])
+
+
 class TroubleTests(Phone):
     def test_nothing_is_said_about_a_camera_nobody_uses(self):
         self.assertIsNone(self.camera.view())
@@ -448,6 +502,7 @@ class TakeWithCamera(Take):
         self.tap("retake", film=True)
         self.p.film_started("film2")
         self.assertEqual(self.asked(), ("redo", 2))
+        self.camera.roll.assert_called_with("Blue Moon", instead="film1")
 
     def test_a_cancelled_count_in_leaves_no_video(self):
         self.tap("recordTake", film=True)
@@ -624,6 +679,19 @@ class SecureTests(PageCase):
         self.assertEqual(response.headers["Content-Disposition"], "attachment; filename*=UTF-8''Blue%20Mo%C3%B6n%20cover.mp4")
         for path in ("k2/video", "k1/other", "k1", "", "../camera.json", "k1/..%2fcamera.json"):
             self.assertEqual(self.request("GET", "/api/cover/" + path).status, 404, path)
+
+    def test_the_camera_phone_gets_the_finished_video_and_nothing_else(self):
+        camera_ = self.turn_on()
+        made = cover.Cover("k1", self.data / "Blue Moön.mp4", {})
+        made.out.write_bytes(b"0123456789")
+        (self.data / "camera" / "k1.preview.mp4").write_bytes(b"abc")
+        camera_.covers.done["k1"] = made
+        version = camera_.finished()["videos"][0]["version"]
+        status, data, response = self.phone("GET", f"/api/video/k1/{version}", Range="bytes=2-4")
+        self.assertEqual((status, data, response.headers["Content-Range"]), (206, b"234", "bytes 2-4/10"))
+        self.assertEqual(self.phone("GET", f"/api/video/k1/{version}", Cookie="stagerig_camera=x")[0], 404)
+        for path in ("k1/1", "k1", "k2/" + version, "", "../camera.json", "k1.preview.mp4"):
+            self.assertEqual(self.phone("GET", "/api/video/" + path)[0], 404, path)
 
     def test_the_sound_of_the_last_video_can_be_moved(self):
         camera_ = self.turn_on()

@@ -146,6 +146,9 @@ class Cover:
         self.round = 0            # Goes up with every new preview.
         self.first = True         # The player waits for it.
         self.tries = 0
+        self.taken = 0.0          # When the take ended. The camera's video was complete then.
+        with suppress(OSError):
+            self.taken = self.video.stat().st_mtime
 
     @property
     def out(self):
@@ -175,6 +178,7 @@ class Cover:
             "video": str(self.video), "sound": str(self.video.with_name(sound["file"])),
             "ahead": facts["began"] - sound["began"] - shift / 1000,
             "video_rate": facts["rate"], "sound_rate": sound["rate"], "video_seconds": facts["seconds"],
+            "width": facts.get("width", 0),  # How far the picture can move in before it gets blurred.
             "notes": sound.get("notes", []), "bars": sound.get("bars", []),
             "preview": str(folder / f"{self.key}.preview.mp4"), "part": str(self.video.with_name(self.key + ".cover")),
             "careful": self.tries > 1, "out": str(self.out)}
@@ -188,6 +192,7 @@ class Covers:
         self.changed, self.log = changed, log
         self.cond = threading.Condition()
         self.line, self.known, self.now = [], {}, None
+        self.done = {}            # What was finished in this run, by its key.
         self.shift = 0
         self.proc = self.thread = None
         self.closed = False
@@ -227,6 +232,7 @@ class Covers:
             self.shift = max(-FARTHEST, min(FARTHEST, self.shift + by))
             cover = self.known.get(key)
             if cover and cover.why != "clock":
+                self.done.pop(key, None)
                 if cover is self.now:
                     self._kill()
                 if cover not in self.line:
@@ -278,6 +284,8 @@ class Covers:
                     self.line.insert(0, cover)
                 else:
                     cover.state = "failed" if cover.why else "ready"
+                    if not cover.why:
+                        self.done[cover.key] = cover
                     self.log("cover", state=cover.state, why=cover.why)
             self.changed()
 

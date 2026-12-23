@@ -104,7 +104,7 @@ From then on, Record films the take as well. The camera starts first, so the vid
 
 The camera films in 4K (3840 x 2160) at 30 pictures a second. The page tries that out before it says Ready. If the camera or the phone can't do it, it films in Full HD, and both the phone and the StageRig window say so. In a slow Wi-Fi, the picture gets less sharp but none is left out, and the rest of the video arrives after the take. If the Wi-Fi is gone for the whole take, the phone's memory holds at least four minutes. After that the video ends early, and StageRig says so. Nothing is stored on the phone.
 
-After Stop, the take opens on the phone you play with. You see the camera's picture, hear Live's sound, and the picture moves in where your playing stands out: on a fast run, a strong accent, an entry after a silence or a long build. Steady playing stays wide. Meanwhile the PC makes the finished video, 1080 x 1920 for a phone screen. A phone that can't show 4K opens that one instead. **Save video** loads it onto your phone. If you hear the sound too early or too late, tap **Sound not in time?** and move it. StageRig remembers that for the next takes.
+After Stop, the take opens on the phone you play with. You see the camera's picture, hear Live's sound, and the picture moves with your playing. It opens close on your hands with the first note, moves in quickly on accents and fast runs, goes deepest on the biggest moment, comes closer slowly while you play calmly, and fades out at the end. The sound and the notes of this take decide when and how far, so every take gets its own edit. Meanwhile the PC makes the finished video, 1080 x 1920 for a phone screen. A phone that can't show 4K opens that one instead. **Save video** loads it onto the phone you play with, and the phone that filmed gets it by itself: keep its page open, tap **Save video** there, and choose Save Video or the app you post with. If you hear the sound too early or too late, tap **Sound not in time?** and move it. StageRig remembers that for the next takes.
 
 Everything lands in `Videos\StageRig`: the camera's video, Live's sound, and the finished video with `cover` in its name. Five minutes in 4K take about 1 GB. StageRig never changes or deletes the first two, so clear the folder yourself now and then. The StageRig window shows how much is in it, and filming needs 4 GB free. The finished video is made by the download tools, so only Windows makes it. While you record another take it waits, and after a restart it goes on.
 
@@ -112,9 +112,9 @@ To get Live's sound, StageRig records Live's output on an extra track named Stag
 
 **Test the camera** in the same window films up to five minutes and shows what arrived: size, pictures a second, missing pictures, and whether the Wi-Fi was fast enough.
 
-We tested filming with Chrome's test picture and a stand-in for Live. Nobody has tried it with a real iPhone or a real Live yet.
+We tested filming with Chrome's test picture and a stand-in for Live, and the camera test with a real iPhone: five minutes in 4K, with 2 of 9019 pictures missing. Nobody has tried it with a real Live yet.
 
-The camera page uses an encrypted connection with a certificate that your PC makes for itself. It can film and send its videos, and nothing else.
+The camera page uses an encrypted connection with a certificate that your PC makes for itself. It can film, send its videos and load the finished ones, and nothing else.
 
 ## Your saved rig
 

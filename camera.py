@@ -213,8 +213,9 @@ def look_inside(path):
 class Film:
     """One video on its way from the phone to this PC."""
 
-    def __init__(self, key, part, title="", test=False):
+    def __init__(self, key, part, title="", test=False, instead=None):
         self.key, self.part, self.title, self.test = key, Path(part), title or "", test
+        self.instead = instead        # The film of the take that this one replaces.
         self.lock = threading.Lock()  # For the file, so that writing never holds up the rest.
         self.state = "asked"          # asked, filming, sending, then done, short or gone
         self.adopted = False          # From before a restart of StageRig.
@@ -264,7 +265,9 @@ class Camera:
         self.places = [Path(p) for p in places]  # Where videos may go, best first.
         self.videos = self.places[0]
         self.changed, self.started, self.log = changed, started, log
-        self.covers = cover.Covers(self.folder, studio, recording, changed, log)
+        self.covers = cover.Covers(self.folder, studio, recording, self._made, log)
+        self.replaced = set()  # Films of takes that were recorded again.
+        self._offered = None
         self.cond = threading.Condition()
         self.on = False
         self.code = ""
@@ -444,14 +447,14 @@ class Camera:
             self._disk = now, text
         return self._disk[1]
 
-    def roll(self, title="", test=False):
+    def roll(self, title="", test=False, instead=None):
         """Ask the phone to film. It answers through started(key) once its first picture is in the video."""
         with self.cond:
             if self.roll_key:
                 self._cut(self.roll_key, True)
             key = secrets.token_hex(8)
             folder = self.folder if test else self.videos
-            film = Film(key, folder / ("test.part" if test else f"{key}.part"), title, test)
+            film = Film(key, folder / ("test.part" if test else f"{key}.part"), title, test, instead)
             if test:
                 for old in (film.part, film.part.with_suffix(".mp4")):
                     old.unlink(missing_ok=True)
@@ -516,6 +519,28 @@ class Camera:
         if self.last:
             self.covers.move_sound(self.last.key, by)
             self._save()
+
+    # --- The finished videos, for the phone they are posted from ---
+
+    def finished(self):
+        """The finished videos of the last takes, newest first, and whether one is on its way."""
+        videos = []
+        for made in sorted(list(self.covers.done.values()), key=lambda one: one.taken, reverse=True):
+            with suppress(OSError):
+                if made.key not in self.replaced and len(videos) < 5:
+                    file = made.out.stat()
+                    videos.append({"key": made.key, "version": str(file.st_mtime_ns), "name": made.out.name,
+                                   "size": file.st_size})
+        return {"videos": videos, "making": self.covers.busy()}
+
+    def _made(self):
+        """A finished video got further. The phone hears of it when there is something to load."""
+        now = self.finished()
+        with self.cond:
+            if now != self._offered:
+                self._offered = now
+                self._news()
+        self.changed()
 
     # --- Live's sound of the take ---
 
@@ -620,6 +645,8 @@ class Camera:
                     "height": int(_number(body.get("height"), 0, 10000)),
                     "fps": round(_number(body.get("fps"), 0, 1000)), "codec": str(body.get("codec", ""))[:10],
                     "limit": str(body.get("limit", ""))[:10]}
+            if "save" in body:
+                self.log("camera-save", how=str(body["save"])[:40])
             self._note_clock(body.get("film"))
             film = self.films.get(str(body.get("rolling", "")))
             if film and film.state == "asked":
@@ -643,7 +670,7 @@ class Camera:
                 if page != self.page:
                     return {"elsewhere": True}
         with self.cond:
-            return {"seen": self.number, "roll": self.roll_key, "films": list(self.films)}
+            return {"seen": self.number, "roll": self.roll_key, "films": list(self.films), **self.finished()}
 
     def _note_clock(self, said):
         """While it films, the phone tells its clock now and then. So a video whose phone dies still fits the sound."""
@@ -731,6 +758,7 @@ class Camera:
                     self.log("camera-name", error=type(e).__name__)
                     film.path = film.path if film.path and film.path.exists() else film.part
                 film.state = "short" if why else "done"
+                self.replaced.add(film.instead)
             else:
                 film.state = "short"
                 why = why or "error"

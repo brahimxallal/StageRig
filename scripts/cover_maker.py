@@ -26,7 +26,7 @@ RATE = 22050       # For listening only. The video gets the sound as Live record
 FPS = 30
 WIDE, HIGH = 1080, 1920
 SMALL = 96, 54
-ROUGH = 1.5        # The moves are made in a picture this much bigger than the video. The deepest needs 1.16.
+ROUGH = 2          # The moves are made in a picture this much bigger than the video. The deepest needs all of it.
 CARD = ["-hwaccel", "d3d11va"] if os.name == "nt" else []  # Every graphics card that Windows knows.
 FFMPEG = Path(sys.executable).parent / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
 CALM = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
@@ -91,27 +91,63 @@ def look(job):
     return cover_plan.Motion([seconds_of(job, t) for t in times], pictures[:len(times)])
 
 
+def taken(job):
+    """When the pictures were taken, see cover_plan.even(). This only reads the list of them."""
+    out, _ = run(["-v", "error", "-i", job["video"], "-map", "0:v:0", "-c", "copy", "-f", "framecrc", "-"])
+    unit = re.search(rb"#tb 0: (\d+)/(\d+)", out)
+    return cover_plan.even([int(t) * int(unit[1]) / int(unit[2]) for t in re.findall(rb"^0,[^,]*,\s*(-?\d+)", out, re.M)])
+
+
+def placed(rows, rate, shift, now):
+    """An FFmpeg expression for the second where a picture belongs, if second t of the film becomes t * rate + shift."""
+    now = "(%s*%.9f%+.6f)" % (now, rate, shift)
+    return pick([(until * rate + shift, "(%.6f+%.9f*round((%s-%.6f)/%.9f))" % (first, step, now, first, step) if step else now)
+                 for until, first, step in ((u, f * rate + shift, s * rate) for u, f, s in rows)], now)
+
+
+def centred(rows, long):
+    """How many seconds to move the pictures, so that each falls on one of the video and never between two of them."""
+    _, first, step = next(row for row in rows if row[0] > long / 2)
+    if not step or abs(step * FPS - 1) > .005:  # Another pace than that of the video.
+        return 0
+    at = (first + step * round((long / 2 - first) / step)) * FPS
+    return (round(at) - at) / FPS
+
+
 def preview(job):
     """The camera's own pictures with Live's sound. Nothing is encoded but the sound, so it is there at once."""
     later = -job["ahead"] / job["sound_rate"]
     place = ["adelay=%d:all=1" % round(later * 1000)] if later > 0 else []
+    # The film's own pace is in these times already, and so is what was cut off.
+    pace = job["video_rate"] / job["sound_rate"]
+    when = "setts=ts='%s/TB'" % placed([(u * pace, f * pace, s * pace) for u, f, s in job["taken"]], 1, min(0, later), "TS*TB")
     # A player wants to read the table of all pictures first. With room for it in front, the video is written only once.
     table = 1_000_000 + 4000 * int(job["video_seconds"])
-    run(["-v", "error", "-itsscale", "%.9f" % (job["video_rate"] / job["sound_rate"]), "-i", job["video"],
+    run(["-v", "error", "-itsscale", "%.9f" % pace, "-i", job["video"],
          *(["-ss", "%.4f" % -later] if later < 0 else []), "-i", job["sound"], "-map", "0:v:0", "-map", "1:a:0",
-         "-c:v", "copy", "-af", ",".join(["aresample=48000", *place]), "-c:a", "aac", "-aac_coder", "fast",
+         "-c:v", "copy", "-bsf:v", when, "-af", ",".join(["aresample=48000", *place]), "-c:a", "aac", "-aac_coder", "fast",
          "-b:a", "192k", "-ac", "2", "-moov_size", table, "-f", "mp4", job["preview"]])
     return later
 
 
+def pick(parts, now):
+    """An FFmpeg expression for the part that now falls into. Each one is (its end, its value).
+
+    It halves them again and again, because FFmpeg refuses one long row of the moves of a whole song.
+    """
+    if len(parts) == 1:
+        return parts[0][1]
+    half = len(parts) // 2
+    return "if(lt(%s,%.3f),%s,%s)" % (now, parts[half - 1][0], pick(parts[:half], now), pick(parts[half:], now))
+
+
 def curve(keyframes):
     """The zoom as an FFmpeg expression of the picture's number, which counts from 1. The same soft ramps as cover_plan.zoom_at()."""
-    ramps = [str(keyframes[0][1])]
+    now, parts = "(on-1)/%d" % FPS, []
     for (a, low), (b, high) in zip(keyframes, keyframes[1:]):
-        if low != high:
-            ramps.append("%+.4f*(0*st(1,clip(((on-1)/%d-%.3f)/%.3f,0,1))+ld(1)^3*(ld(1)*(ld(1)*6-15)+10))" % (
-                high - low, FPS, a, b - a))
-    return "".join(ramps)
+        parts.append((b, "%.4f" % low if low == high else
+                      "(%.4f%+.4f*(0*st(1,clip((%s-%.3f)/%.3f,0,1))+ld(1)^3*(ld(1)*(ld(1)*6-15)+10)))" % (low, high - low, now, a, b - a)))
+    return pick([*parts, (0, "%.4f" % keyframes[-1][1])], now)
 
 
 def fitted(times=1.0):
@@ -123,23 +159,25 @@ def fitted(times=1.0):
 def picture_filter(job, plan):
     """The part that is kept, then the moves inside the camera's picture, and only then the black around it."""
     long = plan["end"] - plan["start"]
-    steps = ["setpts=((T*%.9f%+.6f)/%.9f-%.6f)/TB" % (job["video_rate"], job["ahead"], job["sound_rate"], plan["start"]),
+    rows, rate = job.get("taken") or cover_plan.even(()), job["video_rate"] / job["sound_rate"]
+    shift = job["ahead"] / job["sound_rate"] - plan["start"]
+    shift += centred([(until * rate + shift, first * rate + shift, step * rate) for until, first, step in rows], long)
+    steps = ["setpts='(%s)/TB'" % placed(rows, rate, shift, "T"),
              "fps=%d:start_time=0" % FPS, "trim=end=%.4f" % long]
     frames = plan["keyframes"]
-    zoomed = [(a[0], b[0]) for a, b in zip(frames, frames[1:]) if max(a[1], b[1]) > 1]
-    if zoomed:
+    zoomed = [(b[0], str(int(max(a[1], b[1]) > 1))) for a, b in zip(frames, frames[1:])]
+    if any(on == "1" for _, on in zoomed):
         zoom, (x, y) = "(%s)" % curve(frames), plan["aim"]
         left, top = "W*%.3f*(1-1/%s)" % (x, zoom), "H*%.3f*(1-1/%s)" % (y, zoom)
         right, low = "%s+W/%s" % (left, zoom), "%s+H/%s" % (top, zoom)
         corners = (left, top), (right, top), (left, low), (right, low)
-        # From 4K, a deep move still shows only real pixels, and it takes a third of the time.
+        # From 4K, the deepest move still shows only real pixels, and it takes less time than in the whole picture.
         steps.append(fitted(ROUGH))
         steps.append("perspective=%s:interpolation=cubic:eval=frame:enable='%s'" % (
             ":".join("x%d='%s':y%d='%s'" % (i, a, i, b) for i, (a, b) in enumerate(corners)),
-            "+".join("between(t,%.3f,%.3f)" % pair for pair in zoomed)))  # Elsewhere the picture passes untouched.
+            pick(zoomed, "t")))  # Elsewhere the picture passes untouched.
     steps += [fitted(), "pad=%d:%d:-1:-1" % (WIDE, HIGH), "setsar=1", "format=yuv420p"]
-    if plan["fade"]:
-        steps.append("fade=t=out:st=%.3f:d=0.8" % max(0, long - .8))
+    steps += ["fade=t=in:d=%.2f" % plan["fade_in"], "fade=t=out:st=%.3f:d=%.2f" % (long - plan["fade_out"], plan["fade_out"])]
     return ",".join(steps)
 
 
@@ -165,9 +203,9 @@ def decoder(job):
 
 
 def render(job, plan, peak, way=()):
-    long = plan["end"] - plan["start"]
+    long, quiet = plan["end"] - plan["start"], plan["fade_out"] if plan["cut"] else .03
     sound = ["atrim=%.6f:%.6f" % (plan["start"], plan["end"]), "asetpts=PTS-STARTPTS", "aresample=48000",
-             "afade=d=0.01", "afade=t=out:st=%.3f:d=0.03" % max(0, long - .03)]
+             "afade=d=0.01", "afade=t=out:st=%.3f:d=%.2f" % (long - quiet, quiet)]
     if peak > .89:  # Live can record louder than a video can hold. The rest of the sound stays as it was.
         sound.insert(2, "volume=%.4f" % (.89 / peak))
     script, part = Path(job["preview"]).with_suffix(".filter"), Path(job["part"])
@@ -222,6 +260,7 @@ def make(job):
         except Exception as error:
             errors.append(error)
 
+    job["taken"] = taken(job)
     tasks = [threading.Thread(target=task, args=pair) for pair in (("sound", listen), ("motion", look), ("late", preview))]
     for one in tasks:
         one.start()
@@ -231,7 +270,8 @@ def make(job):
         raise errors[0]
     sound, peak = results["sound"]
     covered = seconds_of(job, 0), seconds_of(job, job["video_seconds"])
-    plan = cover_plan.plan(sound, RATE, job.get("notes") or (), job.get("bars") or (), results["motion"], range_=covered)
+    plan = cover_plan.plan(sound, RATE, job.get("notes") or (), job.get("bars") or (), results["motion"],
+                           min(cover_plan.DEEPEST, max(.4, job["width"] / WIDE - 1)), covered)
     say(preview={"plan": plan, "late": round(results["late"], 4)})
     way = decoder(job)
     try:

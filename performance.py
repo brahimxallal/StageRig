@@ -59,6 +59,7 @@ class Performance:
         self._has_takes = demo        # The bridge can run takes.
         self._film_wait = None        # A record or redo that waits for the camera: (kind, intent, film, deadline)
         self._film = None             # The film of the running take: [film, take id, take has begun]
+        self._filmed = None, None     # The last film that was kept, and its take.
         self._sounds = {}             # Takes whose sound we still ask Live for: id: [film, times asked]
         self.film_failed = ""         # Why the camera didn't start. The player decides how to go on.
         self.reset()
@@ -529,6 +530,8 @@ class Performance:
                 film, number, begun = self._film
                 self._film = None
                 self.rig.camera.cut(film, begun)  # A take that was cancelled while counting in leaves no video.
+                if begun:
+                    self._filmed = film, number
                 if begun and not self.demo:
                     self._sounds[number] = [film, 0]
                     self.rig.camera.wants_sound(film)
@@ -571,7 +574,9 @@ class Performance:
             self._no_film(trouble)
             return True
         song = self._span[2] if kind == "retake" else self._plan("start")["name"]
-        self._film_wait = (kind, intent, camera.roll(song), time.monotonic() + FILM_WAIT)
+        film, number = self._filmed
+        again = {"instead": film} if kind == "retake" and number == self._take_id else {}
+        self._film_wait = (kind, intent, camera.roll(song, **again), time.monotonic() + FILM_WAIT)
         self.take_step += 1
         return True
 

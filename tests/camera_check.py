@@ -5,6 +5,7 @@ the secure connection, the video and its zooms work together. It says nothing ab
 camera test in the StageRig window can. Needs `pip install playwright cryptography numpy imageio-ffmpeg`.
 STAGERIG_BROWSER works as in ui_check.py.
 """
+import hashlib
 import json
 import os
 import shutil
@@ -28,6 +29,35 @@ import server
 
 SHOTS = Path(sys.argv[1]) if len(sys.argv) > 1 else None
 FAKE = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream"]
+
+
+# The list of apps that a phone opens after a tap on Save video. Only the system can show it, so this notes what it gets.
+SHARE = """window.shared = []; window.shareAnswer = null;
+navigator.canShare = data => Boolean(data.files);
+navigator.share = async data => {
+    if (window.shareAnswer) throw new DOMException('', window.shareAnswer);
+    const file = data.files[0], bytes = new Uint8Array(await crypto.subtle.digest('SHA-256', await file.arrayBuffer()));
+    window.shared.push([file.name, file.type, Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')]);
+};"""
+
+
+def offered(phone):
+    # The page allows no text as code, so what is waited for has to be a function.
+    phone.wait_for_function("() => document.getElementById('go').textContent === 'Save video'", timeout=20000)
+    phone.wait_for_function("() => document.getElementById('clip').currentTime > 0")  # It shows what it saves.
+
+
+def on_the_phone(phone, video, count):
+    """Save the finished video on the camera phone, and compare it with the file on the PC."""
+    offered(phone)
+    time.sleep(1.6)  # A second tap right after the first one doesn't count.
+    phone.click("#go")
+    phone.wait_for_function("count => window.shared.length === count", arg=count)
+    name, kind, digest = phone.evaluate("window.shared")[-1]
+    assert (name, kind) == (video.name, "video/mp4"), (name, kind)
+    assert digest == hashlib.sha256(video.read_bytes()).hexdigest(), "The phone got another video than the PC has."
+    title(phone, "Video saved")
+    assert phone.inner_text("#go") == "Save again" and phone.is_hidden("#clip") and phone.is_visible("#picture")
 
 
 def shot(page, name):
@@ -163,7 +193,9 @@ def main():
         assert width == 1920 and "This phone can’t keep up in 4K." in text, (text, width)
 
         # The camera phone, upright and then on its side.
-        context = browser.new_context(ignore_https_errors=True, viewport={"width": 390, "height": 844})
+        context = browser.new_context(ignore_https_errors=True, viewport={"width": 390, "height": 844},
+                                      user_agent="Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1")
+        context.add_init_script(SHARE)
         phone = watch(context.new_page())
         phone.goto(secure + "/")
         title(phone, "Scan the code")
@@ -232,7 +264,7 @@ def main():
         assert abs(moved[-2][0] - made["late"] - made["plan"]["end"]) < .3, moved[-2]
         player.wait_for_selector("#coverSave", timeout=60000)
         ready = time.monotonic() - stopped
-        assert player.inner_text("#coverText") == "Video ready"
+        assert player.inner_text("#coverText") == "Video ready", player.inner_text("#coverText")
         shot(player, "player-ready-video")
         width, height, seconds, light = plays(player, f"/api/cover/{film.key}/video")
         assert (width, height) == (1080, 1920) and abs(seconds - made["plan"]["end"] + made["plan"]["start"]) < .1, seconds
@@ -240,13 +272,30 @@ def main():
             player.click("#coverSave")
         assert download.value.suggested_filename.endswith(" cover.mp4"), download.value.suggested_filename
 
+        # The phone that filmed gets it by itself. A list that is closed without a choice changes nothing.
+        title(phone, "Your video is ready")
+        shot(phone, "video-ready")
+        phone.set_viewport_size({"width": 390, "height": 844})
+        shot(phone, "video-ready-upright")
+        phone.evaluate("window.shareAnswer = 'AbortError'")
+        phone.click("#go")
+        title(phone, "Not saved yet")
+        assert phone.inner_text("#go") == "Save video"
+        phone.evaluate("window.shareAnswer = null")
+        on_the_phone(phone, rig.camera.covers.done[film.key].out, 1)
+        shot(phone, "video-saved-upright")
+        phone.set_viewport_size({"width": 844, "height": 390})
+        shot(phone, "video-saved")
+
         # The player hears it a little late, and gets it again with the sound moved.
         player.click("#coverSync")
         player.click("#soundEarlier")
         player.wait_for_function("document.getElementById('soundMs').textContent === '-10 ms'")
+        phone.wait_for_function("() => !document.getElementById('go').textContent")  # The old one is not offered any more.
         shot(player, "player-sync")
         until(lambda: rig.camera.covers.view(film.key)["state"] == "ready", "the video with its sound moved", 60)
         assert rig.camera.covers.view(film.key)["preview"] == 2
+        on_the_phone(phone, rig.camera.covers.done[film.key].out, 2)
         player.set_viewport_size({"width": 844, "height": 390})
         shot(player, "player-watch-side")
         player.set_viewport_size({"width": 390, "height": 844})
