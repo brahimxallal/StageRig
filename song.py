@@ -141,7 +141,7 @@ class Songs:
         self._refines = []                      # versions whose Pro chart the player asked for
         self._no_pro = set()                    # versions whose Pro chart failed since the start
         self._old = None                        # folders of the old cache that are left to read
-        self._setup = ""                        # "Enabling Studio" while the add-on is or will be installed
+        self._setup = ""                        # a sentence while the add-on is or will be installed
         self._chores = []                       # taps on the PC page: "gpu", "space"
         self._message = self._reveal = ""
         self._found, self._looked = [], None
@@ -664,7 +664,7 @@ class Songs:
                     if not ask.source and not ask.version:
                         self._match(ask, wish)
                     return ask
-        raise ValueError("That song is not in this setlist.")
+        raise ValueError("That song is not in this list.")
 
     def _match(self, ask, wish):
         found = self.library.match(ask.text, wish)

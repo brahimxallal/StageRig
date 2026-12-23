@@ -28,7 +28,7 @@ TEXTS = {
     "double": ("The recording on the track X would play at the same time. Mute that track in Live, then tap Play.", LOAD),
     "found": ("This recording is already in Live on the track X. Tap Follow this chart to use it.", FOLLOW),
     "room": ("Live has no room for another track. Delete a track in Live, then tap Play.", LOAD),
-    "file": ("The recording is missing on this PC. Prepare the song again.", ""),
+    "file": ("The recording is missing on this PC. Get the song again.", ""),
     "import": ("Live couldn't add the recording. Tap Play to try again.", LOAD),
     "cut": ("Live cut the recording. Turn off Auto-Warp Long Samples in Live's settings, then tap Play.", LOAD),
     "clip": ("This version of Live can't add the recording by itself. Update Live 12, or drop the recording at bar 1 on "
@@ -89,7 +89,7 @@ def _words(code, detail):
         return CHECKS.get(detail, CHECKS["changed"])
     if code == "cue":
         text, button = TEXTS["switch"]
-        return ("Turn off Loop in Live, then tap Load." if detail == "loop" else text), button
+        return ("Turn off Loop in Live, then tap Play." if detail == "loop" else text), button
     text, button = TEXTS.get(code, TEXTS["failed"])
     return text.replace("X", str(detail)) if code in ("double", "found") else text, button
 

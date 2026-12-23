@@ -78,7 +78,9 @@ Song.mount(el('bandChart'), true);
 function setText(id, text) { if (el(id).textContent !== text) el(id).textContent = text; }
 function render() {
   var chart = Song.onChart(), state = app.state;
+  var fresh = chart && el('bandChart').hidden;
   el('bandChart').hidden = !chart;
+  if (fresh) Song.fit();  // It could not measure itself while it was hidden.
   el('cues').hidden = chart;
   if (chart || app.linkDown || !state.connected) {
     if (!chart) {

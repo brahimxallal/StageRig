@@ -29,7 +29,7 @@ def good_body():
     return {
         "stagerig_setlist": 1, "id": "l_5f0c21aa", "name": "My songs", "app": "1.0", "made": 1797900000,
         "audio": True, "songs": [song],
-        "order": [{"song": 0}, {"title": "After Hours", "artist": "", "why": "not prepared"}, {"song": 0}],
+        "order": [{"song": 0}, {"title": "After Hours", "artist": "", "why": "not downloaded"}, {"song": 0}],
     }
 
 
@@ -158,7 +158,7 @@ class TakeTests(FolderCase):
         carrier = self.carrier()
         places = carrier.take(self.lid)["places"]
         self.assertEqual((places["total"], places["ready"]), (3, 2))
-        self.assertEqual(places["missing"], [{"title": "After Hours", "why": "not prepared"}])
+        self.assertEqual(places["missing"], [{"title": "After Hours", "why": "not downloaded"}])
         self.assertFalse(self.folder.exists())
         self.assertEqual(carrier.take(self.lid, place=places["drives"][0]["id"]), {})
         carrier.join(10)
@@ -184,7 +184,7 @@ class TakeTests(FolderCase):
 
     def test_nothing_ready_and_another_list_with_the_name(self):
         empty = self.library.list_new("Empty", [{"title": "x"}])
-        with self.assertRaisesRegex(ValueError, "Prepare the setlist first"):
+        with self.assertRaisesRegex(ValueError, "No song of this list is ready"):
             self.carrier().take(empty)
         self.take()
         other = self.library.list_new("My songs", self.library.items(self.lid))
@@ -255,14 +255,14 @@ class OpenTests(FolderCase):
         self.assertIsNone(second.version(self.vids[0]))
         shutil.rmtree(str(self.folder / "charts"))
         os.symlink(str(self.home), str(self.folder / "charts"))
-        with self.assertRaisesRegex(ValueError, "No setlist found"):
+        with self.assertRaisesRegex(ValueError, "No list found"):
             self.carrier(self.other()).open()
 
     def test_bad_folder_is_not_listed(self):
         (self.folder / "setlist.json").write_bytes(b"{}")
         carrier = self.carrier(self.other())
         self.assertEqual(carrier.found(), [])
-        with self.assertRaisesRegex(ValueError, "No setlist found"):
+        with self.assertRaisesRegex(ValueError, "No list found"):
             carrier.open()
 
     def test_choose_between_two(self):

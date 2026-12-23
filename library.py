@@ -53,8 +53,8 @@ MADE_KEYS = ("offset", "downbeat", "meter", "factor", "bpm", "lock", "pitch", "m
 CHANGED = "This song changed. Tap the chord again."
 NEWER = "Your songs were saved by a newer StageRig. Update StageRig to change them."
 IN_USE = "StageRig is already running on this PC."
-REBUILT = "The song list was damaged and has been rebuilt. Setlists are missing."
-OUTDATED = "The setlist changed meanwhile. Check it before you undo."
+REBUILT = "The song list was damaged and has been rebuilt. Your lists are missing."
+OUTDATED = "The list changed meanwhile. Check it before you undo."
 
 
 class Bad(ValueError):
@@ -1782,7 +1782,7 @@ class Library:
     def _list(self, setlist):
         entry = self.data["setlists"].get(setlist)
         if entry is None:
-            raise ValueError("That setlist is gone.")
+            raise ValueError("That list is gone.")
         return entry
 
     def _new_item(self, raw):
@@ -1864,11 +1864,11 @@ class Library:
         def change():
             title = clean_text(name, 60)
             if not title:
-                raise ValueError("Give the setlist a name.")
+                raise ValueError("Give the list a name.")
             if len(self.data["setlists"]) >= MAX_LISTS:
-                raise ValueError("Delete a setlist first.")
+                raise ValueError("Delete a list first.")
             if len(items) > MAX_ITEMS:
-                raise ValueError("A setlist holds %d songs." % MAX_ITEMS)
+                raise ValueError("A list holds %d songs." % MAX_ITEMS)
             entry = {"name": title, "items": [self._new_item(i) for i in items]}
             lid = "l_" + secrets.token_hex(4)
             self.data["setlists"][lid] = entry
@@ -1883,7 +1883,7 @@ class Library:
             entry, new = self._list(setlist), clean_text(name, 60)
             old = entry["name"]
             if not new:
-                raise ValueError("Give the setlist a name.")
+                raise ValueError("Give the list a name.")
             if new != old:
                 entry["name"] = new
                 self._undoable(setlist, "Renamed %s to %s." % (old, new), lambda: entry.update(name=old))
@@ -1894,7 +1894,7 @@ class Library:
         def change():
             rows = self._list(setlist)["items"]
             if len(rows) >= MAX_ITEMS:
-                raise ValueError("A setlist holds %d songs." % MAX_ITEMS)
+                raise ValueError("A list holds %d songs." % MAX_ITEMS)
             new = self._new_item(item)
             rows.insert(len(rows) if at is None else max(0, int(at)), new)
             self._undoable(setlist, "Added %s." % self._title(new), lambda: self._take_row(setlist, new["id"]))
@@ -1906,7 +1906,7 @@ class Library:
         for n, row in enumerate(rows):
             if row["id"] == item:
                 return n
-        raise ValueError("That song is not in this setlist.")
+        raise ValueError("That song is not in this list.")
 
     def _take_row(self, setlist, item):
         """Takes a row out. Returns the rows that are left, the row and its place."""
@@ -2125,9 +2125,9 @@ class Library:
                     break
             else:
                 if len(self.data["setlists"]) >= MAX_LISTS:
-                    raise ValueError("Delete a setlist first.")
+                    raise ValueError("Delete a list first.")
                 names_ = {e["name"] for e in self.data["setlists"].values()}
-                title, n = clean_text(name, 60) or "Setlist", 2
+                title, n = clean_text(name, 60) or "Songs", 2
                 while title in names_:
                     title, n = "%s %d" % (clean_text(name, 57), n), n + 1
                 lid = "l_" + secrets.token_hex(4)

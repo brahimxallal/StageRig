@@ -26,9 +26,9 @@ from pathlib import Path
 import library as lib
 
 FOLDERS = "StageRig Setlists"
-NEWER = "This setlist needs a newer StageRig."
-DAMAGED = "This setlist is damaged."
-REMOVED = "The USB drive was removed. Plug it in and tap Take setlist."
+NEWER = "This list needs a newer StageRig."
+DAMAGED = "This list is damaged."
+REMOVED = "The USB drive was removed. Plug it in and copy the list again."
 MAX_MANIFEST = 2_000_000
 MAX_FOLDERS = 50
 HASH = re.compile(r"[0-9a-f]{64}")
@@ -53,7 +53,7 @@ def safe_name(text, size=60):
     )
     text = " ".join(text.split())[:size].rstrip(". ").lstrip()
     if not text:
-        return "Setlist"
+        return "Songs"
     return "_" + text if DEVICE.fullmatch(text) else text
 
 
@@ -421,12 +421,12 @@ class Carrier:
             if version in index:
                 order.append({"song": index[version]})
             else:
-                why = {"none": "not prepared", "missing": "recording missing"}.get(state, "damaged")
+                why = {"none": "not downloaded", "missing": "recording missing"}.get(state, "damaged")
                 title = item["title"] or "Untitled"
                 order.append({"title": title, "artist": item["artist"], "why": why})
                 missing.append({"title": title, "why": why})
         body = {
-            "stagerig_setlist": 1, "id": setlist, "name": self.library.name_of(setlist) or "Setlist",
+            "stagerig_setlist": 1, "id": setlist, "name": self.library.name_of(setlist) or "Songs",
             "app": self.app[:30], "made": int(self.wall()), "audio": not charts_only, "songs": songs, "order": order,
         }
         return body, sources, missing, pages
@@ -467,12 +467,12 @@ class Carrier:
         self.library.open()
         body, sources, missing, pages = self._gather(setlist, charts_only)
         if not body["songs"]:
-            raise ValueError("Prepare the setlist first.")
+            raise ValueError("No song of this list is ready yet.")
         found = self.drives()
         if place:
             drive = next((d for d in found if self._id("d", d["path"]) == place), None)
             if drive is None:
-                raise ValueError("That drive is gone. Plug it in and tap Take setlist.")
+                raise ValueError("That drive is gone. Plug it in and copy the list again.")
         else:
             drive = None if missing else self._obvious(found, self._size(body)[0])
             if drive is None:
@@ -534,7 +534,7 @@ class Carrier:
                 needed += 0 if there else f["size"]
             if lib.free_space(folder) < needed + 20_000_000:
                 megabytes = -(-(needed + 20_000_000) // 50_000_000) * 50
-                raise ValueError("Free at least %d MB on the drive, then tap Take setlist." % megabytes)
+                raise ValueError("Free at least %d MB on the drive, then copy the list again." % megabytes)
             for name, (n, f) in files.items():
                 title = body["songs"][n]["title"]
                 self._set(done=n, title=title)
@@ -543,7 +543,7 @@ class Carrier:
                         copy(sources[f["file"]], folder / name, f["size"], f["sha256"], self._go)
                     except (lib.Bad, Away):
                         self.library.verify(body["songs"][n]["version"]["id"])
-                        raise ValueError("%s is damaged on this PC. Prepare the setlist again." % title) from None
+                        raise ValueError("%s is damaged on this PC. Tap Get on that song, then copy the list again." % title) from None
             sheets = self._sheets(body)
             for name, n in sheets:
                 lib.write_file(folder / "sheets" / name, lib.sheet(pages[n], "text").encode("utf-8"))
@@ -600,9 +600,9 @@ class Carrier:
             chosen = folders if len(folders) == 1 else home if len(home) == 1 else []
         if not chosen:
             if found:
-                raise ValueError("That setlist is gone. Plug the drive in again.")
+                raise ValueError("That list is gone. Plug the drive in again.")
             if not folders:
-                raise ValueError("No setlist found. Plug in the USB drive.")
+                raise ValueError("No list found. Plug in the USB drive.")
             return {"places": {"total": 0, "ready": 0, "size": 0, "small": 0, "missing": [], "drives": [],
                                "found": self.found()}}
         self.stop()
@@ -679,7 +679,7 @@ class Carrier:
         except lib.Halt:
             self._set(state="failed", text="Stopped. %d of %d songs are ready." % (ready, total))
         except Full:
-            self._set(state="failed", text="The PC is full. Free space, then tap Open setlist.", offer="space")
+            self._set(state="failed", text="The PC is full. Free space, then open the list again.", offer="space")
         except ValueError as e:
             self._set(state="failed", text=str(e), offer="space" if str(e).startswith("Free ") else "retry")
         finally:
