@@ -25,33 +25,75 @@ QUAL = {
     "min9": "m9",
     "9": "9",
 }
+STYLES = ("Pro", "Clean", "Nashville")
+# Clean leaves out what a player adds on his own.
+CLEAN = {"maj7": "", "maj9": "", "min9": "m7", "9": "7"}
+
+LETTERS = "CDEFGAB"
+MAJOR = (0, 2, 4, 5, 7, 9, 11)
+SIMPLE = "C C# D Eb E F F# G Ab A Bb B".split()
+# The step of the major scale for every half tone above its first note. A diminished chord leads upwards.
+STEPS = (0, 1, 1, 2, 2, 3, 3, 4, 5, 5, 6, 6)
+RAISED = (0, 0, 1, 1, 2, 3, 3, 4, 4, 5, 5, 6)
+
+
+def _sign(step, height):
+    """The sign that turns this step of a major scale into the height, or None where it would look strange."""
+    off = (height - MAJOR[step] + 6) % 12 - 6
+    if abs(off) > 1 or (step, off) in ((0, -1), (3, -1), (2, 1), (6, 1)):
+        return None
+    return ("", "#", "b")[off]
+
+
+def _note(letter, pitch):
+    sign = _sign(letter, pitch)
+    return SIMPLE[pitch % 12] if sign is None else LETTERS[letter] + sign
+
+
+def _number(step, height):
+    sign = _sign(step, height)
+    return NUM[height % 12] if sign is None else sign + str(step + 1)
+
+
+def _home(tonic, mode):
+    """The major key with the same signature: its first note and the letter of that note."""
+    first = (tonic + (3 if mode == "minor" else 0)) % 12
+    return first, LETTERS.index(FLAT[first][0])
 
 
 def names(tonic, mode):
-    return (
-        FLAT
-        if (tonic + (3 if mode == "minor" else 0)) % 12 in (1, 3, 5, 6, 8, 10)
-        else SHARP
-    )
+    """The names of the twelve notes in a key by scale degree: Bb, Eb and Ab in C, F# and C# in E minor."""
+    first, letter = _home(tonic, mode)
+    return [_note((letter + STEPS[(pitch - first) % 12]) % 7, pitch) for pitch in range(12)]
+
+
+def key_name(tonic, mode):
+    return names(tonic, mode)[tonic % 12] + ("m" if mode == "minor" else "")
+
+
+def label(root, bass, quality, tonic, mode, style="Pro"):
+    """A chord as the player reads it. Root -1 is a rest and -2 a chord nobody could make out."""
+    if root < 0:
+        return "–" if root == -1 else "?"
+    first, letter = _home(tonic, mode)
+    dim = "dim" in quality
+    step = (RAISED if dim else STEPS)[(root - first) % 12]
+    # The bass note is counted from its own chord, so E has a G# in every key.
+    up = (bass - root) % 12
+    third = 4 if up == 6 and dim or up == 8 and quality == "aug" else STEPS[up]
+    if style == "Nashville":
+        step = (step + (2 if mode == "minor" else 0)) % 7
+        text, low = _number(step, root - tonic), _number((step + third) % 7, bass - tonic)
+    else:
+        text = _note((letter + step) % 7, root)
+        low = _note((LETTERS.index(text[0]) + third) % 7, bass)
+    text += CLEAN.get(quality, QUAL[quality]) if style == "Clean" else QUAL[quality]
+    return text if bass == root else text + "/" + low
 
 
 def spell(root, quality, bass, key):
-    notes = names(key["tonic_pc"], key["mode"])
-
-    def name(pc):
-        return NUM[(pc - key["tonic_pc"]) % 12]
-
-    slash = "/" + notes[bass] if root != bass else ""
-    suffix = QUAL[quality]
-    clean = {"maj7": "", "maj9": "", "m9": "m7", "9": "7"}.get(suffix, suffix)
-    return dict(
-        root_pc=root,
-        bass_pc=bass,
-        quality=quality,
-        symbol=notes[root] + suffix + slash,
-        clean_symbol=notes[root] + clean + slash,
-        nashville=name(root) + suffix + ("/" + name(bass) if root != bass else ""),
-    )
+    pro, clean, number = (label(root, bass, quality, key["tonic_pc"], key["mode"], style) for style in STYLES)
+    return dict(root_pc=root, bass_pc=bass, quality=quality, symbol=pro, clean_symbol=clean, nashville=number)
 
 
 def chord(symbol, key):
