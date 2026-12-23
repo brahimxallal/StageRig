@@ -91,7 +91,7 @@ var Song = (function() {
   var picked = '', naming = false, saving = 0, turned = -400, asking = false, news = null;  // Lists, see below.
   var viewing = null, opening = false, jump = false;  // Another chart than the one of Live's song, see shown.
   var opened = '', others = null, back = 0, after = null;  // The open row, what else was found for it, a row just taken out, Record.
-  var outcome = '', result = '';  // The song that is on its way, and how it went, for the tab.
+  var awaited = [], result = '';  // The songs that are on their way, and how they went, for the tab.
   var mine = {style:'Pro', instrument:0, capo:{}, match:false};
   try { Object.assign(mine, JSON.parse(localStorage.getItem('stagerig_reading') || '{}')); } catch (e) {}
 
@@ -260,6 +260,7 @@ var Song = (function() {
   function stateText(live) {
     var lost = trouble();
     if (lost) return lost;
+    if (viewing && now.next && now.next.phase === 'loading' && now.next.rendition === viewing.rendition) return PHASES.loading;
     if (viewing) return plays() ? (now.active ? now.active.title : 'Live') + ' is playing' : 'Tap Play to start it';
     if (!live) return PHASES[now.next.phase] || '';
     if (!now.active) return '';
@@ -662,11 +663,16 @@ var Song = (function() {
     else if (s.offer === 'online') act = library.local ? button('offer', 'Turn on', 'online', 'do') : '';
     else if (s.state === 'failed' && !s.offer) act = opened === s.id ? '' : button('row', 'Versions', s.id, 'do');
     else if (s.state !== 'waiting' && s.state !== 'working') act = button('get', s.state === 'failed' ? 'Try again' : 'Get', s.id, 'do');
+    // What Live asks after Play stands right below the song.
+    var ask = asks(s);
+    if (ask) act = '';
     return '<div class="row' + (on ? ' on' : '') + (s.why ? ' bad' : '') + '"><button class="pick" data-act="row" data-value="' + esc(s.id) + '"' +
       (ready ? '' : ' aria-expanded="' + (opened === s.id) + '"') + '><b>' + esc(s.title) + '</b><small>' +
       (work ? '<span class="state" id="workText"></span>' : esc(meta) + (meta && text ? '<br>' : '') + (text ? '<span class="state">' + esc(text) + '</span>' : '')) + '</small></button>' + act +
-      (work ? '<i class="work" id="workBar" role="progressbar" aria-label="' + esc(s.title) + '" aria-valuemin="0" aria-valuemax="100"></i>' : '') + '</div>' + (opened === s.id ? drawer(s) : '');
+      (work ? '<i class="work" id="workBar" role="progressbar" aria-label="' + esc(s.title) + '" aria-valuemin="0" aria-valuemax="100"></i>' : '') + '</div>' + (ask ? pending(now.next, true) : '') + (opened === s.id ? drawer(s) : '');
   }
+  function question() { var next = now.next; return next && next.source === 'player' && next.phase !== 'loading' ? next : null; }
+  function asks(s) { var next = question(); return Boolean(next && next.rendition && next.rendition === s.rendition); }
   function otherRows() {
     return others.length ? '<h3>Other versions</h3>' + others.map(function(c) {
       return '<div class="row"><button class="pick" data-act="choice" data-value="' + esc(c.id) + '"><b>' + esc(c.title) + '</b><small>' +
@@ -682,12 +688,14 @@ var Song = (function() {
   function paintWork() {
     var w = now.work, tab = id('tabSong'), percent = w && w.percent || 0;
     if (tab) {
-      // Its result stays on the tab until the player looks.
-      if (w && w.item) outcome = w.item;
-      else if (outcome && library) {
-        var line = library.set.songs.filter(function(s) { return s.id === outcome; })[0];
-        if (!line || line.state === 'offline' || line.state === 'failed') { result = line && app.tab !== 'song' ? line.state === 'failed' ? 'failed' : 'ready' : ''; outcome = ''; }
-      }
+      // A result stays on the tab until the player looks, and one that failed is never hidden by the next one.
+      if (w && w.item && awaited.indexOf(w.item) < 0) awaited.push(w.item);
+      if (library) awaited = awaited.filter(function(item) {
+        var line = library.set.songs.filter(function(s) { return s.id === item; })[0], state = line && line.state;
+        if (w && w.item === item || line && state !== 'offline' && state !== 'failed') return true;
+        if (line && result !== 'failed') result = state === 'failed' ? 'failed' : 'ready';
+        return false;
+      });
       if (app.tab === 'song') result = '';
       setText('tabSong', 'Songs' + (w && w.item && percent ? ' ' + percent + '%' : result ? ' ' + result : ''));
       tab.classList.toggle('failed', result === 'failed');
@@ -702,14 +710,16 @@ var Song = (function() {
   }
   function line(text, buttons, cls) { return '<div class="line' + (cls ? ' ' + cls : '') + '"><span>' + text + '</span>' + (buttons || '') + '</div>'; }
   // Another mix of a song, or one that Live has a question about.
-  function pending(next) {
+  function pending(next, below) {
     var buttons = '', offer = OFFERS[next.offer];
-    if (next.button) buttons += button('activate', esc(next.button), undefined, 'primary');
+    if (next.button) buttons += button('activate', esc(onward(next)), undefined, 'primary');
     if (offer && (next.offer !== 'online' || library && library.local)) buttons += button('offer', offer, next.offer);
     if (next.can_cancel) buttons += button('cancel', next.phase === 'failed' ? 'Close' : 'Cancel');
-    return line('<b>' + esc(next.title) + '</b><br><small>' + esc(next.text || PHASES[next.phase] || '') +
-      (next.percent ? ' <span class="num">' + next.percent + '%</span>' : '') + '</small>', buttons, next.phase === 'failed' ? 'bad' : '');
+    return line((below ? '' : '<b>' + esc(next.title) + '</b><br>') + '<small>' + esc(next.text || PHASES[next.phase] || '') +
+      (next.percent ? ' <span class="num">' + next.percent + '%</span>' : '') + '</small>', buttons, (next.phase === 'failed' ? 'bad' : '') + (below ? ' asks' : ''));
   }
+  // Record opened this song, so it also goes on with the recording.
+  function onward(next) { return after && after.rendition === next.rendition ? next.button.replace(/^Play\b/, 'Record') : next.button; }
 
   // --- Lists: open another one, make one, and change the open one ---
   // No tap here loads a song. One tap on a song only picks it, so a slip changes nothing, and Undo takes back the rest.
@@ -841,7 +851,8 @@ var Song = (function() {
     if (view === 'pc') return put('lists', pcSheet());
     if (view === 'menu') return library && put('lists', menuSheet());
     if (onSets(view)) return library && put('lists', view === 'edit' ? editSheet() : setsSheet());
-    var html = '', next = now.next && now.next.source === 'player' && now.next.phase !== 'loading' ? now.next : null, live = now.live || {};
+    var html = '', next = question(), live = now.live || {};
+    if (next && !hits && library && library.set.songs.some(asks)) next = null;  // It stands below its song.
     if (live.text) html += line(esc(live.text), live.check ? button('check', 'Check again') : '', 'bad');
     if (next) html += pending(next);
     if (hits) html += results(); else if (library) html += songs();
@@ -876,7 +887,7 @@ var Song = (function() {
       var meta = [next.key, next.bpm ? Math.round(next.bpm) + ' BPM' : ''].filter(Boolean).join(', ');
       var state = next.button ? '' : (PHASES[next.phase] || (next.phase === 'failed' ? 'Failed' : '')) + (next.percent ? ' ' + next.percent + '%' : '');
       html = '<button class="open" data-act="back"><small>Next' + (meta ? ', <span class="num">' + esc(meta) + '</span>' : '') + (state ? ', ' + esc(state) : '') + '</small><b>' +
-        esc(next.title) + '</b></button>' + (next.button ? button('activate', esc(next.button), undefined, 'act primary') :
+        esc(next.title) + '</b></button>' + (next.button ? button('activate', esc(onward(next)), undefined, 'act primary') :
           next.can_cancel && next.phase !== 'prepared' ? button('cancel', next.phase === 'failed' ? 'Close' : 'Cancel', undefined, 'act') : '');
     }
     box.hidden = !html;
@@ -902,16 +913,31 @@ var Song = (function() {
   // Another tab is open: news still counts, but there is nothing to draw on.
   function away() { if (root && !root.isConnected) root = null; }
   function onNow(d) {
-    if (now.seq && d.seq < now.seq) return;
+    if (now.seq && d.seq < now.seq && now.run === app.state.run) return;  // A restarted PC counts from the beginning again.
+    d.run = app.state.run;
     var again = d.next && d.next.text_no && now.next && now.next.id === d.next.id && d.next.text_no > now.next.text_no;
     away();
     var was = now.active && now.active.rendition, is = d.active && d.active.rendition, first = !now.seq;
+    var before = question();
     now = d;
     if (again) said = '';
-    if (is !== was) { viewing = null; jump = Boolean(is && !first && !band); }
-    if (after && is === after.rendition && d.active) { var then = after.then; after = null; setTimeout(then, 300); }
+    if (is !== was) {
+      // A song that got ready must not take away a chart that somebody reads, or a chord that is not saved yet.
+      var busy = root && !band && view === 'chart' && chart && (viewing ? viewing.rendition !== is : editing || panel === 'edit');
+      if (busy) viewing = viewing || {rendition:was, rev:chart.rev};
+      else { viewing = null; jump = Boolean(is && !first && !band); }
+    }
+    if (after) {
+      var coming_up = d.next && d.next.rendition === after.rendition, then = after.then;
+      if (d.active && is === after.rendition) { after = null; setTimeout(then, 300); }
+      else if (after.seen && !coming_up || coming_up && d.next.phase === 'failed') after = null;  // Taken back.
+      else if (coming_up) after.seen = true;
+    }
     if (d.next && d.next.source === 'player') say(d.next.text || PHASES[d.next.phase]);
     pick(); list(); paintWork(); nextLine(); if (!band && root && chart) { notice(); drawPanel(); }
+    var asking_now = question(), box = root && !band && root.querySelector('.asks');
+    if (box && asking_now && (!before || before.id !== asking_now.id || again)) box.scrollIntoView({block:'nearest'});
+    if (d.work && !library) refresh();  // How it went is in the list, also when the Songs tab was never open.
     if (band && root && chart) notice();
   }
   function mount(ws, readonly) {
@@ -945,6 +971,10 @@ var Song = (function() {
     map.onpointerdown = function() { pressed = touched = performance.now(); };
     map.onscroll = id('songChart').onscroll = function() { if (performance.now() - touched < 1000 && Math.abs(this.scrollTop - want) > 2) setFollow(false); };
     if (!band) {
+      id('nextLine').onclick = function(e) {
+        var b = e.target.closest('button');
+        if (b && ACTS[b.dataset.act]) ACTS[b.dataset.act](b.dataset.value, b);
+      };
       id('songStart').onclick = function() { if (viewing) return Song.play(); setFollow(true); takeCommand('toStart'); };
       id('songForm').onsubmit = function(e) { e.preventDefault(); submit(id('songInput').value.trim()); };
       id('songInput').oninput = function() { search(this.value.trim()); };
@@ -952,7 +982,7 @@ var Song = (function() {
     }
     if (document.fonts && document.fonts.load) document.fonts.load('700 20px "Space Grotesk"').then(function() { fit(); paint(); });
     empty(); picked = opened = ''; naming = false; viewing = others = null;
-    view = band || now.active && (plays() || jump) ? 'chart' : 'list';
+    view = band || now.active && (plays() || jump) && result !== 'failed' ? 'chart' : 'list';  // What failed is in the list.
     jump = false;
     pick(); go(view); transport();
     if (chart) notice();
@@ -968,7 +998,7 @@ var Song = (function() {
   // the same setlist. Nothing is asked when the answer to a tap brought it already.
   function refresh(told) {
     away();
-    if (band || !root && !library || told && known(told.rev)) return;
+    if (band || !root && !library && !awaited.length || told && known(told.rev)) return;
     if (asking || saving) { news = told || {rev:Infinity}; return; }
     asking = true;
     request('/api/songs').then(function(h) { if (h && h.set) { keep(h); list(); paintWork(); drawPanel(); } return true; }).catch(function() { return false; }).then(function(ok) {
@@ -999,7 +1029,7 @@ var Song = (function() {
     play: function() { var line = rowOf(viewing.rendition); play(line ? line.id : viewing.rendition); },
     openThen: function(then) {
       var line = rowOf(viewing.rendition), wait = after = {rendition:viewing.rendition, then:then};
-      setTimeout(function() { if (after === wait) after = null; }, 10000);
+      setTimeout(function() { if (after === wait && !wait.seen) after = null; }, 10000);
       play(line ? line.id : viewing.rendition, 'stop').then(function(r) { if (!r) after = null; });
     },
     link: function(ok) { linked = ok; if (root) { ask(); paint(); } },

@@ -1932,6 +1932,7 @@ function planText() {
   if (!s.connected) return 'Open Ableton Live to record.';
   if (!s.can_record) return 'Close and reopen Ableton Live once, then record. StageRig was updated.';
   if (s.is_playing) return 'Stop playback, then tap Record.';
+  if (app.tab === 'song' && Song.onChart() && Song.other()) return 'Opens ' + Song.title() + ' in Live and records it from the start.';
   if (!plan) return 'Records from the ' + (playhead ? 'playhead' : 'start of the song') + '. Tap Stop when you finish.';
   var film = filmText();
   film = film && ' ' + film;
@@ -2038,6 +2039,7 @@ var Cover = {
     return before[1];
   },
   open: function() {
+    if (this.now() && this.now().state !== 'ready') this.cant = '';  // It may have been a short trouble.
     $('cover').hidden = false;
     document.querySelector('.shell').classList.add('on-cover');
     this.load();
@@ -2072,15 +2074,19 @@ var Cover = {
     $('coverView').style.width = Math.floor(wide * size) + 'px';
     $('coverView').style.height = Math.floor(high * size) + 'px';
   },
-  // The camera films in 4K and HEVC, and an older phone may not know that. Some then play the sound alone.
+  // The camera films in 4K and HEVC, and an older phone may not know that. Some then play the sound alone. A lost
+  // request looks the same to the page, so a few bytes tell whether the video is there. If not, it is opened again.
   fail: function() {
-    var c = this.now();
+    var c = this.now(), video = $('coverVideo'), mark = this.shown, self = this;
     if (!this.plan || !c || this.cant === c.key) return;
-    this.cant = c.key;
-    this.shown = '';
     this.plan = null;
-    $('coverVideo').removeAttribute('src');
-    updateTake();
+    fetch(video.src, {headers:{Range:'bytes=0-99'}}).then(function(r) { return r.ok; }, function() { return false; }).then(function(there) {
+      if (self.shown !== mark) return;
+      if (there) self.cant = c.key;
+      video.removeAttribute('src');
+      self.shown = '';
+      setTimeout(updateTake, there ? 0 : 2000);
+    });
   },
   play: function() {
     var video = $('coverVideo');
@@ -2112,7 +2118,7 @@ var Cover = {
     }
     if (open) this.load();
     var wait = c && this.cant === c.key && c.state !== 'ready';
-    setText('coverText', (wait ? 'This phone can’t show the 4K video of the camera. The finished one opens here. ' : '') + (c ? c.text : ''));
+    setText('coverText', (wait && c.state !== 'failed' ? 'This phone can’t show the camera’s video. The finished one opens here. ' : '') + (c ? c.text : ''));
     $('coverPlay').hidden = Boolean(wait);
     $('coverSave').hidden = !c || c.state !== 'ready';
     $('coverSave').classList.toggle('primary', phase !== 'review' && phase !== 'playing');  // First comes Keep or Redo.

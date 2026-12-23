@@ -495,7 +495,7 @@ class CoversTests(unittest.TestCase):
     def test_without_studio_it_waits_and_says_so(self):
         self.python = None
         self.add()
-        self.assertIn("Studio" if os.name == "nt" else "Windows", self.covers.view("k1")["text"])
+        self.assertIn("download tools" if os.name == "nt" else "Windows", self.covers.view("k1")["text"])
         self.assertFalse(self.covers.busy())  # Or StageRig would never update itself.
         self.python = [sys.executable]
         self.state("ready")

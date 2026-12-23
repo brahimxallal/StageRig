@@ -546,6 +546,92 @@ def typed(page):
     page.click('[data-act="back"]')
 
 
+def answers(browser, base):
+    """What Live asks after a tap, and what must not get lost while a new song gets ready or the network drops."""
+    rig, songs = server.rig, server.rig.songs
+    page = browser.new_page(viewport={"width": 390, "height": 560}, has_touch=True)
+    page.set_default_timeout(8000)
+    page.add_init_script("""const real = setTimeout;
+        window.setTimeout = (what, ms) => real(what, ms === 10000 ? 50 : ms);""")  # Ten seconds pass at once.
+    page.goto(base + "/")
+    page.click("#tabSong")
+
+    # The question stands below the song that was tapped, also far down in the list.
+    row, ask = page.locator(".row", has_text="Borrowed Time"), page.locator(".line.asks")
+    row.locator(".do").click()
+    ask.locator("[data-act=activate]").wait_for()
+    look(page, "asks")
+    line, room = ask.bounding_box(), page.locator("#lists").bounding_box()
+    assert line["y"] >= room["y"] and line["y"] + line["height"] <= room["y"] + room["height"] + 1, (line, room)
+    ask.locator("[data-act=cancel]").click()
+    ask.wait_for(state="detached")
+
+    # Record opens the song of the chart first. However long the player thinks about the question, its answer records.
+    row.locator(".pick").click()
+    page.wait_for_selector(".map .bar")
+    page.click("#options")
+    assert page.inner_text("#takeHelp") == "Opens Borrowed Time in Live and records it from the start."
+    page.click("#options")
+    page.click("#record")
+    go = page.locator("#nextLine [data-act=activate]")
+    go.wait_for()
+    page.wait_for_timeout(200)
+    assert go.inner_text() == "Record anyway"
+    go.tap()
+    page.wait_for_function("app.state.take !== 'idle'")
+    assert songs.active["title"] == "Borrowed Time"
+    for step in ("stopTake", "keepTake", "stop"):
+        rig.perform({"type": step})
+    page.wait_for_function("app.state.take === 'idle' && !Clock.playing()")
+
+    # A song gets ready while a chord is changed. The chord stays, and Live has the new song all the same.
+    page.click("#songBack")
+    page.fill("#songInput", "late arrival")
+    page.click("#songLoad")
+    page.wait_for_selector("#workText")
+    row.locator(".pick").click()
+    page.click("#tEdit")
+    page.click("#bar4")
+    page.click("[data-act=quality][data-value=min7]")
+    page.wait_for_function("$('playWhat').textContent === 'Late Arrival' || app.state.is_playing || $('songState').textContent === 'Tap Play to start it'")
+    assert songs.active["title"] == "Late Arrival"
+    assert page.inner_text("#songTitle") == "Borrowed Time" and page.locator("#panel").is_visible()
+    page.click("[data-act=saveEdit]")
+    page.wait_for_function("$('panel').hidden && $('bar4').textContent.includes('m7')")
+
+    # One download fails and the next one works. The tab says so, also on a page that was just opened.
+    page.click("#songBack")
+    for title in ("fail to load", "good one"):
+        page.fill("#songInput", title)
+        page.click("#songLoad")
+    page.reload()
+    page.wait_for_function("/%$/.test($('tabSong').textContent)")
+    page.wait_for_function("$('tabSong').textContent === 'Songs failed'")
+    page.click("#tabSong")
+    page.locator(".row.bad", has_text="fail to load").wait_for()
+
+    # A lost request is not a video that this phone can't show.
+    asked = []
+
+    def preview(route):
+        asked.append(route.request.headers.get("range"))
+        if len(asked) < 3:
+            route.abort("internetdisconnected")
+        else:
+            route.fulfill(status=200, content_type="video/mp4", body=b"no video")
+
+    page.route("**/api/cover/*/plan", lambda route: route.fulfill(
+        json={"plan": {"start": 0, "end": 5, "aim": [0.5, 0.5], "keyframes": [[0, 1]]}, "late": 0}))
+    page.route("**/api/cover/*/preview*", preview)
+    page.evaluate("""() => { app.state.camera = {ready:true, text:'', film:'', state:'done',
+        cover:{key:'k1', state:'making', preview:1, text:'Making the video, 10 %', sound_ms:0, again:false}}; updateTake(); }""")
+    page.click("#coverLine")
+    page.wait_for_timeout(500)
+    assert len(asked) == 2 and page.inner_text("#coverText") == "Making the video, 10 %", asked
+    page.wait_for_function("$('coverText').textContent.startsWith('This phone can’t show the camera’s video.')")
+    page.close()
+
+
 def whole(browser, base):
     """The page with the real library, queue and loading. Only YouTube, the audio work and Live are stand-ins."""
     sys.path.insert(1, str(Path(__file__).resolve().parent))
@@ -1093,6 +1179,9 @@ def stream(browser):
         assert len(asked) == 1, f"The page asked for the state {len(asked)} times."
         same()
 
+        page.evaluate("Song.now({seq: 5000, active: {rendition: 'r', title: 'Old Song', rev: ''}, next: null, live: null,"
+                      " studio: null, work: null})")  # A long evening with many songs.
+        assert page.evaluate("Song.title()") == "Old Song"
         run = page.evaluate("app.state.run")
         pc.kill()
         pc.wait()
@@ -1103,6 +1192,7 @@ def stream(browser):
         page.evaluate("perform({type: 'selectPatch', track: 3})")
         page.wait_for_selector('.pad[data-index="3"][aria-pressed=true]')
         same()
+        assert page.evaluate("Song.title()") == "", "News about songs from the new start was ignored."
     finally:
         page.close()
         pc.kill()
@@ -1143,6 +1233,7 @@ def main():
         songs(browser, base)
         whole(browser, base)
         setlists(browser, base)
+        answers(browser, base)
         assert not errors, errors
         browser.close()
     print("UI check passed.")
