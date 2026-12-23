@@ -476,6 +476,14 @@ class DemoTests(Clock):
         self.tap("stop")
         self.assertFalse(self.rig.is_playing)
 
+    def test_play_next_to_a_song_moves_the_playhead(self):
+        songs = server.DemoSongs(self.rig)
+        songs.play_next = "play"
+        songs._make_active(0)
+        self.assertIsNotNone(self.p._demo._timer)  # Without it, Live seems to play and stays at the start.
+        self.wait(10)
+        self.assertAlmostEqual(self.p.song_time, 10 * self.rig.tempo / 60)
+
 
 def track(*devices):
     return Obj(devices=list(devices), has_midi_input=True, arm=True, can_be_armed=True)

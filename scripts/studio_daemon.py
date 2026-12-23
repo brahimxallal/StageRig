@@ -78,9 +78,9 @@ class Job:
         percent = None if percent is None else int(percent)
         changed = (phase, percent) != (self.phase, self.percent)
         self.phase, self.percent, self.stepped = phase, percent, time.monotonic()
-        self.wait()
         if changed or self.stepped - self.said > 1:
-            self.repeat()
+            self.repeat()  # First, so that the PC knows what waits.
+        self.wait()
 
     def repeat(self):
         self.say(phase=self.phase, **({} if self.percent is None else {"percent": self.percent}))

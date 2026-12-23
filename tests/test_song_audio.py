@@ -284,6 +284,14 @@ class Protocol(unittest.TestCase):
         self.assertLess(time.monotonic() - begin, 1)
         self.assertIn({"id": 5, "phase": "separating", "percent": 7}, self.out.messages())
 
+    def test_a_separation_that_has_to_wait_for_live_first_says_what_waits(self):
+        self.worker.hear({"op": "pace", "pace": "gentle"})
+        self.worker.do_refine = lambda job, message: job.step("separating", 0)
+        self.ask(5, "refine")
+        self.until(lambda: {"id": 5, "held": True} in self.out.messages())
+        said = [m for m in self.out.messages() if m["id"] == 5]
+        self.assertEqual(said, [{"id": 5, "phase": "separating", "percent": 0}, {"id": 5, "held": True}])
+
     def test_cancel_does_not_wait_for_a_deaf_job(self):
         free = threading.Event()
         self.addCleanup(free.set)

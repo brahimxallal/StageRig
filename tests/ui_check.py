@@ -884,6 +884,7 @@ def setlists(browser, base):
     turn('#lists [data-act="menu"]')
     turn('[data-act="back"]')
     assert titles(page) == kept
+    songs.do({"do": "close"})  # With a song, the band sees its chart instead.
     band = browser.new_page()
     band.goto(base + "/band")
     band.wait_for_selector("#cues", state="visible")

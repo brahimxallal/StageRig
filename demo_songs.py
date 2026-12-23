@@ -435,7 +435,7 @@ class DemoSongs:
         self.inside.add(i)
         self.rig.tempo = self.active["bpm"]
         if self.play_next:
-            self.rig.is_playing = self.play_next == "play"
+            self.rig.performance._demo._run(self.play_next == "play")
         self.play_next = ""
         self._seek(0.0)
 
