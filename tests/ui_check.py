@@ -16,7 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import server
 
 SHOTS = Path(sys.argv[1]) if len(sys.argv) > 1 else None
-OVERFLOW = """Array.from(document.querySelectorAll('.shell,.rail,.bus-bar,.ch-strip,.mixer-layout,.pad-grid,.buses,.deck,.part-pane,.dialog,.console,body'))
+OVERFLOW = """Array.from(document.querySelectorAll('.shell,.rail,.bus-bar,.ch-strip,.mixer-layout,.pad-grid,.buses,.deck,.part-pane,.dialog,.console,.take-bar,body'))
     .filter(e => e.scrollWidth > e.clientWidth + 2).map(e => e.className || e.tagName)"""
 
 
@@ -98,15 +98,7 @@ def stage(page, base):
     page.unroute("**/api/studio")
     page.set_viewport_size({"width":390,"height":844})
 
-    # Record, retake, keep.
-    page.click("#tabStudio")
-    page.select_option("#bars", "0")
-    for take in ("recording", "review", "recording", "review"):
-        page.click("#record")
-        page.wait_for_function(f"app.state.take === '{take}'")
-    page.click("#play")
-    page.wait_for_function("app.state.take === 'idle'")
-    page.wait_for_function("app.state.song_time === 0")  # Recorded from the start, so Play is back there.
+    takes(page)
 
     # Metronome and back to start.
     page.click("#metro")
@@ -117,12 +109,6 @@ def stage(page, base):
     page.wait_for_function("app.state.song_time === 48")
     page.click("#toStart")
     page.wait_for_function("app.state.song_time === 0")
-    # The choice must survive a visit to another tab, or the next take lands on top of an old one.
-    page.select_option("#from", "playhead")
-    page.click("#tabMix")
-    page.click("#tabStudio")
-    assert page.input_value("#from") == "playhead"
-    page.select_option("#from", "start")
     check(page, "studio")
     page.click("#tabMix")
     assert page.locator(".ch-strip").first.locator(".h-bar-top span:first-child").all_inner_texts() == ["Reverb", "Delay"]
@@ -133,6 +119,7 @@ def stage(page, base):
     page.click("#tabStudio")
     check(page, "deck")
     mixer(page)
+    sliders(page)
     page.click("#cfgBtn")
     check(page, "cfg")
     page.click("#thLight")
@@ -144,6 +131,163 @@ def stage(page, base):
     page.wait_for_function("app.state.tracks.every(t => !t.arm)")
     page.get_by_text("Test layer", exact=True).click()
     page.wait_for_function("app.state.tracks.filter(t => t.arm).length === 3")
+
+
+SIZES = ((320, 454), (390, 844), (568, 320), (844, 390), (1050, 640))
+# What is wrong with the take bar: cut texts, small or unreachable buttons, content underneath it.
+BAR = """() => { const bar = $('takeBar').getBoundingClientRect(), bad = [];
+    if (!bar.height) bad.push('no bar');
+    if (bar.bottom > $('workspace').getBoundingClientRect().top + 1) bad.push('covers the page');
+    if (bar.bottom > innerHeight) bad.push('off the screen');
+    for (const e of $('takeBar').querySelectorAll('#takeCount, #takeTitle, #takeLine, button')) {
+        const r = e.getBoundingClientRect();
+        if (e.offsetParent && (e.scrollWidth > e.clientWidth + 1 && e.clientWidth || r.right > innerWidth + 1))
+            bad.push(e.id + ' is cut off');
+        if (e.offsetParent && e.tagName === 'BUTTON' && r.height < 48) bad.push(e.id + ' is small');
+    }
+    return bad; }"""
+
+
+def bar_everywhere(page, name):
+    for tab in ("#tabPerform", "#tabMix", "#tabSetlist", "#tabStudio"):
+        page.click(tab)
+        for width, height in SIZES:
+            check(page, f"{name}-{tab[4:].lower()}-{width}x{height}", width, height)
+            assert not page.evaluate(BAR), f"{name} {tab} {width}x{height}: {page.evaluate(BAR)}"
+    for hidden in ("#record", "#play", "#toStart"):
+        assert page.locator(hidden).is_hidden(), f"{hidden} repeats the take bar."
+    page.set_viewport_size({"width": 390, "height": 844})
+
+
+def title(page, text, timeout=5000):
+    page.wait_for_function(f"!$('takeBar').hidden && $('takeTitle').textContent === '{text}'", timeout=timeout)
+    assert page.locator("#takeSay").text_content().startswith(text)  # Read aloud by a screen reader.
+
+
+def idle(page):
+    page.wait_for_function("app.state.take === 'idle' && $('takeBar').hidden && !app.takeBusy")
+
+
+def tap(page, selector):
+    """A player's tap: take buttons that just changed their meaning ignore taps for a moment."""
+    page.wait_for_function("!app.takeBusy && Date.now() - app.takeSince >= 400")
+    page.click(selector)
+
+
+def takes(page):
+    """Record, Cancel, Stop, Redo, Listen and Keep, and a take that ends by itself."""
+    page.click("#tabStudio")
+    page.select_option("#from", "playhead")
+    page.select_option("#bars", "1")
+    page.reload()
+    page.wait_for_selector(".pad")
+    page.click("#tabStudio")
+    assert [page.input_value("#from"), page.input_value("#bars")] == ["playhead", "1"], "Settings were forgotten."
+    page.select_option("#from", "start")
+    help_text = page.locator("#takeHelp").inner_text()
+    assert "bars 1 to 32. Stops by itself." in help_text.replace("Bars", "bars"), help_text
+    for width, height in ((740, 300), (844, 390), (320, 568)):
+        check(page, f"studio-{width}x{height}", width, height)
+        for select in ("#from", "#bars"):
+            box = page.locator(select).bounding_box()
+            assert box["height"] >= 40 and box["y"] + box["height"] <= height, f"{select} is cut off at {height}"
+    page.set_viewport_size({"width": 390, "height": 844})
+
+    sent = []
+    page.on("request", lambda r: sent.append(r.post_data_json) if r.url.endswith("/api/perform") else None)
+    page.wait_for_function("Date.now() - app.takeSince >= 400")
+    step = page.evaluate("app.state.take_step")
+    page.evaluate("$('record').click(); $('record').click()")
+    title(page, "Counting in")
+    assert page.locator("#takeCount").inner_text() in ("1", "2", "3", "4")
+    assert [s["type"] for s in sent] == ["recordTake"], f"A second tap sent {sent}"
+    assert sent[0]["step"] == step, "The tap did not say which picture it was made on."
+    page.wait_for_function("$('takeCount').textContent === '2'")  # The phone counts by itself.
+    tap(page, "#takeStop")
+    idle(page)
+
+    page.select_option("#bars", "0")
+    tap(page, "#record")
+    title(page, "Recording")
+    assert page.locator("#takeLine").inner_text() == "Bar 1 of 32"
+    bar_everywhere(page, "recording")
+    tap(page, "#takeStop")
+    title(page, "Your take")
+    taps = len(sent)
+    page.evaluate("$('takeRedo').click()")  # The second tap of a double tap on Stop.
+    assert len(sent) == taps, f"A double tap went on to Redo: {sent[taps:]}"
+    assert page.locator("#takeListen").is_hidden() and page.locator("#takeStop").is_hidden()
+    keep = page.locator("#takeKeep").bounding_box()
+    tap(page, "#takeRedo")
+    title(page, "Recording")
+    tap(page, "#takeStop")
+    title(page, "Keep this take?", 20000)
+    assert page.locator("#takeKeep").bounding_box() == keep, "Keep moved when the playback ended."
+    bar_everywhere(page, "review")
+    tap(page, "#takeListen")
+    title(page, "Your take")
+    tap(page, "#takeKeep")
+    idle(page)
+
+    # The last section is short, so the take reaches the end of the song soon and stops by itself.
+    page.evaluate("perform({type: 'jumpLocator', index: 4})")
+    page.wait_for_function("app.state.song_time === 112")
+    page.select_option("#from", "playhead")
+    tap(page, "#record")
+    title(page, "Recording")
+    title(page, "Your take", 20000)
+    title(page, "Keep this take?", 20000)
+    tap(page, "#takeKeep")
+    idle(page)
+    page.wait_for_function("app.state.song_time === 112")  # Play starts with the take.
+    page.select_option("#from", "start")
+
+
+def sliders(page):
+    """Levels move in place, two fingers move two faders, and a held fader does not jump."""
+    page.click("#tabMix")
+    fader = "document.querySelectorAll('.v-fader')"
+    page.evaluate(f"window.node = {fader}[2]")
+    server.rig.perform({"type": "setParam", "track": 2, "param": "volume", "value": 0.3})  # Another phone.
+    page.wait_for_function(f"{fader}[2].getAttribute('aria-valuenow') === '0.300'")
+    assert page.evaluate(f"node === {fader}[2]"), "A level change redrew the page."
+
+    cdp = page.context.new_cdp_session(page)
+    boxes = [page.locator(".v-fader").nth(i).bounding_box() for i in (0, 1)]
+
+    def touch(kind, values):
+        points = [{"id": i, "x": b["x"] + b["width"] / 2, "y": b["y"] + 12 + (1 - v) * (b["height"] - 24)}
+                  for i, (b, v) in enumerate(zip(boxes, values))]
+        cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+
+    held, sent = [], []
+    def hold(route):
+        sent.append(route.request.post_data_json)
+        if held is None:
+            route.continue_()
+        else:
+            held.append(route)
+
+    page.route("**/api/perform", hold)
+    start = page.evaluate("[app.state.tracks[0].volume, app.state.tracks[1].volume]")
+    touch("touchStart", start)
+    for step in (0.05, 0.1, 0.2):
+        touch("touchMove", [v - step for v in start])
+        page.wait_for_timeout(100)
+    assert page.evaluate("app.dragging") == 2, "Two fingers did not hold two faders."
+    assert len(sent) == 2, f"A slider sent a move before its last one was answered: {sent}"
+    before = page.evaluate(f"{fader}[0].getAttribute('aria-valuenow')")
+    page.evaluate("app.state.tracks[0].volume = 0.1; updateLevels()")
+    page.wait_for_timeout(100)
+    assert page.evaluate(f"{fader}[0].getAttribute('aria-valuenow')") == before, "A fader jumped under a finger."
+    waiting, held = held, None
+    for route in waiting:
+        route.continue_()
+    for i in (0, 1):  # The newest position follows the answer.
+        page.wait_for_function(f"Math.abs(app.state.tracks[{i}].volume - {start[i] - 0.2}) < 0.02")
+    page.unroute("**/api/perform")
+    cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    page.wait_for_function("app.dragging === 0")
 
 
 def steps(page):
@@ -350,8 +494,13 @@ def dead_link(browser, port, codes):
     stage_page, band_page = pages
     stage_page.wait_for_timeout(9000)  # A quiet rig must not look like a dead link.
     assert stage_page.evaluate("app.sseOk && app.state.connected"), "A quiet rig was reported as offline."
+    stage_page.evaluate("perform({type: 'recordTake', bars: 0, from: 'start', clapper: false})")
+    title(stage_page, "Recording")
     relay.open.clear()
     stage_page.get_by_text("Reconnecting to StageRig").wait_for(timeout=12000)
+    title(stage_page, "Phone offline")
+    assert stage_page.locator("#takeLine").inner_text() == "Recording goes on in Live by itself."
+    assert not stage_page.locator("#takeBar button:visible").count(), "Offline, the take bar still has buttons."
     assert stage_page.locator("#bpmUnit").inner_text() == "Offline"
     assert stage_page.locator("#fsBtn").is_visible()
     stage_page.click("#fsBtn")
@@ -359,6 +508,12 @@ def dead_link(browser, port, codes):
     band_page.get_by_text("Offline").wait_for(timeout=8000)
     relay.open.set()
     stage_page.wait_for_selector(".pad", timeout=15000)
+    title(stage_page, "Recording")
+    tap(stage_page, "#takeStop")
+    title(stage_page, "Your take")
+    tap(stage_page, "#takeKeep")
+    idle(stage_page)
+    stage_page.evaluate("perform({type: 'jumpLocator', index: 2})")  # The band view shows its notes.
     band_page.wait_for_selector("#notes:not(:empty)", timeout=15000)
 
 
