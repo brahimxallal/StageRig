@@ -20,8 +20,10 @@ PLAYED = [(b, 0.5, 60) for b in range(0, 400)]  # The player plays on every beat
 class Stage:
     """Live with the bridge in it, and StageRig, which asks for the state once a second."""
 
+    LIVE = FakeLive
+
     def __init__(self, test, notes=PLAYED, **options):
-        self.live = live = FakeLive(**options)
+        self.live = live = self.LIVE(**options)
         self.states, self.answers, self.clips, self.number = [], {}, [], 0
         live.played = list(notes)
         clock = patch.object(time, "perf_counter", lambda: live.now)

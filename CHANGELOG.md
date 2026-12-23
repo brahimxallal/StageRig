@@ -11,7 +11,7 @@
   the song or when you press Stop, and plays back with Keep or Redo. Redo keeps the earlier take. After Keep, Play
   starts with the take. An optional sync flash and click help line up video.
 - The phone follows Live: levels, sends, mute, solo and rack controls changed in Live show at once.
-- Metronome switch and Back to start in Studio.
+- Metronome switch and Back to start on the Song tab.
 - Send sliders show the names of your return tracks.
 - Transpose for all keyboards together, from the top bar. It carries over when you change sounds.
 - Octave control for each keyboard.

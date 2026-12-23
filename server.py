@@ -736,11 +736,22 @@ class RigController:
     def follows(self) -> bool:
         return self.picture is not None
 
+    def tell_songs(self, what: str) -> None:
+        """poll, sync, reset, forget or close. Songs in trouble must not stop the mixer, the recorder or a Quit."""
+        try:
+            if not self.songs:
+                return
+            if what == "close":
+                return self.songs.close()  # It waits for its own thread, which may need the lock to finish.
+            with self.lock:
+                getattr(self.songs, what)()
+        except Exception as exc:
+            obs.record_error("songs-" + what, exc)
+
     def _sync_parts(self) -> None:
         with self.lock:
             self.performance.sync()
-            if self.songs:
-                self.songs.sync()
+            self.tell_songs("sync")
 
     def request_full_sync(self, reason: str = "manual", reset_sig: bool = True) -> None:
         if DEMO:
@@ -997,12 +1008,13 @@ class RigController:
 
             if addr == "/stagerig/position":  # While a prepared song plays: beat, tempo, playing.
                 if len(args) != 3 or not all(type(x) in (int, float) and math.isfinite(x) for x in args):
-                    return
-                moving = (round(float(args[1]), 1), bool(args[2]))
-                if moving != (self.tempo, self.is_playing):
-                    self.tempo, self.is_playing = moving
-                    changed = True
-            only_songs = bool(self.songs) and self.songs.receive(addr, args)
+                    addr, args = "", []  # A broken packet still says that Live is there.
+                else:
+                    moving = (round(float(args[1]), 1), bool(args[2]))
+                    if moving != (self.tempo, self.is_playing):
+                        self.tempo, self.is_playing = moving
+                        changed = True
+            only_songs = self._songs_hear(addr, args)
             if self.performance.receive(addr, args):
                 changed = True
             elif only_songs:
@@ -1198,6 +1210,14 @@ class RigController:
         if changed:
             self._schedule_broadcast(immediate=False)
 
+    def _songs_hear(self, addr, args) -> bool:
+        """Every packet from Live goes to the songs. True if it was only for them."""
+        try:
+            return bool(self.songs) and bool(self.songs.receive(addr, args))
+        except (IndexError, KeyError, AttributeError, TypeError, ValueError, OverflowError) as exc:
+            obs.record_error("songs-receive", exc)  # A cut or broken packet must not stop the others.
+            return False
+
     def _read_picture(self, addr, args) -> bool:
         """Messages of stagerig_follow.py. From its first one on, nothing is asked or sent by track number."""
         if args[0] != 1 and addr != "/stagerig/put":
@@ -1228,12 +1248,11 @@ class RigController:
     def _heartbeat(self, tick: int) -> None:
         try:
             with self.lock:
-                if self.songs:
-                    self.songs.poll()
                 if self.connected and self.performance.poll():
                     self._schedule_broadcast()
         except Exception as exc:
             obs.record_error("transport-poll", exc)
+        self.tell_songs("poll")
         if DEMO or tick % 3:
             return
         self._retry_load()
@@ -1246,8 +1265,7 @@ class RigController:
                 self.connected = False
                 self.picture = None
                 self.performance.reset()
-                if self.songs:
-                    self.songs.reset()
+                self.tell_songs("reset")
                 self.last_track_sig = None
                 obs.log("osc-disconnected", level="warn", silence_s=round(age, 1))
                 self._schedule_broadcast(immediate=True)
@@ -2240,8 +2258,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._send_json(res)
                 return
             if action == "forget":
-                if rig.songs:
-                    rig.songs.forget()
+                rig.tell_songs("forget")
                 self.server.rotate_pairing()
                 self._send_json({"ok": True})
                 return
@@ -2255,11 +2272,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 def quit_now() -> None:
     """The Quit button. Songs end their work first, so that nothing half-finished stays on the disk."""
-    try:
-        if rig.songs:
-            rig.songs.close()
-    finally:
-        os._exit(0)
+    rig.tell_songs("close")
+    os._exit(0)
 
 
 def run_server(port: int = HTTP_PORT) -> None:
@@ -2275,8 +2289,7 @@ def run_server(port: int = HTTP_PORT) -> None:
     try:
         http_srv.serve_forever()
     finally:
-        if rig.songs:
-            rig.songs.close()
+        rig.tell_songs("close")
 
 
 def main():

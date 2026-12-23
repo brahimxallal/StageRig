@@ -142,7 +142,7 @@ GitHub Actions runs these on every change. On Windows it also builds the two fil
 | `stagerig_bridge.py`, `stagerig_take.py`, `stagerig_follow.py` | Run inside Live next to AbletonOSC: the bridge, recording, and following the set |
 | `set_songs.py`, `live_picture.py`, `demo_take.py` | Song starts and ends, the set as the phones see it, and recording in the demo |
 | `ableton_setup.py`, `osc_bundle.py` | Find Live and install a verified AbletonOSC |
-| `song.py`, `library.py`, `live_songs.py`, `stagerig_songs.py` | Songs: the work, what is saved, and loading into Live |
+| `song.py`, `library.py`, `setlist_folder.py`, `live_songs.py`, `stagerig_songs.py` | Songs: the work, what is saved, setlists on a drive, and loading into Live |
 | `studio.py`, `studio_device.py`, `scripts/studio_*.py`, `scripts/song_audio.py`, `chords.py` | Studio and the chord analysis |
 | `ui.html`, `song.js`, `song.css`, `band.html`, `connect.html`, `pair.html` | Controller, band view, pairing window and PIN page |
 | `awake.js` | Keeps phone screens on |

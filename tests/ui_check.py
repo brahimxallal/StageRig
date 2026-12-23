@@ -124,8 +124,9 @@ def stage(page, base):
 SIZES = ((320, 454), (390, 844), (568, 320), (844, 390), (1050, 640))
 # What is wrong with the take bar: cut texts, small or unreachable buttons, content underneath it.
 BAR = """() => { const bar = $('takeBar').getBoundingClientRect(), bad = [];
+    const work = $('workspace').getBoundingClientRect();
     if (!bar.height) bad.push('no bar');
-    if (bar.bottom > $('workspace').getBoundingClientRect().top + 1) bad.push('covers the page');
+    if (bar.top < work.bottom - 1 && bar.bottom > work.top + 1) bad.push('covers the page');
     if (bar.bottom > innerHeight) bad.push('off the screen');
     for (const e of $('takeBar').querySelectorAll('#takeCount, #takeTitle, #takeLine, button')) {
         const r = e.getBoundingClientRect();

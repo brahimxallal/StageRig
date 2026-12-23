@@ -348,7 +348,7 @@ class Performance:
                     track["group"] = label
                     changed = True
             return changed
-        if address in ("/live/song/get/beat", "/live/song/get/current_song_time"):
+        if address in ("/live/song/get/beat", "/live/song/get/current_song_time", "/stagerig/position"):
             return self._read_position(float(args[0]))
         if address == "/live/song/get/record_mode":
             before, self.recording = self.recording, bool(args[0])
