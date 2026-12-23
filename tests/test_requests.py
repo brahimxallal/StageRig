@@ -608,6 +608,72 @@ class TableTests(Case):
                          ("failed", "The recording is missing on this PC.", "", True, version))
         self.assertTrue(w.songs.chart(version)["chords"])
 
+    def test_a_damaged_chart_is_written_again(self):
+        w = self.world()
+        version, = w.save("Alpha")
+        name = w.library.data["versions"][version]["charts"]["fast"]
+        (w.library.root / "charts" / name).write_bytes(b"{}")
+        w.library.pages.clear()
+        w.load("Alpha")
+        w.until(lambda: w.active == "Alpha")
+        self.assertTrue(w.songs.chart(version)["chords"])
+
+    def test_free_timing_is_said(self):
+        w = self.world(chart={"lock": False})
+        w.play()
+        with patch.object(lib.Library, "add", autospec=True, side_effect=self.unlocked(lib.Library.add)):
+            w.load("Alpha")
+            w.until(lambda: w.next["phase"] == "prepared")
+        self.assertEqual(w.next["code"], "playing")
+        w.stop()
+        self.assertEqual(w.next["text_no"] > 0, True)
+
+    @staticmethod
+    def unlocked(add):
+        def changed(library, answer, *args, **more):
+            answer["made"]["lock"] = False
+            return add(library, answer, *args, **more)
+
+        return changed
+
+    def test_no_disk_and_no_process_while_a_tap_on_a_pad_would_wait(self):
+        w = self.world(step=0.01)
+        caught = []
+
+        def audit(event, args):
+            if self.auditing and event in ("open", "subprocess.Popen", "os.listdir", "os.scandir", "os.rename", "os.remove",
+                                           "os.mkdir", "socket.connect") and args[0] != "/proc/meminfo":
+                if w.rig.lock._is_owned() or w.songs.lock._is_owned():
+                    caught.append((event, str(args[0])))
+
+        self.auditing = True
+        self.addCleanup(setattr, self, "auditing", False)
+        sys.addaudithook(audit)
+        for title in ("Alpha", "Beta"):
+            w.tap("set", op="add", text=title)
+        w.load("Zulu")
+        w.until(lambda: w.active == "Zulu")
+        w.tap("prepare")
+        w.until(lambda: (w.songs.home()["set"]["work"] or {}).get("state") == "done")
+        rows = [row["id"] for row in w.songs.home()["set"]["songs"]]
+        w.tap("load", item=rows[0])
+        w.until(lambda: w.active == "Alpha")
+        w.tap("key", rendition=w.now["active"]["rendition"], rev=w.now["active"]["rev"], tonic=2, mode="major")
+        w.tap("set", op="advance", on=True)
+        w.play()
+        w.at(19.8)
+        w.at(20.1)
+        w.seconds(3)
+        w.until(lambda: w.active == "Beta")
+        w.tap("stage")
+        w.songs.pc()
+        w.songs.find("a")
+        w.seconds(30)
+        w.songs.forget()
+        w.settle()
+        self.auditing = False
+        self.assertEqual(caught, [])
+
     def test_closing_ends_the_process_and_leaves_nothing_half_saved(self):
         w = self.world(step=0.05)
         w.load("Alpha")

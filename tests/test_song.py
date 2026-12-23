@@ -7,6 +7,9 @@ import threading
 import unittest
 from unittest.mock import patch
 
+from chords import chord
+from stagerig_bridge import _import_wav
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import library as lib  # noqa: E402
@@ -569,6 +572,108 @@ class PcTests(Case):
         w.studio.worker.clock = w.clock
         w.clock.ahead += 901
         w.until(lambda: not w.studio.worker.alive())
+
+
+class OldPartsTests(unittest.TestCase):
+    """The chord names, and the import that stays in the bridge for an older app."""
+
+    def test_spelling(self):
+        for tonic, symbols in [
+            (10, ["Bb", "Eb", "Gm7", "F/A"]),
+            (0, ["C", "F", "Am7", "G/B"]),
+        ]:
+            result = [chord(x, dict(tonic_pc=tonic, mode="major")) for x in symbols]
+            self.assertEqual([x["symbol"] for x in result], symbols)
+            self.assertEqual([x["nashville"] for x in result], ["1", "4", "6m7", "5/7"])
+
+    def test_bridge_validation(self):
+        for name in (
+            "../StageRig-123456789012.wav",
+            "StageRig-file.wav",
+            "C:/song.wav",
+        ):
+            with self.assertRaises(ValueError):
+                _import_wav(None, None, [name, 120, 4, 4, "Song"])
+
+    def test_old_live_no_clip_or_meter_properties(self):
+        from types import SimpleNamespace
+        from stagerig_bridge import _new_clip
+
+        song = SimpleNamespace(
+            tempo=100,
+            is_playing=False,
+            record_mode=False,
+            session_record=False,
+            tracks=[object()],
+            current_song_time=1.0,
+        )
+        self.assertEqual(
+            _new_clip(song, Path("song.wav"), 0, 120, (4, 4, "Song")), (0,)
+        )
+        self.assertEqual(song.tempo, 120)
+        self.assertEqual(len(song.tracks), 1)
+        song.tracks = [SimpleNamespace(create_audio_clip=lambda *args: None)]
+        song.create_audio_track = lambda i: song.tracks.append(
+            SimpleNamespace(
+                create_audio_clip=lambda *args: None, arrangement_clips=[object()]
+            )
+        )
+        self.assertEqual(
+            _new_clip(song, Path("song.wav"), 0, 124, (4, 4, "Song")), (1,)
+        )
+        self.assertFalse(hasattr(song, "signature_numerator"))
+
+    def test_repeated_chorus_and_modulation(self):
+        from chords import reconcile
+
+        for mod in (False, True):
+            chart = dict(chords=[], sections=[])
+            for i in range(3):
+                chart["sections"].append(
+                    dict(
+                        name=f"Chorus {i + 1}",
+                        beat_start=i * 16,
+                        beat_end=(i + 1) * 16,
+                        bars=4,
+                    )
+                )
+                symbols = ["C", "F", "Am7", "G/B"]
+                if i == 2:
+                    symbols = (
+                        ["Db", "Gb", "Bbm7", "Ab/C"]
+                        if mod
+                        else ["C", "G", "Am7", "G/B"]
+                    )
+                for j, sym in enumerate(symbols):
+                    item = chord(
+                        sym, dict(tonic_pc=1 if mod and i == 2 else 0, mode="major")
+                    )
+                    chart["chords"].append(
+                        dict(
+                            item,
+                            confidence=0.3 if i == 2 else 0.9,
+                            beat_start=i * 16 + j * 4,
+                        )
+                    )
+            reconcile(chart)
+            self.assertEqual(chart["chords"][-3]["symbol"], "Gb" if mod else "F")
+            self.assertEqual("+1 Key" in chart["sections"][-1]["name"], mod)
+
+    def test_remote_bridge_and_path_leaks(self):
+        from types import SimpleNamespace
+        from stagerig_bridge import attach
+
+        handlers = {}
+        osc = SimpleNamespace(
+            _remote_addr=("192.0.2.1", 8000), add_handler=handlers.__setitem__
+        )
+        attach(SimpleNamespace(osc_server=osc, song=object()))
+        for name in ("/stagerig/import", "/stagerig/import_v2"):
+            self.assertIsNone(handlers[name]([]))
+            osc._remote_addr = ("127.0.0.1", 8000)
+            result = handlers[name](["StageRig-aaaaaaaaaaaa.wav", "C:/private/path"])
+            self.assertNotIn("private", str(result))
+            osc._remote_addr = ("192.0.2.1", 8000)
 
 
 if __name__ == "__main__":

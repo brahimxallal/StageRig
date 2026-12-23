@@ -78,6 +78,7 @@ class Ask:
         self.work = ""                          # "", "make", "check" or "copy": what is left to do
         self.wait = ""                          # "full": goes on when Live stands still
         self.phase, self.percent, self.said, self.offer, self.rev = "finding", None, "", "", ""
+        self.note = ""                          # what the player should know about the finished song
         self.mark = None                        # Live as it was at the tap
         self.__dict__.update(more)
 
@@ -223,7 +224,7 @@ class Songs:
         if ask.work in ("make", "check") and phase not in ("failed", "choose", "tools") and not self._may(ask.wait):
             phase = "paused"
         line = self._line(version, id=song["request"], item=ask.item, phase=phase if waiting else song["state"],
-                          text=ask.said if waiting else song["message"], button=song["button"], code=song["code"],
+                          text=ask.said if waiting else song["message"] or ask.note, button=song["button"], code=song["code"],
                           can_cancel=song["state"] != "loading", offer=ask.offer, text_no=self._said_no,
                           percent=ask.percent if waiting else None, choices=ask.choices)
         if not version:
@@ -613,6 +614,8 @@ class Songs:
             if state == "offline" and page:
                 ask.work = ""
                 return ""
+            if state == "offline":
+                self._drop_broken_charts(ask.version)
             if state == "changed" and page and not self._entry(ask.version)["damaged"]:
                 ask.work, ask.phase = "check", "checking"
                 return ""
@@ -634,11 +637,19 @@ class Songs:
         ask.work = "make"
         return self._blocked(ask)
 
+    def _drop_broken_charts(self, version):
+        """A chart file is named after its content. One with other content would never be written again."""
+        for name in filter(None, self._entry(version)["charts"].values()):
+            path = self.library.root / "charts" / name
+            with suppress(OSError):
+                if lib.file_hash(path)[:12] != name[:12]:
+                    path.unlink()
+
     def _blocked(self, ask):
         self._look_at_studio()
         state = self._studio_state()
         if ask.version and (state not in ("ready", "installing") or ask.source[:3] != "yt:"):
-            return "gone"
+            return "gone" if self.library.state(ask.version) == "missing" else "changed"
         if state == "installing":
             ask.phase = "tools"
         elif state == "broken":
@@ -1693,6 +1704,10 @@ class Songs:
         if folder.name != recording and not (self.cache / recording).exists():
             with suppress(OSError):  # Windows may refuse while a file is open. Then it is made again one day.
                 folder.rename(self.cache / recording)
+        if ask.wish["lock"] and not self._entry(version)["made"]["lock"]:
+            for one in (ask, self.ask):
+                if one and one.key in job.keys:
+                    one.note = "This song has no steady tempo. The chart follows the recording."
         self._made += 1
         self._done(job, version)
         if self.studio.unsettled:
