@@ -28,7 +28,7 @@ jobs:
       - run: python -m pip install --quiet numpy ruff==0.15.9
       - run: ruff check .
       - run: python -m compileall -q .
-      - run: python -m unittest tests.test_launcher tests.test_performance tests.test_studio tests.test_server tests.test_setup tests.test_shift
+      - run: python -m unittest discover -s tests
       - run: python tests/audit_ui.py
       - name: Validate QR SVG generator
         run: |

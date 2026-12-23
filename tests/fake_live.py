@@ -47,6 +47,9 @@ class Handle:
             return self.thing is other.thing
         return other is None and not self.thing.alive  # This is how scripts recognise deleted objects.
 
+    def __ne__(self, other):
+        return not self == other
+
     def __getattr__(self, name):
         thing, live = self.thing, self.thing.live
         kind, _, event = name.rpartition("_listener")[0].partition("_")
@@ -142,12 +145,58 @@ class Lane(Thing):
         self.name, self.arrangement_clips = name, []
 
 
+class Parameter(Thing):
+    READ, WRITE = ("name", "original_name", "value", "min", "max", "is_enabled"), ("value",)
+    WATCH = ("name", "value")
+
+    def __init__(self, live, name, value=0.0, low=0.0, high=1.0):
+        super().__init__(live)
+        self.name = self.original_name = name
+        self.value, self.min, self.max, self.is_enabled = value, low, high, True
+
+    def put(self, name, value):
+        assert self.min <= value <= self.max, (self.name, value)  # Live raises here.
+        super().put(name, value)
+
+
+class Device(Thing):
+    """type: 1 instrument, 2 audio effect, 4 MIDI effect"""
+    READ = ("name", "class_name", "type", "can_have_chains", "can_have_drum_pads", "parameters", "is_active")
+    WRITE, WATCH = ("name",), ("name", "parameters")
+
+    def __init__(self, live, name, controls=0, type=1, chains=False):
+        super().__init__(live)
+        self.name, self.class_name, self.type, self.can_have_chains = name, name, type, chains
+        self.can_have_drum_pads, self.is_active = False, True
+        self.parameters = [Parameter(live, "Device On", 1.0)]
+        self.parameters += [Parameter(live, "%s %d" % (name, n + 1), 0.0, 0.0, 127.0) for n in range(controls)]
+
+
+class Mixer(Thing):
+    READ, WATCH = ("volume", "sends"), ("sends",)
+
+    def __init__(self, live, sends):
+        super().__init__(live)
+        self.volume = Parameter(live, "Track Volume", 0.85)
+        self.sends = [Parameter(live, "Send", 0.0) for _ in range(sends)]
+
+
+class Routing(Thing):
+    READ = ("display_name",)
+
+    def __init__(self, live, name):
+        super().__init__(live)
+        self.display_name = name
+
+
 class Track(Thing):
     READ = ("name", "arm", "mute", "can_be_armed", "implicit_arm", "is_foldable", "has_midi_input", "has_audio_input",
-            "output_meter_level", "current_monitoring_state", "arrangement_clips", "take_lanes", "devices")
-    WRITE = ("name", "arm", "mute", "current_monitoring_state")
+            "output_meter_level", "current_monitoring_state", "arrangement_clips", "take_lanes", "devices", "solo",
+            "color", "group_track", "mixer_device", "input_routing_type", "input_routing_channel")
+    WRITE = ("name", "arm", "mute", "solo", "current_monitoring_state")
     CALL = ("duplicate_clip_to_arrangement", "create_audio_clip", "delete_clip")
-    WATCH = ("name", "arm", "arrangement_clips")
+    WATCH = ("name", "arm", "mute", "solo", "color", "arrangement_clips", "devices", "input_routing_type",
+             "input_routing_channel")
 
     def __init__(self, live, name, audio=False, armed=False, group=False):
         super().__init__(live)
@@ -156,6 +205,9 @@ class Track(Thing):
         self.mute = self.implicit_arm = False
         self.current_monitoring_state = 1  # 0 In, 1 Auto, 2 Off
         self.arrangement_clips, self.take_lanes, self.devices = [], [], []
+        self.solo, self.color, self.group_track = False, 0xffc560, None
+        self.mixer_device = Mixer(live, len(live.song.return_tracks) if hasattr(live, "song") else 0)
+        self.input_routing_type, self.input_routing_channel = Routing(live, "All Ins"), Routing(live, "All Channels")
         self.writing, self.covered, self.loud_at = None, [], -9.0
 
     @property
@@ -285,7 +337,7 @@ class Song(Thing):
                     "signature_numerator", "signature_denominator", "is_ableton_link_enabled", "session_record")
     CALL = ("start_playing", "stop_playing", "continue_playing", "create_midi_track", "create_audio_track",
             "delete_track", "get_data", "set_data")
-    WATCH = SWITCHES + ("tracks", "record_mode", "is_playing", "is_counting_in", "tempo", "start_time")
+    WATCH = SWITCHES + ("tracks", "return_tracks", "record_mode", "is_playing", "is_counting_in", "tempo", "start_time")
 
     def __init__(self, live):
         super().__init__(live)

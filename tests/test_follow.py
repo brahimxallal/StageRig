@@ -1,0 +1,337 @@
+"""The phone follows the set: the real server and the real bridge, with a stand-in for Live between them."""
+
+import contextlib
+import json
+import random
+import sys
+import threading
+import time
+import unittest
+from unittest.mock import Mock, patch
+
+import server
+import stagerig_bridge
+from performance import Performance
+from tests.fake_live import Device, FakeLive, Parameter, Routing, Track
+
+
+class Set:
+    """Live with the bridge, StageRig, and the two lines between them. Packets on the way can get lost."""
+
+    def __init__(self, test, tracks=(), returns=("A-Reverb", "B-Delay")):
+        self.live = live = FakeLive()
+        self.song = live.song
+        self.lost = 0.0  # The share of packets that never arrives
+        self.dice = random.Random(1)
+        self.sent = []
+        self.song.return_tracks = [Track(live, name, audio=True) for name in returns]
+        self.song.tracks = [self.track(name) for name in tracks]
+        for patcher in (patch.object(time, "perf_counter", lambda: live.now), patch.object(server, "obs", Mock()),
+                        patch.object(time, "monotonic", lambda: live.now),
+                        patch.object(stagerig_bridge.socket, "socket", lambda *_: self),
+                        patch.dict(sys.modules, Live=live.module)):
+            patcher.start()
+            test.addCleanup(patcher.stop)
+        live.receive = lambda address, args, way: self.arrive(address, args)
+        stagerig_bridge.attach(live.manager)
+        self.open()
+
+    def track(self, name, keyboard="Upper", controls=3, midi=True, **options):
+        track = Track(self.live, name, audio=not midi, **options)
+        if midi:
+            track.input_routing_type = Routing(self.live, keyboard)
+            track.devices = [Device(self.live, "Rack", controls)]
+        return track
+
+    def open(self):
+        """StageRig starts."""
+        rig = self.rig = server.RigController.__new__(server.RigController)
+        rig.lock, rig.sse_lock, rig.send_lock = threading.RLock(), threading.Lock(), threading.Lock()
+        rig.connected, rig.last_rx_mono, rig.version, rig.tempo, rig.is_playing = False, 0, 0, 120, False
+        rig.raw_tracks, rig.device_params, rig.live_scenes, rig.listened_tracks = {}, {}, [], set()
+        rig.num_tracks, rig.last_track_sig, rig.send_slots_ok = 0, None, {0: True, 1: True}
+        rig.storage_error = rig.recovered = ""
+        rig.osc_install = {"ok": True}
+        rig.data = json.loads(json.dumps(server.DEFAULT_DATA))
+        rig._schedule_broadcast = lambda immediate=False: None
+        rig._retry_load = lambda: None
+        rig.send_osc = self.leave
+        rig.performance = Performance(rig)
+        self.ticks, self.beat = 0, self.live.now
+        rig.request_full_sync("startup")
+
+    def setblocking(self, on):
+        pass
+
+    def close(self):
+        pass
+
+    def sendto(self, data, to):
+        assert len(data) < 8192, len(data)
+        self.arrive(*server.osc_decode(data))
+
+    def arrive(self, address, args):
+        if self.rig and self.dice.random() >= self.lost:
+            self.rig._receive(address, list(args))
+
+    def leave(self, address, *args):
+        address, args = server.osc_decode(server.osc_encode(address, *args))
+        self.sent.append((address, *args))
+        if self.dice.random() >= self.lost:
+            self.live.ask(address, *args)
+
+    def run(self, seconds=1.0):
+        for _ in range(int(round(seconds * 100))):
+            if self.rig and self.live.now - self.beat >= 1:
+                self.beat += 1
+                self.ticks += 1
+                self.rig._heartbeat(self.ticks)
+            self.live.run(.01)
+        return self
+
+    def do(self, kind, **intent):
+        return self.rig.perform(dict(intent, type=kind))
+
+    def shown(self):
+        """What the phones know about every playable track."""
+        rows = []
+        for index, row in sorted(self.rig.raw_tracks.items()):
+            if not row["has_midi_input"]:
+                rows.append((row["raw_name"], row["group"]))
+                continue
+            params = [p for (track, _), p in self.rig.device_params.items() if track == index]
+            rows.append((row["raw_name"], row["group"], row["input_type"], row["color"], row["devices"],
+                         row["arm"], row["mute"], row["solo"], round(row["volume"], 4), round(row["send_a"], 4),
+                         round(row["send_b"], 4), [round(v, 4) for v in params[0]["values"][1:]] if params else []))
+        return rows
+
+    def true(self):
+        rows = []
+        for t in self.song.tracks:
+            group = t.group_track.name if t.group_track else ""
+            if not t.has_midi_input:
+                rows.append((t.name, group))
+                continue
+            sends = [s.value for s in t.mixer_device.sends] + [0.0, 0.0]
+            main = next((d for d in t.devices if d.type == 1), None)
+            rows.append((t.name, group, t.input_routing_type.display_name, "#%06x" % t.color,
+                         [d.name for d in t.devices], t.arm, t.mute, t.solo, round(t.mixer_device.volume.value, 4),
+                         round(sends[0], 4), round(sends[1], 4),
+                         [round(p.value, 4) for p in main.parameters[1:9]] if main else []))
+        return rows
+
+
+def delete(track):
+    """What a script still holds of a deleted track is dead."""
+    for thing in [track, track.mixer_device, track.mixer_device.volume, *track.mixer_device.sends,
+                  *track.devices, *[p for d in track.devices for p in d.parameters]]:
+        thing.alive = False
+
+
+class FollowTests(unittest.TestCase):
+    maxDiff = 2000
+
+    def set(self, *tracks, **options):
+        return Set(self, tracks, **options).run(2)
+
+    def assertFollows(self, live):
+        self.assertEqual(live.shown(), live.true())
+        self.assertEqual(live.live.errors, [])
+
+    def test_the_first_picture(self):
+        live = self.set("Piano", "Organ", "Bass")
+        self.assertFollows(live)
+        self.assertTrue(live.rig.follows)
+        state = live.rig.get_snapshot()
+        self.assertEqual(state["send_names"][:2], ["Reverb", "Delay"])
+        self.assertFalse([a for a, *_ in live.sent if a.startswith("/live/track/")])  # No question for every track
+
+    def test_what_moves_in_live_shows_at_once(self):
+        live = self.set("Piano", "Organ")
+        organ = live.song.tracks[1]
+        organ.mixer_device.sends[1].put("value", .5)
+        organ.devices[0].parameters[2].put("value", 64.0)
+        organ.mixer_device.volume.put("value", .4)
+        organ.put("mute", True)
+        live.run(.05)
+        self.assertFollows(live)
+        self.assertEqual(live.shown()[1][8:], (.4, 0.0, .5, [0.0, 64.0, 0.0]))
+
+    def test_a_fast_control_costs_few_packets_and_ends_right(self):
+        live = self.set("Piano")
+        volume, before = live.song.tracks[0].mixer_device.volume, live.rig.picture.last
+        for step in range(100):
+            volume.put("value", step / 100)
+            live.run(.01)
+        live.run(.1)
+        self.assertLess(live.rig.picture.last - before, 40)
+        self.assertFollows(live)
+
+    def test_a_pad_changes_all_tracks_in_one_go(self):
+        live = self.set("Piano", "Organ", "Synth")
+        live.song.tracks[0].arm = True
+        live.song.tracks[0].changed("arm")
+        live.run(.1)
+        live.sent.clear()
+        live.do("selectPatch", track=2)
+        self.assertEqual([a for a, *_ in live.sent if "put" in a or "set" in a], ["/stagerig/put"])
+        live.run(.05)
+        self.assertEqual([t.arm for t in live.song.tracks], [False, False, True])
+        self.assertFollows(live)
+
+    def test_a_tap_never_reaches_a_neighbour(self):
+        """Live already moved the tracks, but the phone still shows the old order."""
+        for change in ("move", "delete", "insert"):
+            with self.subTest(change=change):
+                live = self.set("Piano", "Organ", "Synth", "Bass")
+                piano, organ, synth, bass = live.song.tracks
+                if change == "delete":
+                    delete(organ)
+                live.song.tracks = {"move": [synth, piano, organ, bass], "delete": [piano, synth, bass],
+                                    "insert": [live.track("New"), piano, organ, synth, bass]}[change]
+                live.song.changed("tracks")
+                live.do("setParam", track=1, param="volume", value=.1)     # Organ
+                live.do("setParam", track=2, param="send_a", value=.7)     # Synth
+                live.do("setDeviceParam", track=3, device=0, param=1, value=99)  # Bass
+                live.run(.5)
+                volumes = {t.name: t.mixer_device.volume.value for t in live.song.tracks}
+                self.assertEqual(volumes.pop("Organ", .1), .1)
+                self.assertEqual(set(volumes.values()), {.85})
+                self.assertAlmostEqual(synth.mixer_device.sends[0].value, .7, places=5)
+                self.assertEqual(bass.devices[0].parameters[1].value, 99)
+                self.assertEqual("just changed" in live.rig.performance.error, change == "delete")
+                live.run(3)
+                self.assertFollows(live)
+
+    def test_lost_packets_are_noticed(self):
+        live = self.set("Piano", "Organ")
+        live.lost = 1.0
+        live.song.tracks[0].put("name", "Grand")
+        live.song.tracks[1].mixer_device.volume.put("value", .2)
+        live.run(.5)
+        self.assertNotEqual(live.shown(), live.true())
+        live.lost = 0.0
+        live.run(2.5)
+        self.assertFollows(live)
+
+    def test_stagerig_or_live_starts_again(self):
+        live = self.set("Piano", "Organ")
+        live.rig = None
+        live.run(8)
+        live.song.tracks[1].put("name", "Hammond")
+        live.open()
+        live.run(2)
+        self.assertFollows(live)
+        # Another set: Live drops the script and starts a new one.
+        live.do("setParam", track=0, param="volume", value=.3)
+        live.live.manager.disconnect()
+        self.assertEqual([w for t in live.song.tracks for w in t.watchers.values() if w], [])
+        old = live.live
+        live.live = FakeLive()
+        live.live.now, live.live.receive = old.now, old.receive
+        live.song = live.live.song
+        live.song.tracks = [live.track("Other")]
+        with patch.object(time, "perf_counter", lambda: live.live.now), \
+                patch.object(time, "monotonic", lambda: live.live.now), patch.dict(sys.modules, Live=live.live.module):
+            stagerig_bridge.attach(live.live.manager)
+            live.run(4)
+            self.assertFollows(live)
+            self.assertEqual(live.rig.performance.error, "")
+
+    def test_an_old_bridge_is_asked_the_old_way(self):
+        live = self.set("Piano")
+        handlers = live.live.manager.osc_server.handlers
+        for address in ("/stagerig/stat_follow", "/stagerig/set", "/stagerig/put"):
+            del handlers[address]
+        handlers["/live/test"] = lambda args: ("ok",)
+        live.run(8)
+        self.assertFalse(live.rig.follows)
+        self.assertIn("/live/song/get/track_names", [a for a, *_ in live.sent])
+
+    def test_a_big_set_fits_and_stays_light(self):
+        live = Set(self, ["Synthesizer number %d" % n for n in range(60)])
+        for track in live.song.tracks:
+            track.devices = [Device(live.live, "A rack with a long name", 8)]
+        live.run(3)
+        self.assertFollows(live)
+        self.assertEqual(len(live.shown()), 60)
+        live.live.reads = 0
+        live.live.run(1)
+        self.assertLess(live.live.reads, 1500)
+
+    def test_a_long_random_walk(self):
+        """The set changes, phones tap, packets get lost. In the end both sides agree, and every tap hit its target."""
+        for seed in range(12):
+            dice = random.Random(seed)
+            live = Set(self, ["T%d" % n for n in range(6)])
+            live.dice = random.Random(seed)
+            live.run(1.5)
+            names = iter("N%d" % n for n in range(1000))
+
+            def restructure():
+                tracks = live.song.tracks[:]
+                kind = dice.choice(("move", "delete", "insert", "rename", "group", "device", "return"))
+                track = dice.choice(tracks)
+                if kind == "move":
+                    tracks.remove(track)
+                    tracks.insert(dice.randrange(len(tracks) + 1), track)
+                elif kind == "delete" and len(tracks) > 2:
+                    tracks.remove(track)
+                    delete(track)
+                    for t in tracks:
+                        t.group_track = None if t.group_track is track else t.group_track
+                elif kind == "insert":
+                    tracks.insert(dice.randrange(len(tracks) + 1), live.track(next(names), midi=dice.random() < .7))
+                elif kind == "rename":
+                    track.put("name", next(names))
+                elif kind == "group":
+                    track.group_track = dice.choice([None, tracks[0]]) if track is not tracks[0] else None
+                elif kind == "device" and track.has_midi_input:
+                    track.devices = [Device(live.live, next(names), dice.randrange(10))]
+                    track.changed("devices")
+                elif kind == "return":
+                    for t in tracks + live.song.return_tracks:
+                        t.mixer_device.sends = t.mixer_device.sends[:1] + \
+                            ([Parameter(live.live, "Send")] if len(t.mixer_device.sends) < 2 else [])
+                        t.mixer_device.changed("sends")
+                live.song.tracks = tracks
+                live.song.changed("tracks")
+
+            def turn():
+                track = dice.choice(live.song.tracks)
+                if track.has_midi_input:
+                    dice.choice([track.mixer_device.volume, *track.mixer_device.sends]).put("value", round(dice.random(), 3))
+
+            wishes = {}
+
+            def tap():
+                rows = [i for i, r in live.rig.raw_tracks.items() if r["has_midi_input"]]
+                if rows:
+                    # The fourth digit says that a phone set it, and no value comes twice.
+                    index, value = dice.choice(rows), len(wishes) / 1000 + .0005
+                    wishes[value] = live.rig.raw_tracks[index]["raw_name"]
+                    with contextlib.suppress(ValueError):
+                        live.do("setParam", track=index, param="solo", value=dice.random() < .5)
+                        live.do("setParam", track=index, param="volume", value=value)
+
+            renamed = {}
+            for _ in range(60):
+                live.lost = dice.choice((0, 0, .3))
+                before = {id(t): t.name for t in live.song.tracks}
+                dice.choice((restructure, turn, tap, tap))()
+                for t in live.song.tracks:
+                    if before.get(id(t), t.name) != t.name:
+                        renamed.setdefault(t.name, set()).update({before[id(t)]} | renamed.get(before[id(t)], set()))
+                live.run(dice.choice((.01, .03, .1, .4)))
+                for t in live.song.tracks:
+                    aimed = wishes.get(round(t.mixer_device.volume.value, 4))
+                    if aimed:
+                        self.assertIn(aimed, {t.name} | renamed.get(t.name, set()), seed)
+            live.lost = 0
+            live.run(5)
+            with self.subTest(seed=seed):
+                self.assertFollows(live)
+
+
+if __name__ == "__main__":
+    unittest.main()

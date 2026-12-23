@@ -243,7 +243,7 @@ class Follow:
             if whole or row.stale:
                 self._read(row)
             group = track.group_track
-            row.group = "" if group is None else _text(group.name)
+            row.group = "" if group == None else _text(group.name)  # noqa: E711  Deleted groups equal None too.
             rows.append(row)
             yield False
         for row in self.rows:

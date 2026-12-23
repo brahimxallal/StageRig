@@ -2222,8 +2222,6 @@ function applyIncomingState(next) {
   redraw();
 }
 
-function updateLevels() { render(); }
-
 // Events that arrive together are drawn once.
 function redraw() {
   if (!app.frame) app.frame = requestAnimationFrame(draw);
