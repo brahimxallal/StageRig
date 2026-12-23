@@ -9,6 +9,8 @@ import shutil
 import subprocess
 import time
 
+from library import publish
+
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(
     subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0
 )
@@ -77,7 +79,7 @@ def save_device(tools, provider, reason):
     value = dict(provider=provider, reason=reason, pack=pack_of(tools), at=int(time.time()))
     try:
         part.write_text(json.dumps(value), encoding="utf-8")
-        os.replace(part, tools / "device_cap.json")
+        publish(part, tools / "device_cap.json")  # Another part of StageRig may be reading it at this moment.
     finally:
         with suppress(OSError):
             part.unlink()

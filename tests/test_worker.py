@@ -43,15 +43,13 @@ def behave(value, **plan):
 
 
 def log(value):
-    """What the stand-in has done. Its newest line may still be on its way to the disk, and Windows then shows
-    a line that is not finished."""
-    file, rows = Path(str(value.plan) + ".log"), []
-    for line in file.read_text(encoding="utf-8").splitlines() if file.exists() else []:
-        try:
-            rows.append(json.loads(line))
-        except ValueError:
-            break
-    return rows
+    """What the stand-in has done. Only its newest line may be unfinished: it can still be on its way to the disk."""
+    file = Path(str(value.plan) + ".log")
+    lines = file.read_text(encoding="utf-8").splitlines() if file.exists() else []
+    try:
+        return [json.loads(line) for line in lines]
+    except ValueError:
+        return [json.loads(line) for line in lines[:-1]]
 
 
 class Fast:

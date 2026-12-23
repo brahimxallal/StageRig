@@ -230,6 +230,19 @@ class StudioTests(unittest.TestCase):
         self.assertEqual((self.studio.look(), self.net.asked, self.studio.has_model()), ("ready", [], True))
         self.assertEqual(studio_device.device(self.studio.tools)["provider"], "dml")
 
+    def test_the_choice_of_the_processor_is_saved_while_windows_holds_the_file_for_a_moment(self):
+        self.studio.install(self.stop)
+        held, replace = [PermissionError(13, "Access is denied")], os.replace
+
+        def busy(part, target):  # Another part of StageRig reads the file at this moment.
+            if held:
+                raise held.pop()
+            replace(part, target)
+
+        with patch("library.os.replace", busy), patch("library.time.sleep"):
+            self.assertEqual(studio_device.save_device(self.studio.tools, "dml", "Tested")["provider"], "dml")
+        self.assertEqual(held, [])
+
     def test_an_update_tests_the_card_again_and_cleans_up_after_the_first_song(self):
         self.studio.install(self.stop)
         studio_device.save_device(self.studio.tools, "dml", "Tested")

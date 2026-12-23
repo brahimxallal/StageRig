@@ -9,6 +9,7 @@ chart: fields that differ, big: {source: other content}.
 """
 
 import json
+import os
 import queue
 import sys
 import threading
@@ -25,9 +26,33 @@ def conf(key, default=None):
         return json.load(f).get(key, default)
 
 
+if os.name == "nt":
+    import msvcrt
+
+    def hold(gate, on):
+        msvcrt.locking(gate.fileno(), msvcrt.LK_NBLCK if on else msvcrt.LK_UNLCK, 1)
+else:
+    import fcntl
+
+    def hold(gate, on):
+        fcntl.flock(gate, fcntl.LOCK_EX | fcntl.LOCK_NB if on else fcntl.LOCK_UN)
+
+
 def note(*row):
-    with open(plan + ".log", "a", encoding="utf-8") as f:
-        f.write(json.dumps(row) + "\n")
+    """One line in the log. Two writers at once, a thread here or the process before this one, land on top of each
+    other on Windows, so one writes at a time."""
+    with open(plan + ".lock", "a") as gate:
+        while True:
+            try:
+                hold(gate, True)
+                break
+            except OSError:
+                time.sleep(0.001)
+        try:
+            with open(plan + ".log", "a", encoding="utf-8") as f:
+                f.write(json.dumps(row) + "\n")
+        finally:
+            hold(gate, False)
 
 
 def send(**message):
