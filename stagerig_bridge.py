@@ -1,7 +1,18 @@
 """StageRig extensions to AbletonOSC. Runs inside Live, without app dependencies."""
 
-import re
+from functools import partial
 from pathlib import Path
+import re
+import socket
+import struct
+import time
+
+try:  # Inside Live these files are a package.
+    from .stagerig_follow import Follow
+    from .stagerig_take import Take, add_audio
+except ImportError:
+    from stagerig_follow import Follow
+    from stagerig_take import Take, add_audio
 
 
 OWN = "StageRig Pitch"
@@ -124,14 +135,11 @@ def _shift(manager, song, args):
     return (1, args[0])
 
 
-def _panic(manager, song, args):
+def _all_notes_off(manager):
     # The control surface can reach its assigned MIDI output only.
-    if args != [1]:
-        return
     for channel in range(16):
         manager._send_midi((0xB0 | channel, 64, 0))   # Sustain off
         manager._send_midi((0xB0 | channel, 123, 0))  # All notes off
-    return (1,)
 
 
 def _import_wav(manager, song, args):
@@ -143,44 +151,100 @@ def _import_wav(manager, song, args):
     bpm = float(args[1])
     if not (20 <= bpm <= 999 and path.is_file() and path.resolve().parent == root.resolve()):
         raise ValueError("Check the Studio file and tempo.")
-    return _new_clip(song, path, 0.0, bpm)
-
-
-def _clapper(manager, song, args):
-    path = Path.home() / "Music" / "StageRig" / "StageRig-sync-48k.wav"
-    if len(args) != 1 or not 0 <= args[0] <= 1576800 or not path.is_file() or path.is_symlink():
-        raise ValueError("Check the guide click and recording position.")
-    return _new_clip(song, path, float(args[0]))
-
-
-def _new_clip(song, path, position, bpm=None):
-    if song.is_playing or song.record_mode or song.session_record:
-        raise ValueError("Stop playback and recording before adding audio.")
-    if not any(hasattr(t, "create_audio_clip") for t in song.tracks):
-        raise ValueError("Drag the Studio WAV into Arrangement in this version of Live.")
-
-    # A new audio track keeps every existing Arrangement clip intact.
-    previous_tempo = song.tempo
-    previous_tracks = tuple(song.tracks)
-    song.create_audio_track(-1)
-    if len(song.tracks) != len(previous_tracks) + 1 or song.tracks[-1] in previous_tracks:
-        raise ValueError("Live could not append an audio track. Check the track limit.")
-    track = song.tracks[-1]
-    try:
-        if bpm is None:
-            track.name = "StageRig sync"
-            track.mute = True
-        else:
-            track.name = "StageRig cover"
-            song.tempo = bpm
-        track.create_audio_clip(str(path), position)
-    except Exception:
-        if bpm is not None:
-            song.tempo = previous_tempo
-        if song.tracks[-1] == track and not track.arrangement_clips:
-            song.delete_track(len(song.tracks) - 1)
-        raise
+    add_audio(song, path, 0.0, "StageRig cover", bpm)
     return (1,)
+
+
+class Voice:
+    """Sends to StageRig at once. AbletonOSC's own socket would suffer on Windows while StageRig is closed."""
+
+    def __init__(self):
+        self.asked = None  # When StageRig last asked for anything
+        self.socket = None
+
+    def say(self, address, *values):
+        if self.asked is None or time.perf_counter() - self.asked > 5:
+            return
+        tags, data = ",", b""
+        for value in values:
+            if isinstance(value, str):
+                tags += "s"
+                data += self._text(value)
+            else:
+                tags += "f" if isinstance(value, float) else "i"
+                data += struct.pack(">" + tags[-1], value)
+        if self.socket is None:
+            self.socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            self.socket.setblocking(False)
+        try:
+            self.socket.sendto(self._text(address) + self._text(tags) + data, ("127.0.0.1", 11001))
+        except OSError:
+            pass  # StageRig was just closed. It asks again when it is back.
+
+    @staticmethod
+    def _text(text):
+        data = text.encode("utf-8", "replace")
+        return data + b"\0" * (4 - len(data) % 4)
+
+
+class Pump:
+    """AbletonOSC looks at its inbox every 100 ms. We look every 10 ms, so that a tap is heard at once."""
+
+    def __init__(self, osc, parts, voice):
+        self.osc, self.parts, self.voice = osc, parts, voice
+        self.busy = False
+        self.timer = None
+
+    def start(self, manager):
+        try:
+            self.osc._socket.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 1 << 20)  # A big set is many packets.
+        except (AttributeError, OSError):
+            pass
+        try:
+            manager.register_disconnectable(self)
+        except AttributeError:
+            pass
+        try:
+            import Live
+            self.timer = Live.Base.Timer(callback=self.run, interval=10, repeat=True)
+            self.timer.start()
+        except Exception:
+            self.timer = None
+            self._with_ticks(manager)
+
+    def _with_ticks(self, manager):
+        def tick():
+            if self.parts:
+                self.run()
+                manager.schedule_message(1, tick)
+
+        if hasattr(manager, "schedule_message"):
+            manager.schedule_message(1, tick)
+
+    def run(self):
+        if self.busy:
+            return
+        self.busy = True
+        # Live stops a timer for good when its callback fails. One broken part must not stop the others.
+        for work in [self.osc.process] + [part.step for part in self.parts]:
+            try:
+                work()
+            except Exception:
+                pass
+        self.busy = False
+
+    def disconnect(self):
+        """Live drops the script: another set, or the control surface was switched off."""
+        if self.timer is not None:
+            self.timer.stop()
+        for part in self.parts:
+            try:
+                part.close()
+            except Exception:
+                pass
+        self.parts = []
+        if self.voice.socket is not None:
+            self.voice.socket.close()
 
 
 def attach(manager):
@@ -188,36 +252,41 @@ def attach(manager):
     osc = getattr(manager, "osc_server", None)
     if osc is None:
         return
+    voice = Voice()
+    take, follow = Take(manager, voice.say), Follow(manager, voice.say)
 
-    def local(callback):
+    def panic(song, args):
+        if args == [1]:
+            take.panic()
+            _all_notes_off(manager)
+            return (1,)
+
+    handlers = {"/stagerig/panic": panic}
+    for address, answer in (("/stagerig/status", _status), ("/stagerig/shift", _shift),
+                            ("/stagerig/returns", _returns), ("/stagerig/import", _import_wav)):
+        handlers[address] = partial(answer, manager)
+    for part in (take, follow):
+        handlers.update(part.handlers())
+
+    def local(address, callback):
+        numbered = address in ("/stagerig/take", "/stagerig/locate", "/stagerig/play", "/stagerig/put")
+
         def handle(args):
             # The pinned OSCServer updates this address for each received packet.
             if osc._remote_addr[0] != "127.0.0.1":
                 return
+            if address.startswith("/stagerig/stat"):
+                voice.asked = time.perf_counter()
             try:
                 song = manager.song
-                return callback(manager, song() if callable(song) else song, args)
+                return callback(song() if callable(song) else song, args)
             except ValueError as error:
-                return (0, str(error))
+                message = str(error)
             except Exception:
-                return (0, "Live couldn't complete that action. Check the track and try again.")
+                message = "Live couldn't complete that action. Check the track and try again."
+            return (0, args[0], message) if numbered and args else (0, message)
         return handle
 
-    osc.add_handler("/stagerig/status", local(_status))
-    osc.add_handler("/stagerig/shift", local(_shift))
-    osc.add_handler("/stagerig/returns", local(_returns))
-    osc.add_handler("/stagerig/panic", local(_panic))
-    osc.add_handler("/stagerig/import", local(_import_wav))
-    osc.add_handler("/stagerig/clapper", local(_clapper))
-
-    # Native count-in completion should reach the phone before the next poll.
-    song = manager.song
-    song = song() if callable(song) else song
-    if hasattr(song, "add_is_counting_in_listener") and hasattr(manager, "register_slot"):
-        def notify_count():
-            osc.send("/stagerig/counting", (int(song.is_counting_in),), ("127.0.0.1", 11001))
-
-        try:
-            manager.register_slot(song, notify_count, "is_counting_in")
-        except (AttributeError, TypeError, RuntimeError):
-            pass  # Periodic status remains available across Live versions.
+    for address, callback in handlers.items():
+        osc.add_handler(address, local(address, callback))
+    Pump(osc, (take, follow), voice).start(manager)

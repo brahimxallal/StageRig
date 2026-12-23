@@ -1,0 +1,712 @@
+"""One take in Live: count in, record, stop by itself, play back, then Keep or Redo.
+
+Runs inside Live next to stagerig_bridge.py, so a take goes on when the phone or the PC app is gone. Live applies most
+changes a moment after the call. So everything is a chain of jobs, generators that go on by one yield every 10 ms.
+"""
+
+import json
+from pathlib import Path
+import time
+import zlib
+
+
+SYNC, KEPT = "StageRig sync", "StageRig kept"     # Tracks we make ourselves
+SONGS = ("StageRig cover", "StageRig song")       # Prepared songs start with this.
+TAKE, UNHEARD, SONG = 1, 2, 4                     # Flags of a clip
+PART = 7800      # The most text in one packet
+NEAR = 0.01      # Beats that count as the same place
+LEAD = 0.05      # Seconds we stop ahead of a limit, because Live answers late
+LOUD = 0.01      # A meter below this is silence.
+WENT_WRONG = "Live couldn't finish that. Check the take in Live."
+
+
+def armed_tracks(song):
+    return [t for t in song.tracks if getattr(t, "can_be_armed", False) and t.arm]
+
+
+def arm_only(song, tracks):
+    """Newer versions of Live arm a track they just made, and disarm the others."""
+    for track in song.tracks:
+        if getattr(track, "can_be_armed", False) and track.arm != (track in tracks):
+            track.arm = not track.arm
+
+
+def add_audio(song, path, beat, name, tempo=None):
+    """Put a file on a new track of its own, so that every clip in the set stays as it is."""
+    if song.is_playing or song.record_mode or song.session_record:
+        raise ValueError("Stop playback and recording before adding audio.")
+    if not any(hasattr(t, "create_audio_clip") for t in song.tracks):
+        raise ValueError("Drag the Studio WAV into Arrangement in this version of Live.")
+    before, old_tempo, armed = tuple(song.tracks), song.tempo, armed_tracks(song)
+    song.create_audio_track(-1)
+    if len(song.tracks) != len(before) + 1 or song.tracks[-1] in before:
+        raise ValueError("Live could not append an audio track. Check the track limit.")
+    track = song.tracks[-1]
+    try:
+        track.name = name
+        if tempo is None:
+            track.mute = True
+        else:
+            song.tempo = tempo
+        track.create_audio_clip(str(path), beat)
+        arm_only(song, armed)
+    except Exception:
+        if tempo is not None:
+            song.tempo = old_tempo
+        if song.tracks[-1] == track and not track.arrangement_clips:
+            song.delete_track(len(song.tracks) - 1)
+        raise
+
+
+def _close(a, b):
+    return abs(a - b) < NEAR
+
+
+def _source(clip):
+    text = clip.file_path if clip.is_audio_clip else clip.name
+    return zlib.crc32(str(text).encode("utf-8", "replace")) & 0x7fffffff if text else 0
+
+
+def _notes(clip):
+    return len(clip.get_notes_extended(0, 128, -8192.0, 16384.0))
+
+
+def _counting(song):
+    return bool(getattr(song, "is_counting_in", False))
+
+
+class Tape:
+    """What one take is about."""
+
+    def __init__(self, number, start, end=-1.0, limit=-1.0, quiet=2.0):
+        self.id, self.start, self.end, self.limit, self.quiet = number, start, end, limit, quiet
+        self.planned = end   # The end can lapse during the recording. Redo uses it again.
+        self.stop = start    # Where the recording ended.
+        self.tracks = []     # Where it was recorded.
+        self.before = []     # (track, its clips) from before the recording.
+
+
+class Take:
+    def __init__(self, manager, say):
+        self.manager, self.say = manager, say
+        self.state, self.message = "idle", ""
+        self.tape = Tape(0, 0.0)
+        self.first = None        # The take that a Redo is about to replace.
+        self.jobs = []           # The first one runs, the others wait.
+        self.ending = False      # A tap already ended this state.
+        self.told = True         # False while a new take is being prepared, because its count-in isn't known yet.
+        self.begins = 0.0        # When recording begins.
+        self.moved = False       # We changed the transport, so we have to tidy it.
+        self.home = None         # Where the playhead stood before Record was tapped.
+        self.rest = None         # Where we left the playhead for the review, once Live shows it.
+        self.held = []           # Settings to put back: (thing, name, their value, our value)
+        self.armed = None        # The armed tracks, while Live may change that by itself
+        self.guides = []         # Beats where a sync guide goes as soon as Live stands still
+        self.faults = 0
+        self.key = 0             # Readings of the clips so far
+        self.rows = None         # What StageRig knows about the clips
+        self.reading = None
+        self.due = None          # When to read the clips again.
+        self.ears = []
+
+    def handlers(self):
+        return {"/stagerig/stat_take": self._stat, "/stagerig/take": self._take, "/stagerig/locate": self._locate,
+                "/stagerig/play": self._play, "/stagerig/clips": self._clips}
+
+    def step(self):
+        try:
+            self._go_on()
+        except Exception as error:
+            self._fail(str(error) if isinstance(error, ValueError) else WENT_WRONG)
+        try:
+            self._read_clips()
+        except Exception:
+            self.reading = None  # Another set was opened, or a clip vanished while we looked.
+            self.due = time.perf_counter() + 1
+
+    def close(self):
+        """Live drops the script. Change nothing in Live."""
+        self.jobs = []
+        self.reading = self.due = None
+        self._deafen()
+
+    def panic(self):
+        """Everything off at once. What was recorded stays in Live."""
+        if self.jobs or self.state != "idle":
+            self._start(self._halt(), self._let_go())
+
+    # --- Taps ---
+
+    def _take(self, song, args):
+        number, action = args[0], args[1]
+        if action in ("record", "redo"):
+            if self.state in ("countIn", "recording"):
+                raise ValueError("StageRig is already recording.")
+            if action == "redo" and self.state == "idle":
+                raise ValueError("There is no take to redo.")
+            if not self.moved:  # Else we are about to stop Live ourselves.
+                self._check(song)
+            if action == "record":
+                start, end, limit, quiet = [float(v) for v in args[2:6]]
+                tape, first = Tape(number, song.current_song_time if start < 0 else start, end, limit, quiet), None
+            else:
+                first = self.tape
+                tape = Tape(number, first.start, first.planned, first.limit, first.quiet)
+            self._end_playback(self._record(tape, int(args[-1])))
+            self.tape, self.first, self.home = tape, first, None
+            self.state, self.message, self.told = "countIn", "", False
+        elif action == "stop":
+            if self.state == "countIn":
+                self._start(self._cancel())
+            elif self.state == "recording" and not self.ending:
+                self._start(self._finish(self.tape.id != 0))
+            elif self.state == "playing" and not self.ending:
+                self._start(self._halt(), self._review())
+        elif action == "keep":
+            if self.state in ("playing", "review"):
+                # If the player chose another place in Live, that one counts.
+                stayed = self.rest is None or _close(song.current_song_time, self.rest)
+                place = self.tape.stop if args[3] else self.tape.start
+                self._end_playback(self._place(place) if stayed else self._halt())
+                if args[2]:
+                    self.guides.append(self.tape.start)
+                self._show("idle")
+        elif action == "replay":
+            if self.state == "review" and not self.jobs:
+                if song.is_playing:
+                    raise ValueError("Stop playback first.")
+                self._then(self._play_back())
+        else:
+            raise ValueError("Update StageRig on this PC.")
+        return (1, number)
+
+    def _locate(self, song, args):
+        number, beat = args[0], float(args[1])
+        if self.state in ("countIn", "recording"):
+            raise ValueError("Stop the recording first.")
+        if self.moved or not song.is_playing:
+            self._end_playback(self._place(beat))
+            self._move_on()
+        else:
+            song.current_song_time = beat
+        return (1, number)
+
+    def _play(self, song, args):
+        number, beat = args[0], float(args[1])
+        if self.state in ("idle", "review") and (self.moved or not song.is_playing):
+            self._then(self._begin(beat))
+            self._move_on()
+        return (1, number)
+
+    def _move_on(self):
+        """Who goes on somewhere else keeps the take."""
+        if self.state != "idle":
+            self._show("idle")
+
+    def _stat(self, song, args):
+        if self.told:
+            return self._report()
+
+    def _report(self):
+        wait = max(0.0, self.begins - time.perf_counter()) if self.state == "countIn" else 0.0
+        return (1, self.tape.id, self.state, float(self.tape.start), float(self.tape.end), wait, self.message)
+
+    def _show(self, state, message=""):
+        self.state, self.message = state, message
+        self.ending, self.told = False, True
+        self.say("/stagerig/stat_take", *self._report())
+
+    # --- The chain of jobs ---
+
+    def _start(self, *jobs):
+        self.jobs, self.ending = list(jobs), True
+
+    def _then(self, *jobs):
+        self.jobs += jobs
+
+    def _end_playback(self, *jobs):
+        if self.state == "playing" and not self.ending:
+            self._start(self._halt(), *jobs)
+        else:
+            self._then(*jobs)
+
+    def _go_on(self):
+        while self.jobs:
+            job = self.jobs[0]
+            try:
+                next(job)
+                return
+            except StopIteration:
+                if self.jobs and self.jobs[0] is job:
+                    del self.jobs[0]
+        song = self._song()
+        if song.record_mode and song.is_playing and not _counting(song):
+            self._then(self._follow_live())  # Someone pressed Record in Live.
+        elif self.guides and not song.is_playing and not song.record_mode:
+            self._then(self._add_guide(self.guides.pop(0)))
+        self.faults = 0
+
+    def _fail(self, message):
+        """Tidy up and say what happened. If even that fails, the set is gone, so let go of it."""
+        self.faults += 1
+        if self.faults == 2:
+            self.jobs, self.held, self.guides, self.first, self.moved = [], [], [], None, False
+            self._show("idle")
+        elif self.faults > 2:
+            return
+        elif self.state == "countIn":
+            self._start(self._cancel(message))
+        elif self.state == "recording":
+            self._start(self._finish(False, message))
+        elif self.state in ("playing", "review"):
+            self._start(self._halt(), self._review(message))
+        else:
+            self._start(self._halt(), self._let_go(message))
+
+    def _until(self, seconds, test):
+        end = time.perf_counter() + seconds
+        while not test():
+            if time.perf_counter() >= end:
+                return False
+            yield
+        return True
+
+    def _song(self):
+        song = self.manager.song
+        return song() if callable(song) else song
+
+    # --- Settings we borrow ---
+
+    def _hold(self, thing, name, value):
+        old = getattr(thing, name)
+        if old != value:
+            self.held.append((thing, name, old, value))
+            setattr(thing, name, value)
+
+    def _rearm(self):
+        if self.armed is not None:
+            arm_only(self._song(), self.armed)
+            self.armed = None
+
+    def _give_back(self):
+        """Put settings back, unless the player chose something else meanwhile."""
+        self._rearm()
+        done = []
+        while self.held:
+            thing, name, old, ours = self.held[-1]
+            # Live may not have applied our own value yet. So the old one is written in both cases.
+            if getattr(thing, name) in (old, ours):
+                setattr(thing, name, old)
+                done.append((thing, name, old))
+            self.held.pop()
+        # Whoever borrows them next must see these values.
+        yield from self._until(.2, lambda: all(getattr(thing, name) == old for thing, name, old in done))
+
+    # --- The transport ---
+
+    def _place(self, beat, marker=None):
+        """Put the playhead and the place where Play starts on a beat. Setting only one leaves the other behind."""
+        song = self._song()
+        marker = beat if marker is None else marker
+
+        def there():
+            return _close(song.current_song_time, beat) and _close(getattr(song, "start_time", marker), marker)
+
+        end = time.perf_counter() + 1
+        while True:
+            if song.is_playing:
+                return  # The player was faster.
+            if hasattr(song, "start_time"):
+                song.start_time = marker
+            song.current_song_time = beat
+            yield
+            if there():
+                return
+            if time.perf_counter() >= end:
+                raise ValueError("Live didn't move to the start. Try again.")
+
+    def _roll(self):
+        song = self._song()
+        self.moved = True
+        if hasattr(song, "start_time"):
+            song.start_playing()
+        else:
+            song.continue_playing()  # Older versions of Live start from the last seek or stop.
+
+    def _begin(self, beat):
+        """Play. Never records, and always starts at the place that the phone shows."""
+        song = self._song()
+        if song.is_playing:
+            return
+        if song.record_mode:
+            song.record_mode = False
+            yield from self._until(1, lambda: not song.record_mode)
+        yield from self._place(song.current_song_time if beat < 0 else beat)
+        self._roll()
+        if not (yield from self._until(3, lambda: song.is_playing)):
+            raise ValueError("Live didn't start. Check Live and try again.")
+        self.moved = False  # From here on it is the player's.
+
+    def _halt(self):
+        """Stop what we started and wait until Live has done it. A second Stop would go back to the start of the set."""
+        song = self._song()
+        if self.moved:
+            if song.record_mode:
+                song.record_mode = False
+            if song.is_playing or _counting(song):
+                song.stop_playing()
+            if not (yield from self._until(1, lambda: not (song.is_playing or song.record_mode or _counting(song)))):
+                song.record_mode = False
+                if song.is_playing or _counting(song):
+                    song.stop_playing()
+                yield from self._until(1, lambda: not (song.is_playing or song.record_mode))
+            self.moved = False
+        yield from self._give_back()
+
+    # --- Recording ---
+
+    def _check(self, song):
+        if song.is_playing or _counting(song):
+            raise ValueError("Stop playback first.")
+        if not self._recording_tracks(song):
+            raise ValueError("Arm a track before recording.")
+
+    def _recording_tracks(self, song):
+        return [t for t in song.tracks if t.can_be_armed and (t.arm or getattr(t, "implicit_arm", False))
+                and t.name not in (SYNC, KEPT)]
+
+    def _record(self, tape, bars):
+        song = self._song()
+        self._check(song)
+        tracks = self._recording_tracks(song)
+        yield from self._save_old_clips(song, tracks)
+        for name in ("loop", "punch_in", "punch_out", "arrangement_overdub"):
+            self._hold(song, name, False)
+        if song.back_to_arranger:
+            song.back_to_arranger = False
+        if song.record_mode:
+            song.record_mode = False
+        self.home = (song.current_song_time, getattr(song, "start_time", None))
+        yield from self._place(tape.start)
+
+        # Tempo and meter are now those of the start.
+        beats = song.signature_numerator * 4.0 / song.signature_denominator
+        bar = beats * 60 / song.tempo
+        link = getattr(song, "is_ableton_link_enabled", False)  # With Link, Live doesn't count in.
+        own = 0 if link else (0, 1, 2, 4)[song.count_in_duration]
+        now = time.perf_counter()
+        silent = max(0, bars - own) * bar
+        self.begins = now + silent + own * bar
+        self._show("countIn")
+        while time.perf_counter() < now + silent:
+            if song.is_playing:
+                self._start(self._cancel())  # The player started Live. Let it play.
+                self.moved = False
+                return
+            yield
+
+        tape.tracks = tracks
+        tape.before = [(t, tuple(t.arrangement_clips)) for t in song.tracks if t.can_be_armed]
+        self.moved = True
+        song.record_mode = True
+        # Most often this also starts Live. Starting it a second time would start it over.
+        if not (yield from self._until(.3, lambda: song.is_playing or _counting(song))):
+            self._roll()
+        patience = 2 + (bar if link else 0)
+        if not (yield from self._until(patience, lambda: song.is_playing or _counting(song))):
+            raise ValueError("Live didn't start recording.")
+        while _counting(song) or not (song.is_playing and song.record_mode):
+            yield
+            if not _counting(song) and not (song.is_playing and song.record_mode):
+                # Give a change that is on its way a moment, then it was the player.
+                if not (yield from self._until(.1, lambda: song.is_playing and song.record_mode)):
+                    self.moved = bool(song.record_mode)
+                    self._start(self._cancel())
+                    return
+        if not -NEAR <= song.current_song_time - tape.start <= beats:
+            raise ValueError("Live started at another place, so StageRig stopped the recording.")
+        self.first = None
+        self._show("recording")
+        yield from self._listen()
+
+    def _cancel(self, message=""):
+        """Back to where we were before Record or Redo was tapped."""
+        if not self.told and self.first and not message:
+            self._show("countIn")  # Without a sign of its request, StageRig would go on waiting for the Redo.
+        yield from self._halt()
+        song = self._song()
+        if self.home and not song.is_playing:
+            yield from self._place(*self.home)
+        if self.first:
+            self.tape, self.first = self.first, None
+            self.rest = song.current_song_time
+            self._show("review", message)
+        else:
+            self._show("idle", message)
+
+    def _listen(self):
+        """Watch a running recording until something ends it."""
+        song, tape = self._song(), self.tape
+        last, silent = song.current_song_time, None
+        while True:
+            yield
+            if not (song.is_playing and song.record_mode):
+                self.moved = self.moved and not song.is_playing  # Record was switched off in Live, and it plays on.
+                self._start(self._finish(False))
+                return
+            beat, now = song.current_song_time, time.perf_counter()
+            if beat < last - 1 and tape.end >= 0:
+                tape.end = -1.0  # The player went back, so the end of the song means nothing now.
+                self._show("recording")
+            last = beat
+            if tape.limit >= 0 and beat + LEAD * song.tempo / 60 >= tape.limit:
+                break
+            if tape.end >= 0 and beat >= tape.end:
+                if silent is None or any(t.output_meter_level >= LOUD for t in self._recording_tracks(song)):
+                    silent = now
+                if now - silent >= tape.quiet:
+                    break
+        self._start(self._finish(tape.id != 0))
+
+    def _finish(self, play, message=""):
+        """End the recording and look at what Live has."""
+        song, tape = self._song(), self.tape
+        tape.stop = song.current_song_time
+        yield from self._halt()
+        tracks = self._recording_tracks(song)
+        yield from self._until(1, lambda: not any(c.is_recording for t in tracks for c in t.arrangement_clips))
+        found = self._new_clips()
+        full = [(t, c) for t, c in found if c.is_audio_clip or _notes(c)]
+        if not full:
+            if not song.is_playing:
+                yield from self._place(tape.start)
+            self._show("idle", message or ("Nothing was recorded." if tape.id else ""))
+            return
+        tape.stop = max(c.end_time for _, c in full)
+        tape.tracks = [t for t, _ in full]
+        self._remember(song, [c for _, c in full])
+        if play:
+            yield from self._play_back()
+        else:
+            yield from self._review(message)
+
+    def _new_clips(self):
+        """The clips of this take. What is left of an older clip behind it is new too, but not ours."""
+        tape, song = self.tape, self._song()
+        bar = song.signature_numerator * 4.0 / song.signature_denominator
+        found = []
+        for track, old in tape.before:
+            new = [c for c in track.arrangement_clips
+                   if abs(c.start_time - tape.start) <= bar and not any(c == o for o in old)]
+            ends = [c.end_time for c in new]
+            found += [(track, c) for c in new if not any(_close(c.start_time, end) for end in ends)]
+        return found
+
+    def _follow_live(self):
+        """A recording that was started in Live. It ends like any other, but we never start sound for it."""
+        song = self._song()
+        self.tape, self.first, self.home = Tape(0, song.current_song_time), None, None
+        tape = self.tape
+        for track in song.tracks:
+            if track.can_be_armed:
+                clips = tuple(track.arrangement_clips)
+                running = [c for c in clips if c.is_recording]
+                tape.before.append((track, tuple(c for c in clips if c not in running)))
+                if running:
+                    tape.start = min([tape.start] + [c.start_time for c in running])
+        self.moved = True
+        self._show("recording")
+        yield from self._listen()
+
+    # --- After the recording ---
+
+    def _play_back(self):
+        song, tape = self._song(), self.tape
+        for name in ("loop", "punch_in", "punch_out"):
+            self._hold(song, name, False)
+        for track in tape.tracks:
+            if track.current_monitoring_state == 0:
+                self._hold(track, "current_monitoring_state", 1)  # On "In" the clip itself stays silent.
+        if song.back_to_arranger:
+            song.back_to_arranger = False
+        yield from self._place(tape.start)
+        self._roll()
+        if not (yield from self._until(3, lambda: song.is_playing)):
+            raise ValueError("Live didn't start. Check Live and try again.")
+        self.rest = None
+        self._show("playing")
+        while song.is_playing and song.current_song_time < tape.stop - LEAD * song.tempo / 60:
+            yield
+            if song.record_mode:
+                self.moved = False  # Someone pressed Record in Live. That is a take of its own.
+                break
+        yield from self._halt()
+        yield from self._review()
+
+    def _review(self, message=""):
+        if len(self.jobs) > 1 and not message:
+            return  # Keep or Redo was tapped meanwhile.
+        self.rest = None
+        self._show("review", message)
+        yield
+        self.rest = self._song().current_song_time
+
+    def _let_go(self, message=""):
+        self.first = None
+        self._show("idle", message)
+        yield
+
+    def _add_guide(self, beat):
+        path = Path.home() / "Music" / "StageRig" / "StageRig-sync-48k.wav"
+        try:
+            if not path.is_file() or path.is_symlink():
+                raise ValueError("The guide click is missing.")
+            add_audio(self._song(), path, beat, SYNC)
+        except Exception:
+            self._show("idle", "The take is safe, but Live couldn't add the sync guide.")
+        yield
+
+    # --- Older clips ---
+
+    def _save_old_clips(self, song, tracks):
+        """Recording replaces what lies on the main lane. Live keeps takes in lanes, but not every other clip."""
+        tape, taken = self.tape, set(self._takes(song))
+        copies = [(_source(c), c.start_time, c.end_time) for t in song.tracks if t.name == KEPT
+                  for c in t.arrangement_clips]
+        for track in tracks:
+            for clip in tuple(track.arrangement_clips):
+                if clip.end_time <= tape.start + NEAR or 0 <= tape.limit <= clip.start_time + NEAR:
+                    continue
+                if self._mark(clip) in taken or self._in_a_lane(track, clip):
+                    continue
+                if any(source == _source(clip) and start <= clip.start_time + NEAR and end >= clip.end_time - NEAR
+                       for source, start, end in copies):
+                    continue  # What an earlier take left over of a clip we have.
+                try:
+                    self._copy(song, track, clip)
+                except Exception:
+                    raise ValueError("Couldn't keep a copy of the old clip on %s. Nothing was recorded." % track.name)
+                yield
+
+    def _in_a_lane(self, track, clip):
+        for lane in getattr(track, "take_lanes", ()):
+            for other in lane.arrangement_clips:
+                if (_close(other.start_time, clip.start_time) and _close(other.end_time, clip.end_time)
+                        and other.name == clip.name and self._same_content(other, clip)):
+                    return True
+        return False
+
+    @staticmethod
+    def _same_content(one, two):
+        if one.is_audio_clip:
+            return one.file_path == two.file_path
+        return _notes(one) == _notes(two)
+
+    def _copy(self, song, track, clip):
+        start, end, made = clip.start_time, clip.end_time, False
+        for kept in song.tracks:
+            if (kept.name == KEPT and kept.has_audio_input == track.has_audio_input
+                    and not any(c.start_time < end and c.end_time > start for c in kept.arrangement_clips)):
+                break
+        else:
+            count, self.armed = len(song.tracks), armed_tracks(song)
+            (song.create_audio_track if track.has_audio_input else song.create_midi_track)(-1)
+            if len(song.tracks) != count + 1:
+                raise RuntimeError("no new track")
+            kept, made = song.tracks[-1], True
+        try:
+            if made:
+                kept.name, kept.mute = KEPT, True
+                self._rearm()
+            kept.duplicate_clip_to_arrangement(clip, start)
+            if not any(_close(c.start_time, start) and _close(c.end_time, end) for c in kept.arrangement_clips):
+                raise RuntimeError("no copy")
+        except Exception:
+            if made and not kept.arrangement_clips:
+                song.delete_track(len(song.tracks) - 1)
+            raise
+
+    # --- What StageRig knows about the clips ---
+
+    @staticmethod
+    def _mark(clip):
+        """An audio take has a file of its own. A MIDI take is known by its name and place."""
+        return _source(clip), -1.0 if clip.is_audio_clip else round(clip.start_time, 2)
+
+    def _takes(self, song):
+        try:
+            return [tuple(mark) for mark in json.loads(song.get_data("stagerig_takes", "[]"))]
+        except Exception:
+            return []
+
+    def _remember(self, song, clips):
+        marks = self._takes(song)
+        marks += [m for m in map(self._mark, clips) if m not in marks]
+        try:
+            song.set_data("stagerig_takes", json.dumps(marks[-1000:]))
+        except Exception:
+            pass  # Then a take counts as a clip of the set after a restart. The recording itself is safe.
+        self.due = time.perf_counter()
+
+    def _clips(self, song, args):
+        self.rows, self.due = None, 0.0
+
+    def _changed(self):
+        self.due = time.perf_counter() + .3
+
+    def _read_clips(self):
+        if self.reading is None:
+            if self.due is None or time.perf_counter() < self.due or self.state in ("countIn", "recording"):
+                return
+            if self.rows is not None and self._song().is_playing:
+                return
+            self.due, self.reading = None, self._tell_clips()
+        try:
+            next(self.reading)
+        except StopIteration:
+            self.reading = None
+
+    def _tell_clips(self):
+        song = self._song()
+        self._deafen()
+        self._hear(song, "tracks")
+        taken, rows = set(self._takes(song)), []
+        for index, track in enumerate(tuple(song.tracks)):
+            if track.is_foldable:
+                continue
+            self._hear(track, "arrangement_clips")
+            name = track.name
+            place = UNHEARD if name in (SYNC, KEPT) else SONG if name.startswith(SONGS) else 0
+            for clip in track.arrangement_clips:
+                mark = self._mark(clip)
+                flags = place | (TAKE if mark in taken else 0) | (UNHEARD if clip.muted else 0)
+                rows.append([index, round(clip.start_time, 3), round(clip.end_time, 3), mark[0], flags])
+                if len(rows) % 50 == 0:
+                    yield
+        if rows == self.rows:
+            return
+        self.key += 1
+        parts, size = [[]], 0
+        for row in rows:
+            size += len(json.dumps(row, separators=(",", ":"))) + 1
+            if size > PART:
+                parts.append([])
+                size = 0
+            parts[-1].append(row)
+        for number, part in enumerate(parts, 1):
+            text = {"key": self.key, "part": number, "parts": len(parts), "clips": part}
+            self.say("/stagerig/clips", 1, json.dumps(text, separators=(",", ":")))
+            yield
+        self.rows = rows
+
+    def _hear(self, thing, what):
+        getattr(thing, "add_%s_listener" % what)(self._changed)
+        self.ears.append((thing, what))
+
+    def _deafen(self):
+        for thing, what in self.ears:
+            try:
+                getattr(thing, "remove_%s_listener" % what)(self._changed)
+            except Exception:
+                pass  # A deleted track took its listeners along.
+        self.ears = []

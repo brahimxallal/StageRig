@@ -52,6 +52,8 @@ class Handle:
         kind, _, event = name.rpartition("_listener")[0].partition("_")
         if thing.lacks(name):
             raise AttributeError(name)
+        if name.endswith("_has_listener") and name[:-len("_has_listener")] in thing.WATCH:
+            return lambda callback: callback in thing.watchers.get(name[:-len("_has_listener")], ())
         if kind in ("add", "remove") and event in thing.WATCH and not thing.lacks(event + "_listener"):
             return lambda callback: live.touch(thing, "calls", name, lambda: thing.listen(kind, event, callback))
         if name in thing.CALL:

@@ -559,6 +559,13 @@ class Performance:
             _prepare_click()
         return True
 
+    def _move_on(self):
+        """Who goes on somewhere else keeps the take. Only Keep itself also brings the sync guide."""
+        flash, after = self._choices.get(self._take_id, (False, 0))
+        if self.take == "review" and flash:
+            self._ask("/stagerig/take", "keep", 1, after)
+            return True
+
     def _start_take(self, action, values, span, choices):
         """Send record or redo and show the count-in at once."""
         before = (self.take, self.playing, self._span)
@@ -626,6 +633,7 @@ class Performance:
         origin = "playhead" if intent.get("from") == "playhead" else "start"
         plan = self._plan(origin)
         start = self.song_time if plan["start"] < 0 else plan["start"]
+        self._move_on()
         values = (plan["start"], plan["end"], plan["limit"], plan["quiet"], bars)
         self._start_take("record", values, (start, plan["end"], plan["name"]),
                          (flash, int(origin == "playhead")))
@@ -685,8 +693,12 @@ class Performance:
                 self._send("/live/song/continue_playing")
                 return True
             # -1 is Live's own playhead, which is more exact than the last beat the phone got.
-            just_moved = self._located and time.monotonic() < self._located[2]
-            self._play_id = self._ask("/stagerig/play", float(self._located[1]) if just_moved else -1.0)
+            beat = -1.0
+            if self._located and time.monotonic() < self._located[2]:
+                beat = float(self._located[1])
+            if self._move_on() and beat < 0:
+                beat = float(self.song_time)
+            self._play_id = self._ask("/stagerig/play", beat)
         elif kind == "stop":
             self._stop()
         elif kind in _TAKE_TAPS:
@@ -701,6 +713,7 @@ class Performance:
         """Put the playhead there, so that the next Play or Record starts there."""
         beat = float(beat)
         if self._has_takes:
+            self._move_on()
             self._located = (self._request + 1, beat, time.monotonic() + .5)
             self._ask("/stagerig/locate", beat)
         else:
