@@ -2,7 +2,7 @@ name: StageRig Verification
 
 on:
   push:
-    branches: [main, "stagerig-*"]
+    branches: [main, "stagerig-*", "wip/base-*"]
   pull_request:
     branches: [main]
 

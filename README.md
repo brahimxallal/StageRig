@@ -40,11 +40,11 @@ Demo mode shows a sample rig, opens no MIDI or OSC ports and saves nothing.
 
 - **Stage:** pads are grouped by the keyboard that plays them. A new patch is armed before the old one is disarmed. Layer stacks instruments, and Queue holds a patch until you tap Go, press Space or use a pedal on CC 66.
 - **Snapshots:** save the armed instruments with their levels, sends and rack macros. Tracks are matched by name, so reordering them in Live is fine.
-- **Mixer:** volume, sends and mute. Tap **Parameters** to open an instrument's controls. A fader moves only after your finger crosses its current position, so levels don't jump.
+- **Mixer:** volume, sends and mute. Tap **Parameters** to open an instrument's controls. A fader moves only after your finger crosses its current position, so levels don't jump. What you change in Live shows on the phone at once.
 - **Setlist:** jump between the locators in your Live set, change their order and add chords or notes. You can also build songs from saved parts.
 - **Transpose:** one key for every keyboard, up to 11 semitones up or down, always in the top bar.
 - **Octave:** each keyboard has its own, up to 4 octaves up or down. StageRig finds the keyboards from your Live set.
-- **Record:** count-in, retake from the same position, and an optional screen flash with a sync click for lining up video.
+- **Record:** one tap. The take starts at the beginning of the song, or at the playhead if you choose, and stops at the end of the song or when you press Stop. It then plays back, with **Keep** or **Redo**. Redo keeps the earlier take. An optional screen flash and sync click help you line up video.
 - **Band view:** a second QR code gives your band a read-only page with the current section, chords and beat.
 - **Panic:** stops playback, disarms MIDI tracks and sends sustain off and all notes off to the MIDI output chosen for AbletonOSC.
 
@@ -101,7 +101,7 @@ python stagerig_app.py
 ## Development
 
 ```bash
-python -m unittest tests.test_launcher tests.test_performance tests.test_studio tests.test_server tests.test_setup tests.test_shift
+python -m unittest discover -s tests
 python tests/audit_ui.py
 python tests/ui_check.py        # needs playwright and Chrome
 ```
@@ -117,7 +117,8 @@ GitHub Actions runs these on every change. It also builds the Windows files, the
 | :--- | :--- |
 | `server.py` | Rig state, AbletonOSC link and web server |
 | `performance.py` | Locators, recording, transpose and demo timeline |
-| `stagerig_bridge.py` | Runs inside Live next to AbletonOSC |
+| `stagerig_bridge.py`, `stagerig_take.py`, `stagerig_follow.py` | Run inside Live next to AbletonOSC: the bridge, recording, and following the set |
+| `set_songs.py`, `live_picture.py`, `demo_take.py` | Song starts and ends, the set as the phones see it, and recording in the demo |
 | `ableton_setup.py`, `osc_bundle.py` | Find Live and install a verified AbletonOSC |
 | `studio.py`, `scripts/studio_audio.py` | Cover Studio |
 | `ui.html`, `band.html`, `connect.html`, `pair.html` | Controller, band view, pairing window and PIN page |

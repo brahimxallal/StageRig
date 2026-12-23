@@ -70,5 +70,6 @@ class BundleTests(unittest.TestCase):
             dest = Path(tmp) / "AbletonOSC"
             osc_bundle.prepare_bundle(dest)
             self.assertIn("attach(manager)", (dest / "__init__.py").read_text())
-            self.assertTrue((dest / "stagerig_bridge.py").is_file())
+            for part in osc_bundle.PARTS:
+                self.assertTrue((dest / part).is_file(), part)
             self.assertTrue((dest / "LICENSE.md").is_file())

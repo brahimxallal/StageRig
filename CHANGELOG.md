@@ -7,8 +7,10 @@
 - Setlist from Live's locators, with your own order and chord notes.
 - Read-only band view with its own QR code.
 - Pairing with an address and a 6-digit PIN, for phones that can't scan.
-- Recording with count-in, retake and an optional sync flash and click. Takes start at the beginning of the song
-  unless you choose the playhead, and Play then starts with the take you kept.
+- One-tap recording. A take starts at the beginning of the song unless you choose the playhead, stops at the end of
+  the song or when you press Stop, and plays back with Keep or Redo. Redo keeps the earlier take. After Keep, Play
+  starts with the take. An optional sync flash and click help line up video.
+- The phone follows Live: levels, sends, mute, solo and rack controls changed in Live show at once.
 - Metronome switch and Back to start in Studio.
 - Send sliders show the names of your return tracks.
 - Transpose for all keyboards together, from the top bar. It carries over when you change sounds.
