@@ -24,6 +24,7 @@ from http.cookies import SimpleCookie
 from pathlib import Path
 
 import ableton_setup
+import cover
 import live_picture
 from camera import PIECE, Camera, make_certificate
 from demo_songs import DemoSongs
@@ -1475,6 +1476,11 @@ class RigController:
             step = intent.get("ms")
             if type(step) is int and abs(step) <= 100 and self.camera:
                 self.camera.move_sound(step)
+            return self.get_snapshot()
+        if kind == "coverStyle":
+            style, mix = intent.get("style"), intent.get("mix")
+            if style in cover.STYLES and type(mix) is int and 0 <= mix < 1000 and self.camera:
+                self.camera.choose_edit(style, mix)
             return self.get_snapshot()
         if not self.connected and kind not in ("configure", "sync", "panic"):
             raise ValueError("Waiting for Ableton Live")

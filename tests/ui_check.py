@@ -639,10 +639,12 @@ def answers(browser, base):
             route.fulfill(status=200, content_type="video/mp4", body=b"no video")
 
     page.route("**/api/cover/*/plan", lambda route: route.fulfill(
-        json={"plan": {"start": 0, "end": 5, "aim": [0.5, 0.5], "keyframes": [[0, 1]]}, "late": 0}))
+        json={"plans": dict.fromkeys(("normal", "downbeats", "studied"), [
+            {"start": 0, "end": 5, "fade_in": 0, "fade_out": 1, "aim": [0.5, 0.5], "keyframes": [[0, 1], [5, 1]]}]), "late": 0}))
     page.route("**/api/cover/*/preview*", preview)
     page.evaluate("""() => { app.state.camera = {ready:true, text:'', film:'', state:'done',
-        cover:{key:'k1', state:'making', preview:1, text:'Making the video, 10 %', sound_ms:0, again:false}}; updateTake(); }""")
+        cover:{key:'k1', state:'making', preview:1, text:'Making the video, 10 %', sound_ms:0, style:'studied', mix:0, again:false}};
+        updateTake(); }""")
     page.click("#coverLine")
     page.wait_for_timeout(500)
     assert len(asked) == 2 and page.inner_text("#coverText") == "Making the video, 10 %", asked

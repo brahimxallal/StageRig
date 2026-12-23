@@ -9,6 +9,7 @@ import json
 import math
 import os
 from pathlib import Path
+import random
 import shutil
 import subprocess
 import threading
@@ -23,6 +24,7 @@ JITTER = .004                       # Seconds that a good reading may be late.
 FRAME = 1 / 30                      # A picture of the finished video. Sound and picture may be this far apart.
 SILENT = 120                        # Seconds without a word from the process that makes a video.
 FARTHEST = 500                      # Milliseconds that the player can move the sound.
+STYLES = "normal", "downbeats", "studied"  # How the picture moves, see scripts/cover_plan.py.
 NEEDS = ("Finished videos with zooms need the download tools. They come by themselves. The Songs tab shows how far they are."
          if os.name == "nt" else
          "Only StageRig for Windows makes finished videos with zooms.")
@@ -104,7 +106,8 @@ def _played(report, second):
     notes, bars = [], []
     with suppress(OSError, ValueError, TypeError, KeyError, ZeroDivisionError):
         bar, start, end = (float(report[k]) for k in ("bar", "start", "end"))
-        bars = [round(second(n * bar), 3) for n in range(math.ceil(start / bar), min(int(end / bar) + 1, 100000))]
+        lines = report.get("lines") or [n * bar for n in range(math.ceil(start / bar), min(int(end / bar) + 1, 100000))]
+        bars = [round(second(beat), 3) for beat in lines if start <= beat <= end]
         path = Path(str(report["notes"]))
         if path.name.startswith("stagerig-notes-") and path.stat().st_size < 4_000_000:
             for beat, pitch, velocity, length in json.loads(path.read_text("ascii")):
@@ -142,7 +145,8 @@ class Cover:
         self.state = "wait"       # wait, making, ready or failed
         self.why = ""
         self.percent = 0
-        self.shown = None         # What a phone needs to show the take before the video is ready.
+        self.shown = None         # What a phone needs to show the take before the video is ready, in every style.
+        self.mix = random.randrange(100)  # Which downbeats chance picks.
         self.round = 0            # Goes up with every new preview.
         self.first = True         # The player waits for it.
         self.tries = 0
@@ -171,7 +175,12 @@ class Cover:
             return "Check the picture. The Wi-Fi was slow, so it may be less sharp."
         return ""
 
-    def job(self, folder, shift):
+    def plan(self, style):
+        """The moves that the phone shows in this style, so that the video gets the same."""
+        some = self.shown and self.shown["plans"][style]
+        return some and some[self.mix % len(some)]
+
+    def job(self, folder, shift, style):
         """Everything the maker needs. shift: how many milliseconds later the player wants the sound."""
         sound, facts = self.facts["sound"], self.facts
         return {
@@ -180,6 +189,7 @@ class Cover:
             "video_rate": facts["rate"], "sound_rate": sound["rate"], "video_seconds": facts["seconds"],
             "width": facts.get("width", 0), "height": facts.get("height", 0),
             "notes": sound.get("notes", []), "bars": sound.get("bars", []),
+            "style": style, "mix": self.mix, "plan": self.plan(style),
             "preview": str(folder / f"{self.key}.preview.mp4"), "part": str(self.video.with_name(self.key + ".cover")),
             "careful": self.tries > 1, "out": str(self.out)}
 
@@ -193,7 +203,7 @@ class Covers:
         self.cond = threading.Condition()
         self.line, self.known, self.now = [], {}, None
         self.done = {}            # What was finished in this run, by its key.
-        self.shift = 0
+        self.shift, self.style = 0, STYLES[-1]
         self.proc = self.thread = None
         self.closed = False
 
@@ -230,17 +240,30 @@ class Covers:
         """The player hears the sound too early or too late. That is the same for every take of this rig."""
         with self.cond:
             self.shift = max(-FARTHEST, min(FARTHEST, self.shift + by))
-            cover = self.known.get(key)
-            if cover and cover.why != "clock":
-                self.done.pop(key, None)
-                if cover is self.now:
-                    self._kill()
-                if cover not in self.line:
-                    self.line.insert(0, cover)
-                cover.state, cover.why, cover.tries, cover.shown = "wait", "", 0, None
-                self._start()
-            self.cond.notify_all()
+            self._make_again(key, None)
         self.changed()
+
+    def choose(self, key, style, mix):
+        """The player wants another edit. Phones show it at once, because they know the moves of all styles."""
+        with self.cond:
+            cover, before = self.known.get(key), self.style
+            self.style = style
+            if cover and (style, mix) != (before, cover.mix):
+                cover.mix = mix
+                self._make_again(key, cover.shown)
+        self.changed()
+
+    def _make_again(self, key, shown):
+        cover = self.known.get(key)
+        if cover and cover.why != "clock":
+            self.done.pop(key, None)
+            if cover is self.now:
+                self._kill()
+            if cover not in self.line:
+                self.line.insert(0, cover)
+            cover.state, cover.why, cover.tries, cover.percent, cover.shown = "wait", "", 0, 0, shown
+            self._start()
+        self.cond.notify_all()
 
     def busy(self):
         return bool(self.now) or bool(self.line) and self.studio() is not None
@@ -278,7 +301,7 @@ class Covers:
             with self.cond:
                 self.now = None
                 if cover in self.line:
-                    pass  # The player moved the sound meanwhile.
+                    pass  # The player wants it in another way meanwhile.
                 elif again:
                     cover.state, cover.percent = "wait", 0
                     self.line.insert(0, cover)
@@ -294,7 +317,7 @@ class Covers:
         command, scratch = self.studio(), self.folder / "scratch"
         cover.tries += 1
         cover.why = ""
-        job = cover.job(self.folder, self.shift)
+        job = cover.job(self.folder, self.shift, self.style)
         proc = subprocess.Popen(
             [*command, SCRIPTS / "cover_maker.py"], env=child_env(scratch), creationflags=FLAGS, stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace")
@@ -343,8 +366,11 @@ class Covers:
     def _hear(self, cover, message):
         if "preview" in message:
             shown = message["preview"]
-            cover.shown = {"plan": shown["plan"], "late": shown["late"]}
-            cover.round += 1
+            with self.cond:
+                if cover in self.line:
+                    return False  # The sound has moved since then.
+                cover.shown = {"plans": shown["plans"], "late": shown["late"]}
+                cover.round += 1
         elif "percent" in message:
             if message["percent"] == cover.percent:
                 return False
@@ -376,7 +402,7 @@ class Covers:
         with suppress(OSError, ValueError):
             facts = json.loads(about.read_text("utf-8"))
             facts["cover"] = {"file": cover.out.name, "sound_ms": self.shift, "check": cover.check(),
-                              "plan": cover.shown and cover.shown["plan"]}
+                              "plan": cover.plan(self.style)}
             about.write_text(json.dumps(facts), "utf-8")
 
     def _clean(self, cover):
@@ -418,4 +444,4 @@ class Covers:
         else:
             text = f"Making the video, {cover.percent} %" if cover.percent else "Making the video"
         return {"key": key, "state": cover.state, "text": text, "preview": cover.round if cover.shown else 0,
-                "sound_ms": self.shift, "again": cover.why in ("space", "failed")}
+                "style": self.style, "mix": cover.mix, "sound_ms": self.shift, "again": cover.why in ("space", "failed")}

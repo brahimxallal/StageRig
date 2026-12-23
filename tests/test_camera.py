@@ -666,7 +666,7 @@ class SecureTests(PageCase):
     def test_only_the_player_gets_the_video_of_a_take(self):
         camera_ = self.turn_on()
         made = cover.Cover("k1", self.data / "Blue Moön.mp4", {})
-        made.state, made.shown = "ready", {"plan": {"keyframes": [[0, 1]]}, "late": .5}
+        made.state, made.shown = "ready", {"plans": {"studied": [{"keyframes": [[0, 1]]}]}, "late": .5}
         camera_.covers.known["k1"] = made
         made.out.write_bytes(b"0123456789")
         (self.data / "camera" / "k1.preview.mp4").write_bytes(b"abc")
@@ -704,6 +704,20 @@ class SecureTests(PageCase):
         again = camera.Camera(self.data / "camera", [self.data])
         again.open([])  # After a restart.
         self.assertEqual((again.covers.shift, again.code), (-20, camera_.code))
+
+    def test_the_player_picks_the_style_of_the_edit(self):
+        camera_ = self.turn_on()
+        made = cover.Cover("k1", self.data / "Song.mp4", {})
+        camera_.covers.known["k1"], camera_.last = made, Mock(key="k1")
+        with patch.object(camera_.covers, "_start"):
+            for style, mix, now in (("downbeats", 3, ("downbeats", 3)), ("wild", 1, ("downbeats", 3)),
+                                    ("normal", "1", ("downbeats", 3)), ("normal", 1000, ("downbeats", 3)), ("normal", 0, ("normal", 0))):
+                status, _ = self.answer("POST", "/api/perform", {"type": "coverStyle", "style": style, "mix": mix})
+                self.assertEqual((status, camera_.covers.style, made.mix), (200, *now), (style, mix))
+        self.assertEqual(self.request("POST", "/api/perform", {"type": "coverStyle", "style": "studied", "mix": 0}, who="band").status, 403)
+        again = camera.Camera(self.data / "camera", [self.data])
+        again.open([])  # After a restart.
+        self.assertEqual(again.covers.style, "normal")
 
     def test_an_update_waits_for_the_video(self):
         camera_ = self.turn_on()

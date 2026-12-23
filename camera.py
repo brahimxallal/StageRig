@@ -301,6 +301,8 @@ class Camera:
         try:
             saved = json.loads((self.folder / "camera.json").read_text("ascii"))
             self.covers.shift = int(_number(saved.get("sound_ms"), -cover.FARTHEST, cover.FARTHEST))
+            if saved.get("style") in cover.STYLES:
+                self.covers.style = saved["style"]
             if re.fullmatch(r"[\w-]{24}", saved["code"]):
                 self.code = saved["code"]
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
@@ -345,7 +347,7 @@ class Camera:
 
     def _save(self):
         _write_private(self.folder / "camera.json", json.dumps(
-            {"on": self.on, "code": self.code, "sound_ms": self.covers.shift}).encode("ascii"))
+            {"on": self.on, "code": self.code, "sound_ms": self.covers.shift, "style": self.covers.style}).encode("ascii"))
 
     def _find_place(self):
         """Windows can keep unknown apps out of the Videos folder. Then the next place has to do."""
@@ -520,6 +522,11 @@ class Camera:
             self.covers.move_sound(self.last.key, by)
             self._save()
 
+    def choose_edit(self, style, mix):
+        """Make the last video again in another style. The next takes get the same one."""
+        self.covers.choose(self.last and self.last.key, style, mix)
+        self._save()
+
     # --- The finished videos, for the phone they are posted from ---
 
     def finished(self):
@@ -561,15 +568,18 @@ class Camera:
             self._save_facts(film)
             self.changed()
 
-    def take_sound(self, key, report, ahead, have):
-        """Get the file that Live recorded, without holding anybody up. have() tells Live that it is safe here."""
+    def take_sound(self, key, report, ahead, have, lines=lambda: None):
+        """Get the file that Live recorded, without holding anybody up. have() tells Live that it is safe here.
+
+        lines() has the bar lines of a song whose bars are not those of Live.
+        """
         film = self._film(key)
         if film:
-            threading.Thread(target=self._fetch, args=(film, report, ahead, have), name="take-sound", daemon=True).start()
+            threading.Thread(target=self._fetch, args=(film, report, ahead, have, lines), name="take-sound", daemon=True).start()
 
-    def _fetch(self, film, report, ahead, have):
+    def _fetch(self, film, report, ahead, have, lines):
         try:
-            facts = cover.line_up(report, ahead)
+            facts = cover.line_up(dict(report, lines=lines()), ahead)
             facts["began"] += film.wall
         except (ValueError, KeyError, TypeError, OverflowError, ZeroDivisionError) as e:
             self.log("take-sound-place", error=type(e).__name__)

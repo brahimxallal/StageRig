@@ -685,7 +685,7 @@ class LiveSongs:
     def span(self):
         """Where the active song lies in the Arrangement."""
         song = self._active
-        return {"song": song["file"], "title": song["title"], "start": 0.0, "end": song["beats"]} if song else None
+        return {"id": song["id"], "song": song["file"], "title": song["title"], "start": 0.0, "end": song["beats"]} if song else None
 
     def _reach(self):
         """Why StageRig can't manage songs in Live right now, or an empty string."""

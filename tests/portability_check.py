@@ -94,7 +94,7 @@ def make_video(tools, home):
         time.sleep(.05)
     view = covers.view("k")
     assert view["text"] == "Video ready" and opened, view
-    assert any(zoom > 1 for _, zoom in covers.known["k"].shown["plan"]["keyframes"]), covers.known["k"].shown
+    assert any(zoom > 1 for _, zoom in covers.known["k"].plan("studied")["keyframes"]), covers.known["k"].shown
     words = subprocess.run([tools / "ffmpeg.exe", "-hide_banner", "-i", covers.file("k", "video")], stderr=subprocess.PIPE).stderr
     assert b"1080x1920" in words and b"aac" in words, words
     covers.close()

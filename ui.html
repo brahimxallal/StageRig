@@ -514,15 +514,28 @@
   .cover-play svg { width:72px; height:72px; padding:20px; border-radius:50%; background:rgba(0,0,0,.6); fill:#fff }
   .cover-play.on svg { visibility:hidden }
   .cover-place { width:calc(100% - 24px); height:40px; margin:0 12px; accent-color:var(--accent) }
+  /* The three edits. Each button draws the moves that this very take would get, and where the video is now. */
+  .cover-styles { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); flex-shrink:0; border:1px solid var(--hairline); border-width:1px 0 }
+  .cover-styles button { position:relative; min-height:64px; padding:8px 12px; border:0; background:var(--surface); color:var(--ink-2); font:500 15px/1.2 var(--font-ui); text-align:left; cursor:pointer }
+  .cover-styles button + button { border-left:1px solid var(--hairline) }
+  .cover-styles button[aria-pressed=true] { background:var(--surface-active); color:var(--ink-1); font-weight:700; box-shadow:inset 0 -3px var(--accent) }
+  .cover-styles span { display:block; position:relative; height:24px; margin-top:4px }
+  .cover-styles svg { display:block; width:100%; height:100%; overflow:visible; fill:none; stroke:var(--ink-2); stroke-width:1.5 }
+  .cover-styles button[aria-pressed=true] svg { stroke:var(--accent); stroke-width:2 }
+  .cover-styles i { display:none; position:absolute; top:-2px; bottom:-2px; left:calc(var(--at,0) * 100%); width:1px; background:var(--ink-1) }
+  .cover-styles button[aria-pressed=true] i { display:block }
+  .cover-hint { margin:0; padding:8px 12px; font-size:13px; line-height:1.3; color:var(--ink-2) }
   .cover-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:0 12px 8px }
+  #coverSave.off { opacity:.45; pointer-events:none }
   .cover-row > span:first-child { flex:1 1 100%; font-size:15px; color:var(--ink-1) }
   .cover-row .cta { min-height:48px; font-size:15px; flex:1 1 auto }
   #coverShift { flex-wrap:nowrap }
   #coverShift .cta { padding:0 4px }
   .cover-row .num { flex:0 0 72px; text-align:center }
   @media(max-height:480px) and (min-width:640px) {
-    .cover { display:grid; grid-template-columns:minmax(0,1fr) 296px; grid-template-rows:auto auto minmax(0,1fr); align-items:start }
-    .cover-room { grid-row:1 / 4; height:100%; min-height:0; overflow:hidden }
+    .cover { display:grid; grid-template-columns:minmax(0,1fr) 296px; grid-template-rows:auto auto auto auto minmax(0,1fr); align-items:start; overflow-y:auto }
+    .cover-room { grid-row:1 / 6; height:100%; min-height:0; overflow:hidden }
+    .cover-hint { display:none }
     #coverShift { max-height:100%; overflow-y:auto }
   }
   .shell.on-cover > .workspace,.shell.on-cover > .dock,.shell.on-cover > .plan-line,.shell.on-cover > .rec-panel { display:none }
@@ -651,6 +664,12 @@
       <button id="coverPlay" class="cover-play" type="button" aria-label="Play the video"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg></button>
     </div></div>
     <input id="coverPlace" class="cover-place" type="range" min="0" max="1" step="0.05" value="0" aria-label="Place in the video">
+    <div id="coverStyles" class="cover-styles" role="group" aria-label="Edit">
+      <button type="button" data-style="normal">Normal<span><svg viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true"><path vector-effect="non-scaling-stroke"/></svg><i></i></span></button>
+      <button type="button" data-style="downbeats">Downbeats<span><svg viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true"><path vector-effect="non-scaling-stroke"/></svg><i></i></span></button>
+      <button type="button" data-style="studied">Studied<span><svg viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true"><path vector-effect="non-scaling-stroke"/></svg><i></i></span></button>
+    </div>
+    <p id="coverHint" class="cover-hint"></p>
     <div class="cover-row">
       <span id="coverText" role="status"></span>
       <a id="coverSave" class="cta primary" hidden>Save video</a>
@@ -2023,7 +2042,11 @@ function updateTakeBar() {
 // This page moves in while it plays, so nobody has to wait for the finished video, which gets the same moves.
 var Cover = {
   mine: false,   // This phone started the take, so its video opens here by itself.
-  shown: '', seen: '', plan: null, from: 0, to: 0,
+  shown: '', seen: '', made: null, plan: null, from: 0, to: 0,
+  style: '', mix: 0, known: '', asking: 0,  // The edit on this phone, the last one the PC told, and taps it has not answered.
+  HINTS: {normal: 'No zoom, only a short fade at both ends.',
+    downbeats: 'Soft zooms on random downbeats. Tap for a new mix.',
+    studied: 'Slow moves, closest on the strongest downbeat.'},
   cant: '',      // The take whose camera video this phone can't show. It gets the finished one instead.
   now: function() { return app.state.camera && app.state.camera.cover || null; },
   there: function() { var c = this.now(); return Boolean(c && c.preview); },
@@ -2053,18 +2076,51 @@ var Cover = {
   load: function() {
     var c = this.now(), video = $('coverVideo'), self = this;
     var finished = c && this.cant === c.key;  // Its moves are in the picture already.
-    if (!c || !c.preview || finished && c.state !== 'ready' || this.shown === c.key + c.preview) return;
-    var mark = this.shown = c.key + c.preview, address = '/api/cover/' + c.key + '/';
-    this.plan = null;
+    var mark = c && c.key + c.preview + (finished ? c.style + c.mix : ''), address = c && '/api/cover/' + c.key + '/';
+    if (!c || !c.preview || finished && c.state !== 'ready' || this.shown === mark) return;
+    this.shown = mark;
+    this.plan = this.made = null;
     request(address + 'plan').then(function(made) {
       if (self.shown !== mark) return;
-      self.plan = finished ? {aim:[0.5, 0.5], keyframes:[[0, 1]]} : made.plan;
-      self.from = finished ? 0 : made.late + made.plan.start;
-      self.to = self.from + made.plan.end - made.plan.start;
-      $('coverPlace').max = self.to - self.from;
-      video.style.transformOrigin = self.plan.aim[0] * 100 + '% ' + self.plan.aim[1] * 100 + '%';
+      self.made = made;
+      self.finished = finished;
+      self.arrange();
       video.src = address + (finished ? 'video?n=' : 'preview?n=') + c.preview + '#t=' + self.from.toFixed(2);
     }).catch(function() { self.shown = ''; });
+  },
+  planOf: function(style) { var some = this.made.plans[style]; return some[this.mix % some.length]; },
+  // The moves of the chosen edit, for the video and as a line in every button.
+  arrange: function() {
+    var plan = this.planOf(this.style), self = this;
+    this.plan = this.finished ? {aim:[0.5, 0.5], keyframes:[[0, 1]]} : plan;
+    this.from = this.finished ? 0 : this.made.late + plan.start;
+    this.to = this.from + plan.end - plan.start;
+    $('coverPlace').max = this.to - this.from;
+    $('coverVideo').style.transformOrigin = this.plan.aim[0] * 100 + '% ' + this.plan.aim[1] * 100 + '%';
+    document.querySelectorAll('#coverStyles button').forEach(function(button) {
+      var keys = self.planOf(button.dataset.style).keyframes, long = keys[keys.length - 1][0], line = '';
+      keys.forEach(function(key, i) {
+        var x = 100 * key[0] / long, y = 22 - 100 * (key[1] - 1), old = i && keys[i - 1], from = i && 100 * old[0] / long;
+        line += i ? 'C' + [from + .4 * (x - from), 22 - 100 * (old[1] - 1), x - .4 * (x - from), y, x, y].map(function(n) { return n.toFixed(2); }).join(' ') : 'M0 ' + y;
+      });
+      button.querySelector('path').setAttribute('d', line);
+    });
+    this.draw();
+  },
+  // The phone knows the moves of every edit, so a tap shows it at once. The PC makes the finished video meanwhile.
+  pick: function(style) {
+    var c = this.now(), video = $('coverVideo'), self = this, mixes = this.made ? this.made.plans[style].length : 1;
+    if (!c || style === this.style && mixes < 2) return;
+    if (style === this.style) this.mix = (this.mix + 1) % mixes;
+    this.style = style;
+    this.asking++;
+    perform({type:'coverStyle', style:style, mix:this.mix}).then(function() { self.asking--; updateTake(); });
+    haptic(12);
+    updateTake();
+    if (!this.made || this.finished) return;
+    this.arrange();
+    video.currentTime = this.from;
+    if (video.paused) this.play();
   },
   // The picture as big as the space allows. What a move cuts off must end at its edges.
   fit: function() {
@@ -2107,7 +2163,8 @@ var Cover = {
     }
     video.style.transform = 'scale(' + Cover.zoom(second).toFixed(5) + ')';
     var plan = Cover.plan, left = Cover.to - Cover.from - second;  // The finished one has its fades in the picture already.
-    video.style.opacity = video.paused || !plan.fade_in ? 1 : Math.max(0, Math.min(1, second / plan.fade_in, left / plan.fade_out)).toFixed(3);
+    video.style.opacity = video.paused ? 1 : Math.max(0, Math.min(1, plan.fade_in ? second / plan.fade_in : 1, plan.fade_out ? left / plan.fade_out : 1)).toFixed(3);
+    $('coverStyles').style.setProperty('--at', Math.max(0, Math.min(1, second / (Cover.to - Cover.from))).toFixed(4));
     if (document.activeElement !== $('coverPlace') || !video.paused) $('coverPlace').value = second;
     if (!video.paused) requestAnimationFrame(Cover.draw);
   },
@@ -2118,11 +2175,24 @@ var Cover = {
       this.seen = c.key;
       if (!open && !$('backdrop').classList.contains('open')) { this.open(); open = true; }
     }
+    if (c && !this.asking && this.known !== c.style + c.mix) {  // Another phone may have picked it.
+      this.known = c.style + c.mix;
+      this.style = c.style;
+      this.mix = c.mix;
+      if (this.made && !this.finished) this.arrange();
+    }
     if (open) this.load();
+    document.querySelectorAll('#coverStyles button').forEach(function(button) {
+      button.setAttribute('aria-pressed', String(button.dataset.style === Cover.style));
+    });
+    setText('coverHint', this.HINTS[this.style] || '');
     var wait = c && this.cant === c.key && c.state !== 'ready';
     setText('coverText', (wait && c.state !== 'failed' ? 'This phone can’t show the camera’s video. The finished one opens here. ' : '') + (c ? c.text : ''));
     $('coverPlay').hidden = Boolean(wait);
-    $('coverSave').hidden = !c || c.state !== 'ready';
+    var ready = Boolean(c) && c.state === 'ready' && !this.asking;
+    $('coverSave').hidden = !c || c.state === 'failed';
+    $('coverSave').classList.toggle('off', !ready);
+    $('coverSave').setAttribute('aria-disabled', String(!ready));
     $('coverSave').classList.toggle('primary', phase !== 'review' && phase !== 'playing');  // First comes Keep or Redo.
     if (c) $('coverSave').href = '/api/cover/' + c.key + '/video?save';
     $('coverAgain').hidden = !c || !c.again;
@@ -2135,6 +2205,8 @@ $('coverVideo').onloadedmetadata = window.onresize = function() {
   if (this === $('coverVideo') && !this.videoWidth) return Cover.fail();
   if (!$('cover').hidden) Cover.fit();
 };
+// A phone that is turned tells its new size before the page has it.
+if (window.ResizeObserver) new ResizeObserver(function() { if (!$('cover').hidden) Cover.fit(); }).observe($('coverView').parentNode);
 $('coverVideo').onerror = function() { if (this.error && this.error.code !== 2) Cover.fail(); };  // 2 is the network.
 $('coverVideo').onplay = $('coverVideo').onpause = function() {
   var on = !$('coverVideo').paused;
@@ -2154,6 +2226,10 @@ $('coverSync').onclick = function() {
   $('coverShift').hidden = !$('coverShift').hidden;
   this.setAttribute('aria-expanded', String(!$('coverShift').hidden));
   Cover.fit();
+};
+$('coverStyles').onclick = function(event) {
+  var button = event.target.closest('button');
+  if (button) Cover.pick(button.dataset.style);
 };
 $('soundEarlier').onclick = function() { perform({type:'coverSound', ms:-10}); };
 $('soundLater').onclick = function() { perform({type:'coverSound', ms:10}); };

@@ -65,147 +65,115 @@ def play(notes, seconds=None):
 
 @unittest.skipUnless(np, "Optional Studio dependency")
 class PlanTests(unittest.TestCase):
-    def made(self, notes, sound=None, seen=True, **more):
+    SONGS = {  # Where the bars are, and what is played: steady, sparse, a waltz, slow, very fast, without a metronome.
+        "steady": (BARS, groove(3, 40)),
+        "chords": (BARS, [[4 * n, p, 70, 3.8] for n in range(10) for p in (48, 55, 60, 64)]),
+        "waltz": ([1.06 * n for n in range(80)], groove(0, 60, .353)),
+        "slow": ([4.8 * n for n in range(20)], groove(0, 50, 1.2)),
+        "short": (BARS, groove(0, 7)),
+        "long": (BARS, groove(0, 110)),
+        "free": ([], [[n * 1.37 + .3 * (n % 3), 60 + n % 7, 60 + 9 * (n % 5), 1] for n in range(24)]),
+        "one note": (BARS, [[1, 60, 90, 6]]),
+    }
+
+    def made(self, notes, sound=None, seen=True, bars=BARS, **more):
         sound = play(notes) if sound is None else sound
-        plan = cover_plan.plan(sound, RATE, notes if seen else [], BARS, **more)
+        plans = cover_plan.plans(sound, RATE, notes if seen else [], bars, **more)
+        json.dumps(plans, allow_nan=False)
+        self.assertEqual((list(plans), len(plans["normal"]), len(plans["studied"])), (list(cover.STYLES), 1, 1))
+        self.assertTrue(1 <= len(plans["downbeats"]) <= cover_plan.MIXES)  # A short take has fewer places to move.
+        return plans
+
+    def arrivals(self, plan):
+        """[(second of the sound, zoom)] for every place where the picture stops coming closer."""
         keys = plan["keyframes"]
-        self.assertEqual((keys[0], keys[-1][1]), ([0.0, 1.0], 1))
-        times = [k[0] for k in keys]
-        self.assertEqual(times, sorted(set(times)))
-        self.assertAlmostEqual(times[-1], plan["end"] - plan["start"], delta=.01)
-        json.dumps(plan, allow_nan=False)
-        return plan
+        return [(round(b[0] + plan["start"], 3), b[1]) for a, b, c in zip(keys, keys[1:], [*keys[2:], keys[-1]])
+                if b[1] > a[1] and c[1] <= b[1]]
 
-    def pushes(self, plan):
-        """[(second it arrives, zoom, seconds it takes)] for every way in, in seconds of the sound."""
-        keys = plan["keyframes"]
-        return [(round(b[0] + plan["start"], 2), b[1], round(b[0] - a[0], 2)) for a, b in zip(keys, keys[1:]) if b[1] > a[1]]
+    def test_every_style_is_gentle_and_goes_to_the_middle_in_any_song(self):
+        for name, (bars, notes) in self.SONGS.items():
+            for style, some in self.made(notes, bars=bars).items():
+                for plan in some:
+                    keys, about = plan["keyframes"], (name, style, plan)
+                    times = [k[0] for k in keys]
+                    self.assertEqual(times, sorted(set(times)), about)
+                    self.assertEqual((keys[0], keys[-1][1], plan["aim"]), ([0.0, 1.0], 1, [.5, .5]), about)
+                    self.assertAlmostEqual(times[-1], plan["end"] - plan["start"], delta=.01)
+                    self.assertLessEqual(max(k[1] for k in keys), 1.2, about)
+                    for (a, low), (b, high) in zip(keys, keys[1:]):
+                        self.assertLess(abs(high - low) / (b - a), .34, about)
+                    ins = [second for second, _ in self.arrivals(plan)]
+                    self.assertGreaterEqual(min(np.diff(ins), default=9), 5, about)
 
-    def moves(self, notes, *more, **others):
-        """[(second, zoom)] of the moves on something that was played, without the opening and the slow ones."""
-        opening, *rest = self.pushes(self.made(notes, *more, **others))
-        return [(second, zoom) for second, zoom, long in rest if long < 2]
+    def test_normal_has_only_two_small_fades(self):
+        for bars, notes in self.SONGS.values():
+            (plan,) = self.made(notes, bars=bars)["normal"]
+            self.assertEqual({zoom for _, zoom in plan["keyframes"]}, {1})
+            self.assertTrue(0 < plan["fade_in"] <= .5 and .5 <= plan["fade_out"] <= 1, plan)
 
-    def test_it_opens_on_the_hands_with_the_first_note_and_goes_wide_with_a_later_one(self):
+    def test_chance_picks_downbeats_and_every_mix_is_another_one(self):
         notes = groove(3, 40)
+        mixes = self.made(notes)["downbeats"]
+        self.assertEqual(len(mixes), cover_plan.MIXES)
+        for plan in mixes:
+            some = self.arrivals(plan)
+            self.assertGreaterEqual(len(some), 2, plan)
+            wide = [k[0] + plan["start"] for a, k in zip(plan["keyframes"], plan["keyframes"][1:]) if k[1] == 1 < a[1]]
+            for second in [s for s, _ in some] + wide:
+                self.assertAlmostEqual(second % 2, 0, delta=.002)
+            self.assertTrue(all(1.08 <= zoom <= 1.16 for _, zoom in some), some)
+        self.assertEqual(len({str([s for s, _ in self.arrivals(plan)]) for plan in mixes}), len(mixes))
+        self.assertEqual(mixes, self.made(notes)["downbeats"])  # What the phone shows is what the video gets.
+
+    def test_studied_moves_from_the_first_picture_and_arrives_on_a_downbeat(self):
+        (plan,) = self.made(groove(3, 40))["studied"]
+        self.assertEqual(plan["fade_in"], 0)
+        self.assertAlmostEqual(plan["start"], 2.85, delta=.06)
+        self.assertGreater(cover_plan.zoom_at(plan["keyframes"], .8), 1.005)
+        first, zoom = self.arrivals(plan)[0]
+        self.assertAlmostEqual(first % 2, 0, delta=.002)
+        self.assertTrue(first - plan["start"] <= 3 and zoom == 1.12, plan)
+        (slow,) = self.made(self.SONGS["slow"][1], bars=self.SONGS["slow"][0])["studied"]
+        self.assertLessEqual(self.arrivals(slow)[0][0] - slow["start"], 3)  # Its second bar comes too late, a note doesn't.
+
+    def test_studied_is_closest_on_the_strongest_downbeat(self):
         for seen in (True, False):
-            plan = self.made(notes, seen=seen)
-            at = [cover_plan.zoom_at(plan["keyframes"], s - plan["start"]) for s in (2.9, 3.08, 4.1, 6)]
-            self.assertEqual((at[0], at[3]), (1, 1))
-            self.assertTrue(at[1] == at[2] > 1.4, at)
-            wide = next(k[0] for k in plan["keyframes"][2:] if k[1] == 1) + plan["start"]
-            self.assertLess(min(abs(n[0] - wide) for n in notes), .04)
+            notes = groove(0, 24, velocity=55) + groove(24, 40, velocity=105)
+            (plan,) = self.made(notes, seen=seen)["studied"]
+            some = self.arrivals(plan)
+            self.assertIn((24, 1.2), some)
+            self.assertTrue(all(zoom < 1.2 for second, zoom in some if second != 24), some)
 
-    def test_a_first_note_at_the_very_start_is_not_missed(self):
-        for notes in ([[.02 + 4 * n, p, 70, 3.8] for n in range(10) for p in (48, 55, 60)], groove(.02, 40)):
-            plan = self.made(notes)
-            self.assertGreater(cover_plan.zoom_at(plan["keyframes"], .1), 1.4)
-            self.assertEqual(cover_plan.zoom_at(plan["keyframes"], 3.5), 1)
-
-    def test_steady_playing_gets_only_slow_moves(self):
-        chords = [[4 * n, p, 70, 3.8] for n in range(10) for p in (48, 55, 60, 64)]
-        for notes, seen in ((groove(0, 40), True), (groove(0, 40, .125, 95), True), (chords, True), (groove(0, 40), False)):
-            _, *rest = self.pushes(self.made(notes, seen=seen))
-            self.assertTrue(rest, "The picture never moves")
-            for _, zoom, long in rest:
-                self.assertTrue(long >= 8 and zoom <= 1.16, rest)
-
-    def test_a_run_is_close_from_its_first_note_until_it_lands(self):
-        notes = without(groove(0, 40), 15, 16) + run(15)
-        plan = self.made(notes)
-        at = [cover_plan.zoom_at(plan["keyframes"], s - plan["start"]) for s in (14.7, 15.05, 15.9, 17.4)]
-        self.assertTrue(at[1] == at[2] > 1.5 and at[0] < 1.16 and at[3] == 1, at)
-        ((_, unseen),) = self.moves(notes, seen=False)  # Without the notes it is less sure, so it moves less.
-        self.assertTrue(1.2 < unseen <= at[1])
-
-    def test_the_real_accent_counts_and_not_the_bar(self):
-        notes = without(groove(0, 40), 21.25, 21.5) + [[21.25, 79, 125, .3]]
-        ((second, zoom),) = self.moves(notes)
-        self.assertAlmostEqual(second, 21.25, delta=.02)
-        self.assertLess(next(long for s, z, long in self.pushes(self.made(notes)) if s == second), .2)
-
-    def test_only_the_biggest_moment_gets_the_deepest_move(self):
-        notes = without(without(groove(0, 40), 14.25, 14.5), 27, 28) + [[14.25, 72, 112, .3]] + run(27)
-        (_, small), (second, big) = self.moves(notes)
-        self.assertTrue(second < 27.1 and 1.2 <= small <= 1.4 and big > 1.6, (small, second, big))
-        # A soft entry can count for more, but that is no reason to leave the deepest move out.
-        moves = [{"kind": kind, "score": score, "from": at - .1, "in": at, "out": at + .5, "to": at + .6}
-                 for kind, score, at in (("entrance", 3, 10), ("accent", 2, 20), ("accent", 2, 26))]
-        cover_plan._biggest(moves, 26.8)
-        self.assertEqual([m.get("big", False) for m in moves], [False, True, False])
-        moves[0]["kind"], moves[0]["to"] = "accent", 10.6
-        cover_plan._biggest(moves[:1], 10.8)
-        self.assertEqual(moves[0]["to"], 10.8)  # Wide again before the picture fades out.
-
-    def test_a_soft_entry_after_silence_beats_the_fast_part(self):
-        notes = groove(0, 14, .125, 95) + [[20, 72, 45, 1.5], [21.5, 74, 50, 1.5], [23, 76, 48, 2]] + groove(26, 40)
-        moves = self.moves(notes)
-        self.assertTrue(moves and all(20 < second < 23.5 for second, _ in moves), moves)
-
-    def test_the_same_run_again_and_again_gets_smaller(self):
-        notes = groove(0, 40)
-        for start in (7, 15, 23, 31):
-            notes = without(notes, start, start + 1) + run(start, 8)
-        zooms = [zoom for _, zoom in self.moves(notes)]
-        self.assertEqual(zooms, sorted(zooms, reverse=True))
-        self.assertGreater(zooms[0] - zooms[-1], .1)
-
-    def test_a_long_build_is_one_slow_push_to_its_top_and_a_jump_in_loudness_is_not(self):
+    def test_without_a_metronome_the_moves_follow_the_strongest_notes(self):
+        rng = np.random.default_rng(5)
+        seconds = np.cumsum(rng.uniform(.5, 1.1, 40)) + 1
+        notes = [[float(s), 60, int(rng.integers(50, 120)), .4] for s in seconds]
+        plans = self.made(notes)
+        for plan in [*plans["downbeats"], *plans["studied"]]:
+            some = self.arrivals(plan)
+            on = sum(np.abs(seconds - second).min() < .04 for second, _ in some)
+            self.assertGreaterEqual(on, len(some) - 1, (some, seconds))  # A phrase may end with the video.
+        # A sound without clear notes can't say that the bars are wrong.
         t = np.arange(30 * RATE) / RATE
-        sound = np.sin(2 * np.pi * 220 * t) * 10 ** (np.interp(t, [0, 10, 18, 19, 30], [-26, -26, -8, -20, -22]) / 20)
-        held = [[second, pitch, 80, 28] for second, pitch in ((1, 57), (2.5, 57), (5, 57), (8, 57))]
-        _, *rest = self.pushes(self.made(held, (sound * (t > 1)).astype("f4")))
-        self.assertTrue(any(17 < second < 19 and long > 4 for second, _, long in rest), rest)
-        self.assertEqual(self.moves(groove(0, 20, velocity=40) + groove(20, 40, velocity=80), seen=False), [])
-
-    def test_two_takes_of_one_song_get_different_moves(self):
-        one = without(groove(0, 40), 15, 16) + run(15)
-        two = without(groove(0, 40), 27, 28) + run(27, 10, low=52)
-        self.assertNotEqual(self.moves(one), self.moves(two))
+        (plan,) = self.made([], (.2 * np.sin(2 * np.pi * 220 * t) * np.minimum(1, t)).astype("f4"))["studied"]
+        self.assertAlmostEqual(self.arrivals(plan)[0][0] % 2, 0, delta=.002)
 
     def test_count_in_and_silence_are_cut_and_the_last_sound_is_not(self):
         notes = groove(3, 20)
-        plan = cover_plan.plan(play(notes, 30), RATE, notes, BARS)
-        self.assertAlmostEqual(plan["start"], 2.6, delta=.06)
-        self.assertAlmostEqual(plan["end"], 20.6, delta=.3)
-        plan = cover_plan.plan(play(notes, 30), RATE, notes, BARS, range_=(5.0, 9.0))  # Only there is a picture.
+        for (plan, *_), start in zip(self.made(notes, play(notes, 30)).values(), (2.6, 2.6, 2.85)):
+            self.assertAlmostEqual(plan["start"], start, delta=.06)
+            self.assertAlmostEqual(plan["end"], 20.6, delta=.3)
+        (plan,) = self.made(notes, play(notes, 30), range_=(5.0, 9.0))["normal"]  # Only there is a picture.
         self.assertEqual((plan["start"], plan["end"]), (5, 9))
         for sound, why in ((np.zeros(RATE * 5, "f4"), "silent"), (play([[0, 60, 90, .1]], .5), "short")):
             with self.assertRaisesRegex(ValueError, why):
-                cover_plan.plan(sound, RATE)
+                cover_plan.plans(sound, RATE)
 
-    def test_it_fades_out_after_the_last_note_or_over_a_song_that_goes_on(self):
-        notes = groove(0, 30) + [[30, 48, 90, 4]]
-        plan = self.made(notes)
-        self.assertTrue(2.4 < plan["fade_out"] <= 3 and not plan["cut"], plan)
-        self.assertGreater(plan["end"] - plan["fade_out"], 30)
-        plan = self.made(notes, range_=(0, 25.0))  # The player stopped it in the middle of the song.
-        self.assertTrue(plan["fade_out"] == 3 and plan["cut"], plan)
-        self.assertEqual(cover_plan.zoom_at(plan["keyframes"], plan["end"] - plan["start"] - 3), 1)
-        sharp = self.made(groove(0, 30))
-        self.assertTrue(sharp["fade_out"] < 1 and not sharp["cut"], sharp)
-        self.assertTrue(0 < sharp["fade_in"] < .7)
-
-    def test_a_move_shows_no_more_than_the_film_can(self):
-        notes = without(groove(0, 40), 15, 16) + run(15)
-        zooms = [max(k[1] for k in self.made(notes, limit=limit)["keyframes"]) for limit in (1, .78, .4)]
-        self.assertTrue(1.8 < zooms[0] <= 2 and zooms[1] <= 1.78 and zooms[2] <= 1.4, zooms)
-
-    def test_a_move_may_come_close_but_never_misses_the_player(self):
-        notes = without(groove(0, 40), 15, 16) + run(15)
-        seconds = np.arange(42.0)
-        still = np.random.default_rng(1).integers(100, 104, (42, 54, 96)).astype("f4")
-        for places, deep in (((slice(0, 96),), True), ((slice(40, 60),), True), ((slice(0, 8),), True), ((slice(0, 6), slice(90, 96)), False)):
-            pictures = still.copy()
-            for columns in places:
-                pictures[::2, 20:40, columns] += 80
-            plan = cover_plan.plan(play(notes), RATE, notes, BARS, cover_plan.Motion(seconds, pictures))
-            self.assertTrue(all(0 <= a <= 1 for a in plan["aim"]))
-            deepest = max(k[1] for k in plan["keyframes"])
-            self.assertEqual(deepest > 1.5, deep, (places, plan["aim"], deepest))
-            left, _ = cover_plan.edges(deepest, plan["aim"])
-            middle = np.mean([(c.start + c.stop) / 192 for c in places])
-            self.assertTrue(left - .001 <= middle <= left + 1 / deepest + .001)
+    def test_a_song_that_goes_on_fades_out_within_a_second(self):
+        for some in self.made(groove(0, 30), range_=(0, 25.0)).values():
+            self.assertTrue(some[0]["cut"] and some[0]["fade_out"] == 1, some[0])
+        for some in self.made(groove(0, 30)).values():
+            self.assertTrue(not some[0]["cut"] and some[0]["fade_out"] == .6, some[0])
 
     def test_the_camera_is_even_and_only_the_notes_of_its_times_are_not(self):
         rng = np.random.default_rng(4)
@@ -226,9 +194,9 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(cover_plan.even([0, .1]), [(np.inf, 0, 0)])
 
     def test_a_long_take_is_quick_to_plan(self):
-        notes = [[n[0] + 40 * part, *n[1:]] for part in range(8) for n in groove(0, 40)]
+        notes = groove(0, 320)
         begun = time.perf_counter()
-        cover_plan.plan(play(notes), RATE, [], BARS)
+        cover_plan.plans(play(notes), RATE, [], [2.0 * n for n in range(170)])
         self.assertLess(time.perf_counter() - begun, 15)
 
 
@@ -285,7 +253,7 @@ class MakerTests(unittest.TestCase):
         notes = [[c, 60, 80, .3] for c in self.clicks] + run(7, 8, .8)
         return {"video": str(video), "sound": str(sound), "ahead": self.BEGAN - self.SOUND_BEGAN,
                 "video_rate": self.VIDEO_RATE, "sound_rate": self.SOUND_RATE, "video_seconds": seconds,
-                "width": size[0], "height": size[1], "notes": sorted(notes), "bars": BARS, "preview": str(self.folder / "k.preview.mp4"),
+                "width": size[0], "height": size[1], "notes": sorted(notes), "bars": BARS, "preview": str(self.folder / "k.preview.mp4"), "style": "studied", "mix": 0,
                 "part": str(self.folder / "k.cover"), "out": str(self.folder / "take cover.mp4"), **more}
 
     def pictures(self, path):
@@ -306,14 +274,14 @@ class MakerTests(unittest.TestCase):
         self.addCleanup(target.stop)
 
     def test_sound_picture_and_moves_fit(self):
-        self.fits()
+        self.fits("downbeats", 1)
 
     @unittest.skipIf(cover_card is None, "needs onnxruntime")
     def test_sound_picture_and_moves_fit_on_a_graphics_card(self):
         self.stand_in()
         real, used = cover_card.Card.func.move, []
         with patch.object(cover_card.Card.func, "move", lambda card, *a: used.append(1) or real(card, *a)):
-            self.fits()
+            self.fits("studied", 0)
         self.assertGreater(len(used), 300)
 
     @unittest.skipIf(cover_card is None, "needs onnxruntime")
@@ -342,12 +310,12 @@ class MakerTests(unittest.TestCase):
         self.assertEqual((len(used), self.said[-1]), (51, {"done": True}))
         self.assertGreater(len(self.pictures(job["out"])[0]), 300)
 
-    def fits(self):
-        job = self.job()
+    def fits(self, style, mix):
+        job = self.job(style=style, mix=mix)
         cover_maker.make(job)
         self.assertEqual(self.said[-1], {"done": True})
         shown = self.said[0]["preview"]
-        plan = shown["plan"]
+        plan = shown["plans"][style][mix]
         self.assertAlmostEqual(shown["late"], 2.4, delta=.001)
         self.assertFalse(Path(job["part"]).exists() or list(self.folder.glob("*.filter")))
         for path, begin in ((job["preview"], shown["late"]), (job["out"], -plan["start"])):
@@ -370,14 +338,13 @@ class MakerTests(unittest.TestCase):
         row = pictures[:, 700:720].astype(float).mean(1)[:, 120:420]
         found = ((row - 16).clip(20) - 20)
         found = (found * (np.arange(120, 420) + .5)).sum(1) / np.maximum(found.sum(1), 1)
-        self.assertLess(pictures[0].max(), 40)  # It comes out of the dark, and goes back into it.
+        self.assertEqual(pictures[0].max() < 40, style != "studied")  # Out of the dark, or there at once.
         self.assertLess(pictures[-1].max(), 40)
         for time_, x in zip(times, found):
             if not plan["fade_in"] <= time_ <= times[-1] - plan["fade_out"]:
                 continue  # Too dark to measure.
             zoom = cover_plan.zoom_at(plan["keyframes"], time_)
-            left, _ = cover_plan.edges(zoom, plan["aim"])
-            self.assertAlmostEqual(x, (line - left) * zoom * 1080, delta=1)
+            self.assertAlmostEqual(x, (.5 + (line - .5) * zoom) * 1080, delta=1)
 
     def test_every_picture_is_shown_once_and_for_the_same_time(self):
         # An iPhone notes the time of a picture up to 11 ms early or late. By those notes a third of them went missing.
@@ -402,11 +369,11 @@ class MakerTests(unittest.TestCase):
             self.assertLess(np.abs(np.diff(times[20:300]) - 1 / 30).max(), .001)
 
     def test_an_upright_picture_fills_the_video_and_loud_sound_is_not_broken(self):
-        job = self.job(size=(180, 320), loud=.999, notes=[])
+        job = self.job(size=(180, 320), loud=.999, notes=[], style="normal")
         cover_maker.make(job)
         _, pictures = self.pictures(job["out"])
         self.assertEqual(pictures.shape[1:], (1920, 1080))
-        self.assertGreater(pictures[11, 5, 260:300].max(), 180)  # At the end of the fade, still wide.
+        self.assertGreater(pictures[20, 5, 260:300].max(), 180)  # After the fade, and still wide.
         data = np.frombuffer(self.ffmpeg("-i", job["out"], "-f", "f32le", "-").stdout, "<f4")
         self.assertLess(np.abs(data).max(), 1)
 
@@ -444,8 +411,14 @@ class MakerTests(unittest.TestCase):
         data = Path(job["preview"]).read_bytes()
         self.assertLess(0, data.find(b"moov"))
         self.assertLess(data.find(b"moov"), data.find(b"mdat"))
-        motion = cover_maker.look(job)
-        self.assertEqual(len(motion.seconds), job["video_seconds"] - 1)  # One picture a second, and what changed between them.
+
+    def test_another_style_needs_no_new_preview(self):
+        job = self.job()
+        plan = {"start": 1, "end": 3, "fade_in": .3, "fade_out": .6, "cut": True, "aim": [.5, .5], "keyframes": [[0, 1.0], [2, 1.0]]}
+        cover_maker.make(dict(job, plan=plan))
+        self.assertEqual((self.said[-1], any("preview" in one for one in self.said)), ({"done": True}, False))
+        self.assertFalse(Path(job["preview"]).exists())
+        self.assertEqual(len(self.pictures(job["out"])[0]), 60)
 
     def test_a_graphics_card_is_used_only_if_it_is_right(self):
         job = {"video": "v"}
@@ -508,7 +481,7 @@ import json, os, sys, time
 job = json.loads(sys.stdin.readline())
 folder = os.path.dirname(job["preview"])
 with open(os.path.join(folder, "runs.txt"), "a") as out:
-    out.write(json.dumps([os.path.basename(job["video"]), round(job["ahead"], 3)]) + "\\n")
+    out.write(json.dumps([os.path.basename(job["video"]), round(job["ahead"], 3), job["style"], job["plan"]]) + "\\n")
 with open(os.path.join(folder, "careful.txt"), "a") as out:
     out.write(str(job["careful"]) + " ")
 try:
@@ -520,8 +493,9 @@ open(os.path.join(folder, "todo.txt"), "w").write("\\n".join(todo))
 def say(**m): print(json.dumps(m), flush=True)
 if now == "crash": sys.exit(3)
 if now in ("space", "silent"): say(error=now); sys.exit()
-open(job["preview"], "w").write("preview")
-say(preview={"plan": {"keyframes": [[0, 1]]}, "late": 2.5})
+if not job["plan"]:
+    open(job["preview"], "w").write("preview")
+    say(preview={"plans": {"normal": ["n"], "downbeats": ["a", "b", "c"], "studied": ["s"]}, "late": 2.5})
 if now == "slow":
     for n in range(200): say(percent=n // 3); time.sleep(.05)
 if now == "hang": time.sleep(60)
@@ -681,10 +655,38 @@ class CoversTests(unittest.TestCase):
         self.until(lambda: self.covers.view("k1")["preview"] == 2)
         self.covers.move_sound("k1", -10)  # While it still makes the last one.
         self.state("ready")
-        self.assertEqual([ahead for _, ahead in self.runs()], [-2, -2.03, -2.02])
+        self.assertEqual([ahead for _, ahead, *_ in self.runs()], [-2, -2.03, -2.02])
+        self.assertEqual([plan for *_, plan in self.runs()], [None] * 3)  # What the phone shows has to be made again.
         self.assertEqual(self.covers.view("k1")["sound_ms"], 20)
         self.covers.move_sound("k1", 9999)
         self.assertEqual(self.covers.shift, cover.FARTHEST)
+
+    def test_another_style_is_shown_at_once_and_made_without_a_new_preview(self):
+        self.todo("", "", "", "slow")
+        self.add()
+        self.assertEqual(self.state("ready")["style"], "studied")
+        for style, mix in (("downbeats", 4), ("normal", 0)):
+            self.covers.choose("k1", style, mix)
+            view = self.covers.view("k1")
+            self.assertEqual((view["preview"], view["style"], view["mix"]), (1, style, mix))
+            self.assertEqual(self.covers.done, {})  # The phone it is posted from must not get the old one.
+            self.state("ready")
+            facts = json.loads((self.videos / "k1.json").read_text())
+            self.assertEqual(facts["cover"]["plan"], {"downbeats": "b", "normal": "n"}[style])
+        self.covers.choose("k1", "normal", 0)  # Nothing new.
+        self.assertEqual(self.covers.view("k1")["state"], "ready")
+        self.covers.choose("k1", "downbeats", 5)
+        self.until(lambda: "%" in self.covers.view("k1")["text"])
+        self.covers.choose("k1", "studied", 5)  # While it still makes the last one.
+        self.state("ready")
+        self.assertEqual([run[2:] for run in self.runs()],
+                         [["studied", None], ["downbeats", "b"], ["normal", "n"], ["downbeats", "c"], ["studied", "s"]])
+        self.covers.choose("k1", "normal", 0)
+        self.covers.move_sound("k1", 10)
+        self.state("ready")
+        self.assertEqual((self.covers.view("k1")["preview"], self.runs()[-1][2:]), (2, ["normal", None]))
+        self.add("k2")
+        self.assertEqual(self.state("ready", "k2")["style"], "normal")  # The next takes get the same style.
 
     def test_what_the_player_should_look_at(self):
         for n, (more, words) in enumerate((

@@ -216,9 +216,12 @@ class Performance:
     def _bar(self):
         return self.numerator * 4 / self.denominator
 
-    def _plan(self, origin):
+    def _prepared(self):
         live = getattr(getattr(self.rig, "songs", None), "live", None)
-        span = live.span() if live else None
+        return live.span() if live else None
+
+    def _plan(self, origin):
+        span = self._prepared()
         if span:  # A prepared song lies alone from bar 1, and the end of its recording is known.
             return {"name": span["title"], "start": -1.0 if origin == "playhead" else 0.0, "end": float(span["end"]),
                     "limit": -1.0, "quiet": 2.0, "sure": True}
@@ -634,8 +637,14 @@ class Performance:
         else:
             # Both clocks are the one of Windows. If they ever aren't, the way of this message is the only link.
             lag = now - float(report["now"])
-            self.rig.camera.take_sound(film, report, 0.0 if -.001 < lag < .5 else lag, have)
+            song = self._prepared()
+            self.rig.camera.take_sound(film, report, 0.0 if -.001 < lag < .5 else lag, have, lambda: self._bar_lines(song))
         return True
+
+    def _bar_lines(self, song):
+        """The bars of a prepared song that keeps its own free timing. This may read the disk."""
+        chart = song and self.rig.songs.chart(song["id"])
+        return [beat for beat, _ in chart["map"]] if chart and not chart["lock"] else None
 
     # --- Taps ---
 

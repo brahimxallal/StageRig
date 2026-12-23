@@ -35,6 +35,11 @@ class PlaceTests(unittest.TestCase):
         self.assertEqual(cover.line_up(report())["began"], 500)
         self.assertEqual(cover.line_up(report(), ahead=2)["began"], 502)
 
+    def test_the_bars_are_those_of_live_or_of_a_song_with_its_own_timing(self):
+        with_bars = report(bar=4, notes="")
+        self.assertEqual(cover.line_up(with_bars)["bars"], [.25, 2.25, 4.25, 6.25, 8.25, 10.25])
+        self.assertEqual(cover.line_up(dict(with_bars, lines=[60, 64.5, 68.25, 73, 99]))["bars"], [.5, 2.375, 4.75])
+
     def test_what_makes_no_sense_is_refused(self):
         for more in (dict(warps=[]), dict(warps=[[0, 0]]), dict(warps=[[0, 0], [0, 1]]), dict(cut=True),
                      dict(warps=[[0, 0], [1, float("nan")]]), dict(warped=False, tempo=-1), dict(times=[]),

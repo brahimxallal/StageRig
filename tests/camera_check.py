@@ -246,28 +246,29 @@ def main():
         opened = time.monotonic() - stopped
         shot(player, "player-watch")
         made = rig.camera.covers.known[film.key].shown
-        assert any(zoom > 1 for _, zoom in made["plan"]["keyframes"]), made
-        player.click("#coverPlay")
-        moved = player.evaluate("""() => new Promise(done => {
+        plan, look = made["plans"]["studied"][0], """() => new Promise(done => {
             const video = document.getElementById('coverVideo'), seen = [];
             const look = () => {
                 seen.push([video.currentTime, new DOMMatrix(getComputedStyle(video).transform).a]);
                 video.paused ? done(seen) : requestAnimationFrame(look);
             };
             look();
-        })""")
-        begin = made["late"] + made["plan"]["start"]
+        })"""
+        assert any(zoom > 1 for _, zoom in plan["keyframes"]), made
+        player.click("#coverPlay")
+        moved = player.evaluate(look)
+        begin = made["late"] + plan["start"]
         assert max(zoom for _, zoom in moved) > 1.05, moved[::20]
         for now, zoom in moved[1:-1]:  # The page draws a picture later than it reads the clock, at most.
-            right = [cover_plan.zoom_at(made["plan"]["keyframes"], now - begin - late) for late in (0, .05, .1)]
+            right = [cover_plan.zoom_at(plan["keyframes"], now - begin - late) for late in (0, .05, .1)]
             assert min(right) - .003 <= zoom <= max(right) + .003, (now - begin, zoom, right)
-        assert abs(moved[-2][0] - made["late"] - made["plan"]["end"]) < .3, moved[-2]
-        player.wait_for_selector("#coverSave", timeout=60000)
+        assert abs(moved[-2][0] - made["late"] - plan["end"]) < .3, moved[-2]
+        player.wait_for_selector("#coverSave:not(.off)", timeout=60000)
         ready = time.monotonic() - stopped
         assert player.inner_text("#coverText") == "Video ready", player.inner_text("#coverText")
         shot(player, "player-ready-video")
         width, height, seconds, light = plays(player, f"/api/cover/{film.key}/video")
-        assert (width, height) == (1080, 1920) and abs(seconds - made["plan"]["end"] + made["plan"]["start"]) < .1, seconds
+        assert (width, height) == (1080, 1920) and abs(seconds - plan["end"] + plan["start"]) < .1, seconds
         with player.expect_download() as download:
             player.click("#coverSave")
         assert download.value.suggested_filename.endswith(" cover.mp4"), download.value.suggested_filename
@@ -287,6 +288,27 @@ def main():
         phone.set_viewport_size({"width": 844, "height": 390})
         shot(phone, "video-saved")
 
+        # Another edit plays at once from its start, and the finished video follows with the same moves.
+        for tap, style in (("Normal", "normal"), ("Downbeats", "downbeats"), ("Downbeats", "downbeats")):
+            before = rig.camera.covers.known[film.key].mix
+            player.click(f"#coverStyles button:has-text('{tap}')")
+            until(lambda: rig.camera.covers.style == style, "the new style on the PC")
+            assert player.locator("#coverStyles [aria-pressed=true]").inner_text().strip() == tap
+            assert not player.evaluate("document.getElementById('coverVideo').paused")
+            assert player.locator("#coverSave.off").count() == 1  # That one is not made yet.
+        many = len(made["plans"]["downbeats"])
+        assert many == 1 or rig.camera.covers.known[film.key].mix == (before + 1) % many
+        shot(player, "player-styles")
+        plan = made["plans"]["downbeats"][rig.camera.covers.known[film.key].mix % many]
+        moved, begin = player.evaluate(look), made["late"] + plan["start"]
+        for now, zoom in moved[5:-1]:
+            right = [cover_plan.zoom_at(plan["keyframes"], now - begin - late) for late in (0, .05, .1)]
+            assert min(right) - .003 <= zoom <= max(right) + .003, (now - begin, zoom, right)
+        player.wait_for_selector("#coverSave:not(.off)", timeout=60000)
+        assert rig.camera.covers.view(film.key)["preview"] == 1
+        assert json.loads(film.path.with_suffix(".json").read_text())["cover"]["plan"] == plan
+        on_the_phone(phone, rig.camera.covers.done[film.key].out, 2)
+
         # The player hears it a little late, and gets it again with the sound moved.
         player.click("#coverSync")
         player.click("#soundEarlier")
@@ -295,7 +317,7 @@ def main():
         shot(player, "player-sync")
         until(lambda: rig.camera.covers.view(film.key)["state"] == "ready", "the video with its sound moved", 60)
         assert rig.camera.covers.view(film.key)["preview"] == 2
-        on_the_phone(phone, rig.camera.covers.done[film.key].out, 2)
+        on_the_phone(phone, rig.camera.covers.done[film.key].out, 3)
         player.set_viewport_size({"width": 844, "height": 390})
         shot(player, "player-watch-side")
         player.set_viewport_size({"width": 390, "height": 844})

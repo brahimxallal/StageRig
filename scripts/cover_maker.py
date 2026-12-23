@@ -27,8 +27,7 @@ import cover_plan
 RATE = 22050       # For listening only. The video gets the sound as Live recorded it.
 FPS = 30
 WIDE, HIGH = 1080, 1920
-SMALL = 96, 54
-ROUGH = 2          # The moves are made in a picture this much bigger than the video. The deepest needs all of it.
+ROUGH = 2          # The moves are made in a picture this much bigger than the video, or fine lines would get soft.
 CARD = ["-hwaccel", "d3d11va"] if os.name == "nt" else []  # Every graphics card that Windows knows.
 FFMPEG = Path(sys.executable).parent / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
 CALM = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)  # Live keeps the processor whenever it needs it.
@@ -77,19 +76,6 @@ def listen(job):
     if not len(sound):
         raise Failed
     return sound.mean(1), float(np.abs(sound).max())
-
-
-def look(job):
-    """One small grey picture a second. The camera makes a picture that stands alone that often, so this is quick."""
-    try:  # The other pictures aren't even read, so several of these can be decoded at once.
-        out, words = run(["-v", "info", "-discard", "nokey", "-skip_frame", "nokey", "-i", job["video"], "-an", "-fps_mode", "passthrough",
-                          "-vf", "scale=%d:%d,format=gray,showinfo" % SMALL, "-f", "rawvideo", "pipe:1"])
-    except Failed:
-        return cover_plan.Motion()  # Then nobody knows what moves, and the moves go to the middle.
-    size = SMALL[0] * SMALL[1]
-    pictures = np.frombuffer(out[:len(out) // size * size], np.uint8).reshape(-1, SMALL[1], SMALL[0])
-    times = [float(t) for t in re.findall(rb"pts_time:\s*([\d.]+)", words)][:len(pictures)]
-    return cover_plan.Motion([seconds_of(job, t) for t in times], pictures[:len(times)])
 
 
 def taken(job):
@@ -169,7 +155,8 @@ def kept(job, plan, after=0.0):
 
 def framed(plan):
     """The black around the picture, and the fades."""
-    return ["pad=%d:%d:-1:-1" % (WIDE, HIGH), "setsar=1", "format=yuv420p", "fade=t=in:d=%.2f" % plan["fade_in"],
+    return ["pad=%d:%d:-1:-1" % (WIDE, HIGH), "setsar=1", "format=yuv420p",
+            *(["fade=t=in:d=%.2f" % plan["fade_in"]] if plan["fade_in"] else []),  # FFmpeg makes one of its own from a 0.
             "fade=t=out:st=%.3f:d=%.2f" % (plan["end"] - plan["start"] - plan["fade_out"], plan["fade_out"])]
 
 
@@ -332,11 +319,12 @@ def make(job):
         except Exception as error:
             errors.append(error)
 
-    job["taken"] = taken(job)
+    plan, job["taken"] = job.get("plan"), taken(job)
     cards = [threading.Thread(target=task, args=pair) for pair in (("card", card), ("way", decoder))]
     for one in cards:
         one.start()
-    tasks = [threading.Thread(target=task, args=pair) for pair in (("sound", listen), ("motion", look), ("late", preview))]
+    # With a plan, the phone shows the take already, and the player only picked another style.
+    tasks = [threading.Thread(target=task, args=pair) for pair in (("sound", listen), ("late", preview))[:1 if plan else 2]]
     for one in tasks:
         one.start()
     for one in tasks:
@@ -344,10 +332,11 @@ def make(job):
     if errors:
         raise errors[0]
     sound, peak = results["sound"]
-    covered = seconds_of(job, 0), seconds_of(job, job["video_seconds"])
-    plan = cover_plan.plan(sound, RATE, job.get("notes") or (), job.get("bars") or (), results["motion"],
-                           min(cover_plan.DEEPEST, max(.4, job["width"] / WIDE - 1)), covered)
-    say(preview={"plan": plan, "late": round(results["late"], 4)})
+    if not plan:
+        covered = seconds_of(job, 0), seconds_of(job, job["video_seconds"])
+        plans = cover_plan.plans(sound, RATE, job.get("notes") or (), job.get("bars") or (), covered)
+        say(preview={"plans": plans, "late": round(results["late"], 4)})
+        plan = plans[job["style"]][job["mix"] % len(plans[job["style"]])]
     for one in cards:
         one.join()
     way = tuple(results["way"])
