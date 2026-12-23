@@ -343,6 +343,7 @@ class Protocol(unittest.TestCase):
             (URLError(socket.timeout()), "slow"),
             (HTTPError("https://secret.example", 403, "no", {}, io.BytesIO()), "refused"),
             (wrapped(ValueError("private")), "refused"),
+            (wrapped(ValueError("Sign in to confirm you\u2019re not a bot.")), "blocked"),
             (OSError(errno.ENOSPC, "full"), "space"),
             (KeyError("C:/Users/name"), "failed"),
         ):
@@ -385,7 +386,15 @@ class Protocol(unittest.TestCase):
             asked.clear()
             self.ask(6, text="open water", quick=True)
             self.assertEqual((asked, len(self.out.last(6)["ok"])), (["ytsearch8:open water"], 9))
-        keys = {"id", "title", "channel", "uploader", "description", "duration", "live_status"}
+            # The music search knows the recording, but not its length. The list has it, so only the mark is added.
+            song.clear()
+            self.worker.streams.clear()
+            self.ask(7, text="open water")
+            marked = self.out.last(7)["ok"]
+            self.assertEqual((len(marked), marked[0]["id"], marked[0]["title"], marked[0]["duration"], marked[0]["song"]),
+                             (9, "5", "T", 200, True))
+        keys = {"id", "title", "channel", "uploader", "description", "duration", "live_status", "view_count",
+                "channel_is_verified"}
         self.assertEqual([entry["id"] for entry in found], ["5", "0", "1", "2", "3", "4", "6", "7", "8"])
         self.assertEqual((set(found[0]), set(found[1])), (keys | {"song"}, keys))
         self.assertEqual((found[0]["title"], found[0]["channel"], found[0]["song"]), ("Open Water", "Ida, Holm", True))

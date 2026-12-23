@@ -142,6 +142,15 @@ class PureTests(unittest.TestCase):
         self.assertEqual(lib.rank("open water ida holm", [
             dict(id="s" * 11, title="Big Hit", channel="Someone", duration=200, song=True),
             dict(id="o" * 11, title="Open Water", channel="Ida Holm", duration=200)])[0]["source"], "yt:" + "o" * 11)
+        # Somebody's version on a channel of its own, and the original with its views. As YouTube answered on 2026-12-23.
+        eagles = [("n", "Hotel California \u2013 Eagles Reggae", "XANIYA - Topic", 196087, None),
+                  ("o", "Eagles - Hotel California (Official Audio)", "Eagles", 135282167, True),
+                  ("l", "Eagles - Hotel California (Live 1977) (Official Video) [HD]", "Eagles", 989631241, True)]
+        eagles = [dict(id=i * 11, title=t, channel=c, duration=390, view_count=v, channel_is_verified=s)
+                  for i, t, c, v, s in eagles]
+        for typed in ("hotel california eagles", "hotel califrnia eagels"):
+            self.assertEqual(lib.rank(typed, eagles)[0]["source"], "yt:" + "o" * 11, typed)
+        self.assertEqual(lib.rank("hotel california live", eagles)[0]["source"], "yt:" + "l" * 11)
         self.assertEqual(lib.rank("x", [{"id": "../x", "title": "x", "duration": 100},
                                         {"id": "a" * 11, "title": "x", "duration": 3600}]), [])
 

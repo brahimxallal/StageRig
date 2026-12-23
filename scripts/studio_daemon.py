@@ -109,6 +109,8 @@ def reason(error):
             return e.code
     if any(isinstance(e, OSError) and e.errno == errno.ENOSPC for e in seen):
         return "space"
+    if any("not a bot" in str(e) for e in seen):  # The site refuses this PC for now, not this recording.
+        return "blocked"
     if "HTTPError" in kinds:
         return "refused"
     if any(isinstance(e, (TimeoutError, socket.timeout)) for e in seen) or "IncompleteRead" in kinds:
@@ -211,18 +213,23 @@ class Worker:
             found = client.extract_info("ytsearch8:" + message["text"], download=False)
         if not message.get("quick"):
             music.join(max(0.0, until - time.monotonic()))
-        songs = [dict(entry, song=True) for entry in songs[:1]]
-        found = songs + [entry for entry in found.get("entries") or () if entry and entry.get("id") != (songs or [{}])[0].get("id")]
-        keys = "id", "title", "channel", "uploader", "description", "duration", "live_status", "song"
+        found = [entry for entry in found.get("entries") or () if entry]
+        for song in songs[:1]:
+            there = [entry for entry in found if entry.get("id") == song["id"]]
+            if song.get("duration") or there:  # Without its length only the mark is worth something.
+                found = [dict(there[0] if there else {}, **song, song=True)] + [e for e in found if e.get("id") != song["id"]]
+        keys = ("id", "title", "channel", "uploader", "description", "duration", "live_status", "view_count",
+                "channel_is_verified", "song")
         return [{key: entry.get(key) for key in keys if key != "song" or entry.get(key)} for entry in found][:9]
 
     def search_music(self, text, songs):
         try:
             with youtube(extract_flat=True, playlist_items="1") as client:
                 found = client.extract_info("https://music.youtube.com/search?%s#songs" % urlencode({"q": text}), download=False)
-            info = self.find(next(iter(found["entries"]))["id"])  # Its download needs the same answer.
+            songs.append({"id": next(iter(found["entries"]))["id"]})
+            info = self.find(songs[0]["id"])  # Its download needs the same answer.
             artist = ", ".join(info.get("artists") or ()) or info.get("channel")
-            songs.append(dict(info, title=info.get("track") or info["title"], channel=artist))
+            songs[0] = dict(info, title=info.get("track") or info["title"], channel=artist)
         except Exception:
             pass
 

@@ -41,6 +41,7 @@ WHY = {
     "not_found": ("Nothing found. Add the artist, or paste a link.", ""),
     "too_long": ("This recording is too long. Choose a shorter one.", ""),
     "refused": ("This recording can't be downloaded. Choose another version.", ""),
+    "blocked": ("YouTube refuses this PC right now. Wait a while, then tap Try again.", "retry"),
     "damaged": ("A download was damaged. Tap Try again.", "retry"),
     "start": ("The download tools don't start on this PC. Restart the PC, then tap Try again.", "retry"),
     "slow": ("The download stopped. Tap Try again.", "retry"),
