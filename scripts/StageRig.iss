@@ -39,6 +39,8 @@ Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"
 ; An update doesn't bring back a shortcut that the player deleted.
 Name: "{userprograms}\StageRig"; Filename: "{app}\StageRig.exe"; Check: not IsUpdate
 Name: "{userdesktop}\StageRig"; Filename: "{app}\StageRig.exe"; Check: not IsUpdate
+; For people who want to look around before they open Live.
+Name: "{userprograms}\StageRig demo"; Filename: "{app}\StageRig.exe"; Parameters: "--demo"; Check: not IsUpdate
 
 [Run]
 Filename: "{app}\StageRig.exe"; Flags: nowait skipifsilent

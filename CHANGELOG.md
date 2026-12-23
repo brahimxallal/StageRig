@@ -4,6 +4,8 @@
 
 ### New
 - Windows installer. It upgrades version 1, keeps your rig and needs no administrator rights.
+- The window on the PC shows the three steps in Live until it is connected. They are needed once.
+- **StageRig demo** in the Start menu, to try everything without Live.
 - Jump between Live's locators from the phone, with your own order and chord notes.
 - Read-only band view with its own QR code.
 - Pairing with an address and a 6-digit PIN, for phones that can't scan.

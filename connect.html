@@ -47,7 +47,8 @@ button:focus-visible,a:focus-visible,summary:focus-visible,select:focus-visible 
 #version { color:#b6bcc6 }
 #camera { min-width:0 }
 #steps { text-align:left; margin:16px 0 0; padding-left:22px; color:#4d4d49; font-size:14px }
-#steps li { margin-top:6px }
+#steps li, #first li { margin-top:6px }
+#first { margin:8px 0 0; padding-left:22px; font-size:15px }
 #camOn,#camOff { margin-top:16px }
 #camOn { background:#141517; color:#fff; border-color:#141517 }
 #camLines { list-style:none; margin:10px 0 0; padding:0; font-size:14px; color:#b6bcc6 }
@@ -113,7 +114,13 @@ details { border-bottom:1px solid #373b42; padding:4px 0 }
     </section>
     <section class="checks" aria-label="Setup">
       <h1 id="headline" role="status">Checking your setup…</h1>
-      <div class="row" id="liveRow"><h2 id="live">Ableton Live</h2><p id="guidance"></p><button id="openLive" hidden></button></div>
+      <div class="row" id="liveRow"><h2 id="live">Ableton Live</h2><p id="guidance"></p>
+        <ol id="first" hidden>
+          <li>Open Ableton Live. If it was open while you installed StageRig, close it and open it again.</li>
+          <li>In Live, open Settings and choose Tempo &amp; MIDI. In some versions it is called Link, Tempo &amp; MIDI.</li>
+          <li>Under Control Surface, choose AbletonOSC in an empty row.</li>
+        </ol>
+        <button id="openLive" hidden></button></div>
       <div class="row" id="oscRow"><h2 id="osc">AbletonOSC</h2><p id="library"></p>
         <button id="fix" hidden>Check again</button></div>
       <div class="row" id="netRow"><h2 id="route">Network</h2><p id="netStatus"></p>
@@ -291,7 +298,8 @@ function display(h) {
   $('guidance').textContent = on ? (h.tracks ? h.tracks + ' instruments across ' + h.buses + (h.buses === 1 ? ' input.' : ' inputs.') :
     'Add a MIDI instrument in Live. Pads appear automatically.') :
     osc.status === 'live_running' ? 'Live is open. Save your set, then close it.' :
-    'Open Live. In Settings → MIDI, choose AbletonOSC in an empty Control Surface slot once. StageRig reconnects automatically.';
+    osc.ok ? 'You do this only once. This window changes by itself when Live is connected.' : '';
+  $('first').hidden = on || h.demo || !osc.ok || osc.status === 'live_running';
   $('oscRow').classList.toggle('ok', osc.ok);
   $('osc').textContent = h.demo ? 'Live is untouched' : 'AbletonOSC' + (h.bridge ? ' connected' : osc.status === 'live_running' ? ' update is waiting' : osc.ok ? ' installed' : ' needs attention');
   $('library').textContent = h.demo ? 'Changes stay in this session.' :
