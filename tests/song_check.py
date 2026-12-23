@@ -38,9 +38,10 @@ def sine(note, t):
 
 
 def fixture():
+    """The song, its chords alone, its bass alone (as int16 stereo) and its bar lines in seconds."""
     bars = [0.417]
     data = np.zeros(round(RATE * 62))
-    bass = np.zeros_like(data)
+    bass, chords = np.zeros_like(data), np.zeros_like(data)
     rng = np.random.default_rng(3)
     at = bars[0]
     for i, bpm in enumerate(np.linspace(118, 124, 120)):
@@ -51,8 +52,8 @@ def fixture():
         part = slice(a, a + len(t))
         n = i // 4 % 8
         bass[part] = 0.16 * sine(roots[n], t)
-        data[part] = 0.07 * sum(sine(k, t) for k in progression[n]) * np.exp(-t * 1.8)
-        data[part] += 0.035 * sine(81 + i % 5, t)
+        chords[part] = 0.07 * sum(sine(k, t) for k in progression[n]) * np.exp(-t * 1.8)
+        data[part] = 0.035 * sine(81 + i % 5, t)
         if i % 2 == 0:
             data[part] += (
                 (0.6 if i % 4 == 0 else 0.25)
@@ -69,7 +70,7 @@ def fixture():
             np.clip(x * 30000, -32768, 32767).astype("<i2")[:, None], 2, axis=1
         )
 
-    return stereo(data + bass), stereo(bass), np.array(bars)
+    return stereo(data + chords + bass), stereo(chords), stereo(bass), np.array(bars)
 
 
 def names(chart):
@@ -79,7 +80,7 @@ def names(chart):
 
 
 if __name__ == "__main__":
-    data, bass, bars = fixture()
+    data, chords, bass, bars = fixture()
     networks = Networks("cpu", 2)
     if "--seed" in sys.argv:
         import json
@@ -103,7 +104,7 @@ if __name__ == "__main__":
     print("found again:", again["bpm"], "drift", round(again["drift"] * 1000, 1), "ms")
     assert abs(again["bpm"] - song["bpm"]) <= 0.1 and again["drift"] <= 0.015
 
-    chart, tuning, parts = chart_of(song), tuning_of(data), [data - bass, bass]
+    chart, tuning, parts = chart_of(song), tuning_of(data), [chords, bass]
     if "--stems" in sys.argv:
         import tempfile
 
