@@ -23,10 +23,11 @@ JITTER = .004                       # Seconds that a good reading may be late.
 FRAME = 1 / 30                      # A picture of the finished video. Sound and picture may be this far apart.
 SILENT = 120                        # Seconds without a word from the process that makes a video.
 FARTHEST = 500                      # Milliseconds that the player can move the sound.
-NEEDS = ("Finished videos with zooms need Studio. Enable it on the Song tab." if os.name == "nt" else
+NEEDS = ("Finished videos with zooms need the download tools. They come by themselves. The Songs tab shows how far they are."
+         if os.name == "nt" else
          "Only StageRig for Windows makes finished videos with zooms.")
 WHY = {
-    "studio": "Video saved. For the finished video with zooms, enable Studio on the PC.",
+    "studio": "Video saved. The finished video comes when the download tools are ready.",
     "none": "Video saved. Only StageRig for Windows makes the finished video.",
     "clock": "Video saved. It could not be lined up with the sound, so both files lie next to each other.",
     "silent": "Live recorded only silence.",

@@ -16,7 +16,7 @@
 - The camera films in 4K at 30 pictures a second. A phone that can't films in Full HD and says so. In a slow Wi-Fi the
   picture gets less sharp, and no picture is left out.
 - Watch the take on your phone right after Stop, with Live's sound. The picture moves in where your playing stands out.
-  With Studio, the PC makes a finished 1080 x 1920 video of it to save on your phone.
+  The PC makes a finished 1080 x 1920 video of it to save on your phone.
 - The phone follows Live: levels, sends, mute, solo and rack controls changed in Live show at once.
 - Metronome switch and Back to start, under Options on the Songs tab.
 - Send sliders show the names of your return tracks.
