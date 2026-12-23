@@ -24,8 +24,13 @@ _PARTS = (r"intro(duction|duccion|duzione)?|einleitung|vorspiel|vers(e|es|o)?|co
           r"build([- ]?up)?|rise|solo|instrumental|inst|interlude|interludio|zwischenspiel|turn(around)?|tag|vamp|"
           r"outro|nachspiel|schluss|final|finale|ending|coda|head|theme|riff|groove|([a-h][- ]?)?teil|part|section|"
           r"count([- ]?(in|off))?|click|pick[- ]?up|modulation|key change|start|begin")
-_PART = re.compile(r"^(?:\d+ ?[.)] ?)?(?:\w+ )?(?:last |final |half |double )?(?:%s)"
-                   r"(?:[\s\-.:]*(?:\d+|[a-h]|x ?\d+|\d+x|\(.*\)))*$" % _PARTS)
+# Only these may stand before a part: "Guitar solo" is one, "London Bridge" is a song.
+_BEFORE = (r"guitar|bass|drum|drums|piano|keys|keyboard|organ|synth|sax|saxophone|trumpet|trombone|horn|brass|violin|"
+           r"strings|flute|harmonica|vocal|vox|percussion|lead|rhythm|acoustic|electric|big|small|long|short|quiet|loud|"
+           r"soft|full|slow|fast|main|new|early|late|first|second|third|fourth|last|final|half|double|1st|2nd|3rd|4th|"
+           r"erste|zweite|dritte|letzte|premier|dernier|primera?|segund[ao]|ultim[ao]")
+_PART = re.compile(r"^(?:\d+ ?[.)] ?)?(?:(?:%s)[ -])*(?:%s)"
+                   r"(?:[\s\-.:]*(?:\d+|[a-h]|x ?\d+|\d+x|\(.*\)))*$" % (_BEFORE, _PARTS))
 _SHORT_PART = re.compile(r"^(?:[a-h]\d?|(?:v|c|ch|b|br|pc|int|inst|ta|tag|o|i)\d*)$")
 _OPENING = re.compile(r"^(?:\d+ ?[.)] ?)?(intro(duction|duccion|duzione)?|einleitung|vorspiel|count([- ]?(in|off))?|"
                       r"click|pick[- ]?up|start|begin)\b")

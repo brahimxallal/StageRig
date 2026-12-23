@@ -1,5 +1,6 @@
 """Synthetic controller and Live objects only. No UDP ports, hardware, or user data."""
 
+import json
 import re
 import tempfile
 import threading
@@ -10,23 +11,39 @@ from pathlib import Path
 from types import SimpleNamespace as Obj
 from unittest.mock import Mock, patch
 
+import server
 from performance import Performance
 from stagerig_bridge import attach
+
+STATUS = [1, 1, 1, 0, 0, 0]  # A bridge that can import, without transpose.
+
+
+def rig_stub(sent):
+    return Obj(
+        tempo=120, is_playing=False, connected=True, lock=threading.RLock(),
+        send_osc=lambda *message: sent.append(message),
+        last_rx_mono=time.monotonic(), last_track_sig=("Keys", "Piano"),
+        raw_tracks={0: {"arm": False}, 1: {"arm": True}},
+        device_params={(1, 0): {"names": ["Space"]}},
+        _schedule_broadcast=Mock(),
+    )
+
+
+class Clock(unittest.TestCase):
+    """time.monotonic() that only moves when a test says so."""
+
+    def setUp(self):
+        self.now = 1000.0
+        clock = patch("time.monotonic", lambda: self.now)
+        clock.start()
+        self.addCleanup(clock.stop)
 
 
 class PerformanceTests(unittest.TestCase):
     def setUp(self):
         self.sent = []
-        self.rig = Obj(
-            tempo=120, is_playing=False, connected=True, lock=threading.RLock(),
-            send_osc=lambda *message: self.sent.append(message),
-            last_rx_mono=time.monotonic(), last_track_sig=("Keys", "Piano"),
-            raw_tracks={0: {"arm": False}, 1: {"arm": True}},
-            device_params={(1, 0): {"names": ["Space"]}},
-            _schedule_broadcast=Mock(),
-        )
+        self.rig = rig_stub(self.sent)
         self.p = Performance(self.rig)
-        self.addCleanup(self.p.reset)
 
     def test_metadata_and_groups(self):
         receive = self.p.receive
@@ -72,77 +89,10 @@ class PerformanceTests(unittest.TestCase):
         for position in [None, "3", True, float("nan"), -1, 1576801]:
             with self.assertRaises(ValueError):
                 self.p.jump_section(position)
-        self.p.recording = True
+        self.p.take = "recording"
         with self.assertRaises(ValueError):
             self.p.jump_section(0)
         self.assertEqual(len(self.sent), 2)
-
-    @patch("performance.threading.Timer")
-    def test_retake_uses_original_marker_without_global_undo(self, timer):
-        self.p.receive("/live/song/get/current_song_time", [15.25])
-        self.p.perform({"type": "recordTake", "bars": 0})
-        self.assertEqual(self.p.take, "recording")
-        self.p.receive("/live/song/get/record_mode", [1])
-        self.p.receive("/live/song/get/beat", [46])
-        self.p.perform({"type": "stopTake"})
-        self.assertEqual(self.p.take, "review")
-        self.p.perform({"type": "retake", "bars": 0})
-        self.assertEqual(self.sent[-1], ("/live/song/set/current_song_time", 15.25))
-        timer.call_args.args[1]()
-        self.assertEqual(self.sent[-1], ("/live/song/get/current_song_time",))
-        self.p.receive("/live/song/get/current_song_time", [15.25])
-        self.assertEqual(self.sent[-3], ("/live/song/set/record_mode", 1))
-        self.assertEqual(self.sent[-2], ("/live/song/continue_playing",))
-        self.p.perform({"type": "stopTake"})
-        self.p.perform({"type": "keepTake"})
-        self.assertEqual(self.p.take, "idle")
-        self.assertNotIn(("/live/song/undo",), self.sent)
-        with self.assertRaises(ValueError):
-            self.p.perform({"type": "retake"})
-
-    @patch("performance.threading.Timer")
-    def test_retake_refuses_unconfirmed_or_cancelled_seek(self, timer):
-        for reason in ("wrong", "late", "panic"):
-            self.p.take = "review"
-            self.p.perform({"type": "retake", "bars": 0})
-            timer.call_args.args[1]()
-            if reason == "late":
-                self.p._record_deadline = 1.0
-                self.p.poll()
-            elif reason == "panic":
-                self.p.panic()
-            self.p.receive("/live/song/get/current_song_time", [4 if reason == "wrong" else 0])
-            self.assertNotIn(("/live/song/set/record_mode", 1), self.sent)
-            self.assertEqual(self.p.take, "idle" if reason == "panic" else "review")
-
-    @patch("performance.threading.Timer")
-    def test_delayed_start_is_cancelled_on_panic_set_switch_or_disarm(self, timer):
-        for action in ("panic", "reset", "disarm"):
-            self.p.perform({"type": "recordTake", "bars": 2})
-            delay, callback = timer.call_args.args
-            self.assertEqual(delay, 4.0)
-            self.assertEqual(self.p.take, "countIn")
-            if action == "disarm":
-                self.rig.raw_tracks[1]["arm"] = False
-            else:
-                getattr(self.p, action)()
-            callback()
-            self.assertEqual(self.p.take, "idle")
-            self.assertNotIn(("/live/song/set/record_mode", 1), self.sent)
-
-    @patch("performance.threading.Timer")
-    def test_respects_live_count_in(self, timer):
-        self.p.receive("/stagerig/status", [1, 1, 1, 1, 0, 999])
-        self.p.perform({"type": "recordTake", "bars": 2})
-        delay, callback = timer.call_args.args
-        self.assertEqual(delay, 2.0)
-        callback()
-        self.assertIn(("/live/song/set/record_mode", 1), self.sent)
-        self.p.receive("/live/song/get/record_mode", [1])
-        self.p.receive("/stagerig/status", [1, 1, 1, 1, 1, 999])
-        self.assertEqual(self.p.take, "countIn")
-        self.p.receive("/stagerig/status", [1, 1, 1, 1, 0, 999])
-        self.assertEqual(self.p.take, "recording")
 
     def test_bridge_detection_and_actions(self):
         with self.assertRaisesRegex(ValueError, "Install the StageRig bridge"):
@@ -167,63 +117,6 @@ class PerformanceTests(unittest.TestCase):
             self.assertFalse(self.p.snapshot()["importing"])
             self.assertEqual(self.p.snapshot()["performance_error"], "Import failed")
 
-    def test_clapper_prepares_a_single_frame_and_inserts_only_on_keep(self):
-        with tempfile.TemporaryDirectory() as folder, patch.object(Path, "home", return_value=Path(folder)):
-            self.p.receive("/stagerig/status", [1, 1, 1, 0, 0, 0, 1])
-            self.assertEqual(self.rig.send_slots_ok, {0: True, 1: False})
-            self.p.receive("/live/song/get/current_song_time", [16.5])
-            self.p.perform({"type": "recordTake", "bars": 0, "clapper": True})
-            path = Path(folder) / "Music/StageRig/StageRig-sync-48k.wav"
-            with wave.open(str(path)) as wav:
-                self.assertEqual(wav.getframerate(), 48000)
-                self.assertEqual(wav.getnframes(), 1600)
-            self.assertEqual(self.p.snapshot()["clap_id"], 0)
-            self.p.receive("/live/song/get/record_mode", [1])
-            self.p.receive("/live/song/get/record_mode", [1])
-            self.assertEqual(self.p.snapshot()["clap_id"], 1)
-            self.p.perform({"type": "stopTake"})
-            self.assertNotIn(("/stagerig/clapper", 16.5), self.sent)
-            self.p.perform({"type": "keepTake"})
-            self.assertEqual(self.sent[-2:], [("/stagerig/clapper", 16.5),
-                                             ("/live/song/set/current_song_time", 16.5)])
-
-    @patch("performance.threading.Timer")
-    def test_record_from_start_waits_for_live_to_move_the_playhead(self, timer):
-        self.p.receive("/live/song/get/current_song_time", [16.5])
-        self.p.perform({"type": "recordTake", "bars": 0, "from": "start"})
-        self.assertEqual(self.sent[-1], ("/live/song/set/current_song_time", 0.0))
-        self.assertNotIn(("/live/song/set/record_mode", 1), self.sent)
-        timer.call_args.args[1]()
-        self.p.receive("/live/song/get/current_song_time", [0.0])
-        self.assertIn(("/live/song/set/record_mode", 1), self.sent)
-        self.assertEqual(self.p.take, "recording")
-
-    @patch("performance.threading.Timer")
-    def test_record_from_start_is_cancelled_if_live_does_not_move(self, timer):
-        self.p.perform({"type": "recordTake", "bars": 0, "from": "start"})
-        timer.call_args.args[1]()
-        self.p.receive("/live/song/get/current_song_time", [8.0])
-        self.assertNotIn(("/live/song/set/record_mode", 1), self.sent)
-        self.assertEqual(self.p.take, "idle")
-        self.assertIn("Recording cancelled", self.p.error)
-
-    def test_keeping_a_take_returns_to_where_it_started(self):
-        self.p.receive("/live/song/get/current_song_time", [16.5])
-        self.p.perform({"type": "recordTake", "bars": 0})
-        self.p.receive("/live/song/get/record_mode", [1])
-        self.p.receive("/live/song/get/beat", [46])
-        self.p.perform({"type": "stopTake"})
-        self.p.perform({"type": "keepTake"})
-        self.assertEqual(self.sent[-1], ("/live/song/set/current_song_time", 16.5))
-        self.assertEqual(self.p.song_time, 16.5)  # Before Live reports back.
-
-    def test_back_to_start(self):
-        self.p.perform({"type": "toStart"})
-        self.assertEqual(self.sent, [("/live/song/set/current_song_time", 0.0)])
-        self.p.recording = True
-        with self.assertRaises(ValueError):
-            self.p.perform({"type": "toStart"})
-
     def test_metronome(self):
         self.p.sync()
         self.assertIn(("/live/song/start_listen/metronome",), self.sent)
@@ -235,26 +128,363 @@ class PerformanceTests(unittest.TestCase):
         self.assertFalse(self.p.snapshot()["metronome"])
 
     def test_sends_are_named_after_live_return_tracks(self):
-        handlers = {}
-        osc = Obj(_remote_addr=("127.0.0.1", 11001), add_handler=handlers.__setitem__)
-        song = Obj(return_tracks=[Obj(name="A-Reverb"), Obj(name="B-Delay"), Obj(name="C-C-Verb")])
-        attach(Obj(osc_server=osc, song=song))
         self.p.sync()
         self.assertIn(("/stagerig/return*",), self.sent)
-        self.assertTrue(self.p.receive("/stagerig/returns", list(handlers["/stagerig/returns"]([]))))
+        self.assertTrue(self.p.receive("/stagerig/returns", [1, "A-Reverb", "B-Delay", "C-C-Verb"]))
         self.assertEqual(self.p.snapshot()["send_names"], ["Reverb", "Delay", "C-Verb"])
         self.assertFalse(self.p.receive("/stagerig/returns", [0, "Live couldn't complete that action."]))
-        self.assertEqual(self.p.snapshot()["send_names"], ["Reverb", "Delay", "C-Verb"])
+        self.assertFalse(self.p.set_send_names(["A-Reverb", "B-Delay", "C-C-Verb"]))
 
-    def test_demo(self):
-        p = Performance(self.rig, demo=True)
-        self.assertEqual(p.snapshot()["key"], "D Minor")
-        p.perform({"type": "jumpLocator", "index": 2})
-        self.assertEqual(p.song_time, 48)
-        p.perform({"type": "recordTake", "bars": 0})
-        self.assertTrue(p.snapshot()["recording"])
-        p.perform({"type": "stopTake"})
-        self.assertEqual(p.take, "review")
+
+class Take(Clock):
+    """A server with a bridge that answers exactly as the real one would."""
+
+    def setUp(self):
+        super().setUp()
+        self.sent = []
+        self.rig = rig_stub(self.sent)
+        self.p = Performance(self.rig)
+        self.p.receive("/live/song/get/cue_points", ["Blue Moon", 0, "Verse", 16, "Fly", 160])
+        self.p.receive("/stagerig/status", STATUS)
+        self.clips([[0, 0.0, 128.0, 7, 0], [0, 160.0, 288.0, 8, 0]])
+        self.stat("idle", 0)
+        self.sent.clear()
+
+    def clips(self, rows, key=1, part=1, parts=1):
+        data = dict(key=key, part=part, parts=parts, clips=rows)
+        return self.p.receive("/stagerig/clips", [1, json.dumps(data)])
+
+    def stat(self, state, number, start=0.0, end=128.0, wait=0.0, message=""):
+        return self.p.receive("/stagerig/stat_take", [1, number, state, start, end, wait, message])
+
+    def tap(self, kind, **more):
+        self.assertTrue(self.p.perform({"type": kind, **more}))
+
+    def asked(self):
+        """The last request to the take, without the address and id."""
+        return [m for m in self.sent if m[0] == "/stagerig/take"][-1][2:]
+
+    def number(self):
+        return [m for m in self.sent if m[0] == "/stagerig/take"][-1][1]
+
+    def record(self, **more):
+        self.tap("recordTake", bars=more.pop("bars", 2), **more)
+        return self.number()
+
+    def review(self, **more):
+        number = self.record(**more)
+        for state in ("countIn", "recording", "playing", "review"):
+            self.stat(state, number)
+        return number
+
+
+class TakeTests(Take):
+    def test_one_tap_records_the_song_and_keep_ends_the_take(self):
+        state = self.p.snapshot()
+        self.assertEqual(state["plan"], {"song": "Blue Moon", "start": 0.0, "end": 128.0, "sure": True})
+        self.assertEqual(state["set_songs"][1], {"name": "Fly", "start": 160.0, "end": 288.0})
+        self.assertEqual((state["can_record"], state["take"], state["take_info"]), (True, "idle", None))
+        number = self.record()
+        self.assertEqual(self.asked(), ("record", 0.0, 128.0, 144.0, 2.0, 2))
+        self.assertEqual(self.p.take, "countIn")
+        self.assertTrue(self.stat("countIn", number, wait=4.0))
+        self.assertEqual(self.p.snapshot()["count_in"], 4.0)
+        self.now += 1
+        self.assertFalse(self.stat("countIn", number, wait=4.0))  # The same report, late.
+        self.assertEqual(self.p.snapshot()["count_in"], 3.0)
+        self.stat("recording", number)
+        self.assertEqual(self.p.snapshot()["take_info"],
+                         {"playing": False, "song": "Blue Moon", "start": 0.0, "end": 128.0})
+        self.stat("playing", number)
+        self.assertEqual((self.p.take, self.p.snapshot()["take_info"]["playing"]), ("review", True))
+        self.stat("review", number)
+        self.tap("replayTake")
+        self.assertEqual(self.asked(), ("replay",))
+        self.stat("playing", number)
+        self.tap("keepTake")
+        self.assertEqual(self.asked(), ("keep", 0, 0))
+        self.assertTrue(self.stat("idle", number))
+        self.assertEqual((self.p.take, self.p.snapshot()["take_info"]), ("idle", None))
+
+    def test_record_from_the_playhead_keeps_to_the_end_of_the_take(self):
+        self.p.receive("/live/song/get/current_song_time", [40.0])
+        self.review(**{"from": "playhead"})
+        record = next(m for m in self.sent if m[2:3] == ("record",))
+        self.assertEqual(record[3:5], (-1.0, 128.0))
+        self.tap("keepTake")
+        self.assertEqual(self.asked(), ("keep", 0, 1))
+
+    def test_refused_and_unanswered_requests(self):
+        self.record()
+        self.assertTrue(self.p.receive("/stagerig/take", [0, self.number(), "Stop playback first."]))
+        self.assertEqual((self.p.take, self.p.error), ("idle", "Stop playback first."))
+        self.record()
+        self.assertEqual(self.p.error, "")
+        self.now += 3.1
+        self.assertTrue(self.p.poll())
+        self.assertEqual((self.p.take, self.p.error),
+                         ("idle", "Live didn't confirm recording. Check Live and try again."))
+        first = self.review()
+        self.tap("retake", bars=0)
+        self.assertEqual(self.asked(), ("redo", 0))
+        self.p.receive("/stagerig/take", [0, self.number(), "Stop playback first."])
+        self.assertEqual((self.p.take, self.p._take_id), ("review", first))
+
+    def test_a_cancelled_redo_returns_to_the_first_take(self):
+        first = self.review()
+        self.tap("retake", bars=2)
+        second = self.number()
+        self.stat("countIn", second, wait=4.0)
+        self.tap("stopTake")
+        self.stat("review", first)
+        self.assertEqual((self.p.take, self.p._take_id), ("review", first))
+        self.assertFalse(self.stat("countIn", second, wait=4.0))  # Late.
+        self.tap("keepTake")
+        self.assertEqual(self.asked()[0], "keep")
+
+    def test_late_and_repeated_reports_change_nothing(self):
+        number = self.record()
+        self.assertFalse(self.stat("idle", 0))  # The poll answered before the request arrived.
+        self.assertEqual(self.p.take, "countIn")
+        self.stat("review", number)
+        self.assertFalse(self.stat("review", number))
+        self.assertFalse(self.stat("recording", number))
+        self.stat("idle", number)
+        step = self.p.take_step
+        for state in ("review", "recording", "playing", "countIn"):
+            self.assertFalse(self.stat(state, number))
+        self.assertEqual((self.p.take, self.p.take_step), ("idle", step))
+        for broken in ([], [1], [1, 2, "review"], [1, 2, "dancing", 0, 0, 0, ""],
+                       [1, 2, "review", float("nan"), 0, 0, ""], [0, 2, "review", 0, 0, 0, ""]):
+            self.assertFalse(self.p.receive("/stagerig/stat_take", broken))
+        for broken in ([1], [1, "{"], [1, json.dumps({"key": 9})], [1, "[1]"]):
+            self.assertFalse(self.p.receive("/stagerig/clips", broken))
+            self.assertFalse(self.p.receive("/stagerig/set", broken))
+
+    def test_a_second_tap_or_a_second_phone_does_no_harm(self):
+        step = self.p.take_step
+        self.record(step=step)
+        self.tap("recordTake", step=step)  # Same picture: ignored.
+        self.tap("stopTake", step=step)    # Record then Cancel as a double tap.
+        self.tap("recordTake")             # A phone without steps.
+        self.assertEqual(len(self.sent), 1)
+        number = self.number()
+        self.stat("recording", number)
+        self.assertGreater(self.p.take_step, step)
+        self.tap("stopTake")
+        self.tap("stopTake")
+        self.tap("stop")
+        self.assertEqual([m[2] for m in self.sent], ["record", "stop"])
+        self.stat("review", number)
+        shown = self.p.take_step
+        self.tap("keepTake", step=shown)
+        self.tap("retake", step=shown)
+        self.tap("keepTake")
+        self.assertEqual([m[2] for m in self.sent], ["record", "stop", "keep"])
+        self.stat("idle", number)
+        self.tap("keepTake")
+        self.tap("stopTake")
+        self.assertEqual(len(self.sent), 3)
+
+    def test_record_needs_an_armed_track_and_a_still_transport(self):
+        for message, change in (("Arm a track", lambda: self.rig.raw_tracks[1].update(arm=False)),
+                                ("Stop playback", lambda: setattr(self.rig, "is_playing", True)),
+                                ("count-in", lambda: None)):
+            self.rig.raw_tracks[1]["arm"], self.rig.is_playing = True, False
+            change()
+            with self.assertRaisesRegex(ValueError, message):
+                self.p.perform({"type": "recordTake", "bars": 3 if message == "count-in" else 2})
+        self.assertEqual(self.sent, [])
+
+    def test_a_recording_started_in_live_is_followed(self):
+        self.stat("recording", 0, 64.0, -1.0)
+        self.assertEqual(self.p.snapshot()["take_info"],
+                         {"playing": False, "song": "Blue Moon", "start": 64.0, "end": None})
+        self.tap("stopTake")
+        self.assertEqual(self.asked(), ("stop",))
+        self.stat("review", 0, 64.0, -1.0)
+        self.stat("recording", 0, 0.0, -1.0)
+        self.assertEqual(self.p.take, "recording")
+
+    def test_messages_are_shown_once(self):
+        number = self.record()
+        self.stat("idle", number, message="Nothing was recorded.")
+        self.assertEqual(self.p.error, "Nothing was recorded.")
+        self.p.error = ""
+        self.stat("idle", number, message="Nothing was recorded.")
+        self.assertEqual(self.p.error, "")
+
+    def test_the_flash_and_the_sync_guide(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(Path, "home", return_value=Path(folder)):
+            number = self.record(clapper=True)
+            with wave.open(str(Path(folder) / "Music/StageRig/StageRig-sync-48k.wav")) as wav:
+                self.assertEqual((wav.getframerate(), wav.getnframes()), (48000, 1600))
+            self.stat("countIn", number, wait=2.0)
+            self.assertEqual(self.p.clap_id, 0)
+            self.stat("recording", number)
+            self.stat("recording", number)
+            self.assertEqual(self.p.clap_id, 1)
+            self.stat("review", number)
+            self.tap("retake", clapper=True)
+            redo = self.number()
+            self.stat("countIn", redo)
+            self.stat("review", number)  # Cancelled: the first take still gets its guide.
+            self.tap("keepTake")
+            self.assertEqual(self.asked(), ("keep", 1, 0))
+            self.p._bridge_until = 0
+            self.stat("idle", number)
+            with self.assertRaisesRegex(ValueError, "sync guide"):
+                self.p.perform({"type": "recordTake", "clapper": True})
+
+    def test_play_back_to_start_and_setlist_send_the_place_first(self):
+        self.p.receive("/live/song/get/current_song_time", [200.0])
+        self.tap("toStart")
+        self.assertEqual((self.sent[-1][0], self.sent[-1][2]), ("/stagerig/locate", 160.0))
+        self.tap("play")
+        self.assertEqual((self.sent[-1][0], self.sent[-1][2]), ("/stagerig/play", 160.0))
+        self.now += 1
+        self.tap("play")  # Live's own playhead is exact; the phone only has whole beats.
+        self.assertEqual(self.sent[-1][2], -1.0)
+        self.tap("jumpLocator", index=1)
+        self.assertEqual((self.sent[-1][0], self.sent[-1][2]), ("/stagerig/locate", 16.0))
+        self.assertEqual(self.p.song_time, 16.0)
+        self.assertFalse(self.p.receive("/live/song/get/current_song_time", [200.0]))  # Asked before the move.
+        self.assertEqual(self.p.song_time, 16.0)
+        self.p.jump_section(34.25)
+        self.assertEqual((self.sent[-1][0], self.sent[-1][2]), ("/stagerig/locate", 34.25))
+        self.assertNotIn("/live/song/continue_playing", [m[0] for m in self.sent])
+        self.rig.is_playing = True
+        self.tap("jumpLocator", index=2)  # Live keeps its launch quantization.
+        self.assertEqual(self.sent[-1], ("/live/song/cue_point/jump", 2))
+
+    def test_a_refused_move_or_play_says_why(self):
+        for kind, address in (("toStart", "/stagerig/locate"), ("play", "/stagerig/play")):
+            self.tap(kind)
+            self.assertTrue(self.p.receive(address, [0, self.p._request, f"No {kind}."]))
+            self.assertEqual(self.p.error, f"No {kind}.")
+        self.assertFalse(self.p.receive("/stagerig/play", [0, 1, "Old."]))
+
+    def test_moving_on_from_a_playing_take_locates(self):
+        number = self.record()
+        self.stat("playing", number)
+        self.rig.is_playing = True
+        self.tap("jumpLocator", index=2)
+        self.assertEqual(self.sent[-1][0], "/stagerig/locate")
+
+    def test_record_armed_in_live_while_stopped_does_not_block_play(self):
+        self.p.receive("/live/song/get/record_mode", [1])
+        self.tap("play")
+        self.assertEqual(self.sent[-1][0], "/stagerig/play")
+
+    def test_stop_and_panic(self):
+        self.tap("stop")
+        self.assertEqual(self.sent, [("/live/song/stop_playing",)])
+        number = self.record()
+        self.tap("stop")
+        self.assertEqual(self.asked(), ("stop",))
+        self.p.panic()
+        self.assertIn(("/stagerig/panic", 1), self.sent)
+        self.assertFalse(self.stat("recording", number))
+        self.assertEqual(self.p.take, "idle")
+
+    def test_a_quiet_live_or_sync_live_does_not_lose_the_take(self):
+        number = self.record()
+        self.stat("recording", number)
+        self.now += 11
+        self.p.reset()
+        self.assertEqual((self.p.take, self.p.snapshot()["can_record"]), ("recording", False))
+        self.assertFalse(self.p.poll())
+        self.stat("review", number)
+        self.assertEqual(self.p.take, "review")
+
+    def test_an_older_bridge_records_nothing_and_plays_as_before(self):
+        self.record()
+        for _ in range(3):
+            self.p.receive("/stagerig/status", STATUS)
+        self.now += 5
+        self.assertEqual((self.p.take, self.p.snapshot()["plan"]), ("idle", None))
+        with self.assertRaisesRegex(ValueError, "Close and reopen Ableton Live once"):
+            self.p.perform({"type": "recordTake"})
+        self.sent.clear()
+        for kind in ("play", "toStart", "stop"):
+            self.tap(kind)
+        self.assertEqual(self.sent, [("/live/song/continue_playing",), ("/live/song/set/current_song_time", 0.0),
+                                     ("/live/song/stop_playing",)])
+
+    def test_clips_arrive_in_parts(self):
+        rows = [[0, 0.0, 64.0, 7, 0], [0, 64.0, 96.0, 7, 0]]
+        self.assertFalse(self.clips(rows[:1], key=2, part=1, parts=2))
+        self.assertFalse(self.clips([], key=1))  # An older reading.
+        self.assertTrue(self.clips(rows[1:], key=2, part=2, parts=2))
+        self.assertEqual(self.p.clips, rows)
+        self.assertEqual(self.p.snapshot()["set_songs"][0]["end"], 96.0)
+        self.p.sync()  # A restarted Live starts counting again.
+        self.assertTrue(self.clips(rows[:1], key=1))
+
+    def test_a_new_picture_of_the_set_asks_for_the_clips(self):
+        for part in (1, 2):
+            self.assertFalse(self.p.receive("/stagerig/set", [1, json.dumps({"part": part})]))
+        self.assertEqual(self.sent, [("/stagerig/clips",)])
+        self.rig.follows = True
+        self.sent.clear()
+        self.p.poll()
+        self.assertNotIn("/live/song/get/track_data", [m[0] for m in self.sent])
+
+
+class DemoTests(Clock):
+    def setUp(self):
+        super().setUp()
+        timer = patch("demo_take.threading.Timer")
+        timer.start()
+        self.addCleanup(timer.stop)
+        self.rig = server.RigController.__new__(server.RigController)
+        self.rig.__dict__.update(vars(rig_stub([])), raw_tracks={}, device_params={}, data={})
+        self.p = self.rig.performance = Performance(self.rig, demo=True)
+        self.rig._demo_rig()
+
+    def wait(self, seconds):
+        self.now += seconds
+        self.p._demo.step()
+
+    def tap(self, kind, **more):
+        self.assertTrue(self.p.perform({"type": kind, **more}))
+
+    def test_the_whole_take_without_live(self):
+        state = self.p.snapshot()
+        self.assertEqual(state["plan"], {"song": "", "start": 0.0, "end": 128.0, "sure": True})
+        self.assertTrue(state["can_record"])
+        self.tap("jumpLocator", index=2)
+        self.assertEqual(self.p.song_time, 48)
+        self.tap("recordTake", bars=1)
+        self.assertEqual((self.p.take, self.p.song_time), ("countIn", 0.0))
+        self.assertAlmostEqual(self.p.snapshot()["count_in"], 4 * 60 / 108, 2)
+        self.wait(3)
+        self.assertEqual(self.p.take, "recording")
+        self.wait(72)  # 128 beats at 108 BPM take 71 seconds.
+        self.assertEqual((self.p.take, self.p.playing, self.p.song_time), ("review", True, 0.0))
+        self.wait(72)
+        self.assertEqual((self.p.take, self.p.playing, self.rig.is_playing), ("review", False, False))
+        self.tap("replayTake")
+        self.assertTrue(self.p.playing)
+        self.tap("stopTake")
+        self.tap("retake", bars=0)
+        self.wait(0)
+        self.tap("stopTake")
+        self.assertEqual((self.p.take, self.p.playing), ("review", True))
+        self.tap("stopTake")
+        self.tap("keepTake")
+        self.assertEqual((self.p.take, self.p.song_time), ("idle", 0.0))
+
+    def test_cancel_goes_back_and_play_and_stop_work(self):
+        self.tap("jumpLocator", index=2)
+        self.tap("recordTake", bars=2)
+        self.tap("stopTake")
+        self.assertEqual((self.p.take, self.p.song_time), ("idle", 48))
+        self.tap("play")
+        self.wait(10)
+        self.assertEqual(self.p.song_time, 66)
+        self.tap("stop")
+        self.assertFalse(self.rig.is_playing)
 
 
 def track(*devices):
@@ -306,12 +536,6 @@ class BridgeTests(unittest.TestCase):
             self.song.tracks[-1].create_audio_clip.assert_called_once_with(str(wav), 0.0)
             self.assertEqual(self.song.tempo, 120)
             self.song.tracks[0].create_audio_clip.assert_not_called()
-            guide = wav.with_name("StageRig-sync-48k.wav")
-            guide.touch()
-            self.assertEqual(self.handlers["/stagerig/clapper"]([8.0]), (1,))
-            self.song.tracks[-1].create_audio_clip.assert_called_once_with(str(guide), 8.0)
-            self.assertTrue(self.song.tracks[-1].mute)
-            self.assertEqual(self.song.tempo, 120)
 
 
 class ReceiverTests(unittest.TestCase):

@@ -93,6 +93,12 @@ class FindSongTests(unittest.TestCase):
         german = cues(("Intro", 1), ("1. Strophe", 17), ("2. Refrain", 41), ("Zwischenspiel", 73))
         self.assert_songs(german, loops(1, 97), [(1, 97)])
 
+    def test_only_known_words_may_stand_before_a_part(self):
+        for name in ("Guitar solo", "Piano intro", "Last chorus", "Drum Break", "Second Verse"):
+            self.assertEqual(locator_kind(name)[0], "section", name)
+        for name in ("London Bridge", "Burning Bridge", "Broken Drop", "Gimme Solo"):
+            self.assertEqual(locator_kind(name)[0], "title", name)
+
     def test_song_under_the_playhead(self):
         songs = find_songs(TITLES, THREE)
         for bar, start in ((1, 1), (50, 1), (82, 85), (100, 85), (260, 169)):

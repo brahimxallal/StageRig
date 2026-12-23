@@ -574,6 +574,8 @@ class RigController:
                 names=["Device On", "Tone", "Drive", "Space", "Motion"],
                 values=[1, 72, 20, 38, 8], mins=[0] * 5, maxs=[1, 127, 127, 127, 127],
             )
+        # One song from 0 to 128 for Record, on tracks the player never arms.
+        self.performance.set_clips([[track, 0.0, 128.0, track, 0] for track in (100, 101)])
         self.data["combos"] = [
             dict(id="one", name="Verse", armedNames=[names[0], names[4]]),
             dict(id="two", name="Chorus", armedNames=[names[1], names[3], names[7]]),
