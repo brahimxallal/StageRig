@@ -121,6 +121,7 @@ details { border-bottom:1px solid #373b42; padding:4px 0 }
       <div class="row" id="camRow" hidden><h2>Camera phone</h2><p id="camText"></p><p id="camNote"></p>
         <ul id="camLines"></ul>
         <video id="camVideo" controls playsinline preload="metadata" hidden></video>
+        <p id="camCant" hidden>This browser can't show the camera's 4K video. That changes nothing for your finished videos.</p>
         <button id="camTest">Test the camera</button>
         <button id="camAllow" hidden>Allow the camera phone</button></div>
       <p id="rigNotice" role="alert"></p>
@@ -207,7 +208,7 @@ function showFilm() {
   if (!cam.on) return;
   var test = cam.test, running = Boolean(test && test.state === 'running');
   $('camRow').classList.toggle('ok', cam.ready && cam.firewall_ok);
-  $('camText').textContent = cam.firewall_ok ? cam.text + (cam.ready && cam.picture ? ' ' + cam.picture + '.' : '') + ' Videos are saved in ' + cam.folder + '.' :
+  $('camText').textContent = cam.firewall_ok ? cam.text + (cam.ready && cam.picture ? ' ' + cam.picture : '') + ' Videos are saved in ' + cam.folder + '. ' + (cam.disk || '') :
     'Windows Firewall blocks the camera phone.';
   $('camAllow').hidden = cam.firewall_ok;
   $('camTest').hidden = !running && (!cam.ready || Boolean(test && test.state === 'sending'));
@@ -224,6 +225,7 @@ function showFilm() {
   var video = Boolean(test && test.video);
   if (video === $('camVideo').hidden) {
     $('camVideo').hidden = !video;
+    $('camCant').hidden = true;
     if (video) $('camVideo').src = '/api/local/camera-test.mp4?' + Date.now();
     else $('camVideo').removeAttribute('src');
   }
@@ -344,6 +346,10 @@ $('band').onclick = function() { role = 'band'; showCode(); };
 $('camera').onclick = function() { role = 'camera'; showCode(); };
 $('camOn').onclick = $('camAllow').onclick = function() { action('camera-on'); };
 $('camOff').onclick = function() { action('camera-off'); };
+// Not every PC can show HEVC. A browser then says so, or finds a video without a picture.
+$('camVideo').onerror = $('camVideo').onloadedmetadata = function(e) {
+  $('camCant').hidden = !this.getAttribute('src') || e.type !== 'error' && this.videoWidth > 0;
+};
 $('camTest').onclick = function() { action(cam.test && cam.test.state === 'running' ? 'camera-stop' : 'camera-test'); };
 $('network').onchange = showCode;
 $('copy').onclick = function() {

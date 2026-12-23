@@ -26,6 +26,8 @@ RATE = 22050       # For listening only. The video gets the sound as Live record
 FPS = 30
 WIDE, HIGH = 1080, 1920
 SMALL = 96, 54
+ROUGH = 1.5        # The moves are made in a picture this much bigger than the video. The deepest needs 1.16.
+CARD = ["-hwaccel", "d3d11va"] if os.name == "nt" else []  # Every graphics card that Windows knows.
 FFMPEG = Path(sys.executable).parent / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
 CALM = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
 IDLE = getattr(subprocess, "IDLE_PRIORITY_CLASS", 0)  # Live keeps the processor whenever it needs it.
@@ -78,8 +80,8 @@ def listen(job):
 
 def look(job):
     """One small grey picture a second. The camera makes a picture that stands alone that often, so this is quick."""
-    try:
-        out, words = run(["-v", "info", "-skip_frame", "nokey", "-i", job["video"], "-an", "-fps_mode", "passthrough",
+    try:  # The other pictures aren't even read, so several of these can be decoded at once.
+        out, words = run(["-v", "info", "-discard", "nokey", "-skip_frame", "nokey", "-i", job["video"], "-an", "-fps_mode", "passthrough",
                           "-vf", "scale=%d:%d,format=gray,showinfo" % SMALL, "-f", "rawvideo", "pipe:1"])
     except Failed:
         return cover_plan.Motion()  # Then nobody knows what moves, and the moves go to the middle.
@@ -93,10 +95,12 @@ def preview(job):
     """The camera's own pictures with Live's sound. Nothing is encoded but the sound, so it is there at once."""
     later = -job["ahead"] / job["sound_rate"]
     place = ["adelay=%d:all=1" % round(later * 1000)] if later > 0 else []
+    # A player wants to read the table of all pictures first. With room for it in front, the video is written only once.
+    table = 1_000_000 + 4000 * int(job["video_seconds"])
     run(["-v", "error", "-itsscale", "%.9f" % (job["video_rate"] / job["sound_rate"]), "-i", job["video"],
          *(["-ss", "%.4f" % -later] if later < 0 else []), "-i", job["sound"], "-map", "0:v:0", "-map", "1:a:0",
-         "-c:v", "copy", "-af", ",".join(["aresample=48000", *place]), "-c:a", "aac", "-b:a", "192k", "-ac", "2",
-         "-movflags", "+faststart", "-f", "mp4", job["preview"]])
+         "-c:v", "copy", "-af", ",".join(["aresample=48000", *place]), "-c:a", "aac", "-aac_coder", "fast",
+         "-b:a", "192k", "-ac", "2", "-moov_size", table, "-f", "mp4", job["preview"]])
     return later
 
 
@@ -108,6 +112,12 @@ def curve(keyframes):
             ramps.append("%+.4f*(0*st(1,clip(((on-1)/%d-%.3f)/%.3f,0,1))+ld(1)^3*(ld(1)*(ld(1)*6-15)+10))" % (
                 high - low, FPS, a, b - a))
     return "".join(ramps)
+
+
+def fitted(times=1.0):
+    """Scaled to fit into the video, or into that many times its size. Nothing gets bigger before the last step."""
+    size = (WIDE, HIGH) if times == 1 else ("'min(iw,%d)'" % (WIDE * times), "'min(ih,%d)'" % (HIGH * times))
+    return "scale=%s:%s:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos" % size
 
 
 def picture_filter(job, plan):
@@ -122,17 +132,39 @@ def picture_filter(job, plan):
         left, top = "W*%.3f*(1-1/%s)" % (x, zoom), "H*%.3f*(1-1/%s)" % (y, zoom)
         right, low = "%s+W/%s" % (left, zoom), "%s+H/%s" % (top, zoom)
         corners = (left, top), (right, top), (left, low), (right, low)
+        # From 4K, a deep move still shows only real pixels, and it takes a third of the time.
+        steps.append(fitted(ROUGH))
         steps.append("perspective=%s:interpolation=cubic:eval=frame:enable='%s'" % (
             ":".join("x%d='%s':y%d='%s'" % (i, a, i, b) for i, (a, b) in enumerate(corners)),
             "+".join("between(t,%.3f,%.3f)" % pair for pair in zoomed)))  # Elsewhere the picture passes untouched.
-    steps += ["scale=%d:%d:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos" % (WIDE, HIGH),
-              "pad=%d:%d:-1:-1" % (WIDE, HIGH), "setsar=1", "format=yuv420p"]
+    steps += [fitted(), "pad=%d:%d:-1:-1" % (WIDE, HIGH), "setsar=1", "format=yuv420p"]
     if plan["fade"]:
         steps.append("fade=t=out:st=%.3f:d=0.8" % max(0, long - .8))
     return ",".join(steps)
 
 
-def render(job, plan, peak):
+def decoder(job):
+    """How FFmpeg should read the video: with the graphics card, if that is right and quick here.
+
+    Both ways have to give the same pictures to the last bit, so the first seconds of this very video show whether the
+    card can be trusted. Nobody has to know which cards and drivers are good.
+    """
+    if not CARD or job.get("careful"):
+        return []
+    seen = []
+    for way in (CARD, []):
+        begun = time.monotonic()
+        try:
+            out, _ = run(["-v", "error", *way, "-i", job["video"], "-map", "0:v:0", "-frames:v", 4 * FPS,
+                          "-pix_fmt", "yuv420p", "-f", "framemd5", "-"], IDLE)
+        except Failed:
+            return []
+        seen.append((out, time.monotonic() - begun))
+    (card, took), (right, _) = seen
+    return CARD if card == right and took < 2 else []  # Twice as fast as it was filmed is never what holds the video up.
+
+
+def render(job, plan, peak, way=()):
     long = plan["end"] - plan["start"]
     sound = ["atrim=%.6f:%.6f" % (plan["start"], plan["end"]), "asetpts=PTS-STARTPTS", "aresample=48000",
              "afade=d=0.01", "afade=t=out:st=%.3f:d=0.03" % max(0, long - .03)]
@@ -142,7 +174,7 @@ def render(job, plan, peak):
     script.write_text("[0:v:0]%s[v];[1:a:0]%s[a]" % (picture_filter(job, plan), ",".join(sound)), "utf-8")
     threads = max(2, (os.cpu_count() or 2) // 2)
     process = start([
-        "-v", "error", "-progress", "pipe:1", "-i", job["video"], "-i", job["sound"], "-/filter_complex", script,
+        "-v", "error", "-progress", "pipe:1", *way, "-i", job["video"], "-i", job["sound"], "-/filter_complex", script,
         "-map", "[v]", "-map", "[a]", "-filter_threads", threads, "-threads", threads, "-c:v", "libx264",
         "-preset", "veryfast", "-crf", 19, "-maxrate", "20M", "-bufsize", "40M", "-profile:v", "high", "-g", 2 * FPS,
         "-c:a", "aac", "-b:a", "256k", "-ac", 2, "-movflags", "+faststart", "-f", "mp4", part],
@@ -201,7 +233,13 @@ def make(job):
     covered = seconds_of(job, 0), seconds_of(job, job["video_seconds"])
     plan = cover_plan.plan(sound, RATE, job.get("notes") or (), job.get("bars") or (), results["motion"], range_=covered)
     say(preview={"plan": plan, "late": round(results["late"], 4)})
-    render(job, plan, peak)
+    way = decoder(job)
+    try:
+        render(job, plan, peak, way)
+    except Failed:
+        if not way:
+            raise
+        render(job, plan, peak)
     say(done=True)
 
 

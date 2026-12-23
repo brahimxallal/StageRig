@@ -48,6 +48,27 @@ def title(page, text):
     page.wait_for_function("text => document.getElementById('title').textContent === text", arg=text, timeout=20000)
 
 
+def tried(browser, secure, code, weakness):
+    """What the page says on a phone with such a weakness, and the size it films in."""
+    context = browser.new_context(ignore_https_errors=True, viewport={"width": 844, "height": 390})
+    context.add_init_script(weakness)
+    page = context.new_page()
+    page.goto(f"{secure}/pair/{code}")
+    title(page, "Ready")
+    found = page.inner_text("#text"), server.rig.camera.told["width"], server.rig.camera.view()["text"]
+    context.close()
+    return found
+
+
+# A camera that has no 4K, and an encoder that says it can do 4K, takes the pictures and never gives one back.
+SMALL_CAMERA = """const media = navigator.mediaDevices, real = media.getUserMedia.bind(media);
+media.getUserMedia = wanted => wanted.video.width && wanted.video.width.exact === 3840 ?
+    Promise.reject(new OverconstrainedError('width')) :
+    real({video: {width: {exact: 1920}, height: {exact: 1080}}});"""
+SILENT_ENCODER = """const encode = VideoEncoder.prototype.encode;
+VideoEncoder.prototype.encode = function(frame, how) { if (frame.codedWidth < 3840) encode.call(this, frame, how); };"""
+
+
 def plays(page, path):
     """The browser opens the video and finds its size, length and a picture that is not black."""
     return page.evaluate("""async address => {
@@ -133,8 +154,15 @@ def main():
         window.wait_for_function("document.getElementById('code').naturalWidth > 0")
         shot(window, "window-code")
 
-        # The camera phone, upright and then on its side.
+        # Less than 4K is said on the phone and to the player.
         secure = f"https://127.0.0.1:{port}"
+        text, width, player_reads = tried(browser, secure, rig.camera.code, SMALL_CAMERA)
+        assert width == 1920 and "Films in Full HD" in text and "This camera can’t do 4K." in text, (text, width)
+        assert player_reads == "Camera ready. This camera can't do 4K.", player_reads
+        text, width, player_reads = tried(browser, secure, rig.camera.code, SILENT_ENCODER)
+        assert width == 1920 and "This phone can’t keep up in 4K." in text, (text, width)
+
+        # The camera phone, upright and then on its side.
         context = browser.new_context(ignore_https_errors=True, viewport={"width": 390, "height": 844})
         phone = watch(context.new_page())
         phone.goto(secure + "/")
@@ -142,6 +170,8 @@ def main():
         shot(phone, "no-code")
         phone.goto(f"{secure}/pair/{rig.camera.code}")
         title(phone, "Ready")
+        size = rig.camera.told["width"], rig.camera.told["height"]  # A slow computer may not keep up in 4K.
+        assert ("Films in 4K" in phone.inner_text("#text")) == (size == (3840, 2160)), size
         shot(phone, "ready-upright")
         phone.set_viewport_size({"width": 844, "height": 390})
         shot(phone, "ready")
@@ -228,6 +258,19 @@ def main():
         player.click("#coverClose")
         assert not player.is_visible("#cover")
 
+        # A phone that can't show what the camera made says so, and opens the finished video.
+        player.route("**/api/cover/*/preview*", lambda route: route.fulfill(status=200, content_type="video/mp4", body=b"no video"))
+        player.reload()
+        player.click("#tabSong")
+        player.click("#takeListen")
+        player.wait_for_function("(document.getElementById('coverVideo').getAttribute('src') || '').includes('/video?')")
+        player.wait_for_function("document.getElementById('coverVideo').readyState > 1")
+        player.click("#coverPlay")
+        player.wait_for_function("document.getElementById('coverVideo').currentTime > .3")
+        assert player.evaluate("document.getElementById('coverVideo').videoWidth") == 1080
+        shot(player, "player-watch-finished")
+        player.click("#coverClose")
+
         assert film.facts["skipped"] < film.facts["frames"] / 5, film.facts
         assert film.facts["pause"] < 1, film.facts
         assert film.facts["unsure"] < 0.02, film.facts
@@ -240,7 +283,7 @@ def main():
         until(lambda: rig.camera.test.state == "done", "the test video")
         window.wait_for_selector("#camVideo", timeout=8000)
         width, height, seconds, light = plays(window, "/api/local/camera-test.mp4")
-        assert (width, height) == (1920, 1080) and abs(seconds - rig.camera.test.seconds) < 0.5 and light > 0, (width, height, seconds, light)
+        assert (width, height) == size and abs(seconds - rig.camera.test.seconds) < 0.5 and light > 0, (width, height, seconds, light)
         window.locator("#camRow").scroll_into_view_if_needed()
         shot(window, "window-test")
 
@@ -258,7 +301,7 @@ def main():
         until(lambda: rig.performance.take in ("countIn", "recording"), "a take without the camera")
         browser.close()
         assert not errors, errors
-        print(json.dumps({"opened": round(opened, 1), "ready": round(ready, 1), "frames": film.facts["frames"], "skipped": film.facts["skipped"],
+        print(json.dumps({"size": size, "codec": film.facts["codec"], "opened": round(opened, 1), "ready": round(ready, 1), "frames": film.facts["frames"], "skipped": film.facts["skipped"],
                           "pause": round(film.facts["pause"], 3), "unsure": film.facts["unsure"]}))
         print("camera check passed")
         server.camera_off()

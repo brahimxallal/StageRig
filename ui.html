@@ -2023,6 +2023,7 @@ function updateTakeBar() {
 var Cover = {
   mine: false,   // This phone started the take, so its video opens here by itself.
   shown: '', seen: '', plan: null, from: 0, to: 0,
+  cant: '',      // The take whose camera video this phone can't show. It gets the finished one instead.
   now: function() { return app.state.camera && app.state.camera.cover || null; },
   there: function() { var c = this.now(); return Boolean(c && c.preview); },
   zoom: function(second) {
@@ -2049,17 +2050,18 @@ var Cover = {
   },
   load: function() {
     var c = this.now(), video = $('coverVideo'), self = this;
-    if (!c || !c.preview || this.shown === c.key + c.preview) return;
+    var finished = c && this.cant === c.key;  // Its moves are in the picture already.
+    if (!c || !c.preview || finished && c.state !== 'ready' || this.shown === c.key + c.preview) return;
     var mark = this.shown = c.key + c.preview, address = '/api/cover/' + c.key + '/';
     this.plan = null;
     request(address + 'plan').then(function(made) {
       if (self.shown !== mark) return;
-      self.plan = made.plan;
-      self.from = made.late + made.plan.start;
-      self.to = made.late + made.plan.end;
+      self.plan = finished ? {aim:[0.5, 0.5], keyframes:[[0, 1]]} : made.plan;
+      self.from = finished ? 0 : made.late + made.plan.start;
+      self.to = self.from + made.plan.end - made.plan.start;
       $('coverPlace').max = self.to - self.from;
-      video.style.transformOrigin = made.plan.aim[0] * 100 + '% ' + made.plan.aim[1] * 100 + '%';
-      video.src = address + 'preview?n=' + c.preview + '#t=' + self.from.toFixed(2);
+      video.style.transformOrigin = self.plan.aim[0] * 100 + '% ' + self.plan.aim[1] * 100 + '%';
+      video.src = address + (finished ? 'video?n=' : 'preview?n=') + c.preview + '#t=' + self.from.toFixed(2);
     }).catch(function() { self.shown = ''; });
   },
   // The picture as big as the space allows. What a move cuts off must end at its edges.
@@ -2069,6 +2071,16 @@ var Cover = {
     var size = Math.min(room.clientWidth / wide, room.clientHeight / high);
     $('coverView').style.width = Math.floor(wide * size) + 'px';
     $('coverView').style.height = Math.floor(high * size) + 'px';
+  },
+  // The camera films in 4K and HEVC, and an older phone may not know that. Some then play the sound alone.
+  fail: function() {
+    var c = this.now();
+    if (!this.plan || !c || this.cant === c.key) return;
+    this.cant = c.key;
+    this.shown = '';
+    this.plan = null;
+    $('coverVideo').removeAttribute('src');
+    updateTake();
   },
   play: function() {
     var video = $('coverVideo');
@@ -2099,7 +2111,9 @@ var Cover = {
       if (!open && !$('backdrop').classList.contains('open')) { this.open(); open = true; }
     }
     if (open) this.load();
-    setText('coverText', c ? c.text : '');
+    var wait = c && this.cant === c.key && c.state !== 'ready';
+    setText('coverText', (wait ? 'This phone can’t show the 4K video of the camera. The finished one opens here. ' : '') + (c ? c.text : ''));
+    $('coverPlay').hidden = Boolean(wait);
     $('coverSave').hidden = !c || c.state !== 'ready';
     $('coverSave').classList.toggle('primary', phase !== 'review' && phase !== 'playing');  // First comes Keep or Redo.
     if (c) $('coverSave').href = '/api/cover/' + c.key + '/video?save';
@@ -2109,7 +2123,11 @@ var Cover = {
     $('coverLine').firstElementChild.textContent = c ? c.text : '';
   }
 };
-$('coverVideo').onloadedmetadata = window.onresize = function() { if (!$('cover').hidden) Cover.fit(); };
+$('coverVideo').onloadedmetadata = window.onresize = function() {
+  if (this === $('coverVideo') && !this.videoWidth) return Cover.fail();
+  if (!$('cover').hidden) Cover.fit();
+};
+$('coverVideo').onerror = function() { if (this.error && this.error.code !== 2) Cover.fail(); };  // 2 is the network.
 $('coverVideo').onplay = $('coverVideo').onpause = function() {
   var on = !$('coverVideo').paused;
   $('coverPlay').classList.toggle('on', on);

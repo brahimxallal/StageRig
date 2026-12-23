@@ -16,6 +16,7 @@ import secrets
 import shutil
 import threading
 import time
+from contextlib import suppress
 from pathlib import Path
 
 import cover
@@ -25,12 +26,16 @@ SILENT = 8.0        # A phone that has said nothing for longer is out of reach.
 PATIENCE = 600.0    # How long the PC waits for the rest of a video.
 TEST_SECONDS = 300
 PIECE = 2 * 1024 * 1024
-ROOM = 1024 ** 3    # Bytes that must be free on the disk before filming.
-FILM_LIMIT = 8 * 1024 ** 3
+FPS = 30
+# Bytes that must be free on the disk before filming. Five minutes in 4K are 1 GB, the copy to watch at once is as big,
+# and the finished video and Live's sound come on top.
+ROOM = 4 * 1000 ** 3
+FILM_LIMIT = 16 * 1000 ** 3  # More than an hour in 4K. A camera that somebody forgot must not fill the disk.
 DAYS = 820          # Apple refuses certificates that are valid for more than 825 days.
 
 # What the player reads on the phone they play with, while the camera phone can't film.
 TROUBLE = {
+    "trying": "The camera phone tries out its camera.",
     "asking": "Tap Allow on the camera phone.",
     "denied": "The camera phone may not use its camera. Its page says what to do.",
     "taken": "Another app uses the camera. Close it on the camera phone.",
@@ -38,10 +43,10 @@ TROUBLE = {
     "hidden": "Open the StageRig page on the camera phone again.",
     "broken": "The camera stopped working. Reload the page on the camera phone.",
     "away": "The camera phone does not answer. Check its Wi-Fi and its StageRig page.",
-    "full": "The disk of the PC is almost full. Free 1 GB to film.",
+    "full": f"The disk of the PC is almost full. Free {ROOM / 1e9:.0f} GB to film.",
     "blocked": "The PC may not save videos. The StageRig window shows the folder.",
 }
-CODECS = {"avc": "H.264", "vp9": "VP9", "av1": "AV1"}
+CODECS = {"hevc": "HEVC", "avc": "H.264", "vp9": "VP9", "av1": "AV1"}
 # Why a video is shorter than its take.
 WHY = {
     "hidden": "The camera phone left the page.",
@@ -51,6 +56,13 @@ WHY = {
     "closed": "The page on the camera phone was closed.",
     "lost": "The camera phone did not come back.",
     "restart": "StageRig was started again.",
+    "long": "It was longer than the PC saves in one video.",
+}
+# Why a phone does not film in 4K at 30 pictures a second.
+LESS = {
+    "camera": "This camera can't do 4K.",
+    "phone": "The phone can't keep up in 4K.",
+    "power": "Some pictures get lost. Switch off Low Power Mode on the camera phone.",
 }
 
 
@@ -157,6 +169,47 @@ def _samples(value):
             and all(_number(n, -1e15, 1e15, None) is not None for n in s)] if isinstance(value, list) else []
 
 
+def _size_name(width, height):
+    long, short = max(width, height), min(width, height)
+    return "4K" if long >= 3840 and short >= 2160 else "Full HD" if long >= 1920 and short >= 1080 else ""
+
+
+def _boxes(file, end):
+    """(kind, where its content starts, where it ends) for each box of an MP4 file from here on."""
+    at = file.tell()
+    while at + 8 <= end:
+        file.seek(at)
+        head = file.read(16)
+        size, kind, start = int.from_bytes(head[:4], "big"), head[4:8], at + 8
+        if size == 1:
+            size, start = int.from_bytes(head[8:16], "big"), at + 16
+        if size < start - at:
+            return
+        file.seek(start)
+        yield kind, start, min(at + size, end)
+        at += size
+
+
+def look_inside(path):
+    """What the camera's file really holds: {"width", "height", "frames"}. The phone only says what it meant to send."""
+    found = {"width": 0, "height": 0, "frames": 0}
+
+    def look(file, end, deep=0):
+        for kind, start, stop in _boxes(file, end):
+            if deep < 5 and kind in (b"moov", b"trak", b"mdia", b"minf", b"stbl", b"moof", b"traf"):
+                look(file, stop, deep + 1)
+            elif kind == b"stsd":
+                file.seek(start + 8 + 32)  # The first entry, up to the size of its pictures.
+                found["width"], found["height"] = (int.from_bytes(file.read(2), "big") for _ in range(2))
+            elif kind == b"trun":
+                file.seek(start + 4)
+                found["frames"] += int.from_bytes(file.read(4), "big")
+
+    with open(path, "rb") as file:
+        look(file, os.fstat(file.fileno()).st_size)
+    return found
+
+
 class Film:
     """One video on its way from the phone to this PC."""
 
@@ -228,6 +281,7 @@ class Camera:
         self.test = None
         self.stuck = ""        # "full" or "blocked" while videos can't be saved.
         self._room_checked = -math.inf
+        self._disk = (-math.inf, "")
         self._shown = None
 
     # --- Turning on and off ---
@@ -363,6 +417,32 @@ class Camera:
             self.stuck = "full"
         elif not self.films:  # Otherwise the next piece of a video shows whether it can be saved again.
             self.stuck = ""
+
+    def _quality(self):
+        """What the phone films in, and why it is less than 4K at 30 pictures a second if it is."""
+        width, height, fps = (self.told.get(k, 0) for k in ("width", "height", "fps"))
+        if not width:
+            return "", ""
+        name = _size_name(width, height)
+        size = f"{width} × {height}"
+        why = LESS.get(self.told["limit"]) or ("" if name == "4K" else LESS["camera"])
+        if fps < FPS - 2:
+            why = why or f"The camera gives only {fps} pictures a second. More light can help."
+        return f"{name} ({size})" if name else size, why
+
+    def _disk_text(self):
+        """How much the videos take, because StageRig never deletes one."""
+        now = time.monotonic()
+        if now - self._disk[0] > 30:
+            text = ""
+            with suppress(OSError):
+                taken = sum(f.stat().st_size for f in self.videos.iterdir() if f.is_file())
+                free = shutil.disk_usage(self.videos).free
+                text = f"{_size_text(free)} are free there."
+                if taken:
+                    text = f"They take {_size_text(taken)}, and {_size_text(free)} are free. StageRig never deletes one."
+            self._disk = now, text
+        return self._disk[1]
 
     def roll(self, title="", test=False):
         """Ask the phone to film. It answers through started(key) once its first picture is in the video."""
@@ -538,7 +618,8 @@ class Camera:
                     "state": str(body["state"])[:20], "browser": str(body.get("browser", ""))[:200],
                     "width": int(_number(body.get("width"), 0, 10000)),
                     "height": int(_number(body.get("height"), 0, 10000)),
-                    "fps": round(_number(body.get("fps"), 0, 1000)), "codec": str(body.get("codec", ""))[:10]}
+                    "fps": round(_number(body.get("fps"), 0, 1000)), "codec": str(body.get("codec", ""))[:10],
+                    "limit": str(body.get("limit", ""))[:10]}
             self._note_clock(body.get("film"))
             film = self.films.get(str(body.get("rolling", "")))
             if film and film.state == "asked":
@@ -591,6 +672,9 @@ class Camera:
         film = self.films.get(key)
         if not film:
             return None
+        if film.size + len(data) > FILM_LIMIT:
+            self._cut_long(film)
+            return None
         film.heard = time.monotonic()
         film.total = max(film.total, total)  # The phone knows it once it has stopped.
         try:
@@ -601,6 +685,13 @@ class Camera:
             return film.size, self.stuck
         self.stuck = ""
         return size, ""
+
+    def _cut_long(self, film):
+        with self.cond:
+            if self.roll_key == film.key:
+                self.roll_key = None
+        film.cut = film.cut or time.monotonic()
+        self._finish(film, "long")
 
     def done(self, body):
         """The phone has sent a whole film. Returns like piece()."""
@@ -615,7 +706,8 @@ class Camera:
         numbers = {k: _number(body.get(k), 0, 1e9) for k in ("seconds", "width", "height", "frames", "skipped", "pause")}
         film.seconds = numbers["seconds"]
         film.facts = {k: int(v) if k != "seconds" and k != "pause" else v for k, v in numbers.items()}
-        film.facts.update(title=film.title, codec=str(body.get("codec", ""))[:10])
+        film.facts.update(title=film.title, codec=str(body.get("codec", ""))[:10],
+                          fps=_number(body.get("fps"), 1, 1000, FPS), sharp=round(_number(body.get("sharp"), 0, 1, 1.0), 2))
         film.start = _number(body.get("began"), -1e15, 1e15)
         self._line_up(film, _samples(body.get("clock"))[:4000])
         why = str(body.get("why", ""))
@@ -643,6 +735,7 @@ class Camera:
                 film.state = "short"
                 why = why or "error"
             film.why = why
+            self._count(film)
             if "began" not in film.facts:
                 self._line_up(film, list(film.clock.values()))
             film.took = time.monotonic() - (film.cut or time.monotonic())
@@ -655,6 +748,21 @@ class Camera:
             self._news()
         self.log("camera-film", state=film.state, why=why, seconds=round(film.seconds, 1), size=film.size)
         self.changed()
+
+    def _count(self, film):
+        """The file itself knows best what is in it."""
+        try:
+            inside = look_inside(film.path)
+        except (OSError, TypeError):
+            return
+        if inside["frames"] and inside["width"]:
+            facts, sides = film.facts, sorted((inside["width"], inside["height"]))
+            if facts.get("width", 1) >= facts.get("height", 0):  # Else the video is upright, and its file says so elsewhere.
+                sides.reverse()
+            wanted = round(film.seconds * min(FPS, facts.get("fps", FPS))) + 1
+            gap = wanted - inside["frames"]  # A camera that runs a hair slower than it says loses nothing.
+            facts.update(width=sides[0], height=sides[1], frames=inside["frames"],
+                         missing=max(facts.get("skipped", 0), gap if gap > wanted / 100 else 0))
 
     def _free_name(self, title):
         words = " ".join(re.sub(r'[\x00-\x1f\x7f\\/:*?"<>|]+', " ", title).split()).strip(" .")[:80] or "Take"
@@ -671,7 +779,8 @@ class Camera:
         if not self.on or not (self.last or self.expected()):
             return None
         trouble = self.trouble() if self.expected() else ""
-        return {"ready": self.expected() and not trouble, "text": trouble,
+        less = self._quality()[1] if self.expected() else ""
+        return {"ready": self.expected() and not trouble, "text": trouble or less and "Camera ready. " + less,
                 "film": self._film_text(self.last) if self.last else "",
                 "state": self.last.state if self.last else "",
                 "cover": self.covers.view(self.last.key) if self.last else None}
@@ -710,8 +819,10 @@ class Camera:
             "Scan the code with the phone that will film."
         out["folder"] = str(self.videos)
         out["note"] = "" if self.covers.studio() else cover.NEEDS
-        if self.told.get("width") and out["here"]:
-            out["picture"] = f"{self.told['width']} × {self.told['height']}, {self.told['fps']} pictures a second"
+        out["disk"] = self._disk_text()
+        size, why = self._quality()
+        if size and out["here"]:
+            out["picture"] = f"It films in {size} at {self.told['fps']} pictures a second.{why and ' ' + why}"
         if self.test and self.test.state != "gone":
             out["test"] = self._test_view(self.test)
         return out
@@ -727,14 +838,24 @@ class Camera:
             return {"state": "sending", "lines": [self._film_text(film)]}
         facts = film.facts
         lines = ["The whole video arrived." if film.state == "done" else self._film_text(film)]
-        if facts:
-            frames, seconds = facts["frames"], max(.1, facts["seconds"])
+        if "seconds" in facts:
+            frames, seconds, missing = facts["frames"], max(.1, facts["seconds"]), facts.get("missing", 0)
+            name = _size_name(facts["width"], facts["height"])
+            less = self._quality()[1]
             lines += [
                 f"Length {_clock_text(seconds)}, {_size_text(film.size)}, ready {max(0, film.took):.0f} s after the stop.",
-                f"Picture {facts['width']} × {facts['height']}, {frames / seconds:.1f} pictures a second, {CODECS.get(facts['codec'], facts['codec'])}.",
-                f"{facts['skipped']} pictures left out. The longest pause was {facts['pause']:.2f} s.",
+                f"Picture {facts['width']} × {facts['height']}{name and f' ({name})'}, {frames / seconds:.1f} pictures a second, "
+                f"{CODECS.get(facts['codec'], facts['codec'])}.",
+                *([less] if less else []),
+                f"{missing} of {frames + missing} pictures are missing. The longest pause was {facts['pause']:.2f} s."
+                if missing else "No picture is missing.",
                 f"The clocks of phone and PC agree to {facts['unsure'] * 1000:.0f} ms." if "unsure" in facts
                 else "The clocks of phone and PC could not be compared."]
+            if missing > frames / 50 and facts["skipped"] > missing / 2:
+                lines.append("The phone could not keep up. Let it cool down and switch off Low Power Mode, then test again.")
+            if facts["sharp"] < .9:
+                lines.append(f"The Wi-Fi was too slow, so the video has {100 * facts['sharp']:.0f} % of the best quality. "
+                             "Put the phone nearer to the router, or use its 5 GHz network.")
         browser = self.told.get("browser", "")
         # Safari no longer tells the version of iOS, but its own number is the same.
         phone = re.search(r"(Android) (\d+)|Version/([\d.]+).*(Safari)", browser)

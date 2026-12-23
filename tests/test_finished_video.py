@@ -262,6 +262,66 @@ class MakerTests(unittest.TestCase):
         data = np.frombuffer(self.ffmpeg("-i", job["out"], "-f", "f32le", "-").stdout, "<f4")
         self.assertLess(np.abs(data).max(), 1)
 
+    def test_a_move_in_4k_stays_sharp_and_quick(self):
+        # Lines that a move blurs if it is made in a picture no bigger than the video.
+        job = self.job(notes=[], ahead=0, video_rate=1, sound_rate=1)
+        self.ffmpeg("-f", "lavfi", "-i", "color=black:s=3840x2160:r=30,drawgrid=w=8:h=9999:t=4:c=white", "-t", 2,
+                    "-c:v", "libx264", "-preset", "ultrafast", "-g", 30, "-pix_fmt", "yuv420p", job["video"])
+        plan = {"start": 0, "end": 2, "fade": False, "aim": [.5, .5], "keyframes": [[0, 1.0], [.5, 1.16], [1.5, 1.16], [2, 1.0]]}
+        cover_maker.render(job, plan, .5)
+        times, pictures = self.pictures(job["out"])
+        self.assertEqual((pictures.shape[1:], len(times)), ((1920, 1080), 60))
+        self.assertGreater(pictures[30, 900:1000, 100:900].astype(float).std(), 82)  # 59 at the size of the video.
+        # In the whole 4K picture it would take three times as long.
+        self.assertIn("1620", cover_maker.picture_filter(job, plan).split(",perspective")[0])
+        self.assertNotIn("1620", cover_maker.picture_filter(job, dict(plan, keyframes=[[0, 1.0], [2, 1.0]])))
+
+    def test_the_preview_can_play_before_all_of_it_is_loaded(self):
+        job = self.job()
+        self.ffmpeg("-i", job["video"], "-c", "copy", "-movflags", "+frag_keyframe+empty_moov", self.folder / "phone.mp4")
+        job["video"] = str(self.folder / "phone.mp4")  # As the camera page makes it.
+        cover_maker.preview(job)
+        data = Path(job["preview"]).read_bytes()
+        self.assertLess(0, data.find(b"moov"))
+        self.assertLess(data.find(b"moov"), data.find(b"mdat"))
+        motion = cover_maker.look(job)
+        self.assertEqual(len(motion.seconds), job["video_seconds"] - 1)  # One picture a second, and what changed between them.
+
+    def test_a_graphics_card_is_used_only_if_it_is_right(self):
+        job = {"video": "v"}
+        cover_maker_run = {"card": b"same", "plain": b"same"}
+
+        def run(args, *_):
+            answer = cover_maker_run["card" if "-hwaccel" in args else "plain"]
+            if answer is None:
+                raise cover_maker.Failed
+            return answer, b""
+
+        card = ["-hwaccel", "any"]
+        with patch.object(cover_maker, "run", run), patch.object(cover_maker, "CARD", card):
+            self.assertEqual(cover_maker.decoder(job), card)
+            self.assertEqual(cover_maker.decoder(dict(job, careful=True)), [])
+            cover_maker_run["card"] = b"wrong colours"
+            self.assertEqual(cover_maker.decoder(job), [])
+            cover_maker_run["card"] = None
+            self.assertEqual(cover_maker.decoder(job), [])
+            with patch.object(cover_maker, "CARD", []):
+                self.assertEqual(cover_maker.decoder(job), [])
+
+    def test_a_graphics_card_that_gives_up_halfway_costs_only_time(self):
+        job, ways = self.job(notes=[]), []
+        real = cover_maker.render
+
+        def render(job, plan, peak, way=()):
+            ways.append(list(way))
+            return real(job, plan, peak, ["-hwaccel", "nonsense"] if way else [])
+
+        with patch.object(cover_maker, "decoder", lambda job: ["-hwaccel", "any"]), patch.object(cover_maker, "render", render):
+            cover_maker.make(job)
+        self.assertEqual(ways, [["-hwaccel", "any"], []])
+        self.assertEqual(self.said[-1], {"done": True})
+        self.assertTrue(Path(job["out"]).exists())
+
     def test_what_went_wrong_has_a_name_and_no_half_video_stays(self):
         job = self.job()
         Path(job["video"]).write_bytes(b"no video")
@@ -288,6 +348,8 @@ job = json.loads(sys.stdin.readline())
 folder = os.path.dirname(job["preview"])
 with open(os.path.join(folder, "runs.txt"), "a") as out:
     out.write(json.dumps([os.path.basename(job["video"]), round(job["ahead"], 3)]) + "\\n")
+with open(os.path.join(folder, "careful.txt"), "a") as out:
+    out.write(str(job["careful"]) + " ")
 try:
     todo = open(os.path.join(folder, "todo.txt")).read().split("\\n")
 except OSError:
@@ -394,6 +456,7 @@ class CoversTests(unittest.TestCase):
         self.add()
         self.state("ready")
         self.assertEqual(len(self.runs()), 2)
+        self.assertEqual((self.folder / "careful.txt").read_text(), "False True ")  # Without the graphics card this time.
         self.todo("crash", "crash")
         self.add("k2")
         view = self.state("failed", "k2")
@@ -454,12 +517,15 @@ class CoversTests(unittest.TestCase):
         for n, (more, words) in enumerate((
                 ({"unsure": .04}, "Check sync. Sound and picture may be 41 ms apart."),
                 ({"steady": False}, "Check sync. The clock of the PC was changed during the take."),
-                ({"pause": 2.24}, "Check the picture. It stands still for 2.2 seconds."))):
+                ({"pause": 2.24}, "Check the picture. It stands still for 2.2 seconds."),
+                ({"frames": 540, "missing": 60}, "Check the picture. 10 % of its pictures are missing."),
+                ({"frames": 595, "missing": 5, "sharp": .5}, "Video ready"),
+                ({"frames": 600, "sharp": .3}, "Check the picture. The Wi-Fi was slow, so it may be less sharp."))):
             self.add(f"k{n}", **more)
             self.assertEqual(self.state("ready", f"k{n}")["text"], words)
         self.add("k9", began=None)
         self.assertEqual(self.covers.view("k9")["text"], cover.WHY["clock"])
-        self.assertEqual(len(self.runs()), 3)
+        self.assertEqual(len(self.runs()), 6)
 
     def test_a_restart_goes_on_where_it_stopped(self):
         self.python = None
