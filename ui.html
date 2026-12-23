@@ -519,9 +519,9 @@
   .cover-place { width:calc(100% - 24px); height:40px; margin:0 12px; accent-color:var(--accent) }
   /* The three edits. Each button draws the moves that this very take would get, and where the video is now. */
   .cover-styles { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); flex-shrink:0; border:1px solid var(--hairline); border-width:1px 0 }
-  .cover-styles button { position:relative; min-height:64px; padding:8px 12px; border:0; background:var(--surface); color:var(--ink-2); font:500 15px/1.2 var(--font-ui); text-align:left; cursor:pointer }
+  .cover-styles button { position:relative; min-height:64px; padding:8px 12px 5px; border:0; border-bottom:3px solid transparent; background:var(--surface); color:var(--ink-2); font:500 15px/1.2 var(--font-ui); text-align:left; cursor:pointer }
   .cover-styles button + button { border-left:1px solid var(--hairline) }
-  .cover-styles button[aria-pressed=true] { background:var(--surface-active); color:var(--ink-1); font-weight:700; box-shadow:inset 0 -3px var(--accent) }
+  .cover-styles button[aria-pressed=true] { background:var(--surface-active); color:var(--ink-1); font-weight:700; border-bottom-color:var(--accent) }
   .cover-styles span { display:block; position:relative; height:24px; margin-top:4px }
   .cover-styles svg { display:block; width:100%; height:100%; overflow:visible; fill:none; stroke:var(--ink-2); stroke-width:1.5 }
   .cover-styles button[aria-pressed=true] svg { stroke:var(--accent); stroke-width:2 }
