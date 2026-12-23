@@ -7,7 +7,7 @@ var PIECE = 1024 * 1024;
 var MEMORY = 300e6;              // Bytes of video this page keeps at most. A phone closes pages that take much more.
 var WAITING = 120e6;             // What may wait for a slow Wi-Fi, so that the video is there soon after the take.
 var CALM = 24e6;                 // Less than that is no reason to save.
-var LONGEST = 330;               // Seconds of a take that fit in the memory even if the PC is gone the whole time.
+var LONGEST = 330;               // Seconds of a take that should fit in the memory if the PC is gone the whole time. A restless picture fills it sooner.
 var LEAST = 3e6;                 // Bits a second. 4K gets ugly below.
 var HELD = 12;                   // Pictures on their way through the encoder. A phone gives a camera only so many.
 var SIZES = [[3840, 2160], [1920, 1080]];
@@ -283,7 +283,7 @@ function film(key) {
   var f = {key: key, full: full, begun: false, over: false, whole: false, why: '', first: 0, last: 0, done: 0, frames: 0, given: 0,
     skipped: 0, count: 0, pause: 0, bits: full, sharp: 1, pieces: [], size: 0, sent: 0, width: 0, height: 0, codec: camera.codec};
   var output = null, source = null, encoder = null, ready = null, canvas = null;
-  var heard = performance.now(), keyed = -1, checks = 0, sum = 0;
+  var heard = performance.now(), keyed = -1, checks = 0, sum = 0, before = 0, made = full, told = full, asked = full;
 
   function add(data) {
     if (f.whole) return;
@@ -306,11 +306,16 @@ function film(key) {
       return openCamera();
     }
     if (!encoder) return;
-    var bits = bitsFor(held(), speed(), f.last, full);
+    f.bits = bitsFor(held(), speed(), f.last, full);
     sum += f.bits / full;
     f.sharp = sum / ++checks;
-    if (Math.abs(bits / f.bits - 1) < 0.15 && bits !== full || bits === f.bits) return;
-    f.bits = bits;
+    // An encoder that has to save makes more than it is told to. So it is told less, by what it made too much lately.
+    made = made * 0.8 + (f.size - before) * 8 * 0.2;
+    told = told * 0.8 + asked * 0.2;
+    before = f.size;
+    var bits = f.bits === full ? full : f.bits / Math.max(1, Math.min(3, made / told));
+    if (Math.abs(bits / asked - 1) < 0.15 && bits !== full || bits === asked) return;
+    asked = bits;
     try { encoder.configure(Object.assign(config, {bitrate: Math.round(bits)})); } catch (e) { failed(); }
   }, 1000);
   function picture(now, meta) {
