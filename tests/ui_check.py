@@ -694,7 +694,7 @@ def stream(browser):
             connectSSE(); }""")
         page.wait_for_function("app.sseOk")
         asked = []
-        page.on("request", lambda r: asked.append(r.url) if r.url.endswith("/api/state") and r.resource_type == "fetch"
+        page.on("request", lambda r: asked.append(r.url) if r.url.endswith("/api/state?songs=1") and r.resource_type == "fetch"
                 else None)
         page.evaluate("perform({type: 'selectPatch', track: 1})")
         page.wait_for_timeout(300)
