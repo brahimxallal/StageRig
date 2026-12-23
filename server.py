@@ -26,6 +26,7 @@ import ableton_setup
 import live_picture
 from demo_songs import DemoSongs
 from library import atomic_write_json
+from new_version import NewVersion
 from performance import Performance
 from qr_svg import qr_svg
 from song import Songs
@@ -561,6 +562,7 @@ class RigController:
     page = ""
     heard = 0.0  # When the position that was last sent arrived.
     song_seq = library_rev = band_song = None  # What the phones have been told about songs.
+    versions = None  # Tells about a newer StageRig. The demo never looks.
 
     def __init__(self):
         self.lock = threading.RLock()
@@ -595,6 +597,7 @@ class RigController:
         self.data = json.loads(json.dumps(DEFAULT_DATA))
         if not DEMO:
             self._load_data()
+            self.versions = NewVersion(Path(RUNTIME_DIR, "new-version.json"), RELEASE)
         self.performance = Performance(self, demo=DEMO)
         self.page = page_key()
         self.use_songs(DemoSongs(self) if DEMO else Songs(self, app=RELEASE))
@@ -2128,6 +2131,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "port": HTTP_PORT,
                 "endpoints": eps,
                 "pins": self.server.show_pins(),
+                "versions": rig.versions and rig.versions.page(rig.is_playing or rig.performance.take != "idle"),
             })
             return
         if path == "/api/qr.svg":
@@ -2263,6 +2267,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 res = ensure_ableton_osc_installed(force=action == "install-osc")
                 rig.osc_install = res
                 self._send_json(res)
+                return
+            if action in ("versions-on", "versions-off"):
+                self._send_json(rig.versions.turn(action == "versions-on"))
                 return
             if action == "forget":
                 rig.tell_songs("forget")
