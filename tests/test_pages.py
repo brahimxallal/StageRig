@@ -26,7 +26,7 @@ class Songs:
         self.changed = lambda what: None
         self.active = {"rendition": "r_aaaaaaaaaaaa", "rev": "1111111111", "title": "Northbound", "artist": "The Halden Trio"}
         self.next = {"title": "Open Water", "percent": 0}
-        self.live = {"text": "Check tracks in Live"}
+        self.in_live = {"text": "Check tracks in Live"}
         self.wav = Path(folder, "StageRig-aaaaaaaaaaaa.wav")
         self.wav.write_bytes(b"RIFF" + bytes(100))
         self.did = []  # Everything that was asked to change something.
@@ -42,7 +42,7 @@ class Songs:
     def now(self, role="control"):
         view = {"seq": self.seq, "active": dict(self.active) if self.active else None}
         if role != "band":
-            view.update(next=dict(self.next), live=dict(self.live), studio={"state": "ready"})
+            view.update(next=dict(self.next), live=dict(self.in_live), studio={"state": "ready"})
         return view
 
     def home(self, local=False):
@@ -86,7 +86,7 @@ class PageCase(unittest.TestCase):
         self.now = 1000.0
         for target in (patch.object(server, "DEMO", True), patch.object(server, "obs"),
                        patch.object(server, "ensure_ableton_osc_installed", return_value={}),
-                       patch.object(server, "demo_songs", return_value=None)):
+                       patch.object(server, "DemoSongs")):  # The stand-in below takes its place.
             target.start()
             self.addCleanup(target.stop)
         with patch.object(server.threading, "Thread"):  # No heartbeat or broadcaster: the test decides when.

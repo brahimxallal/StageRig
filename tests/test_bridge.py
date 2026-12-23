@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from server import osc_decode
 import stagerig_bridge
+import stagerig_songs
 from tests.fake_live import LIVE_11, FakeLive
 
 PLAYED = [(b, 0.5, 60) for b in range(0, 400)]  # The player plays on every beat.
@@ -466,9 +467,14 @@ class BridgeTests(unittest.TestCase):
         self.assertGreater(stage.live.calls, calls)  # Only listeners were taken back.
 
     def test_clips_tell_songs_and_takes_apart(self):
+        # Only a track that StageRig brought in itself is a prepared song. A name proves nothing.
+        owned = patch.object(stagerig_songs.Songs, "owns", lambda part, track: track.name == "Song")
+        owned.start()
+        self.addCleanup(owned.stop)
         stage = self.stage()
         backing = stage.live.track("Backing", audio=True)
-        prepared = stage.live.track("StageRig song 1", audio=True)
+        prepared = stage.live.track("Song", audio=True)
+        stage.live.track("StageRig song 1", audio=True)
         stage.live.track("Group", group=True)
         stage.live.clip(backing, 0.0, 64.0, "a", "C:/a.wav")
         stage.live.clip(backing, 64.0, 128.0, "b", "C:/b.wav").muted = True

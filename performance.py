@@ -69,7 +69,6 @@ class Performance:
         self._query_tick = 0
         self._bridge_until = self._take_until = 0.0
         self._status_alone = 0
-        self._import_deadline = 0.0
         self._count_end = 0.0
         self._located = None          # (id, beat, until): the place just asked for.
         self._play_id = 0
@@ -211,6 +210,11 @@ class Performance:
         return self.numerator * 4 / self.denominator
 
     def _plan(self, origin):
+        live = getattr(getattr(self.rig, "songs", None), "live", None)
+        span = live.span() if live else None
+        if span:  # A prepared song lies alone from bar 1, and the end of its recording is known.
+            return {"name": span["title"], "start": -1.0 if origin == "playhead" else 0.0, "end": float(span["end"]),
+                    "limit": -1.0, "quiet": 2.0, "sure": True}
         cues = [(c["name"], c["time"]) for c in self.locators]
         return take_plan(self.songs(), cues, self.song_time, origin, self.rig.tempo)
 
@@ -239,7 +243,6 @@ class Performance:
             "bridge": self.bridge,
             "can_import": self.bridge and self.can_import,
             "can_insert_pitch": self.bridge and self.can_insert_pitch,
-            "importing": bool(self._import_deadline),
             "locators": self.locators,
             "song_time": self.song_time,
             "beats_per_bar": self._bar(),
@@ -306,10 +309,6 @@ class Performance:
         if self._pending and now >= self._pending[1]:
             self._forget_shift()
             self.error = "Live didn't confirm the change. Check the transpose value."
-            return True
-        if self._import_deadline and now >= self._import_deadline:
-            self._import_deadline = 0.0
-            self.error = "Live didn't confirm the import. Check Arrangement before trying again."
             return True
         return changed or self.take == "countIn"
 
@@ -404,10 +403,7 @@ class Performance:
                 self._set_take("idle", False, 0)
             return gone or slots_changed or before != (self.bridge, self.can_import, self.can_insert_pitch,
                                                        self.can_shift, self.transpose, self.octaves)
-        if address in ("/stagerig/import", "/stagerig/shift", "/stagerig/panic"):
-            if address == "/stagerig/import":
-                self._import_deadline = 0.0
-                self._send("/live/song/get/tempo")
+        if address in ("/stagerig/shift", "/stagerig/panic"):
             if args[0] != 1:
                 self.error = str(args[1])
                 if address == "/stagerig/shift":
@@ -719,28 +715,3 @@ class Performance:
         else:
             self._send("/live/song/set/current_song_time", beat)
         self.song_time = beat  # A Record tapped before Live reports back must not use the old place.
-
-    def jump_section(self, time):
-        """Seek to a reviewed Studio section without using Live's locator toggle."""
-        with self.rig.lock:
-            if not self.rig.connected or self.demo:
-                raise ValueError("Connect Live before jumping.")
-            if self._busy():
-                raise ValueError("Finish recording before jumping.")
-            if type(time) not in (float, int) or not 0 <= time <= 1576800:
-                raise ValueError("Invalid section position.")
-            self._locate(time)
-
-    def import_wav(self, path, bpm):
-        with self.rig.lock:
-            if not self.bridge or not self.can_import:
-                raise ValueError("Drag the Studio WAV into Arrangement, or enable the StageRig bridge.")
-            if self._import_deadline:
-                raise ValueError("Live is already importing a WAV.")
-            if self.rig.is_playing or self.recording or self.take in ("countIn", "recording"):
-                raise ValueError("Stop recording and playback first.")
-            if not 20 <= float(bpm) <= 999 or not Path(path).is_file():
-                raise ValueError("Check the Studio file and tempo.")
-            self.error = ""
-            self._send("/stagerig/import", Path(path).name, float(bpm))
-            self._import_deadline = time.monotonic() + 10

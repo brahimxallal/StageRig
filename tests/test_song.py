@@ -602,35 +602,7 @@ class OldPartsTests(unittest.TestCase):
             for name in names:  # The files are there, so only their names speak against them.
                 (root / name).write_bytes(b"x")
                 with self.subTest(name), self.assertRaises(ValueError):
-                    _import_wav(None, None, [name, 120, 4, 4, "Song"])
-
-    def test_old_live_no_clip_or_meter_properties(self):
-        from types import SimpleNamespace
-        from stagerig_bridge import _new_clip
-
-        song = SimpleNamespace(
-            tempo=100,
-            is_playing=False,
-            record_mode=False,
-            session_record=False,
-            tracks=[object()],
-            current_song_time=1.0,
-        )
-        self.assertEqual(
-            _new_clip(song, Path("song.wav"), 0, 120, (4, 4, "Song")), (0,)
-        )
-        self.assertEqual(song.tempo, 120)
-        self.assertEqual(len(song.tracks), 1)
-        song.tracks = [SimpleNamespace(create_audio_clip=lambda *args: None)]
-        song.create_audio_track = lambda i: song.tracks.append(
-            SimpleNamespace(
-                create_audio_clip=lambda *args: None, arrangement_clips=[object()]
-            )
-        )
-        self.assertEqual(
-            _new_clip(song, Path("song.wav"), 0, 124, (4, 4, "Song")), (1,)
-        )
-        self.assertFalse(hasattr(song, "signature_numerator"))
+                    _import_wav(None, None, [name, 120])
 
     def test_repeated_chorus_and_modulation(self):
         from chords import reconcile
@@ -677,12 +649,10 @@ class OldPartsTests(unittest.TestCase):
             _remote_addr=("192.0.2.1", 8000), add_handler=handlers.__setitem__
         )
         attach(SimpleNamespace(osc_server=osc, song=object()))
-        for name in ("/stagerig/import", "/stagerig/import_v2"):
-            self.assertIsNone(handlers[name]([]))
-            osc._remote_addr = ("127.0.0.1", 8000)
-            result = handlers[name](["StageRig-aaaaaaaaaaaa.wav", "C:/private/path"])
-            self.assertNotIn("private", str(result))
-            osc._remote_addr = ("192.0.2.1", 8000)
+        self.assertIsNone(handlers["/stagerig/import"]([]))
+        osc._remote_addr = ("127.0.0.1", 8000)
+        result = handlers["/stagerig/import"](["StageRig-aaaaaaaaaaaa.wav", "C:/private/path"])
+        self.assertNotIn("private", str(result))
 
 
 if __name__ == "__main__":

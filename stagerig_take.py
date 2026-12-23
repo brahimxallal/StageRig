@@ -9,9 +9,14 @@ from pathlib import Path
 import time
 import zlib
 
+try:
+    from .stagerig_songs import clip_mark, show_takes
+except ImportError:
+    from stagerig_songs import clip_mark, show_takes
+
 
 SYNC, KEPT = "StageRig sync", "StageRig kept"     # Tracks we make ourselves
-SONGS = ("StageRig cover", "StageRig song")       # Prepared songs start with this.
+SONG_TAKES = "stagerig_song_takes"
 TAKE, UNHEARD, SONG = 1, 2, 4                     # Flags of a clip
 PART = 7800      # The most text in one packet
 NEAR = 0.01      # Beats that count as the same place
@@ -84,6 +89,7 @@ class Tape:
         self.stop = start    # Where the recording ended.
         self.tracks = []     # Where it was recorded.
         self.before = []     # (track, its clips) from before the recording.
+        self.song = ""       # The file of the prepared song it was played to.
 
 
 class Take:
@@ -91,6 +97,8 @@ class Take:
         self.manager, self.say = manager, say
         self.state, self.message = "idle", ""
         self.tape = Tape(0, 0.0)
+        self.song_file = lambda: ""
+        self.owns = lambda track: False
         self.first = None        # The take that a Redo is about to replace.
         self.jobs = []           # The first one runs, the others wait.
         self.ending = False      # A tap already ended this state.
@@ -197,6 +205,29 @@ class Take:
             self._then(self._begin(beat))
             self._move_on()
         return (1, number)
+
+    def leave(self):
+        """The player went on to another song: a take that waits for Keep or Redo is kept."""
+        if self.state == "review":
+            self._move_on()
+
+    def takes(self):
+        """The takes that belong to a prepared song: {"track", "start", "end", "mark", "song"}, saved with the set."""
+        try:
+            notes = json.loads(self._song().get_data(SONG_TAKES, "[]"))
+            return [note for note in notes if isinstance(note, dict)] if isinstance(notes, list) else []
+        except Exception:
+            return []
+
+    def save_takes(self, notes):
+        self._song().set_data(SONG_TAKES, json.dumps(notes[-1000:]))
+        self._changed()
+
+    def show(self, file):
+        """Only the takes of this song are heard. Those of the other songs are muted."""
+        notes = self.takes()
+        if show_takes(self._song(), notes, file):
+            self.save_takes(notes)
 
     def _move_on(self):
         """Who goes on somewhere else keeps the take."""
@@ -368,12 +399,15 @@ class Take:
     def _check(self, song):
         if song.is_playing or _counting(song):
             raise ValueError("Stop playback first.")
+        if any(self.owns(t) and t.can_be_armed and (t.arm or getattr(t, "implicit_arm", False))
+               for t in song.tracks):
+            raise ValueError("Disarm the song track before recording.")
         if not self._recording_tracks(song):
             raise ValueError("Arm a track before recording.")
 
     def _recording_tracks(self, song):
         return [t for t in song.tracks if t.can_be_armed and (t.arm or getattr(t, "implicit_arm", False))
-                and t.name not in (SYNC, KEPT)]
+                and not self.owns(t) and t.name not in (SYNC, KEPT)]
 
     def _record(self, tape, bars):
         song = self._song()
@@ -405,8 +439,10 @@ class Take:
                 return
             yield
 
+        self._check(song)
+        tape.song = self.song_file()
         tape.tracks = tracks
-        tape.before = [(t, tuple(t.arrangement_clips)) for t in song.tracks if t.can_be_armed]
+        tape.before = [(t, tuple(t.arrangement_clips)) for t in song.tracks if t.can_be_armed and not self.owns(t)]
         self.moved = True
         song.record_mode = True
         # Most often this also starts Live. Starting it a second time would start it over.
@@ -485,6 +521,14 @@ class Take:
         tape.stop = max(c.end_time for _, c in full)
         tape.tracks = [t for t, _ in full]
         self._remember(song, [c for _, c in full])
+        if tape.song:
+            try:
+                notes = self.takes()
+                notes += [note for note in (dict(track=t.name, start=c.start_time, end=c.end_time, mark=clip_mark(c),
+                                                 song=tape.song) for t, c in full) if note not in notes]
+                self.save_takes(notes)
+            except Exception:
+                pass  # Then the take stays on when another song is loaded. The recording itself is safe.
         if play:
             yield from self._play_back()
         else:
@@ -507,8 +551,9 @@ class Take:
         song = self._song()
         self.tape, self.first, self.home = Tape(0, song.current_song_time), None, None
         tape = self.tape
+        tape.song = self.song_file()
         for track in song.tracks:
-            if track.can_be_armed:
+            if track.can_be_armed and not self.owns(track):
                 clips = tuple(track.arrangement_clips)
                 running = [c for c in clips if c.is_recording]
                 tape.before.append((track, tuple(c for c in clips if c not in running)))
@@ -676,7 +721,7 @@ class Take:
                 continue
             self._hear(track, "arrangement_clips")
             name = track.name
-            place = UNHEARD if name in (SYNC, KEPT) else SONG if name.startswith(SONGS) else 0
+            place = UNHEARD if name in (SYNC, KEPT) else SONG if self.owns(track) else 0
             for clip in track.arrangement_clips:
                 mark = self._mark(clip)
                 flags = place | (TAKE if mark in taken else 0) | (UNHEARD if clip.muted else 0)

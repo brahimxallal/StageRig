@@ -10,9 +10,11 @@ import time
 try:  # Inside Live these files are a package.
     from .stagerig_follow import Follow
     from .stagerig_take import Take, add_audio
+    from .stagerig_songs import Songs
 except ImportError:
     from stagerig_follow import Follow
     from stagerig_take import Take, add_audio
+    from stagerig_songs import Songs
 
 
 OWN = "StageRig Pitch"
@@ -144,7 +146,8 @@ def _all_notes_off(manager):
 
 def _import_wav(manager, song, args):
     # Only consume completed local Studio renders. Never accept paths over OSC.
-    if len(args) != 2 or not re.fullmatch(r"StageRig-[0-9a-f]{12}\.wav", str(args[0])):
+    if (len(args) != 2 or type(args[1]) not in (int, float)
+            or not re.fullmatch(r"StageRig-[0-9a-f]{12}\.wav", str(args[0]))):
         raise ValueError("Choose a finished StageRig WAV.")
     root = Path.home() / "Music" / "StageRig"
     path = root / args[0]
@@ -254,6 +257,13 @@ def attach(manager):
         return
     voice = Voice()
     take, follow = Take(manager, voice.say), Follow(manager, voice.say)
+    parts = (take, follow)
+    try:
+        songs = Songs(manager, voice.say, take)
+        take.song_file, take.owns = songs.playing_file, songs.owns
+        parts = (take, songs, follow)
+    except Exception:
+        pass  # Then the app says that songs can't be managed in this Live. Recording and the mixer must still work.
 
     def panic(song, args):
         if args == [1]:
@@ -265,11 +275,12 @@ def attach(manager):
     for address, answer in (("/stagerig/status", _status), ("/stagerig/shift", _shift),
                             ("/stagerig/returns", _returns), ("/stagerig/import", _import_wav)):
         handlers[address] = partial(answer, manager)
-    for part in (take, follow):
+    for part in parts:
         handlers.update(part.handlers())
 
     def local(address, callback):
-        numbered = address in ("/stagerig/take", "/stagerig/locate", "/stagerig/play", "/stagerig/put")
+        numbered = address in ("/stagerig/take", "/stagerig/locate", "/stagerig/play", "/stagerig/put",
+                               "/stagerig/song")
 
         def handle(args):
             # The pinned OSCServer updates this address for each received packet.
@@ -289,4 +300,4 @@ def attach(manager):
 
     for address, callback in handlers.items():
         osc.add_handler(address, local(address, callback))
-    Pump(osc, (take, follow), voice).start(manager)
+    Pump(osc, parts, voice).start(manager)

@@ -197,8 +197,8 @@ class Songs:
         self.next_look = self.next_read = self.next_tick = 0.0
         self.turn = 0
         self.listeners = []
-        for name, listener in (("tracks", self._tracks_changed), ("is_playing", self._watch),
-                               ("is_counting_in", self._watch)):
+        for name, listener in (("tracks", self._tracks_changed), ("is_playing", self._moved),
+                               ("is_counting_in", self._moved)):
             if hasattr(song, "add_%s_listener" % name):
                 getattr(song, "add_%s_listener" % name)(listener)
                 self.listeners.append((name, listener))
@@ -329,6 +329,13 @@ class Songs:
 
     def _tracks_changed(self):
         self.stale, self.next_look = True, 0.0
+
+    def _moved(self):
+        """Live says that it started or stopped. If Live can't be read right now, the next step looks again."""
+        try:
+            self._watch()
+        except Exception:
+            pass
 
     def _watch(self):
         """Counts the starts. A song that was chosen before a start must not load by itself."""

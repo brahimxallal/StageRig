@@ -10,7 +10,7 @@ from bisect import bisect_left
 from dataclasses import dataclass
 
 FAR = math.inf
-NOT_BACKING = 1 | 2  # Clip flags: a take of the player, or a clip nobody hears.
+NOT_BACKING = 1 | 2 | 4  # Takes, silent clips and managed songs.
 MIN_SONG = 60.0      # Seconds. Anything closer to the last start is a part of that song.
 PAUSE_BARS = 16      # A silence this long ends a song, whatever is parked after it.
 TAIL = 8.0           # Seconds a take may run past a certain end, to let the last chord ring.

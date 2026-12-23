@@ -79,21 +79,6 @@ class PerformanceTests(unittest.TestCase):
             self.p.perform({"type": "jumpLocator", "index": 0})
         self.assertFalse(self.p.perform({"type": "configure"}))
 
-    def test_studio_seek_never_toggles_locators(self):
-        self.p.receive("/live/song/get/cue_points", ["Outro", 48, "Intro", 0, "Verse", 16])
-        self.assertEqual([c["index"] for c in self.p.locators], [1, 2, 0])
-        self.p.perform({"type": "jumpLocator", "index": 1})
-        self.p.jump_section(34.25)
-        self.assertEqual(self.sent, [("/live/song/cue_point/jump", 1),
-                                     ("/live/song/set/current_song_time", 34.25)])
-        for position in [None, "3", True, float("nan"), -1, 1576801]:
-            with self.assertRaises(ValueError):
-                self.p.jump_section(position)
-        self.p.take = "recording"
-        with self.assertRaises(ValueError):
-            self.p.jump_section(0)
-        self.assertEqual(len(self.sent), 2)
-
     def test_bridge_detection_and_actions(self):
         with self.assertRaisesRegex(ValueError, "Install the StageRig bridge"):
             self.p.perform({"type": "transpose", "step": 1})
@@ -106,16 +91,6 @@ class PerformanceTests(unittest.TestCase):
             self.p.perform({"type": "transpose", "step": 1})
         self.p.panic()
         self.assertIn(("/stagerig/panic", 1), self.sent)
-        with tempfile.TemporaryDirectory() as folder:
-            wav = Path(folder) / "StageRig-0123456789ab.wav"
-            wav.touch()
-            self.p.import_wav(wav, 123)
-            self.assertEqual(self.sent[-1], ("/stagerig/import", wav.name, 123.0))
-            with self.assertRaises(ValueError):
-                self.p.import_wav(wav, 123)
-            self.p.receive("/stagerig/import", [0, "Import failed"])
-            self.assertFalse(self.p.snapshot()["importing"])
-            self.assertEqual(self.p.snapshot()["performance_error"], "Import failed")
 
     def test_metronome(self):
         self.p.sync()
@@ -365,7 +340,7 @@ class TakeTests(Take):
         self.assertEqual(self.p.song_time, 16.0)
         self.assertFalse(self.p.receive("/live/song/get/current_song_time", [200.0]))  # Asked before the move.
         self.assertEqual(self.p.song_time, 16.0)
-        self.p.jump_section(34.25)
+        self.p._locate(34.25)  # A bar of a prepared song.
         self.assertEqual((self.sent[-1][0], self.sent[-1][2]), ("/stagerig/locate", 34.25))
         self.assertNotIn("/live/song/continue_playing", [m[0] for m in self.sent])
         self.rig.is_playing = True

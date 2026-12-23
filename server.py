@@ -24,8 +24,11 @@ from pathlib import Path
 
 import ableton_setup
 import live_picture
+from demo_songs import DemoSongs
+from library import atomic_write_json
 from performance import Performance
 from qr_svg import qr_svg
+from song import Songs
 
 VERSION = "2.0.0"
 RELEASE = VERSION + " beta 4"
@@ -70,30 +73,6 @@ HTTP_PORT = int(os.environ.get("STAGERIG_PORT", "8765"))
 OSC_HOST = os.environ.get("STAGERIG_OSC_HOST", "127.0.0.1")
 OSC_SEND_PORT = int(os.environ.get("STAGERIG_OSC_SEND", "11000"))
 OSC_RECV_PORT = int(os.environ.get("STAGERIG_OSC_RECV", "11001"))
-
-
-def atomic_write_json(path: str, obj) -> None:
-    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
-    try:
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(obj, f, indent=2, ensure_ascii=False)
-            f.flush()
-            os.fsync(f.fileno())
-        for attempt in range(4):
-            try:
-                os.replace(tmp, path)
-                return
-            except PermissionError:
-                # Antivirus and backup tools on Windows hold a file open for a moment.
-                if attempt == 3:
-                    raise
-                time.sleep(0.05)
-    except BaseException:
-        try:
-            os.remove(tmp)
-        except OSError:
-            pass
-        raise
 
 
 class Observability:
@@ -537,17 +516,6 @@ def page_key() -> str:
     return digest.hexdigest()[:8]
 
 
-def demo_songs(rig):
-    """Invented songs for the demo, or None: then every songs address says it is not ready."""
-    if not DEMO:
-        return None
-    try:
-        from demo_songs import DemoSongs
-    except ImportError:
-        return None
-    return DemoSongs(rig)
-
-
 def download_name(chart, extension: str) -> str:
     """ "Artist - Title" without anything a file system or a header could trip over."""
     words = " - ".join(filter(None, ((chart or {}).get("artist"), (chart or {}).get("title"))))
@@ -629,9 +597,7 @@ class RigController:
             self._load_data()
         self.performance = Performance(self, demo=DEMO)
         self.page = page_key()
-        songs = demo_songs(self)
-        if songs:
-            self.use_songs(songs)
+        self.use_songs(DemoSongs(self) if DEMO else Songs(self, app=RELEASE))
         self.osc_install = ensure_ableton_osc_installed(force=False)
         self.live_program = None if DEMO else ableton_setup.live_program()
 
@@ -770,10 +736,16 @@ class RigController:
     def follows(self) -> bool:
         return self.picture is not None
 
+    def _sync_parts(self) -> None:
+        with self.lock:
+            self.performance.sync()
+            if self.songs:
+                self.songs.sync()
+
     def request_full_sync(self, reason: str = "manual", reset_sig: bool = True) -> None:
         if DEMO:
             return
-        self.performance.sync()
+        self._sync_parts()
         obs.inc("resyncs")
         obs.log("sync-requested", reason=reason)
         with self.lock:
@@ -801,7 +773,7 @@ class RigController:
             self.listened_tracks = {i for i in self.listened_tracks if i < count}
 
         # A new Set replaces the Song object and its beat/record listeners.
-        self.performance.sync()
+        self._sync_parts()
         for i in range(count):
             self.send_osc("/live/track/get/can_be_armed", i)
             self.send_osc("/live/track/get/has_midi_input", i)
@@ -893,6 +865,7 @@ class RigController:
         self.songs = songs
         # May be called with the lock held, so it only wakes the broadcasting thread.
         songs.changed = lambda what: self._changed.set()
+        songs.log = lambda error, **more: obs.record_error("songs", error, **more)
 
     def song_now(self, role="control") -> dict:
         with self.lock:
@@ -1022,8 +995,18 @@ class RigController:
                 if addr != "/live/song/get/track_names":
                     need_full_sync = "reconnected"
 
+            if addr == "/stagerig/position":  # While a prepared song plays: beat, tempo, playing.
+                if len(args) != 3 or not all(type(x) in (int, float) and math.isfinite(x) for x in args):
+                    return
+                moving = (round(float(args[1]), 1), bool(args[2]))
+                if moving != (self.tempo, self.is_playing):
+                    self.tempo, self.is_playing = moving
+                    changed = True
+            only_songs = bool(self.songs) and self.songs.receive(addr, args)
             if self.performance.receive(addr, args):
                 changed = True
+            elif only_songs:
+                pass  # Songs say themselves when they have something new.
             elif addr in live_picture.ADDRESSES:
                 changed = self._read_picture(addr, args)
             elif self.follows and addr.startswith(("/live/track/get/", "/live/device/get/", "/live/song/get/track_names")):
@@ -1245,6 +1228,8 @@ class RigController:
     def _heartbeat(self, tick: int) -> None:
         try:
             with self.lock:
+                if self.songs:
+                    self.songs.poll()
                 if self.connected and self.performance.poll():
                     self._schedule_broadcast()
         except Exception as exc:
@@ -1256,10 +1241,13 @@ class RigController:
         silent = False
         with self.lock:
             age = (now - self.last_rx_mono) if self.last_rx_mono > 0 else 999.0
-            if self.connected and age > 10.0:
+            # Live says nothing while it brings a long recording in.
+            if self.connected and age > (60.0 if self.songs and self.songs.live.busy() else 10.0):
                 self.connected = False
                 self.picture = None
                 self.performance.reset()
+                if self.songs:
+                    self.songs.reset()
                 self.last_track_sig = None
                 obs.log("osc-disconnected", level="warn", silence_s=round(age, 1))
                 self._schedule_broadcast(immediate=True)
@@ -1638,6 +1626,14 @@ class RigController:
 
         raise ValueError(f"Unknown intent type: {kind}")
 
+    def _songs_health(self) -> dict:
+        if not self.songs:
+            return {}
+        studio = self.song_now()["studio"]
+        library = getattr(self.songs, "library", None)
+        return {"addon": studio["state"], "processor": studio["provider"],
+                "library": getattr(library, "trouble", "") or "ok"}
+
     def health(self) -> dict:
         with self.lock:
             buses, tracks = self._build_buses_and_tracks()
@@ -1658,6 +1654,7 @@ class RigController:
             "live_program": self.live_program.stem if self.live_program else "",
             "bridge": self.performance.bridge and self.performance.can_shift,
             "status": "healthy" if self.connected else "degraded",
+            "songs": self._songs_health(),
             "host": socket.gethostname(),
             "platform": {"win32": "Windows", "darwin": "macOS"}.get(sys.platform, "Linux"),
             "frozen_exe": IS_FROZEN,
@@ -2243,15 +2240,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._send_json(res)
                 return
             if action == "forget":
+                if rig.songs:
+                    rig.songs.forget()
                 self.server.rotate_pairing()
                 self._send_json({"ok": True})
                 return
             if action == "shutdown":
                 self._send_json({"ok": True})
-                threading.Timer(0.2, lambda: os._exit(0)).start()
+                threading.Timer(0.2, quit_now).start()
                 return
 
         self._send_json({"error": "not found"}, 404)
+
+
+def quit_now() -> None:
+    """The Quit button. Songs end their work first, so that nothing half-finished stays on the disk."""
+    try:
+        if rig.songs:
+            rig.songs.close()
+    finally:
+        os._exit(0)
 
 
 def run_server(port: int = HTTP_PORT) -> None:
@@ -2264,7 +2272,11 @@ def run_server(port: int = HTTP_PORT) -> None:
         obs.record_error("http-bind", e, port=HTTP_PORT)
         raise SystemExit(f"HTTP port {HTTP_PORT} is already in use: {e}")
     obs.log("server-started", host=HOST, port=HTTP_PORT, frozen=IS_FROZEN, osc_send=OSC_SEND_PORT, osc_recv=OSC_RECV_PORT)
-    http_srv.serve_forever()
+    try:
+        http_srv.serve_forever()
+    finally:
+        if rig.songs:
+            rig.songs.close()
 
 
 def main():
