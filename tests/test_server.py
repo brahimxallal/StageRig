@@ -234,6 +234,19 @@ class PinTests(unittest.TestCase):
         self.assertNotEqual(old, self.http.pins)
 
 
+class SendTests(unittest.TestCase):
+    def test_a_closed_live_never_stops_the_sender(self):
+        """Windows reports a closed Live on the next send, as an error of its own."""
+        rig = server.RigController.__new__(server.RigController)
+        rig.send_lock = threading.Lock()
+        for failures, attempts in ((1, 2), (2, 2)):
+            with self.subTest(failures=failures), patch.object(server, "obs", Mock()), patch.object(server, "DEMO", False):
+                rig.send_sock = Mock()
+                rig.send_sock.sendto.side_effect = [ConnectionResetError()] * failures + [None]
+                rig.send_osc("/live/test")
+                self.assertEqual(rig.send_sock.sendto.call_count, attempts)
+
+
 class SourceTests(unittest.TestCase):
     def test_no_wmi_platform_calls(self):
         """On Windows, Python 3.12 can crash when platform.system() runs in a short-lived thread."""
