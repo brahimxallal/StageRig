@@ -145,7 +145,7 @@ def memory():
             return now.load, now.free // MB
         return None
     try:
-        with open("/proc/meminfo", encoding="ascii") as f:
+        with open("/proc/meminfo", encoding="utf-8") as f:
             rows = dict(line.split(":") for line in f)
         total, left = (int(rows[name].split()[0]) // 1000 for name in ("MemTotal", "MemAvailable"))
         return round(100 * (total - left) / total), left

@@ -189,6 +189,7 @@ class StudioTests(unittest.TestCase):
             self.stop.set()
         broken = [patch.object(Studio, "_run", side_effect=Trouble("start")),
                   patch.object(Studio, "_run", side_effect=cancel),
+                  patch.object(studio.Worker, "ask", lambda worker, op, stop: stop.set()),  # Cancelled after the last check.
                   patch.object(Studio, "command", return_value=[sys.executable, "-c", "import os; os._exit(71)"]),
                   patch.object(Studio, "command", return_value=[str(self.root / "missing.exe")])]
         for trouble in broken:

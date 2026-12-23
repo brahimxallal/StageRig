@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import sys
+import tempfile
 import threading
 import unittest
 from unittest.mock import patch
@@ -57,12 +58,14 @@ class NowTests(Case):
     def test_every_change_gets_a_higher_number(self):
         w = self.world(step=0.02)
         seen = []
-        w.songs.changed = lambda what: seen.append((what, w.songs.seq, w.songs.rev))
+        w.songs.changed = lambda what: seen.append(w.songs.rev)
+        before = w.now["seq"]
         w.load("Alpha")
+        tapped = w.now["seq"]
         w.until(lambda: w.active == "Alpha")
-        numbers = [row[1] for row in seen]
-        self.assertEqual(numbers, sorted(numbers))
-        self.assertGreater(seen[-1][2], seen[0][2])
+        self.assertLess(before, tapped)
+        self.assertLess(tapped, w.now["seq"])
+        self.assertGreater(seen[-1], seen[0])
 
     def test_live_reports_its_song_after_a_restart(self):
         w = self.world()
@@ -84,11 +87,13 @@ class NowTests(Case):
 
     def test_no_connection_shows_the_chart_of_the_next_song(self):
         w = self.world()
-        w.save("Alpha")
+        w.save("Alpha", "Beta")
+        w.load("Alpha")
+        w.until(lambda: w.active == "Alpha")
         w.rig.connected = False
         with w.rig.lock:
             w.songs.reset()
-        w.load("Alpha")
+        w.load("Beta")
         self.assertEqual((w.next["phase"], w.next["button"], w.next["show"], w.next["code"]),
                          ("prepared", "", True, "offline"))
 
@@ -197,6 +202,8 @@ class BetweenSongsTests(Case):
                 w.seconds(3)
                 self.assertTrue(w.live.playing)
                 self.assertEqual(w.active, "Alpha")
+                expected = ("Gamma", "player") if name == "chosen" else ("Beta", "setlist")
+                self.assertEqual((w.next["title"], w.next["source"]), expected)
                 w.rig.performance.recording = False
                 w.songs.close()
                 self.folder = self.folder.parent / name
@@ -241,18 +248,19 @@ class ChartTests(Case):
         w.songs._improve(version, lib.check_chart(dict(chart, tier="pro", chords=rows, **pro)))
 
     def test_a_better_chart_comes_at_a_bar_line_while_the_song_plays(self):
-        w, version = self.on()
+        chords = [[4, 8, 0, 0, "maj", 0.9], [8, 16, 5, 5, "maj", 0.9], [16, 20, 7, 7, "maj", 0.9]]
+        w, version = self.on(chart={"chords": chords})
         old = w.now["active"]["rev"]
         w.play()
         w.at(5)
         self.refined(w, version)
         coming = w.now["active"]["coming"]
-        self.assertEqual((w.now["active"]["rev"], coming["beat"]), (old, 12.0))  # Beats 4 to 8 now, 8 to 12 announced.
+        self.assertEqual((w.now["active"]["rev"], coming["beat"]), (old, 16.0))  # Beats 4 to 8 now, 8 to 16 announced.
         self.assertEqual(w.songs.chart(version, old)["chords"][0][4], "maj")
         self.assertEqual(w.songs.chart(version, coming["rev"])["chords"][0][4], "min7")
-        w.at(11.9)
+        w.at(15.9)
         self.assertEqual(w.now["active"]["rev"], old)
-        w.at(12.1)
+        w.at(16.1)
         self.assertEqual((w.now["active"]["rev"], w.now["active"]["coming"]), (coming["rev"], None))
 
     def test_another_key_waits_until_live_stops(self):
@@ -587,13 +595,14 @@ class OldPartsTests(unittest.TestCase):
             self.assertEqual([x["nashville"] for x in result], ["1", "4", "6m7", "5/7"])
 
     def test_bridge_validation(self):
-        for name in (
-            "../StageRig-123456789012.wav",
-            "StageRig-file.wav",
-            "C:/song.wav",
-        ):
-            with self.assertRaises(ValueError):
-                _import_wav(None, None, [name, 120, 4, 4, "Song"])
+        names = "../StageRig-123456789012.wav", "StageRig-file.wav", "song.wav"
+        with tempfile.TemporaryDirectory() as home, patch.object(Path, "home", return_value=Path(home)):
+            root = Path(home) / "Music" / "StageRig"
+            root.mkdir(parents=True)
+            for name in names:  # The files are there, so only their names speak against them.
+                (root / name).write_bytes(b"x")
+                with self.subTest(name), self.assertRaises(ValueError):
+                    _import_wav(None, None, [name, 120, 4, 4, "Song"])
 
     def test_old_live_no_clip_or_meter_properties(self):
         from types import SimpleNamespace
