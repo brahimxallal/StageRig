@@ -788,7 +788,7 @@ class GrabTests(Case):
             w.studio._state = "none"
             w.clock.ahead += 31
             w.until(lambda: self.row(w)["state"] == "failed")
-        self.assertEqual(self.row(w)["why"], "New songs need StageRig on a Windows PC.")
+        self.assertEqual(self.row(w)["why"], "New songs need Third Hand on a Windows PC.")
 
     def test_a_failed_song_is_tried_again_with_one_tap(self):
         w = self.world(error={"yt:alpha000000": "slow"})
@@ -901,7 +901,7 @@ class OldPartsTests(unittest.TestCase):
     def test_bridge_validation(self):
         names = "../StageRig-123456789012.wav", "StageRig-file.wav", "song.wav"
         with tempfile.TemporaryDirectory() as home, patch.object(Path, "home", return_value=Path(home)):
-            root = Path(home) / "Music" / "StageRig"
+            root = Path(home) / "Music" / "Third Hand"
             root.mkdir(parents=True)
             for name in names:  # The files are there, so only their names speak against them.
                 (root / name).write_bytes(b"x")

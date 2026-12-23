@@ -1,6 +1,6 @@
 """The add-on that finds and prepares recordings: getting it onto the PC, and its audio process.
 
-StageRig itself imports no third-party module. Everything the add-on needs is pinned below.
+Third Hand itself imports no third-party module. Everything the add-on needs is pinned below.
 """
 
 from contextlib import suppress
@@ -253,13 +253,13 @@ class Worker:
             proc.stdin.close()  # Windows can refuse the last flush into a broken pipe.
 
     def close(self):
-        """StageRig ends. No question starts the process again."""
+        """Third Hand ends. No question starts the process again."""
         self.closed = True
         self.kill()
 
 
 def _group(proc):
-    """On Windows: a job object that ends the process, deno and FFmpeg with StageRig, even if StageRig crashes."""
+    """On Windows: a job object that ends the process, deno and FFmpeg with Third Hand, even if Third Hand crashes."""
     if os.name != "nt":
         return None
     import ctypes

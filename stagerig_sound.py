@@ -1,8 +1,8 @@
 """Live's own sound of a take, for its video. Runs inside Live next to stagerig_take.py.
 
 Live lets no script export sound, but an audio track can record what the Main output plays: its input "Resampling".
-So a take that is filmed gets one more track. It goes away again once StageRig has copied the file. Nothing here may
-stop a take: if the sound can't be recorded, the take goes on without it and StageRig is told why.
+So a take that is filmed gets one more track. It goes away again once Third Hand has copied the file. Nothing here may
+stop a take: if the sound can't be recorded, the take goes on without it and Third Hand is told why.
 """
 
 import json
@@ -11,7 +11,8 @@ import tempfile
 import time
 
 
-SOUND = "StageRig sound"  # Live names the files after the track, so this also tells which clips are ours.
+# Live names the files after the track, so this also tells which clips are ours. The second one is from version 2.0.
+SOUNDS = "Third Hand sound", "StageRig sound"
 SPAN = 2.0                # Seconds from which one reading of the time is kept.
 READINGS = 160            # The most readings we keep. More would not fit into one packet.
 WARPS = 60
@@ -47,7 +48,7 @@ class Sound:
         self.on = False
         self.files = set()       # The files that were on it before this take.
         self.over = False        # Nobody needs the track any more.
-        self.reports = {}        # Take: what StageRig needs to know about its sound, as text.
+        self.reports = {}        # Take: what Third Hand needs to know about its sound, as text.
         self.notes = {}          # Take: the file with the notes that were played.
         self._forget_time()
 
@@ -55,7 +56,7 @@ class Sound:
         return {"/stagerig/sound": self._ask}
 
     def _ask(self, song, args):
-        """Without a number: can this bridge do it? With 1 after the number: StageRig has the file."""
+        """Without a number: can this bridge do it? With 1 after the number: Third Hand has the file."""
         number = args[0] if args else 0
         if len(args) > 1 and args[1] == 1:
             self._forget(number)
@@ -63,7 +64,7 @@ class Sound:
                 self.over = True
             return None
         report = self.reports.get(number)
-        # The time goes along, so that StageRig can see whether its clock is ours.
+        # The time goes along, so that Third Hand can see whether its clock is ours.
         return (1, number, '{"now":%.6f,%s' % (time.perf_counter(), report[1:]) if report else "")
 
     # --- Before the take ---
@@ -108,8 +109,8 @@ class Sound:
 
     def _is_ours(self, track):
         """A name alone proves nothing. A track with anything else on it belongs to the player."""
-        return track.name == SOUND and not any(s.has_clip for s in track.clip_slots) and all(
-            c.is_audio_clip and (str(c.file_path) in self.files or SOUND in str(c.file_path))
+        return track.name in SOUNDS and not any(s.has_clip for s in track.clip_slots) and all(
+            c.is_audio_clip and (str(c.file_path) in self.files or any(s in str(c.file_path) for s in SOUNDS))
             for c in track.arrangement_clips)
 
     def _make(self, song, armed):
@@ -121,7 +122,7 @@ class Sound:
         if len(song.tracks) != count + 1:
             raise ValueError(NO_ROOM)
         self.track = song.tracks[-1]
-        self.track.name = SOUND
+        self.track.name = SOUNDS[0]
         arm_only(song, armed)
         yield
 

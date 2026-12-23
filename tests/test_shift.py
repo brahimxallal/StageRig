@@ -78,7 +78,7 @@ class ShiftTests(unittest.TestCase):
         self.connect()
 
     def connect(self):
-        """A fresh StageRig, as after a restart."""
+        """A fresh Third Hand, as after a restart."""
         rig = self.rig = server.RigController.__new__(server.RigController)
         rig.lock = threading.RLock()
         rig.connected, rig.last_rx_mono, rig.version, rig.tempo, rig.is_playing = True, 0, 0, 100, False
@@ -129,7 +129,7 @@ class ShiftTests(unittest.TestCase):
         self.do("octave", bus="Lower", step=-1)
         self.assertEqual(self.heard(), [2, 0, -10, 0])
         self.assertEqual(self.shown(), (2, [0, -1]))
-        self.assertEqual(self.live.tracks[2].devices[0].name, "StageRig Pitch (key +2, octave -1)")
+        self.assertEqual(self.live.tracks[2].devices[0].name, "Third Hand Pitch (key +2, octave -1)")
         self.do("transpose", reset=True)
         self.do("octave", bus="Lower", reset=True)
         self.assertEqual(self.heard(), [0, 0, 0, 0])
@@ -178,8 +178,18 @@ class ShiftTests(unittest.TestCase):
         self.assertEqual(self.shown(), (7, [0, -1]))
         self.assertEqual(self.heard(), [7, 0, -5, 0])
 
+    def test_an_effect_from_version_2_0_is_still_ours(self):
+        old = pitch(-10, "StageRig Pitch (key +2, octave -1)")
+        self.start(NewTrack("Lead", "Keys", old, device("Saw"), arm=True))
+        self.assertEqual(self.shown(), (2, [-1]))
+        track = self.rig.get_snapshot()["tracks"][0]
+        self.assertEqual(track["devices"][track["primary_device"]], "Saw")
+        self.do("transpose", step=1)
+        self.assertEqual((self.heard(), len(self.live.tracks[0].devices)), ([-9], 2))
+        self.assertEqual(old.name, "Third Hand Pitch (key +3, octave -1)")
+
     def test_knob_turned_far_in_live_is_brought_into_range(self):
-        self.start(NewTrack("Lead", "Keys", pitch(100, "StageRig Pitch"), device("Saw"), arm=True))
+        self.start(NewTrack("Lead", "Keys", pitch(100, "Third Hand Pitch"), device("Saw"), arm=True))
         self.assertEqual((self.shown(), self.heard()), ((4, [4]), [52]))
         self.assertEqual(self.rig.performance.error, "")
 

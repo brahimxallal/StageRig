@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 import library as lib
+import stagerig_songs
 
 FRAMES = lib.RATE * 6  # 6 s are 24 beats at 240 BPM: one silent bar and five bars of music.
 YT = "yt:aaaaaaaaaaa"
@@ -75,6 +76,15 @@ class Case(unittest.TestCase):
 
 
 class PureTests(unittest.TestCase):
+    def test_a_folder_from_version_2_0_stays_in_use(self):
+        with tempfile.TemporaryDirectory() as home, mock.patch.object(Path, "home", return_value=Path(home)):
+            music = Path(home) / "Music"
+            for name in ("Third Hand", "StageRig"):
+                (music / name).mkdir(parents=True)
+                with self.subTest(name=name):
+                    self.assertEqual(lib.own_folder(music), music / name)
+                    self.assertEqual(stagerig_songs.music_folder(), music / name)
+
     def test_identities(self):
         self.assertEqual(
             lib.canonical(lib.want({"mute": ["drums", "bass", "bass"], "bpm": None})),

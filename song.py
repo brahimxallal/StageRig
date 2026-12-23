@@ -37,7 +37,7 @@ WHY = {
     "offline": ("No internet on the PC. Saved songs still work.", "retry"),
     "online": ("Online search is off. Turn it on under This PC to get new songs.", "online"),
     "tools": ("The download tools aren't ready. Tap Try again.", "retry"),
-    "none": ("New songs need StageRig on a Windows PC.", ""),
+    "none": ("New songs need Third Hand on a Windows PC.", ""),
     "not_found": ("Nothing found. Add the artist, or paste a link.", ""),
     "too_long": ("This recording is too long. Choose a shorter one.", ""),
     "refused": ("This recording can't be downloaded. Choose another version.", ""),
@@ -120,7 +120,7 @@ class Run:
 
 class Songs:
     def __init__(self, rig, library=None, studio=None, live=None, clock=time.monotonic, app=""):
-        root, output = studio_root(), Path.home() / "Music" / "StageRig"
+        root, output = studio_root(), lib.own_folder(Path.home() / "Music")
         self.rig, self.clock = rig, clock
         self.library = library or lib.Library(root / "library", output)
         self.studio = studio or Studio(root, self.library.output)
@@ -283,7 +283,7 @@ class Songs:
         return "installing" if self._setup else self.studio.state()
 
     def _can(self):
-        """Whether StageRig could make a recording again."""
+        """Whether Third Hand could make a recording again."""
         return self._studio_state() in ("ready", "installing")
 
     def _state(self, version):
@@ -434,7 +434,7 @@ class Songs:
     def _open(self):
         """Never with a lock held. The first call reads the disk."""
         if self.closed:
-            raise ValueError("StageRig is closing.")
+            raise ValueError("Third Hand is closing.")
         if self.library.opened:
             return
         self.library.open()
@@ -790,7 +790,7 @@ class Songs:
         """rig.lock is held. The moment of the tap counts: LiveSongs decides now whether the song may load by itself."""
         with self.lock:
             if self.closed:
-                raise ValueError("StageRig is closing.")
+                raise ValueError("Third Hand is closing.")
             self._count += 1
             ask.id = "q_%d" % self._count
             if not resume:
@@ -1227,7 +1227,7 @@ class Songs:
         if ours and self._born is not None and not self.library.opened and isinstance(args[-1], str) \
                 and '"active":{' in args[-1].replace(" ", ""):
             self._born = None
-            self._errand(self._begin)  # Live has a StageRig song, so its chart is wanted.
+            self._errand(self._begin)  # Live has a Third Hand song, so its chart is wanted.
         self._watch()
         return ours
 
@@ -1387,7 +1387,7 @@ class Songs:
             self.live.expire()
 
     def close(self):
-        """StageRig ends. Nothing half-finished stays behind. A second call does no harm."""
+        """Third Hand ends. Nothing half-finished stays behind. A second call does no harm."""
         with self.lock:
             self.closed = True
             if self.job:
@@ -1576,7 +1576,7 @@ class Songs:
             self._message = said % amount if code == "space" else said
         elif job.kind in ("chore", "model") and code in STUDIO_WHY:
             self._message = STUDIO_WHY[code] % amount if code == "space" else STUDIO_WHY[code]
-        if code == "old":  # The tools are from another version of StageRig. The next try gets new ones.
+        if code == "old":  # The tools are from another version of Third Hand. The next try gets new ones.
             self.studio.outdated = True
         if job.kind == "row":
             return self._row_failed(job, code, amount, text)
@@ -1625,7 +1625,7 @@ class Songs:
         self._tell("now", "library")
 
     def _another(self, ask):
-        """The site refuses the recording that StageRig picked. Then the next one that was found takes its place, or the
+        """The site refuses the recording that Third Hand picked. Then the next one that was found takes its place, or the
         title is searched if that never happened. What the player picked stays, and the row says what is wrong."""
         if ask.explicit or ask.version or "://" in ask.text:
             return False

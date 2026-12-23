@@ -234,7 +234,7 @@ class StudioTests(unittest.TestCase):
         self.studio.install(self.stop)
         held, replace = [PermissionError(13, "Access is denied")], os.replace
 
-        def busy(part, target):  # Another part of StageRig reads the file at this moment.
+        def busy(part, target):  # Another part of Third Hand reads the file at this moment.
             if held:
                 raise held.pop()
             replace(part, target)
@@ -258,7 +258,7 @@ class StudioTests(unittest.TestCase):
 
     def test_beta_3_gives_its_models(self):
         """Its folder is not a finished add-on, but 136 MB of it need no second download."""
-        for old in (self.studio.base / "studio-1", self.root / "Roaming" / "StageRig" / "runtime" / "studio-1"):
+        for old in (self.studio.base / "studio-1", self.root / "Roaming" / "Third Hand" / "runtime" / "studio-1"):
             old.mkdir(parents=True)
         (old / "stems.onnx").write_bytes(b"stems" * 1000)
         (old / "logmel.onnx").write_bytes(b"damaged")

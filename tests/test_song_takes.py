@@ -56,7 +56,7 @@ class SongTakes(unittest.TestCase):
     def setUp(self):
         home = tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
-        folder = Path(home.name) / "Music" / "StageRig"
+        folder = Path(home.name) / "Music" / "Third Hand"
         folder.mkdir(parents=True)
         for n in (1, 2):
             (folder / (FILE % n)).write_bytes(bytes(16))

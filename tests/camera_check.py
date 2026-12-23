@@ -2,7 +2,7 @@
 
 Chrome's test picture stands in for the camera of the phone, and a small synthesizer for Live. It shows that the pages,
 the secure connection, the video and its zooms work together. It says nothing about Safari on an iPhone, which only the
-camera test in the StageRig window can. Needs `pip install playwright cryptography numpy imageio-ffmpeg`.
+camera test in the Third Hand window can. Needs `pip install playwright cryptography numpy imageio-ffmpeg`.
 STAGERIG_BROWSER works as in ui_check.py.
 """
 import hashlib

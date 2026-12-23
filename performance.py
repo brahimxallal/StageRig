@@ -1,4 +1,4 @@
-"""Arrangement control for the StageRig OSC receiver and the offline demo."""
+"""Arrangement control for the Third Hand OSC receiver and the offline demo."""
 
 import json
 import math
@@ -9,6 +9,7 @@ import wave
 from pathlib import Path
 
 from demo_take import DemoTake
+from library import own_folder
 from set_songs import find_songs, song_at, take_plan
 
 _NOTES = "C C♯ D E♭ E F F♯ G A♭ A B♭ B".split()
@@ -17,7 +18,7 @@ _DEMO_CUES = (("Intro", 0), ("Verse", 16), ("Chorus", 48), ("Bridge", 80), ("Out
 
 def _prepare_click():
     """Write one 30 fps frame of guide audio without replacing an existing file."""
-    path = Path.home() / "Music" / "StageRig" / "StageRig-sync-48k.wav"
+    path = own_folder(Path.home() / "Music") / "StageRig-sync-48k.wav"
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
         with path.open("xb") as output, wave.open(output, "wb") as wav:
@@ -101,7 +102,7 @@ class Performance:
 
     # --- Transpose and octave ---
     # One key for the whole rig and one octave per keyboard. The Live set stores them in the devices named
-    # StageRig Pitch, so they are read from there first and come back when a set is opened again.
+    # Third Hand Pitch, so they are read from there first and come back when a set is opened again.
 
     def _forget_shift(self):
         self.transpose = None      # None until Live has told us.
@@ -132,7 +133,7 @@ class Performance:
         self.sync_shift()
 
     def sync_shift(self, arming=(), again=False):
-        """Give armed sounds the shift of their keyboard, and keep every earlier StageRig Pitch in line."""
+        """Give armed sounds the shift of their keyboard, and keep every earlier Third Hand Pitch in line."""
         if self.demo or not self.bridge or not self.can_shift or self.transpose is None:
             return
         message, wanted, missing, stale = [], {}, [], False
@@ -175,9 +176,9 @@ class Performance:
     def _change_shift(self, intent):
         if not self.demo:
             if not self.bridge:
-                raise ValueError("Install the StageRig bridge and restart Live to transpose.")
+                raise ValueError("Install the Third Hand bridge and restart Live to transpose.")
             if not self.can_shift:
-                raise ValueError("Restart Live to finish the StageRig update.")
+                raise ValueError("Restart Live to finish the Third Hand update.")
             if self.transpose is None:
                 raise ValueError("Still reading your Live set. Try again in a moment.")
         self.error = ""
@@ -626,7 +627,7 @@ class Performance:
         if not self.can_sound or asked >= 15:
             del self._sounds[number]
             self.rig.camera.no_sound(film, "Live did not answer." if self.can_sound else
-                                     "Close and reopen Ableton Live once. StageRig was updated.")
+                                     "Close and reopen Ableton Live once. Third Hand was updated.")
             return
         self._sounds[number][1] += 1
         self._send("/stagerig/sound", number)
@@ -760,7 +761,7 @@ class Performance:
 
     def _record(self, intent, film):
         if not self.can_record:
-            raise ValueError("Close and reopen Ableton Live once, then record. StageRig was updated.")
+            raise ValueError("Close and reopen Ableton Live once, then record. Third Hand was updated.")
         if self.rig.is_playing and not self.playing:
             raise ValueError("Stop playback first.")
         if not self._armed():

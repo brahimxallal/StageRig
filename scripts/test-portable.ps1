@@ -1,6 +1,6 @@
-# The portable StageRig.exe on a "USB drive": open a setlist from it, pull the drive out, go on playing.
+# The portable ThirdHand.exe on a "USB drive": open a setlist from it, pull the drive out, go on playing.
 # Run after build-exe.ps1. Needs Python, port 8767 free and, for the virtual disk, an administrator.
-# Everything StageRig writes goes into a temporary folder.
+# Everything Third Hand writes goes into a temporary folder.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $work = Join-Path $env:TEMP ('stagerig-portable-' + [guid]::NewGuid().ToString('N'))
@@ -60,25 +60,25 @@ try {
     } catch {
         Write-Warning "No virtual disk: $_"
         try { DiskPart "select vdisk file=`"$disk`"", 'detach vdisk' } catch { }  # half made
-        Write-Warning 'Using subst instead. This shows that StageRig needs no file on the drive after it has started.'
+        Write-Warning 'Using subst instead. This shows that Third Hand needs no file on the drive after it has started.'
         Write-Warning 'It does not show what Windows does when a drive disappears under a running program.'
         & subst.exe $stick "$work\stick"
         if ($LASTEXITCODE) { throw 'subst failed too.' }
     }
     $plugged = $true
 
-    Copy-Item -LiteralPath "$root\dist\StageRig.exe" -Destination "$stick\"
-    $made = & python "$root\tests\portability_check.py" --setlist "$stick\StageRig Setlists\Stick"
+    Copy-Item -LiteralPath "$root\dist\ThirdHand.exe" -Destination "$stick\"
+    $made = & python "$root\tests\portability_check.py" --setlist "$stick\Third Hand Setlists\Stick"
     if ($LASTEXITCODE) { throw 'Could not write the test setlist.' }
     $song = $made | ConvertFrom-Json
 
-    # Only StageRig gets the temporary home. The tools this script runs later keep the real one.
+    # Only Third Hand gets the temporary home. The tools this script runs later keep the real one.
     $real = $env:LOCALAPPDATA, $env:APPDATA, $env:USERPROFILE
     $env:LOCALAPPDATA = "$work\home\local"
     $env:APPDATA = "$work\home\roaming"
     $env:USERPROFILE = "$work\home"
     $env:STAGERIG_DRIVES = "$stick\"
-    $app = Start-Process -FilePath "$stick\StageRig.exe" -ArgumentList '--background', '--no-uac', '--port', '8767' -PassThru
+    $app = Start-Process -FilePath "$stick\ThirdHand.exe" -ArgumentList '--background', '--no-uac', '--port', '8767' -PassThru
     $env:LOCALAPPDATA, $env:APPDATA, $env:USERPROFILE = $real
     foreach ($i in 1..60) { try { Invoke-RestMethod "$base/api/health" -TimeoutSec 5 | Out-Null; break } catch { Start-Sleep -Milliseconds 500 } }
 
@@ -106,9 +106,9 @@ try {
         Fetch $path "$work\after.bin"
     }
     if ((Get-FileHash "$work\after.bin").Hash -ne $song.sha256) { throw 'The song differs after the drive was pulled out.' }
-    if ($app.HasExited) { throw 'StageRig stopped when the drive was pulled out.' }
+    if ($app.HasExited) { throw 'Third Hand stopped when the drive was pulled out.' }
     $how = if ($virtual) { 'a virtual disk' } else { 'a subst drive' }
-    Write-Output "Portable StageRig went on after $how was removed."
+    Write-Output "Portable Third Hand went on after $how was removed."
 } finally {
     if ($app -and -not $app.HasExited) {
         try { Invoke-RestMethod "$base/api/local/shutdown" -Method Post -ContentType application/json -Body '{}' -TimeoutSec 10 | Out-Null } catch { }

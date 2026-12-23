@@ -277,7 +277,7 @@ var Song = (function() {
   }
   function first(rows, t) { for (var i = 0; i < rows.length; i++) if (rows[i][1] > t + .001) return i; return rows.length; }
   function trouble() {
-    if (!linked || app.linkDown) return 'Reconnecting to StageRig…';
+    if (!linked || app.linkDown) return 'Reconnecting to Third Hand…';
     return !app.state.connected || Clock.silent() > 900 ? 'Waiting for Live' : '';
   }
   function stateText(live) {
@@ -857,7 +857,7 @@ var Song = (function() {
   function pcSheet() {
     var html = sheetHead('This PC');
     if (!pc) return html + '<p class="note">Looking…</p>';
-    var s = pc.studio, names = {none:'New songs need StageRig on a Windows PC', off:'The download tools come with the first song', installing:'Getting the download tools',
+    var s = pc.studio, names = {none:'New songs need Third Hand on a Windows PC', off:'The download tools come with the first song', installing:'Getting the download tools',
       ready:'The download tools are ready', broken:'The download tools come again with the next song'};
     html += '<p class="note">' + names[s.state] + (s.provider && s.state === 'ready' ? ', ' + esc(s.provider) : '') + (pc.message ? '. ' + esc(pc.message) : '') + '</p>';
     if (pc.work) html += line(esc(pc.work.what) + (pc.work.percent ? ' <span class="num">' + pc.work.percent + '%</span>' : ''), button('pc', 'Stop', 'stop'));
@@ -894,7 +894,7 @@ var Song = (function() {
     if (ideas.length) html += (html ? '<h3>Online</h3>' : '') + ideas.map(function(text) {
       return '<div class="row"><button class="pick" data-act="idea" data-value="' + esc(text) + '"><b>' + esc(text) + '</b></button></div>';
     }).join('');
-    return html || '<p class="note">Tap Get. StageRig finds it, also with typing mistakes.</p>';
+    return html || '<p class="note">Tap Get. Third Hand finds it, also with typing mistakes.</p>';
   }
   function songs() {
     var set = library.set, work = set.work, html = library.trouble ? '<p class="note bad">' + esc(library.trouble) + '</p>' : '', staged = now.live && now.live.prepare;

@@ -1,4 +1,4 @@
-"""Ask Windows to copy a one-file StageRig.exe into memory when it is started from a USB drive.
+"""Ask Windows to copy a one-file ThirdHand.exe into memory when it is started from a USB drive.
 
 This sets the "removable run from swap" flag in the program's header and corrects the header checksum.
 """

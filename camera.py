@@ -1,7 +1,7 @@
 """The camera phone: a second phone that films every take and sends the video to this PC.
 
 Browsers hand out a camera only to a secure page, so the camera page has an HTTPS port of its own. The pages for
-playing stay as they are. Until somebody turns the camera on in the StageRig window, nothing here opens a port,
+playing stay as they are. Until somebody turns the camera on in the Third Hand window, nothing here opens a port,
 starts a thread or writes a file.
 """
 
@@ -40,11 +40,11 @@ TROUBLE = {
     "denied": "The camera phone may not use its camera. Its page says what to do.",
     "taken": "Another app uses the camera. Close it on the camera phone.",
     "old": "The camera phone needs iOS 16.4 or newer.",
-    "hidden": "Open the StageRig page on the camera phone again.",
+    "hidden": "Open the Third Hand page on the camera phone again.",
     "broken": "The camera stopped working. Reload the page on the camera phone.",
-    "away": "The camera phone does not answer. Check its Wi-Fi and its StageRig page.",
+    "away": "The camera phone does not answer. Check its Wi-Fi and its Third Hand page.",
     "full": f"The disk of the PC is almost full. Free {ROOM / 1e9:.0f} GB to film.",
-    "blocked": "The PC may not save videos. The StageRig window shows the folder.",
+    "blocked": "The PC may not save videos. The Third Hand window shows the folder.",
 }
 CODECS = {"hevc": "HEVC", "avc": "H.264", "vp9": "VP9", "av1": "AV1"}
 # Why a video is shorter than its take.
@@ -55,7 +55,7 @@ WHY = {
     "error": "The phone could not go on filming.",
     "closed": "The page on the camera phone was closed.",
     "lost": "The camera phone did not come back.",
-    "restart": "StageRig was started again.",
+    "restart": "Third Hand was started again.",
     "long": "It was longer than the PC saves in one video.",
 }
 # Why a phone does not film in 4K at 30 pictures a second.
@@ -96,7 +96,7 @@ def make_certificate(path, addresses, now=None):
         pass
     key = key or ec.generate_private_key(ec.SECP256R1())
     names = list(dict.fromkeys(wanted + known))[:32] or ["127.0.0.1"]
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "StageRig camera")])
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Third Hand camera")])
     certificate = (
         x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
         .serial_number(x509.random_serial_number())
@@ -218,7 +218,7 @@ class Film:
         self.instead = instead        # The film of the take that this one replaces.
         self.lock = threading.Lock()  # For the file, so that writing never holds up the rest.
         self.state = "asked"          # asked, filming, sending, then done, short or gone
-        self.adopted = False          # From before a restart of StageRig.
+        self.adopted = False          # From before a restart of Third Hand.
         self.size = 0
         self.total = 0
         self.seconds = 0.0            # How much of the video is here.
@@ -272,7 +272,7 @@ class Camera:
         self.on = False
         self.code = ""
         self.error = ""        # Why it could not be turned on.
-        # Goes up with every change the phone has to hear about, and never back when StageRig starts again.
+        # Goes up with every change the phone has to hear about, and never back when Third Hand starts again.
         self.number = int(time.time())
         self.page = self.phone = ""
         self.heard = -math.inf
@@ -354,7 +354,7 @@ class Camera:
         for place in self.places:
             try:
                 place.mkdir(parents=True, exist_ok=True)
-                probe = place / "StageRig.tmp"
+                probe = place / "Third Hand.tmp"
                 probe.write_bytes(b"")
                 probe.unlink()
                 self.videos = place
@@ -364,7 +364,7 @@ class Camera:
         self.stuck = "blocked"
 
     def _adopt(self):
-        """Videos that were on their way when StageRig stopped. The phone may still have the rest."""
+        """Videos that were on their way when Third Hand stopped. The phone may still have the rest."""
         for note in sorted(self.videos.glob("*.part.json")):
             part = note.with_suffix("")
             try:
@@ -381,7 +381,7 @@ class Camera:
                 note.unlink()
 
     def _note(self, film):
-        """A few words next to an unfinished video, for a start of StageRig that knows nothing about it."""
+        """A few words next to an unfinished video, for a start of Third Hand that knows nothing about it."""
         if not film.test:
             note = Path(str(film.part) + ".json")
             note.write_text(json.dumps({
@@ -436,7 +436,7 @@ class Camera:
         return f"{name} ({size})" if name else size, why
 
     def _disk_text(self):
-        """How much the videos take, because StageRig never deletes one."""
+        """How much the videos take, because Third Hand never deletes one."""
         now = time.monotonic()
         if now - self._disk[0] > 30:
             text = ""
@@ -445,7 +445,7 @@ class Camera:
                 free = shutil.disk_usage(self.videos).free
                 text = f"{_size_text(free)} are free there."
                 if taken:
-                    text = f"They take {_size_text(taken)}, and {_size_text(free)} are free. StageRig never deletes one."
+                    text = f"They take {_size_text(taken)}, and {_size_text(free)} are free. Third Hand never deletes one."
             self._disk = now, text
         return self._disk[1]
 
@@ -591,7 +591,7 @@ class Camera:
             except (OSError, KeyError) as e:
                 self.log("take-sound-copy", error=type(e).__name__)
                 if not wait:
-                    self.no_sound(film.key, "It is still in Live, on the track StageRig sound.")
+                    self.no_sound(film.key, "It is still in Live, on the track Third Hand sound.")
                     return
                 time.sleep(wait)
         with film.lock:
@@ -633,7 +633,7 @@ class Camera:
         page, phone = (str(body.get(k, ""))[:40] for k in ("page", "phone"))
         begun = closed = None
         with self.cond:
-            if page and (body.get("hello") is True or not self.page):  # Or StageRig was started again.
+            if page and (body.get("hello") is True or not self.page):  # Or Third Hand was started again.
                 rolling = self.films.get(self.roll_key)
                 if rolling and phone != self.phone and rolling.state == "filming" and self.here():
                     return {"elsewhere": True, "filming": True}
@@ -848,7 +848,7 @@ class Camera:
         return f"No video of this take. {WHY[film.why]}"
 
     def window(self):
-        """For the StageRig window on the PC."""
+        """For the Third Hand window on the PC."""
         out = {"on": self.on, "error": self.error, "here": self.here(), "text": "", "test": None, "ready": False}
         if not self.on:
             return out

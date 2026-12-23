@@ -1,6 +1,6 @@
 """A setlist that travels on a USB drive: a plain folder with one manifest that is written last.
 
-    StageRig Setlists/<name>/
+    Third Hand Setlists/<name>/
         setlist.json
         Running order.txt
         audio/StageRig-<12 hex>.wav
@@ -25,8 +25,8 @@ from pathlib import Path
 
 import library as lib
 
-FOLDERS = "StageRig Setlists"
-NEWER = "This list needs a newer StageRig."
+FOLDERS = "StageRig Setlists", "Third Hand Setlists"  # Until version 2.0, and now. See library.own_folder().
+NEWER = "This list needs a newer Third Hand."
 DAMAGED = "This list is damaged."
 REMOVED = "The USB drive was removed. Plug it in and copy the list again."
 MAX_MANIFEST = 2_000_000
@@ -366,9 +366,9 @@ class Carrier:
 
     def _folders(self, drives_=None):
         """[(folder, manifest, drive)] of every folder that passes the full check."""
-        out, roots = [], [(d["path"] / FOLDERS, d) for d in (drives_ or self.drives())]
+        out, roots = [], [(lib.own_folder(d["path"], *FOLDERS), d) for d in (drives_ or self.drives())]
         if getattr(sys, "frozen", False):
-            beside = Path(sys.executable).parent / FOLDERS
+            beside = lib.own_folder(Path(sys.executable).parent, *FOLDERS)
             if all(beside != root for root, _ in roots):
                 roots.append((beside, {"short": "This PC", "home": True}))
         for root, drive in roots:
@@ -457,7 +457,7 @@ class Carrier:
     @staticmethod
     def _obvious(found, size):
         usb = [d for d in found if d["usb"] and d["free"] > size + 20_000_000]
-        for group in ([d for d in usb if d["home"]], [d for d in usb if (d["path"] / FOLDERS).is_dir()], usb):
+        for group in ([d for d in usb if d["home"]], [d for d in usb if lib.own_folder(d["path"], *FOLDERS).is_dir()], usb):
             if len(group) == 1:
                 return group[0]
         return None
@@ -508,7 +508,7 @@ class Carrier:
 
     def _take(self, drive, body, sources, pages):
         try:
-            root = drive["path"] / FOLDERS
+            root = lib.own_folder(drive["path"], *FOLDERS)
             root.mkdir(parents=True, exist_ok=True)
             folder = self._folder_for(root, body)
             try:

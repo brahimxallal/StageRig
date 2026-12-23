@@ -237,7 +237,7 @@ class RoadTests(unittest.TestCase):
     def test_a_file_that_cannot_be_copied_stays_in_live(self):
         studio = self.studio()
         studio.bring(self.record(studio, write=False), 12)
-        self.assertIn("It is still in Live, on the track StageRig sound.", studio.camera.view()["film"])
+        self.assertIn("It is still in Live, on the track Third Hand sound.", studio.camera.view()["film"])
         studio.until("review").run(1)
         self.assertEqual(len(studio.ours()), 1)
 

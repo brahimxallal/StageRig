@@ -1,9 +1,9 @@
-"""Finds out about a newer StageRig, and brings an installed StageRig up to date when nobody needs it.
+"""Finds out about a newer Third Hand, and brings an installed Third Hand up to date when nobody needs it.
 
 What it does by itself, and when:
-- Looks: once a day while StageRig runs, for the first time a day after its window was first open.
+- Looks: once a day while Third Hand runs, for the first time a day after its window was first open.
 - Downloads: when nothing plays, no take is open and no phone was touched for a minute.
-- Installs: when Live is closed and no phone was here for five minutes, or when the player quits StageRig.
+- Installs: when Live is closed and no phone was here for five minutes, or when the player quits Third Hand.
 A portable copy only tells. It may sit on a stick in somebody else's PC, and it has no Setup that puts it back.
 """
 
@@ -23,8 +23,8 @@ from library import atomic_write_json, parse_json, read_json
 from self_update import SETUP, Refused, Stopped, download, fetch, run, stop, tag_of, trusted
 
 API = "https://api.github.com/"
-RELEASES = API + "repos/brahimxallal/StageRig/releases?per_page=30"
-PAGE = "https://github.com/brahimxallal/StageRig/releases/tag/"
+RELEASES = API + "repos/brahimxallal/Third-Hand/releases?per_page=30"
+PAGE = "https://github.com/brahimxallal/Third-Hand/releases/tag/"
 DAY, HOUR = 24 * 3600, 3600
 CALM = 5 * 60
 TRIES = 2
@@ -34,7 +34,7 @@ SPACE = 500 * 1000 * 1000  # Setup, what it unpacks, and room to spare.
 PATIENCE = 10  # Seconds.
 SETUP_TIME = 5 * 60
 
-# How much StageRig may do by itself. The server says which one it is.
+# How much Third Hand may do by itself. The server says which one it is.
 BUSY = 0  # Something plays or is recorded, a song is being prepared, or a phone was just touched.
 IDLE = 1  # Live is open.
 CLOSED = 2  # Live is closed.
@@ -54,7 +54,7 @@ def order(tag):
 
 
 def suits(tag, own):
-    """Newer than this StageRig. A beta is only for someone who already runs a beta."""
+    """Newer than this Third Hand. A beta is only for someone who already runs a beta."""
     return order(tag) > order(own) and ("-beta." not in tag or "-beta." in own)
 
 
@@ -71,7 +71,7 @@ def setup_of(release):
 
 
 def newest(releases, own):
-    """The release for this StageRig, or None. A final version goes before any beta, so that nobody is kept on betas."""
+    """The release for this Third Hand, or None. A final version goes before any beta, so that nobody is kept on betas."""
     if not isinstance(releases, list):
         raise ValueError("Expected a list of releases")
     found = []
@@ -105,7 +105,7 @@ def download_name():
     if not getattr(sys, "frozen", False):
         return ""
     installed = glob.glob(os.path.join(glob.escape(os.path.dirname(sys.executable)), "unins*.exe"))
-    return SETUP if installed else "StageRig.exe"
+    return SETUP if installed else "ThirdHand.exe"
 
 
 class NewVersion:
@@ -282,7 +282,7 @@ class NewVersion:
         process = run(self.setup, after, self.path.parent / "update.log")
         if after == "quit":
             return
-        # Setup asks this StageRig to quit when it is ready to replace it. What follows is only for one that doesn't.
+        # Setup asks this Third Hand to quit when it is ready to replace it. What follows is only for one that doesn't.
         try:
             code = process.wait(SETUP_TIME)
         except subprocess.TimeoutExpired:
@@ -295,7 +295,7 @@ class NewVersion:
                 self.ready = sha
 
     def may_replace(self):
-        """Setup asks this right before it replaces StageRig. Somebody may have come back since it was started."""
+        """Setup asks this right before it replaces Third Hand. Somebody may have come back since it was started."""
         with self.lock:
             if self.work == "install" and self.on and self.rest() >= self.needs:
                 return True
@@ -313,14 +313,14 @@ class NewVersion:
             if self.work or not release or self.ready != release["sha"]:
                 return {"ok": False, "error": "The update isn’t ready yet."}
             if rest < CLOSED:
-                return {"ok": False, "error": "StageRig is busy. Try again in a minute." if rest == BUSY else
+                return {"ok": False, "error": "Third Hand is busy. Try again in a minute." if rest == BUSY else
                         "Close Ableton Live first."}
             self.needs = CLOSED
             self._start("install", self._install, release, "reopen")
         return {"ok": True}
 
     def leave(self):
-        """The player quit StageRig and Live is closed. Setup takes over, and this StageRig ends without waiting."""
+        """The player quit Third Hand and Live is closed. Setup takes over, and this Third Hand ends without waiting."""
         with self.lock:
             release = self._wanted(self.clock())
         if release and self.ready == release["sha"] and not self.work:
@@ -333,5 +333,5 @@ class NewVersion:
             try:
                 self._save()
             except OSError:
-                return {"ok": False, "error": "This lasts until StageRig closes. Its folder can’t be written to."}
+                return {"ok": False, "error": "This lasts until Third Hand closes. Its folder can’t be written to."}
         return {"ok": True}

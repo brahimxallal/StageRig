@@ -27,10 +27,10 @@ FARTHEST = 500                      # Milliseconds that the player can move the 
 STYLES = "normal", "downbeats", "studied"  # How the picture moves, see scripts/cover_plan.py.
 NEEDS = ("Finished videos with zooms need the download tools. They come by themselves. The Songs tab shows how far they are."
          if os.name == "nt" else
-         "Only StageRig for Windows makes finished videos with zooms.")
+         "Only Third Hand for Windows makes finished videos with zooms.")
 WHY = {
     "studio": "Video saved. The finished video comes when the download tools are ready.",
-    "none": "Video saved. Only StageRig for Windows makes the finished video.",
+    "none": "Video saved. Only Third Hand for Windows makes the finished video.",
     "clock": "Video saved. It could not be lined up with the sound, so both files lie next to each other.",
     "silent": "Live recorded only silence.",
     "short": "The take is too short for a finished video.",
@@ -417,7 +417,7 @@ class Covers:
                 old.unlink()
 
     def catch_up(self, videos):
-        """Finish what an earlier run of StageRig could not."""
+        """Finish what an earlier run of Third Hand could not."""
         for about in sorted(Path(videos).glob("*.json"), reverse=True)[:20]:
             with suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
                 facts, video = json.loads(about.read_text("utf-8")), about.with_suffix(".mp4")

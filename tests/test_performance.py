@@ -80,7 +80,7 @@ class PerformanceTests(unittest.TestCase):
         self.assertFalse(self.p.perform({"type": "configure"}))
 
     def test_bridge_detection_and_actions(self):
-        with self.assertRaisesRegex(ValueError, "Install the StageRig bridge"):
+        with self.assertRaisesRegex(ValueError, "Install the Third Hand bridge"):
             self.p.perform({"type": "transpose", "step": 1})
         self.p.poll()
         # Match the pinned OSCServer's wildcard rules.
@@ -344,7 +344,7 @@ class TakeTests(Take):
     def test_the_flash_and_the_sync_guide(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(Path, "home", return_value=Path(folder)):
             number = self.record(clapper=True)
-            with wave.open(str(Path(folder) / "Music/StageRig/StageRig-sync-48k.wav")) as wav:
+            with wave.open(str(Path(folder) / "Music/Third Hand/StageRig-sync-48k.wav")) as wav:
                 self.assertEqual((wav.getframerate(), wav.getnframes()), (48000, 1600))
             self.stat("countIn", number, wait=2.0)
             self.assertEqual(self.p.clap_id, 0)
@@ -553,7 +553,7 @@ class BridgeTests(unittest.TestCase):
             Obj(arrangement_clips=[], create_audio_clip=Mock(side_effect=RuntimeError())))
         self.song.delete_track = self.song.tracks.pop
         with tempfile.TemporaryDirectory() as folder, patch.object(Path, "home", return_value=Path(folder)):
-            wav = Path(folder) / "Music/StageRig/StageRig-abcdef012345.wav"
+            wav = Path(folder) / "Music/Third Hand/StageRig-abcdef012345.wav"
             wav.parent.mkdir(parents=True)
             wav.touch()
             self.assertEqual(importer([str(wav), 120])[0], 0)

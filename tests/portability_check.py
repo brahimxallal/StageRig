@@ -67,7 +67,7 @@ def write_setlist(folder):
 
 def make_video(tools, home):
     """A made-up take becomes a finished video, with the real process and a folder that has all kinds of letters."""
-    folder, videos = home / "camera", home / "Videos" / "StageRig"
+    folder, videos = home / "camera", home / "Videos" / "Third Hand"
     folder.mkdir(parents=True)
     videos.mkdir(parents=True)
     video = videos / "Été 100% 'live' [1], take; 2.mp4"
@@ -103,7 +103,7 @@ def make_video(tools, home):
 
 def main():
     args = argparse.ArgumentParser(description=__doc__)
-    args.add_argument("--packaged", help="the _MEI folder of a running StageRig.exe")
+    args.add_argument("--packaged", help="the _MEI folder of a running ThirdHand.exe")
     args.add_argument("--setlist", help="only write a small setlist folder here, for scripts/test-portable.ps1")
     options = args.parse_args()
     if options.setlist:
@@ -134,7 +134,7 @@ def main():
         studio.SCRIPTS = cover.SCRIPTS = app / "scripts"
         studio_device.AUDIO = app / "scripts" / "studio_audio.py"
 
-        addon = studio.Studio(studio_device.studio_root(), home / "Music" / "StageRig")
+        addon = studio.Studio(studio_device.studio_root(), home / "Music" / "Third Hand")
         addon.downloads.mkdir(parents=True)
         if cache and Path(cache).is_dir():
             for file in Path(cache).iterdir():

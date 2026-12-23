@@ -33,7 +33,7 @@ class Clock:
 
 
 class Live:
-    """StageRig's part inside Live. It answers when the test says so, as a packet that arrives later."""
+    """Third Hand's part inside Live. It answers when the test says so, as a packet that arrives later."""
 
     def __init__(self):
         self.session, self.n, self.plays, self.playing, self.taking = 1, 0, 0, False, False
@@ -102,7 +102,7 @@ class Live:
 
 
 class World:
-    """A PC with StageRig, Live and the add-on."""
+    """A PC with Third Hand, Live and the add-on."""
 
     def __init__(self, folder, addon=True, **plan):
         self.root, self.clock, self.live = Path(folder), Clock(), Live()
@@ -689,7 +689,7 @@ class TableTests(Case):
         chart = w.library.root / "charts" / w.library.data["versions"][version]["charts"]["fast"]
         chart.write_bytes(b"{}")
         w.library.pages.clear()
-        w.library.read_only, w.library.trouble = True, lib.NEWER  # What StageRig may only read stays as it is.
+        w.library.read_only, w.library.trouble = True, lib.NEWER  # What Third Hand may only read stays as it is.
         w.load("Alpha")
         self.assertEqual((w.next["phase"], w.next["text"], chart.read_bytes()), ("failed", lib.NEWER, b"{}"))
         w.library.read_only, w.library.trouble = False, ""

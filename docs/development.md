@@ -5,8 +5,8 @@
 Python 3.9 or newer. Only the camera phone needs another package: `pip install cryptography`.
 
 ```bash
-git clone https://github.com/brahimxallal/StageRig.git
-cd StageRig
+git clone https://github.com/brahimxallal/Third-Hand.git
+cd Third-Hand
 python setup.py --install
 python stagerig_app.py
 ```
@@ -23,7 +23,7 @@ python tests/camera_check.py    # the same, and cryptography, numpy and imageio-
 ```
 
 ```powershell
-# Builds dist\StageRig.exe and dist\StageRig-Setup.exe. Needs Python 3.12 and Inno Setup 7.
+# Builds dist\ThirdHand.exe and dist\ThirdHand-Setup.exe. Needs Python 3.12 and Inno Setup 7.
 powershell -ExecutionPolicy Bypass -File scripts/build-exe.ps1
 ```
 
@@ -35,7 +35,7 @@ GitHub Actions runs these on every change. On Windows it also builds the two fil
 | `performance.py` | Locators, recording, transpose and demo timeline |
 | `stagerig_bridge.py`, `stagerig_take.py`, `stagerig_sound.py`, `stagerig_follow.py` | Run inside Live next to AbletonOSC: the bridge, recording, Live's sound for a video, and following the set |
 | `set_songs.py`, `live_picture.py`, `demo_take.py` | Song starts and ends, the set as the phones see it, and recording in the demo |
-| `new_version.py`, `self_update.py` | Look for a newer StageRig, and download, check and install it when nobody needs StageRig |
+| `new_version.py`, `self_update.py` | Look for a newer Third Hand, and download, check and install it when nobody needs Third Hand |
 | `ableton_setup.py`, `osc_bundle.py` | Find Live and install a verified AbletonOSC |
 | `song.py`, `library.py`, `setlist_folder.py`, `live_songs.py`, `stagerig_songs.py` | Songs: the work, what is saved, lists on a drive, and loading into Live |
 | `studio.py`, `studio_device.py`, `scripts/studio_*.py`, `scripts/song_audio.py`, `chords.py` | The download tools and the chord analysis |
@@ -43,4 +43,4 @@ GitHub Actions runs these on every change. On Windows it also builds the two fil
 | `awake.js` | Keeps phone screens on |
 | `camera.py`, `camera.html`, `camera.js`, `mediabunny.mjs` | The camera phone: its videos on the PC, its page, and the library that writes them |
 | `cover.py`, `scripts/cover_*.py` | Get Live's sound of a filmed take, line it up with the video, choose where the picture moves in, and make the finished video |
-| `scripts/StageRig.iss` | Windows installer |
+| `scripts/ThirdHand.iss` | Windows installer |

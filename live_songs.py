@@ -17,7 +17,7 @@ SILENT = 60.0    # seconds Live may be silent while it adds a recording
 NOTE = 8.0       # seconds a passing sentence stays
 
 LOAD, FOLLOW = "Play", "Follow this chart"
-CLOSED = "Close and reopen Ableton Live once, then tap Play. StageRig was updated."
+CLOSED = "Close and reopen Ableton Live once, then tap Play. Third Hand was updated."
 KNOWN = {"session", "n", "plays", "free", "take", "clip", "data", "active", "songs", "work", "done"}
 
 # What the player reads when a song can't be loaded, and the text of the one button. X stands for a name from Live.
@@ -35,7 +35,7 @@ TEXTS = {
              "an empty audio track, then tap Follow this chart.", FOLLOW),
     "data": ("This version of Live can't keep track of songs. Drop the recording at bar 1, then tap Follow this chart.",
              FOLLOW),
-    "none": ("StageRig isn't running inside Live. Drop the recording at bar 1, then tap Follow this chart.", FOLLOW),
+    "none": ("Third Hand isn't running inside Live. Drop the recording at bar 1, then tap Follow this chart.", FOLLOW),
     "gone": ("The recording isn't in Live yet. Drop it at bar 1, then tap Follow this chart.", FOLLOW),
     "moved": ("The recording isn't at bar 1. Move it there in Live, then tap Follow this chart.", FOLLOW),
     "shared": ("The track of the recording has something else on it. Drop it on an empty audio track, "
@@ -156,7 +156,7 @@ class LiveSongs:
             pass  # A later status, not a successful send, confirms delivery.
 
     def _forget_bridge(self):
-        self._bridge = ""               # StageRig's part in Live: "" not known yet, "new", "old" or "none"
+        self._bridge = ""               # Third Hand's part in Live: "" not known yet, "new", "old" or "none"
         self._polls = self._missing = 0
         self._alive = self._playing = False
 
@@ -194,7 +194,7 @@ class LiveSongs:
         if self.clock() >= self._note_until:
             self._note = ""
         if self._alive and not self._bridge:
-            self._missing += 1          # silence alone proves nothing, but here only StageRig's part is silent
+            self._missing += 1          # silence alone proves nothing, but here only Third Hand's part is silent
             if self._missing > 4:
                 self._bridge = "none"
         self._alive = False
@@ -551,7 +551,7 @@ class LiveSongs:
             self._go_on()
 
     def _by_hand(self, song):
-        """Live can't tell StageRig what is on, so the player says it. Only tempo, meter and position are set."""
+        """Live can't tell Third Hand what is on, so the player says it. Only tempo, meter and position are set."""
         if self._playing or self._live and not self._live["free"]:
             raise ValueError("Live is playing. Stop it, then tap Follow this chart.")
         version = self.library.version(song["id"])
@@ -616,8 +616,8 @@ class LiveSongs:
         if self._run and self._run["running"]:
             raise ValueError("Stop preparing songs first.")
         if code or not self._live["clip"]:
-            raise ValueError({"offline": "Live isn't connected.", "none": "StageRig isn't running inside Live.",
-                              "old": "Close and reopen Ableton Live once. StageRig was updated."}.get(
+            raise ValueError({"offline": "Live isn't connected.", "none": "Third Hand isn't running inside Live.",
+                              "old": "Close and reopen Ableton Live once. Third Hand was updated."}.get(
                                   code, "This version of Live can't add recordings by itself."))
         ids = list(dict.fromkeys(ids))
         songs = [self.library.version(i) for i in ids]
@@ -688,7 +688,7 @@ class LiveSongs:
         return {"id": song["id"], "song": song["file"], "title": song["title"], "start": 0.0, "end": song["beats"]} if song else None
 
     def _reach(self):
-        """Why StageRig can't manage songs in Live right now, or an empty string."""
+        """Why Third Hand can't manage songs in Live right now, or an empty string."""
         if self._live:
             return "" if self._live["data"] else "data"
         return self._bridge or "offline"

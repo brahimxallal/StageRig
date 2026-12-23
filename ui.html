@@ -10,7 +10,7 @@
 <link rel="manifest" href="/manifest.json" />
 <link rel="icon" href="/icon.svg" type="image/svg+xml" />
 <link rel="stylesheet" href="/fonts/fonts.css" />
-<title>StageRig</title>
+<title>Third Hand</title>
 <style>
   :root, html[data-theme="dark"] {
     --canvas: #111214;
@@ -632,7 +632,7 @@
 </head>
 <body>
 <div class="shell">
-  <header class="rail" role="group" aria-label="StageRig controls">
+  <header class="rail" role="group" aria-label="Third Hand controls">
     <button id="tempoBtn" class="rail-btn tempo-btn" type="button" aria-label="Tap tempo">
       <span class="status-dot" aria-hidden="true"></span>
       <span id="bpmVal" class="tempo-val num">120</span>
@@ -657,7 +657,7 @@
     <button id="panicBtn" class="rail-btn kill" type="button">Panic</button>
   </header>
 
-  <div id="installBar" class="install-bar"><span>Install StageRig full-screen on this phone</span><span style="display:flex;gap:8px;"><button type="button" id="doInstallBtn">Install</button><button type="button" id="skipInstallBtn">Later</button></span></div>
+  <div id="installBar" class="install-bar"><span>Install Third Hand full-screen on this phone</span><span style="display:flex;gap:8px;"><button type="button" id="doInstallBtn">Install</button><button type="button" id="skipInstallBtn">Later</button></span></div>
   <div id="rigNotice" class="install-bar" role="alert"><span id="noticeText"></span><button type="button" id="noticeOk">OK</button></div>
   <button id="cueStrip" class="cue-strip" hidden><span></span><span></span></button>
   <main id="workspace" class="workspace"></main>
@@ -873,7 +873,7 @@ function askReset(id, value, intent) {
 
 function renderPerform(ws) {
   if (app.linkDown) {
-    ws.innerHTML = '<div class="empty-state"><h2>Reconnecting to StageRig…</h2><p>Check that this phone is still on the same network as the PC. Your pads return automatically.</p></div>';
+    ws.innerHTML = '<div class="empty-state"><h2>Reconnecting to Third Hand…</h2><p>Check that this phone is still on the same network as the PC. Your pads return automatically.</p></div>';
     return;
   }
   if (!app.state.connected) {
@@ -894,7 +894,7 @@ function renderPerform(ws) {
     ws.innerHTML =
       '<div class="empty-state">' +
       '<h2>No MIDI tracks detected</h2>' +
-      '<p>Create MIDI instrument tracks in Ableton Live and StageRig will map every controller bus automatically.</p>' +
+      '<p>Create MIDI instrument tracks in Ableton Live and Third Hand will map every controller bus automatically.</p>' +
       '</div>';
     return;
   }
@@ -1812,7 +1812,7 @@ function renderCues(ws) {
   if (!list.length) {
     var empty = document.createElement('div');
     empty.className = 'empty-state';
-    empty.innerHTML = '<h2>No Live locators yet</h2><p>Add locators in Arrangement View. StageRig will pick them up automatically. You can also save your own songs and parts.</p>';
+    empty.innerHTML = '<h2>No Live locators yet</h2><p>Add locators in Arrangement View. Third Hand will pick them up automatically. You can also save your own songs and parts.</p>';
     return ws.appendChild(empty);
   }
   var head = document.createElement('div');
@@ -1856,7 +1856,7 @@ function exportRig() {
   var profile = {format:'stagerig-1', combos:app.state.combos, songs:app.state.songs,
                  trackMeta:app.state.trackMeta, busMeta:app.state.busMeta, ui:app.state.ui};
   a.href = URL.createObjectURL(new Blob([JSON.stringify(profile,null,2)],{type:'application/json'}));
-  a.download = 'My rig.stagerig.json';
+  a.download = 'My rig.thirdhand.json';
   a.click();
   setTimeout(function(){URL.revokeObjectURL(a.href);},30000);
 }
@@ -1871,7 +1871,7 @@ function readRig(file) {
       perform({type:'configure',combos:data.combos,songs:data.songs,ui:data.ui || {},trackMeta:data.trackMeta || {},busMeta:data.busMeta || {}}).then(function(ok){
         if (ok) {closeDialog();notify('Rig imported');}
       });
-    } catch(e) {notify('Choose a StageRig profile.');}
+    } catch(e) {notify('Choose a Third Hand profile.');}
   };
   reader.readAsText(file);
 }
@@ -1955,7 +1955,7 @@ function planText() {
   var s = app.state, plan = s.plan, playhead = takePrefs.from === 'playhead';
   if (app.linkDown) return 'Phone offline. Check the Wi-Fi.';
   if (!s.connected) return 'Open Ableton Live to record.';
-  if (!s.can_record) return 'Close and reopen Ableton Live once, then record. StageRig was updated.';
+  if (!s.can_record) return 'Close and reopen Ableton Live once, then record. Third Hand was updated.';
   if (s.is_playing) return 'Stop playback, then tap Record.';
   if (app.tab === 'song' && Song.onChart() && Song.other()) return 'Opens ' + Song.title() + ' in Live and records ' +
     (Song.part() ? Song.partText() + '.' : 'it from the start.');

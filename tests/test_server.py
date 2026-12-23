@@ -168,7 +168,7 @@ class PinTests(unittest.TestCase):
         return self.post(json.dumps({"pin": value}), **headers)
 
     def test_pin_gives_the_same_session_as_the_qr_code(self):
-        self.assertIn("Open the StageRig window", self.pin(self.http.pins["control"])[1]["error"])
+        self.assertIn("Open the Third Hand window", self.pin(self.http.pins["control"])[1]["error"])
         pins = self.http.show_pins()
         self.assertNotEqual(pins["control"], pins["band"])
         for role, page in (("control", "/"), ("band", "/band")):

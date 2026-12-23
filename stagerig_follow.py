@@ -1,4 +1,4 @@
-"""The picture of the Live set for StageRig: tracks, devices, controls and their values.
+"""The picture of the Live set for Third Hand: tracks, devices, controls and their values.
 
 Runs inside Live next to stagerig_bridge.py. Live's interface waits for every line in here, and Live refuses
 changes from inside a listener. So listeners only note what changed, and step() does the work in small slices.
@@ -16,9 +16,9 @@ SWEEP = 3       # Seconds between two looks without any report. Groups have no l
 GAP = 0.03      # The shortest time between two values of one control.
 VALUES = 250    # The most values in one step.
 PART = 7800     # The most text in one part of the picture. Packets stay below 8 KB.
-QUIET = 5       # Seconds without a question from StageRig until it counts as closed.
+QUIET = 5       # Seconds without a question from Third Hand until it counts as closed.
 
-OWN = "StageRig Pitch"  # The same name as in stagerig_bridge.py.
+OWN = "Third Hand Pitch", "StageRig Pitch"  # The same names as in stagerig_bridge.py.
 GONE = "The Live set just changed. Try again."
 
 
@@ -34,7 +34,7 @@ def _main_device(devices):
         return kinds.index(1)
     if 1 in chains:
         return chains.index(1)
-    return next((i for i, name in enumerate(names) if name != OWN), -1)
+    return next((i for i, name in enumerate(names) if name != OWN[0]), -1)
 
 
 class Control:
@@ -74,25 +74,25 @@ class Row:
 
 
 class Follow:
-    """Tells StageRig what the set looks like, reports every change, and applies what the phones ask for."""
+    """Tells Third Hand what the set looks like, reports every change, and applies what the phones ask for."""
 
     def __init__(self, manager, say):
         self.manager, self.say = manager, say
         self.instance = random.randint(1, 0x7fffffff)
         self.numbers = itertools.count(1)
-        self.count = 0          # Packets sent so far. StageRig sees from it when one got lost.
+        self.count = 0          # Packets sent so far. Third Hand sees from it when one got lost.
         self.key = 0            # Pictures sent so far.
         self.rows = []          # In the order of the set.
         self.controls = {}      # Number: Control
-        self.moved = {}         # Controls whose value StageRig doesn't know yet, the longest waiting first.
-        self.shape = None       # The picture StageRig has, without values.
+        self.moved = {}         # Controls whose value Third Hand doesn't know yet, the longest waiting first.
+        self.shape = None       # The picture Third Hand has, without values.
         self.returns = ()
         self.ears, self.return_ears = [], []
         self.work = None        # The picture that is being made.
-        self.wanted = False     # StageRig asked for the whole picture.
+        self.wanted = False     # Third Hand asked for the whole picture.
         self.failed = False
         self.due = 0.0          # When to look at the set again.
-        self.asked = None       # When StageRig last asked for anything.
+        self.asked = None       # When Third Hand last asked for anything.
         self.listening = self.runs = self.steps = 0
         self.longest = self.slowest = 0.0
         self.since = time.perf_counter()
@@ -107,7 +107,7 @@ class Follow:
             self.runs, self.longest = self.steps, self.slowest
             self.since, self.steps, self.slowest = now, 0, 0.0
         if self.asked is None or now - self.asked > QUIET:
-            return  # StageRig is closed. What changes meanwhile stays noted.
+            return  # Third Hand is closed. What changes meanwhile stays noted.
         self._send_values(now)
         if self.work is None and now >= self.due:
             self.due = now + SWEEP
@@ -125,7 +125,7 @@ class Follow:
         self._deafen(self.ears)
         self._deafen(self.return_ears)
 
-    # --- Questions and wishes from StageRig ---
+    # --- Questions and wishes from Third Hand ---
 
     def _status(self, song, args):
         self.asked = time.perf_counter()
@@ -332,7 +332,7 @@ class Follow:
             self._hear(row.device_ears, device, "name", row.changed)
             name = _text(device.name)
             # The name of our own effect also shows its setting. That is no new device chain.
-            facts.append([OWN if name.startswith(OWN) else name, int(device.type), int(bool(device.can_have_chains))])
+            facts.append([OWN[0] if name.startswith(OWN) else name, int(device.type), int(bool(device.can_have_chains))])
         main = _main_device(facts)
         controls = []
         if main >= 0:

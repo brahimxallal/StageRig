@@ -166,7 +166,7 @@ class Switching(unittest.TestCase):
         home = tempfile.TemporaryDirectory()
         self.addCleanup(home.cleanup)
         self.enter(patch.dict(os.environ, HOME=home.name, USERPROFILE=home.name))
-        self.folder = Path(home.name) / "Music" / "StageRig"
+        self.folder = Path(home.name) / "Music" / "Third Hand"
         self.folder.mkdir(parents=True)
         self.enter(patch("stagerig_songs.log"))
         self.stage = Stage()
@@ -230,7 +230,7 @@ class Switching(unittest.TestCase):
     def test_load_prepare_switch_back_and_restart(self):
         self.load()
         one = self.song.tracks[-1]
-        self.assertEqual(one.name, "StageRig: 曲 1")
+        self.assertEqual(one.name, "Third Hand: 曲 1")
         self.assertTrue(self.keys.arm)
         self.assertIs(self.song.view.selected_track, self.keys)
         self.assertFalse(one.arm)
@@ -529,7 +529,7 @@ class Switching(unittest.TestCase):
         self.assertFalse(track.mute)
 
     def test_old_track_name_is_not_proof_of_ownership(self):
-        track = self.drop(name="StageRig cover")
+        track = self.drop(name="Third Hand cover")
         self.load(expected="found")
         self.assertFalse(track.data)
         self.assertTrue(track.arrangement_clips[0].warping)

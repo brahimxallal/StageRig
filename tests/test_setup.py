@@ -25,7 +25,7 @@ class UpdateTests(unittest.TestCase):
         root = Path(folder.name)
         self.bundle, self.library = root / "bundle", root / "User Library"
         self.dest = self.library / "Remote Scripts" / "AbletonOSC"
-        self.backups = self.library / "StageRig Backups"
+        self.backups = self.library / "Third Hand Backups"
         self.write(self.bundle, "new")
         (self.library / "Remote Scripts").mkdir(parents=True)
         info = {"version": "Live 12.4", "configured": True, "directories": [str(self.dest.parent)]}
@@ -43,7 +43,7 @@ class UpdateTests(unittest.TestCase):
         (folder / "handler.py").write_text(text)
 
     def install_old(self):
-        """An older script that StageRig installed, with the log AbletonOSC writes."""
+        """An older script that Third Hand installed, with the log AbletonOSC writes."""
         self.write(self.dest, "old")
         (self.dest / ableton_setup._MARKER).write_text(ableton_setup._fingerprint(self.dest))
         (self.dest / "logs").mkdir()
@@ -141,7 +141,7 @@ class MarkExeTests(unittest.TestCase):
         struct.pack_into("<H", program, 128 + 22, 0x0022)
         program += b"appended archive"
         with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "StageRig.exe"
+            path = Path(folder) / "ThirdHand.exe"
             path.write_bytes(program)
             mark_exe.mark(path)
             once = path.read_bytes()
@@ -162,7 +162,7 @@ class MarkExeTests(unittest.TestCase):
 
 class UninstallTests(unittest.TestCase):
     def test_uninstall_takes_downloads_and_keys_and_keeps_the_players_work(self):
-        script = (Path(__file__).resolve().parents[1] / "scripts" / "StageRig.iss").read_text(encoding="utf-8")
+        script = (Path(__file__).resolve().parents[1] / "scripts" / "ThirdHand.iss").read_text(encoding="utf-8")
         section = script.split("[UninstallDelete]")[1].split("\n[")[0]
         removed = [line.split('"')[1] for line in section.splitlines() if line.startswith("Type: filesandordirs")]
         self.assertEqual(sorted(removed), [r"{app}\runtime", r"{localappdata}\StageRig\cache", r"{localappdata}\StageRig\runtime"])

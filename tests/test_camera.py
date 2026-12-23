@@ -259,7 +259,7 @@ class FilmTests(Phone):
             self.assertEqual(self.camera.window()["disk"], "71.4 GB are free there.")
             (self.camera.videos / "take.mp4").write_bytes(bytes(3_000_000))
             self.now += 31
-            self.assertEqual(self.camera.window()["disk"], "They take 3 MB, and 71.4 GB are free. StageRig never deletes one.")
+            self.assertEqual(self.camera.window()["disk"], "They take 3 MB, and 71.4 GB are free. Third Hand never deletes one.")
 
     def test_a_folder_that_windows_protects_is_replaced(self):
         (self.folder / "videos").rmdir()

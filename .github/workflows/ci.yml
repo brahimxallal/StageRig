@@ -1,4 +1,4 @@
-name: StageRig Verification
+name: Third Hand Verification
 
 on:
   push:
@@ -98,33 +98,33 @@ jobs:
           $saved = $env:TEMP, $env:TMP
           $env:TEMP = $unpacked
           $env:TMP = $unpacked
-          Start-Process dist\StageRig.exe -ArgumentList '--demo','--background','--port','8766'
+          Start-Process dist\ThirdHand.exe -ArgumentList '--demo','--background','--port','8766'
           $env:TEMP, $env:TMP = $saved
           try {
             foreach ($i in 1..60) { try { Invoke-RestMethod http://127.0.0.1:8766/api/health -TimeoutSec 5 | Out-Null; break } catch { Start-Sleep -Milliseconds 500 } }
             $mei = Get-ChildItem $unpacked -Directory -Filter '_MEI*' | Select-Object -First 1
-            if (-not $mei) { throw 'StageRig.exe did not start, or did not unpack into the expected folder.' }
+            if (-not $mei) { throw 'ThirdHand.exe did not start, or did not unpack into the expected folder.' }
             python tests/portability_check.py --packaged $mei.FullName
             if ($LASTEXITCODE) { throw 'The add-on failed with the scripts from the packaged app.' }
           } finally {
-            try { Invoke-RestMethod http://127.0.0.1:8766/api/local/shutdown -Method Post -ContentType application/json -Body '{}' -TimeoutSec 10 | Out-Null } catch { Write-Output 'StageRig was not running.' }
+            try { Invoke-RestMethod http://127.0.0.1:8766/api/local/shutdown -Method Post -ContentType application/json -Body '{}' -TimeoutSec 10 | Out-Null } catch { Write-Output 'Third Hand was not running.' }
           }
       - name: Test Setup in a separate folder
         run: |
-          gh release download v1.0.0 -R brahimxallal/StageRig -p StageRig.exe -D old
+          gh release download v1.0.0 -R $env:GITHUB_REPOSITORY -p StageRig.exe -D old
           powershell -ExecutionPolicy Bypass -File scripts/test-installer.ps1 -LegacyExe old\StageRig.exe -Iscc $env:ISCC
           if ($LASTEXITCODE) { throw 'Installer test failed.' }
       - name: Test a normal install, use and uninstall
         run: |
-          $app = "$env:LOCALAPPDATA\Programs\StageRig"
+          $app = "$env:LOCALAPPDATA\Programs\Third Hand"
           function Setup([string]$file) {
             $p = Start-Process -FilePath $file -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru -Wait
             if ($p.ExitCode) { throw "$file returned $($p.ExitCode)" }
           }
-          Setup "$PWD\dist\StageRig-Setup.exe"
-          $links = @("$([Environment]::GetFolderPath('Desktop'))\StageRig.lnk", "$([Environment]::GetFolderPath('Programs'))\StageRig.lnk", "$([Environment]::GetFolderPath('Programs'))\StageRig demo.lnk")
+          Setup "$PWD\dist\ThirdHand-Setup.exe"
+          $links = @("$([Environment]::GetFolderPath('Desktop'))\Third Hand.lnk", "$([Environment]::GetFolderPath('Programs'))\Third Hand.lnk", "$([Environment]::GetFolderPath('Programs'))\Third Hand demo.lnk")
           foreach ($link in $links) { if (-not (Test-Path $link)) { throw "Missing $link" } }
-          $exe = Start-Process "$app\StageRig.exe" -ArgumentList '--background','--no-uac' -PassThru
+          $exe = Start-Process "$app\ThirdHand.exe" -ArgumentList '--background','--no-uac' -PassThru
           $base = 'http://127.0.0.1:8765'
           foreach ($i in 1..60) { try { Invoke-RestMethod "$base/api/health" -TimeoutSec 10 | Out-Null; break } catch { Start-Sleep -Milliseconds 500 } }
           # New connections, so each request runs in its own short-lived thread.
@@ -140,7 +140,7 @@ jobs:
           }
           $window = (Invoke-RestMethod "$base/api/network" -TimeoutSec 20).camera
           if (-not $window.on -or -not $window.firewall_ok) { throw "The camera is not open to phones: $($window | ConvertTo-Json)" }
-          if ($exe.HasExited) { throw 'StageRig crashed.' }
+          if ($exe.HasExited) { throw 'Third Hand crashed.' }
           $health | ConvertTo-Json -Depth 5
           if (-not $health.osc_install.ok) { throw 'AbletonOSC was not installed.' }
           $body = '{"type":"configure","songs":[{"name":"Kept"}]}'
@@ -148,7 +148,7 @@ jobs:
           # What Studio and songs leave behind, as stand-ins.
           $data = "$env:LOCALAPPDATA\StageRig"
           foreach ($file in "$data\runtime\studio-2\installed", "$data\cache\s_0\source.npy", "$data\library\library.json",
-              "$env:USERPROFILE\Music\StageRig\kept.wav") {
+              "$env:USERPROFILE\Music\Third Hand\kept.wav") {
             New-Item -ItemType Directory -Force (Split-Path $file) | Out-Null
             if (-not (Test-Path $file)) { Set-Content -Encoding ascii $file 'x' }
           }
@@ -156,14 +156,14 @@ jobs:
           Setup "$app\unins000.exe"
           Start-Sleep 3
           foreach ($gone in "$data\runtime", "$data\cache", "$app\runtime") { if (Test-Path $gone) { throw "Uninstall left $gone" } }
-          foreach ($kept in "$data\library\library.json", "$env:USERPROFILE\Music\StageRig\kept.wav") {
+          foreach ($kept in "$data\library\library.json", "$env:USERPROFILE\Music\Third Hand\kept.wav") {
             if (-not (Test-Path $kept)) { throw "Uninstall removed $kept" }
           }
-          if (-not $exe.HasExited) { throw 'Uninstall left StageRig running.' }
-          foreach ($file in $links + "$app\StageRig.exe") { if (Test-Path $file) { throw "Uninstall left $file" } }
+          if (-not $exe.HasExited) { throw 'Uninstall left Third Hand running.' }
+          foreach ($file in $links + "$app\ThirdHand.exe") { if (Test-Path $file) { throw "Uninstall left $file" } }
           if ((Get-Content -Raw "$app\rig_data.json") -notmatch 'Kept') { throw 'Uninstall removed the saved rig.' }
           Write-Output 'Install, use and uninstall passed.'
-      - name: Update from the last beta keeps the rig and the pairing
+      - name: StageRig 2.0 becomes Third Hand and keeps the rig and the pairing
         run: |
           $app = "$env:LOCALAPPDATA\Programs\StageRig"
           $base = 'http://127.0.0.1:8765'
@@ -171,31 +171,34 @@ jobs:
             $p = Start-Process -FilePath $file -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -PassThru -Wait
             if ($p.ExitCode) { throw "$file returned $($p.ExitCode)" }
           }
-          function StartStageRig {
-            Start-Process "$app\StageRig.exe" -ArgumentList '--background','--no-uac'
+          function StartApp([string]$name) {
+            Start-Process "$app\$name.exe" -ArgumentList '--background','--no-uac'
             foreach ($i in 1..60) { try { return Invoke-RestMethod "$base/api/health" -TimeoutSec 5 } catch { Start-Sleep -Milliseconds 500 } }
-            throw 'StageRig did not start.'
+            throw "$name did not start."
           }
-          gh release download v2.0.0-beta.3 -R brahimxallal/StageRig -p StageRig-Setup.exe -D beta
-          if ($LASTEXITCODE) { throw 'Could not download the last beta.' }
-          Setup "$PWD\beta\StageRig-Setup.exe"
-          StartStageRig | Out-Null
-          Invoke-RestMethod "$base/api/perform" -Method Post -ContentType application/json -Body '{"type":"configure","songs":[{"name":"FromBeta"}]}' | Out-Null
+          gh release download v2.0.0 -R $env:GITHUB_REPOSITORY -p StageRig-Setup.exe -D before
+          if ($LASTEXITCODE) { throw 'Could not download version 2.0.' }
+          Setup "$PWD\before\StageRig-Setup.exe"
+          StartApp StageRig | Out-Null
+          Invoke-RestMethod "$base/api/perform" -Method Post -ContentType application/json -Body '{"type":"configure","songs":[{"name":"FromBefore"}]}' | Out-Null
           $keys = (Get-FileHash "$app\runtime\pairing.json").Hash
-          Setup "$PWD\dist\StageRig-Setup.exe"
-          StartStageRig | Out-Null
+          Setup "$PWD\dist\ThirdHand-Setup.exe"
+          $desktop, $programs = [Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs')
+          foreach ($file in "$desktop\Third Hand.lnk", "$programs\Third Hand.lnk", "$programs\Third Hand demo.lnk") { if (-not (Test-Path $file)) { throw "Missing $file" } }
+          foreach ($file in "$desktop\StageRig.lnk", "$programs\StageRig.lnk", "$programs\StageRig demo.lnk", "$app\StageRig.exe") { if (Test-Path $file) { throw "The update left $file" } }
+          StartApp ThirdHand | Out-Null
           if ((Get-FileHash "$app\runtime\pairing.json").Hash -ne $keys) { throw 'The update changed the pairing keys.' }
-          if ((Get-Content -Raw "$app\rig_data.json") -notmatch 'FromBeta') { throw 'The update lost the rig.' }
+          if ((Get-Content -Raw "$app\rig_data.json") -notmatch 'FromBefore') { throw 'The update lost the rig.' }
           Setup "$app\unins000.exe"
-      - name: An installed StageRig updates itself
+      - name: An installed Third Hand updates itself
         run: |
           python -u tests/update_check.py --iscc $env:ISCC
-          if ($LASTEXITCODE) { throw 'StageRig did not update itself as it should.' }
-      - name: Portable StageRig on a USB stick that is pulled out
+          if ($LASTEXITCODE) { throw 'Third Hand did not update itself as it should.' }
+      - name: Portable Third Hand on a USB stick that is pulled out
         run: |
           powershell -ExecutionPolicy Bypass -File scripts/test-portable.ps1
           if ($LASTEXITCODE) { throw 'Portable test failed.' }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: StageRig-windows
+          name: ThirdHand-windows
           path: dist/*.exe

@@ -79,7 +79,7 @@ def save_device(tools, provider, reason):
     value = dict(provider=provider, reason=reason, pack=pack_of(tools), at=int(time.time()))
     try:
         part.write_text(json.dumps(value), encoding="utf-8")
-        publish(part, tools / "device_cap.json")  # Another part of StageRig may be reading it at this moment.
+        publish(part, tools / "device_cap.json")  # Another part of Third Hand may be reading it at this moment.
     finally:
         with suppress(OSError):
             part.unlink()
@@ -185,10 +185,11 @@ def low_priority():
 
 def doctor():
     """Lines about the add-on for setup.py and the health page."""
+    from library import own_folder
     from studio import Studio
 
     root = studio_root()
-    studio = Studio(root, Path.home() / "Music" / "StageRig")
+    studio = Studio(root, own_folder(Path.home() / "Music"))
     cap, left = device(studio.tools), free(root)
     return [
         "Studio: " + studio.look(),

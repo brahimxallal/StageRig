@@ -28,15 +28,15 @@ import cover
 import live_picture
 from camera import PIECE, Camera, make_certificate
 from demo_songs import DemoSongs
-from library import atomic_write_json
+from library import atomic_write_json, own_folder
 from new_version import ALONE, BUSY, CLOSED, IDLE, NewVersion
 from performance import Performance
 from qr_svg import qr_svg
 from song import Songs
 
-VERSION = "2.0.0"
+VERSION = "2.1.0"
 RELEASE = VERSION
-OWN_PITCH = "StageRig Pitch"  # Same name as in stagerig_bridge.py, which runs inside Live.
+OWN_PITCH = "Third Hand Pitch", "StageRig Pitch"  # The same names as in stagerig_bridge.py, which runs inside Live.
 DEMO = False
 
 IS_FROZEN = bool(getattr(sys, "frozen", False))
@@ -524,7 +524,7 @@ def download_name(chart, extension: str) -> str:
     """ "Artist - Title" without anything a file system or a header could trip over."""
     words = " - ".join(filter(None, ((chart or {}).get("artist"), (chart or {}).get("title"))))
     words = re.sub(r'[\x00-\x1f\x7f\\/:*?"<>|]+', " ", words)
-    return (" ".join(words.split()).strip(" .")[:120] or "StageRig") + extension
+    return (" ".join(words.split()).strip(" .")[:120] or "Third Hand") + extension
 
 
 def state_patch(old: dict, new: dict):
@@ -565,7 +565,7 @@ class RigController:
     page = ""
     heard = 0.0  # When the position that was last sent arrived.
     song_seq = library_rev = band_song = None  # What the phones have been told about songs.
-    versions = None  # Brings StageRig up to date. The demo never does.
+    versions = None  # Brings Third Hand up to date. The demo never does.
     camera = None    # The camera phone, once somebody has turned it on.
     touched = -60.0  # When a phone last asked for something.
 
@@ -700,10 +700,10 @@ class RigController:
             data = self._read_rig(DATA_PATH + ".bak")
             atomic_write_json(DATA_PATH, data)
             self.data = data
-            self.recovered = "Your saved rig was damaged. StageRig restored the last good copy."
+            self.recovered = "Your saved rig was damaged. Third Hand restored the last good copy."
         except (OSError, ValueError) as e:
             obs.record_error("recover-data", e)
-            self.recovered = "Your saved rig was damaged. The old file was kept next to StageRig."
+            self.recovered = "Your saved rig was damaged. The old file was kept next to Third Hand."
 
     def _retry_load(self) -> None:
         with self.lock:
@@ -1159,7 +1159,7 @@ class RigController:
                         changed = True
                 elif prop == "devices/name":
                     # The name of our own effect also shows its setting. That is no new device chain.
-                    v = [OWN_PITCH if str(x).startswith(OWN_PITCH) else str(x) for x in args[1:]]
+                    v = [OWN_PITCH[0] if str(x).startswith(OWN_PITCH) else str(x) for x in args[1:]]
                     if t["devices"] != v:
                         self.device_params = {k: dp for k, dp in self.device_params.items() if k[0] != idx}
                         t["devices_can_chain"] = []
@@ -1314,7 +1314,7 @@ class RigController:
             return t["device_types"].index(1)
         if True in t["devices_can_chain"]:
             return t["devices_can_chain"].index(True)
-        return next((i for i, name in enumerate(t["devices"]) if name != OWN_PITCH), None)
+        return next((i for i, name in enumerate(t["devices"]) if not name.startswith(OWN_PITCH)), None)
 
     def shift_tracks(self):
         """Playable tracks with their keyboard, or None while Live is still describing the set."""
@@ -1706,13 +1706,13 @@ class RigController:
         return self.performance.recording or self.performance.take in ("countIn", "recording")
 
     def rest(self) -> int:
-        """How much StageRig may do by itself now, without anybody noticing. For new_version.py."""
+        """How much Third Hand may do by itself now, without anybody noticing. For new_version.py."""
         live = self.connected or ableton_setup.live_running()
         music = self.is_playing or self.performance.recording or self.performance.take != "idle"
         if (live and music or time.monotonic() - self.touched < 60 or self._songs_at_work()
                 or self.camera and self.camera.busy()):
             return BUSY
-        if live or HTTP_PORT != 8765:  # Setup finds StageRig only on its usual port.
+        if live or HTTP_PORT != 8765:  # Setup finds Third Hand only on its usual port.
             return IDLE
         with self.sse_lock:
             return CLOSED if self.sse_clients or self.camera and self.camera.here() else ALONE
@@ -1762,8 +1762,8 @@ rig = None
 http_srv = None
 
 MANIFEST_JSON = json.dumps({
-    "name": "StageRig",
-    "short_name": "StageRig",
+    "name": "Third Hand",
+    "short_name": "Third Hand",
     "start_url": "/",
     "display": "fullscreen",
     "orientation": "any",
@@ -1830,7 +1830,7 @@ class StageHTTPServer(http.server.ThreadingHTTPServer):
         with self.pin_lock:
             now = time.monotonic()
             if now > self.pin_until:
-                raise PinError("Open the StageRig window on the PC first, then enter the PIN it shows.")
+                raise PinError("Open the Third Hand window on the PC first, then enter the PIN it shows.")
             if now < self.pin_locked_until:
                 minutes = math.ceil((self.pin_locked_until - now) / 60)
                 raise PinError(f"Too many wrong PINs. Wait {minutes} min, or scan the QR code.")
@@ -1843,7 +1843,7 @@ class StageHTTPServer(http.server.ThreadingHTTPServer):
                 self.pin_misses = 0
                 self.pin_locked_until = now + self.pin_pause
                 self.pin_pause = min(3600, self.pin_pause * 2)
-            raise PinError("Wrong PIN. Check the number in the StageRig window on the PC.")
+            raise PinError("Wrong PIN. Check the number in the Third Hand window on the PC.")
 
     def rotate_pairing(self):
         self.new_pins()
@@ -1917,7 +1917,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try:
             if (self.headers.get_content_type() != "application/json"
                     or (origin and origin != "http://" + self.headers.get("Host", ""))):
-                raise PinError("Open StageRig directly on this phone.")
+                raise PinError("Open Third Hand directly on this phone.")
             if not 0 < int(self.headers.get("Content-Length", "0")) <= 200:
                 raise PinError("Enter all 6 digits.")
             unread = False
@@ -2151,7 +2151,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         asked = urllib.parse.parse_qs(query)
         text, rendition, rev = (asked.get(key, [""])[0] for key in ("q", "r", "rev"))
         if path == "/api/songs/pc" and not self._is_local_pc():
-            self._refuse("Open this on the StageRig PC.", 403)
+            self._refuse("Open this on the Third Hand PC.", 403)
         elif not rig.songs:
             self._refuse("Songs are not ready yet.", 503)
         elif band_chart:
@@ -2187,7 +2187,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return False
         local = self._is_local_pc()
         if path == "/api/songs/pc" and not local:
-            self._refuse("Open this on the StageRig PC.", 403)
+            self._refuse("Open this on the Third Hand PC.", 403)
         elif not rig.songs:
             self._refuse("Songs are not ready yet.", 503)
         elif int(self.headers.get("Content-Length", "0")) > 64 * 1024:
@@ -2215,7 +2215,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self._get_songs(path, parsed.query, role):
             return
         if path in ("/api/network", "/api/qr.svg", "/connect") and not self._is_local_pc():
-            self._send_bytes(b"Open the pairing window on the StageRig PC.", "text/plain", 403)
+            self._send_bytes(b"Open the pairing window on the Third Hand PC.", "text/plain", 403)
             return
         if path in ("/band", "/api/band") and role:
             if path == "/band":
@@ -2463,9 +2463,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._send_json({"ok": True})
                 return
             if action == "shutdown":
-                # An update that StageRig started itself has to ask. A Setup that the player opened doesn't.
+                # An update that Third Hand started itself has to ask. A Setup that the player opened doesn't.
                 if body.get("update") is True and not (rig.versions and rig.versions.may_replace()):
-                    self._send_json({"ok": False, "error": "StageRig is in use."})
+                    self._send_json({"ok": False, "error": "Third Hand is in use."})
                     return
                 self._send_json({"ok": True})
                 threading.Timer(0.2, quit_now, (body.get("window") is True,)).start()
@@ -2579,7 +2579,7 @@ class CameraHandler(Handler):
                 or self.headers.get_content_type() != kind):
             self._discard_body()
             self.close_connection = True
-            self._refuse("Scan the code in the StageRig window on the PC.", 403)
+            self._refuse("Scan the code in the Third Hand window on the PC.", 403)
             return
         camera = self.server.camera
         try:
@@ -2598,7 +2598,7 @@ class CameraHandler(Handler):
         except (ValueError, TypeError) as e:
             obs.record_error("camera", e)
             self.close_connection = True
-            self._refuse("StageRig could not read this message.", 400)
+            self._refuse("Third Hand could not read this message.", 400)
             return
         if answer is None:
             self._refuse("gone", 410)
@@ -2644,7 +2644,7 @@ def _camera_on() -> dict:
     if camera_srv:
         return {"ok": True}
     camera = Camera(Path(RUNTIME_DIR, "camera"),
-                    (Path.home() / "Videos" / "StageRig", Path.home() / "StageRig Videos"),
+                    (own_folder(Path.home() / "Videos"), own_folder(Path.home(), "StageRig Videos", "Third Hand Videos")),
                     rig._schedule_broadcast, rig.film_started, obs.log, rig.studio_python, rig.is_recording)
     try:
         certificate = camera.open(home_addresses())
@@ -2673,7 +2673,7 @@ def camera_off() -> None:
 
 
 def camera_window() -> dict:
-    """What the StageRig window shows. A new address of this PC goes into the certificate here."""
+    """What the Third Hand window shows. A new address of this PC goes into the certificate here."""
     camera, web = rig.camera, camera_srv
     if not camera or not web:
         return {"on": False}
@@ -2718,7 +2718,7 @@ def run_server(port: int = HTTP_PORT) -> None:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="StageRig universal Ableton Live controller server")
+    parser = argparse.ArgumentParser(description="Third Hand universal Ableton Live controller server")
     global DEMO
     parser.add_argument("--demo", action="store_true")
     parser.add_argument("--port", type=int)

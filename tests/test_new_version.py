@@ -1,4 +1,4 @@
-"""Bringing StageRig up to date. GitHub is played by a server on this PC, Setup by a stand-in, and the clock is virtual."""
+"""Bringing Third Hand up to date. GitHub is played by a server on this PC, Setup by a stand-in, and the clock is virtual."""
 
 import hashlib
 import http.server
@@ -29,7 +29,7 @@ def release(tag, prerelease=None, draft=False, setup=b"setup", **file):
     file = dict({"name": SETUP, "state": "uploaded", "size": len(setup),
                  "digest": "sha256:" + hashlib.sha256(setup).hexdigest()}, **file)
     return {"tag_name": tag, "prerelease": "-beta." in tag if prerelease is None else prerelease, "draft": draft,
-            "assets": [{"name": "StageRig.exe"}, file]}
+            "assets": [{"name": "ThirdHand.exe"}, file]}
 
 
 def tag(releases, own):
@@ -132,12 +132,12 @@ class AskTests(NetCase):
         self.assertEqual(versions.work, "")
         return versions.page()["release"]
 
-    def test_the_request_names_only_stagerig(self):
+    def test_the_request_names_only_the_app(self):
         self.handler.body = json.dumps([release("v2.0.0-beta.5")]).encode()
         self.assertEqual(self.found(), "2.0.0 beta 5")
         (path, headers), = self.handler.seen
         self.assertEqual(path, "/releases?per_page=30")
-        self.assertEqual(headers, {"Host": self.base.split("/")[2], "User-Agent": "StageRig", "Connection": "close",
+        self.assertEqual(headers, {"Host": self.base.split("/")[2], "User-Agent": "ThirdHand", "Connection": "close",
                                    "Accept": "application/vnd.github+json", "Accept-Encoding": "identity"})
 
     def test_a_bad_answer_says_nothing(self):
@@ -204,7 +204,7 @@ class DownloadTests(NetCase):
         self.get()
         self.assertEqual(self.file.read_bytes(), self.setup)
         (path, headers), = self.handler.seen
-        self.assertEqual((path, headers["User-Agent"]), ("/download/v2.1.0/StageRig-Setup.exe", "StageRig"))
+        self.assertEqual((path, headers["User-Agent"]), ("/download/v2.1.0/ThirdHand-Setup.exe", "ThirdHand"))
         self.assertAlmostEqual(sum(self.slept), len(self.setup) / self_update.PACE)
 
     def test_another_size_is_refused_before_a_byte_is_read(self):
@@ -237,7 +237,7 @@ class DownloadTests(NetCase):
 
     def test_the_real_addresses_are_githubs_and_encrypted(self):
         text = Path(self_update.__file__).read_text(encoding="utf-8")
-        self.assertIn('FILES = "https://github.com/brahimxallal/StageRig/releases/download/"', text)
+        self.assertIn('FILES = "https://github.com/brahimxallal/Third-Hand/releases/download/"', text)
         self.assertIn('STORE = "https://release-assets.githubusercontent.com/"', text)
 
     def test_only_the_very_file_that_github_lists_is_trusted(self):
@@ -262,9 +262,9 @@ class DownloadTests(NetCase):
 
     def test_setup_runs_silently_and_not_as_a_part_of_this_stagerig(self):
         with patch.object(self_update.subprocess, "Popen") as popen:
-            self_update.run("C:/x/StageRig-Setup.exe", "reopen", "C:/x/update.log")
+            self_update.run("C:/x/ThirdHand-Setup.exe", "reopen", "C:/x/update.log")
         (command,), options = popen.call_args
-        self.assertEqual(command, ["C:/x/StageRig-Setup.exe", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
+        self.assertEqual(command, ["C:/x/ThirdHand-Setup.exe", "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART",
                                    "/UPDATE=reopen", "/LOG=C:/x/update.log"])
         self.assertEqual(options["env"]["PYINSTALLER_RESET_ENVIRONMENT"], "1")
 
@@ -343,7 +343,7 @@ class Case(unittest.TestCase):
 class LookTests(Case):
     def setUp(self):
         super().setUp()
-        self.file = "StageRig.exe"
+        self.file = "ThirdHand.exe"
 
     def test_the_first_day_only_says_what_will_happen(self):
         versions = self.start()
@@ -405,7 +405,7 @@ class LookTests(Case):
         self.assertEqual(versions.page()["release"], "")
 
     def test_a_portable_copy_only_tells(self):
-        for self.file in ("StageRig.exe", ""):
+        for self.file in ("ThirdHand.exe", ""):
             versions = self.start(asked=0)
             self.assertEqual(self.ticks(versions, CALM + 5), "manual")
             self.assertFalse(versions.now()["ok"])
@@ -465,15 +465,15 @@ class ChoiceTests(Case):
             versions.asked = 0
             self.later(versions, 0)
             self.assertEqual((self.asked, self.runs), (1, []))
-            self.assertIn("lasts until StageRig closes", versions.turn(False)["error"])
+            self.assertIn("lasts until Third Hand closes", versions.turn(False)["error"])
             self.assertFalse(versions.page()["on"])
 
     def test_the_file_to_download_fits_how_stagerig_was_installed(self):
         patch.stopall()
-        exe = self.path.parent / "StageRig.exe"
+        exe = self.path.parent / "ThirdHand.exe"
         self.assertEqual(new_version.download_name(), "")
         with patch.object(sys, "frozen", True, create=True), patch.object(sys, "executable", str(exe)):
-            self.assertEqual(new_version.download_name(), "StageRig.exe")
+            self.assertEqual(new_version.download_name(), "ThirdHand.exe")
             (self.path.parent / "unins000.exe").touch()
             self.assertEqual(new_version.download_name(), SETUP)
 
@@ -662,7 +662,7 @@ class InstallTests(Case):
 
 class ServerTests(test_pages.PageCase):
     def due(self, look):
-        """The rig of a real StageRig, a day after its window was first open."""
+        """The rig of a real Third Hand, a day after its window was first open."""
         path = Path(self.folder, "new-version.json")
         path.write_text(json.dumps(dict(NEW, asked=0)))
         self.rig.versions = make(path, look=look)
@@ -752,7 +752,7 @@ class ServerTests(test_pages.PageCase):
                 ({"window": True}, False, True, True, False)):
             self.rig.versions = versions = Mock(may_replace=Mock(return_value=may))
             order, timer, due = [], Mock(), threading.Event()
-            timer.side_effect = lambda *args: Mock(start=due.set)  # The answer may arrive before StageRig sets it.
+            timer.side_effect = lambda *args: Mock(start=due.set)  # The answer may arrive before Third Hand sets it.
             versions.leave.side_effect = lambda: order.append("update") or [][0]  # Nothing may keep Quit from ending.
             with patch.object(server.threading, "Timer", timer), \
                     patch.object(server.ableton_setup, "live_running", return_value=live), \

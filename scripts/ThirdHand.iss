@@ -1,49 +1,50 @@
-; StageRig runs this Setup by itself with /UPDATE=reopen (it comes back afterwards) or /UPDATE=quit (it was closed).
+; Third Hand runs this Setup by itself with /UPDATE=reopen (it comes back afterwards) or /UPDATE=quit (it was closed).
 #ifndef AppRelease
   #define AppRelease AppVersion
 #endif
-; Keep AppId and the install scope unchanged across releases.
+; Keep AppId and the install scope unchanged across releases. Until version 2.0 this was called StageRig, and Setup
+; finds that copy by its AppId.
 [Setup]
 AppId=StageRig
-AppName=StageRig
+AppName=Third Hand
 AppVersion={#AppVersion}
 VersionInfoVersion={#AppVersion}.0
-; StageRig compares this with the release it downloaded Setup from.
+; Third Hand compares this with the release it downloaded Setup from.
 VersionInfoProductTextVersion={#AppRelease}
-AppPublisher=StageRig
-AppPublisherURL=https://github.com/brahimxallal/StageRig
+AppPublisher=Third Hand
+AppPublisherURL=https://github.com/brahimxallal/Third-Hand
 SetupIconFile=..\stagerig.ico
-UninstallDisplayIcon={app}\StageRig.exe
+UninstallDisplayIcon={app}\ThirdHand.exe
 OutputDir=..\dist
-OutputBaseFilename=StageRig-Setup
+OutputBaseFilename=ThirdHand-Setup
 ArchitecturesAllowed=x64compatible
 PrivilegesRequired=lowest
-DefaultDirName={localappdata}\Programs\StageRig
+DefaultDirName={localappdata}\Programs\Third Hand
 UsePreviousAppDir=yes
 DisableDirPage=yes
 DisableProgramGroupPage=yes
 DisableWelcomePage=yes
 DisableReadyPage=yes
 DisableFinishedPage=yes
-; Setup asks StageRig to quit first. This is the fallback for a copy that doesn't answer.
+; Setup asks Third Hand to quit first. This is the fallback for a copy that doesn't answer.
 CloseApplications=force
 RestartApplications=no
 WizardStyle=modern dynamic
 
 [Files]
-Source: "..\dist\StageRig.exe"; DestDir: "{app}"; Flags: replacesameversion
+Source: "..\dist\ThirdHand.exe"; DestDir: "{app}"; Flags: replacesameversion
 Source: "..\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"
 
 [Icons]
 ; An update doesn't bring back a shortcut that the player deleted.
-Name: "{userprograms}\StageRig"; Filename: "{app}\StageRig.exe"; Check: not IsUpdate
-Name: "{userdesktop}\StageRig"; Filename: "{app}\StageRig.exe"; Check: not IsUpdate
+Name: "{userprograms}\Third Hand"; Filename: "{app}\ThirdHand.exe"; Check: Wanted('{userprograms}\StageRig')
+Name: "{userdesktop}\Third Hand"; Filename: "{app}\ThirdHand.exe"; Check: Wanted('{userdesktop}\StageRig')
 ; For people who want to look around before they open Live.
-Name: "{userprograms}\StageRig demo"; Filename: "{app}\StageRig.exe"; Parameters: "--demo"; Check: not IsUpdate
+Name: "{userprograms}\Third Hand demo"; Filename: "{app}\ThirdHand.exe"; Parameters: "--demo"; Check: Wanted('{userprograms}\StageRig demo')
 
 [Run]
-Filename: "{app}\StageRig.exe"; Flags: nowait skipifsilent
+Filename: "{app}\ThirdHand.exe"; Flags: nowait skipifsilent
 
 ; Uninstalling takes what can be downloaded or made again, and the phones' pairing keys.
 ; The player's work stays: recordings, song list, chords typed over charts, lists and rig_data.json.
@@ -56,7 +57,7 @@ Type: dirifempty; Name: "{app}"
 
 [Messages]
 ConfirmUninstall=Remove %1 from this PC?%n%nThe download tools and the phone pairing are removed. Your recordings, songs, chord corrections and rig stay.
-UninstalledAll=%1 was removed. Your recordings stay in Music\StageRig.
+UninstalledAll=%1 was removed. Your recordings stay in your Music folder.
 
 [Code]
 var
@@ -65,6 +66,19 @@ var
 function IsUpdate: Boolean;
 begin
   Result := ExpandConstant('{param:UPDATE|}') <> '';
+end;
+
+// A shortcut under the old name gets the new one, also in an update.
+function Wanted(const OldLink: String): Boolean;
+begin
+  Result := not IsUpdate or FileExists(ExpandConstant(OldLink) + '.lnk');
+end;
+
+// The copy that is here now. Until version 2.0 it was StageRig.exe.
+function Installed: String;
+begin
+  Result := ExpandConstant('{app}\ThirdHand.exe');
+  if not FileExists(Result) then Result := ExpandConstant('{app}\StageRig.exe');
 end;
 
 // The original portable release had no version resource or installer registration.
@@ -111,7 +125,7 @@ begin
         Http.Open('POST', Url + 'local/shutdown', False);
         Http.SetRequestHeader('Content-Type', 'application/json');
         if IsUpdate then Http.Send('{"update": true}') else Http.Send('{}');
-        Log('Asked StageRig to quit on port ' + IntToStr(Port) + ': ' + Http.ResponseText);
+        Log('Asked Third Hand to quit on port ' + IntToStr(Port) + ': ' + Http.ResponseText);
         if Pos('"ok": true', Http.ResponseText) > 0 then
           Stopped := True
         else if IsUpdate then begin
@@ -120,7 +134,7 @@ begin
         end;
       end;
     except
-      Log('No StageRig on port ' + IntToStr(Port));
+      Log('No Third Hand on port ' + IntToStr(Port));
     end;
 end;
 
@@ -138,17 +152,17 @@ begin
   end;
 end;
 
-function StopStageRig: Boolean;
+function StopThirdHand: Boolean;
 var
   Attempt: Integer;
 begin
   Result := AskToQuit;
   if not Result then Exit;
   for Attempt := 1 to 50 do begin
-    if not InUse(ExpandConstant('{app}\StageRig.exe')) then Exit;
+    if not InUse(Installed) then Exit;
     Sleep(200);
   end;
-  Log('StageRig is still running.');
+  Log('Third Hand is still running.');
   Result := False;
 end;
 
@@ -159,12 +173,12 @@ var
 begin
   Result := False;
   try
-    ExtractTemporaryFile('StageRig.exe');
-    Result := Exec(ExpandConstant('{tmp}\StageRig.exe'), '--self-test', '', SW_HIDE, ewWaitUntilTerminated, Code)
+    ExtractTemporaryFile('ThirdHand.exe');
+    Result := Exec(ExpandConstant('{tmp}\ThirdHand.exe'), '--self-test', '', SW_HIDE, ewWaitUntilTerminated, Code)
       and (Code = 0);
-    Log('The new StageRig.exe ended with code ' + IntToStr(Code));
+    Log('The new ThirdHand.exe ended with code ' + IntToStr(Code));
   except
-    Log('The new StageRig.exe could not be unpacked: ' + GetExceptionMessage);
+    Log('The new ThirdHand.exe could not be unpacked: ' + GetExceptionMessage);
   end;
 end;
 
@@ -174,35 +188,35 @@ var
   Current, Incoming: Int64;
 begin
   Result := '';
-  Exe := ExpandConstant('{app}\StageRig.exe');
+  Exe := Installed;
   if FileExists(Exe) then begin
     if GetVersionNumbersString(Exe, Version) and StrToVersion(Version, Current)
         and StrToVersion('{#AppVersion}', Incoming) then begin
       if ComparePackedVersion(Current, Incoming) > 0 then
-        Result := 'A newer StageRig version is already installed. Open it from Start.';
+        Result := 'A newer Third Hand version is already installed. Open it from Start.';
     end else if not IsLegacy(Exe) then
-      Result := 'Setup cannot identify the existing StageRig.exe. Move that file before installing.';
+      Result := 'Setup cannot identify the existing ' + ExtractFileName(Exe) + '. Move that file before installing.';
   end;
   if Result <> '' then Exit;
   if IsUpdate and not Starts then
-    Result := 'The new StageRig does not start on this PC.'
-  else if not StopStageRig and IsUpdate then
-    Result := 'StageRig is in use.';
+    Result := 'The new Third Hand does not start on this PC.'
+  else if not StopThirdHand and IsUpdate then
+    Result := 'Third Hand is in use.';
 end;
 
-// Also after an update that failed, so that StageRig is there again in any case.
+// Also after an update that failed, so that Third Hand is there again in any case.
 procedure DeinitializeSetup;
 var
   Code: Integer;
 begin
   if Stopped and (ExpandConstant('{param:UPDATE|}') = 'reopen') and
-      not Exec(ExpandConstant('{app}\StageRig.exe'), '--background --no-uac', '', SW_SHOWNORMAL, ewNoWait, Code) then
-    Log('StageRig did not start again: ' + SysErrorMessage(Code));
+      not Exec(ExpandConstant('{app}\ThirdHand.exe'), '--background --no-uac', '', SW_SHOWNORMAL, ewNoWait, Code) then
+    Log('Third Hand did not start again: ' + SysErrorMessage(Code));
 end;
 
 function InitializeUninstall: Boolean;
 begin
-  StopStageRig;
+  StopThirdHand;
   Result := True;
 end;
 
@@ -211,6 +225,8 @@ var
   Index: Integer;
   Exe: String;
 begin
+  Exe := ExpandConstant('{app}\StageRig.exe');  // Setup only watches the files that it replaces.
+  if FileExists(Exe) then RegisterExtraCloseApplicationsResource(Exe);
   if IsUpdate then Exit;
   for Index := 0 to 2 do begin
     Exe := OldFolder(Index) + '\StageRig.exe';
@@ -230,7 +246,7 @@ begin
     // Another rig is already in use here. Leave this copy and its rig alone.
     if FileExists(NewData) then Exit;
     if not CopyFile(OldData, NewData, True) then begin
-      SuppressibleMsgBox('StageRig installed, but your previous rig could not be copied. ' +
+      SuppressibleMsgBox('Third Hand installed, but your previous rig could not be copied. ' +
         'Your portable app and rig_data.json are still in ' + Folder + '.', mbError, MB_OK, IDOK);
       Exit;
     end;
@@ -240,14 +256,24 @@ begin
     Log('Left portable StageRig 1 in ' + Folder);
 end;
 
+// Last, so that the old copy is still there if anything before this fails.
+procedure RemoveOldName;
+begin
+  if not DeleteFile(ExpandConstant('{app}\StageRig.exe')) then Exit;
+  DeleteFile(ExpandConstant('{userprograms}\StageRig.lnk'));
+  DeleteFile(ExpandConstant('{userprograms}\StageRig demo.lnk'));
+  DeleteFile(ExpandConstant('{userdesktop}\StageRig.lnk'));
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   Index, Code: Integer;
 begin
   if CurStep <> ssPostInstall then Exit;
   if IsUpdate then
-    // Live is closed now. Next time it may be open before StageRig, and then its script couldn't be replaced.
-    Exec(ExpandConstant('{app}\StageRig.exe'), '--install-bridge', '', SW_HIDE, ewWaitUntilTerminated, Code)
+    // Live is closed now. Next time it may be open before Third Hand, and then its script couldn't be replaced.
+    Exec(ExpandConstant('{app}\ThirdHand.exe'), '--install-bridge', '', SW_HIDE, ewWaitUntilTerminated, Code)
   else
     for Index := 0 to 2 do MoveOldVersion(OldFolder(Index));
+  RemoveOldName;
 end;

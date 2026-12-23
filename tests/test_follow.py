@@ -16,7 +16,7 @@ from tests.fake_live import Clip, Device, FakeLive, Parameter, Routing, Track
 
 
 class Set:
-    """Live with the bridge, StageRig, and the two lines between them. Packets on the way can get lost."""
+    """Live with the bridge, Third Hand, and the two lines between them. Packets on the way can get lost."""
 
     def __init__(self, test, tracks=(), returns=("A-Reverb", "B-Delay")):
         self.live = live = FakeLive()
@@ -44,7 +44,7 @@ class Set:
         return track
 
     def open(self):
-        """StageRig starts."""
+        """Third Hand starts."""
         rig = self.rig = server.RigController.__new__(server.RigController)
         rig.lock, rig.sse_lock, rig.send_lock = threading.RLock(), threading.Lock(), threading.Lock()
         rig.connected, rig.last_rx_mono, rig.version, rig.tempo, rig.is_playing = False, 0, 0, 120, False

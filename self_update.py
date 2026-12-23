@@ -1,4 +1,4 @@
-"""Gets the Setup of a newer StageRig, checks it and runs it. new_version.py decides what and when.
+"""Gets the Setup of a newer Third Hand, checks it and runs it. new_version.py decides what and when.
 
 GitHub is the proof: its release interface names the version, the size and the SHA-256 of the file, over HTTPS with the
 usual certificate check. Whoever controls the project's GitHub account can therefore also publish an update.
@@ -14,8 +14,8 @@ import urllib.request
 
 from library import file_hash
 
-SETUP = "StageRig-Setup.exe"
-FILES = "https://github.com/brahimxallal/StageRig/releases/download/"
+SETUP = "ThirdHand-Setup.exe"
+FILES = "https://github.com/brahimxallal/Third-Hand/releases/download/"
 STORE = "https://release-assets.githubusercontent.com/"  # Where GitHub sends every download of a release.
 PACE = 1024 * 1024  # Bytes a second, so that phones on the same hotspot keep their share.
 PATIENCE = 10  # Seconds without a byte.
@@ -40,8 +40,8 @@ class Within(urllib.request.HTTPRedirectHandler):
 
 
 def fetch(url, places, accept):
-    """Every request names StageRig, because GitHub refuses one without a name."""
-    request = urllib.request.Request(url, headers={"User-Agent": "StageRig", "Accept": accept})
+    """Every request names Third Hand, because GitHub refuses one without a name."""
+    request = urllib.request.Request(url, headers={"User-Agent": "ThirdHand", "Accept": accept})
     return urllib.request.build_opener(Within(*places)).open(request, timeout=PATIENCE)
 
 
@@ -95,7 +95,7 @@ def trusted(path, release):
 
 @contextlib.contextmanager
 def _own_libraries():
-    """StageRig.exe tells Windows to look for DLLs among its unpacked files. A program it starts must not."""
+    """ThirdHand.exe tells Windows to look for DLLs among its unpacked files. A program it starts must not."""
     if sys.platform != "win32" or not hasattr(sys, "_MEIPASS"):
         yield
         return
@@ -108,11 +108,11 @@ def _own_libraries():
 
 
 def run(setup, after, log):
-    """Start Setup without a window. after is "reopen" or "quit". StageRig.iss says what it does with that."""
+    """Start Setup without a window. after is "reopen" or "quit". ThirdHand.iss says what it does with that."""
     with _own_libraries():
         return subprocess.Popen(
             [str(setup), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/UPDATE=" + after, "/LOG=" + str(log)],
-            # Without the variable, the new StageRig.exe would take itself for a part of this one.
+            # Without the variable, the new ThirdHand.exe would take itself for a part of this one.
             env=dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1"))
 
 

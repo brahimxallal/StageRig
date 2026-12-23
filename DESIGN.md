@@ -1,4 +1,4 @@
-# StageRig Design Contract
+# Third Hand Design Contract
 
 ## Direction
 Single canonical industrial instrument archetype (Braun / Teenage Engineering / Ableton Push 3).

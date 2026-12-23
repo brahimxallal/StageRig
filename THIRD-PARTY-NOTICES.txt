@@ -1,12 +1,12 @@
-StageRig: other people's software
+Third Hand: other people's software
 
-StageRig itself is released under the MIT License (see LICENSE). This file lists what
+Third Hand itself is released under the MIT License (see LICENSE). This file lists what
 the app contains and what it downloads. Versions are the ones pinned in the build and in
 studio.py. Licenses were read from package data on PyPI, license files on GitHub and the
 files inside the downloads, on 23 December 2026.
 
 
-Inside StageRig.exe and StageRig-Setup.exe
+Inside ThirdHand.exe and ThirdHand-Setup.exe
 
 Python 3.12, the latest 3.12 release on the build machine
   Python Software Foundation License. https://github.com/python/cpython
@@ -25,7 +25,7 @@ Mediabunny 1.66.8, writes the video on the camera phone (mediabunny.mjs, unchang
   Mozilla Public License 2.0, Copyright (c) 2026-present, Vanilagy and contributors.
   Source code: https://github.com/Vanilagy/mediabunny/tree/v1.66.8
   The license: https://mozilla.org/MPL/2.0/
-Inno Setup 7, in StageRig-Setup.exe only
+Inno Setup 7, in ThirdHand-Setup.exe only
   Inno Setup License. https://github.com/jrsoftware/issrc
 AbletonOSC, commit 0ca68214bd62c9b5cb641ca34006cfd70ba94430
   MIT License, Copyright (c) Daniel John Jones and contributors.
@@ -41,8 +41,8 @@ IBM Plex Mono font
 
 Downloaded by Studio, only after you choose Enable Studio
 
-Studio runs on your PC. StageRig downloads each file from the address pinned in studio.py
-and checks it before use. These files are not part of StageRig.
+Studio runs on your PC. Third Hand downloads each file from the address pinned in studio.py
+and checks it before use. These files are not part of Third Hand.
 
 Python 3.14.11, embeddable package
   Python Software Foundation License. https://www.python.org/downloads/
@@ -57,7 +57,7 @@ Deno 2.9.10
   MIT License, Copyright 2018-2026 the Deno authors. https://github.com/denoland/deno
 FFmpeg 9.0.2, "essentials" build by gyan.dev
   GNU General Public License version 3. This build has GPL parts such as x264 and x265.
-  StageRig runs it as a separate program and does not contain it.
+  Third Hand runs it as a separate program and does not contain it.
   Source code: https://github.com/FFmpeg/FFmpeg and https://www.gyan.dev/ffmpeg/builds/
 imageio-ffmpeg 0.8.2, the package FFmpeg comes in
   BSD 2-Clause. https://github.com/imageio/imageio-ffmpeg

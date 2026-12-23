@@ -88,7 +88,7 @@ def run_doctor(port: int = 8765):
 
     health = _probe_http_health(port)
     if health:
-        print(f"TCP {port:<5} : RUNNING (StageRig {health.get('status')}, {health.get('buses')} buses, {health.get('tracks')} tracks, {health.get('sse_clients')} phone(s))")
+        print(f"TCP {port:<5} : RUNNING (Third Hand {health.get('status')}, {health.get('buses')} buses, {health.get('tracks')} tracks, {health.get('sse_clients')} phone(s))")
     elif _is_tcp_listening(port):
         print(f"TCP {port:<5} : IN-USE BY ANOTHER APP (start with: python server.py --port 8766)")
     else:
@@ -98,7 +98,7 @@ def run_doctor(port: int = 8765):
     udp_11000 = _is_udp_in_use(11000)
     udp_11001 = _is_udp_in_use(11001)
     print(f"UDP 11000 : {'ACTIVE (AbletonOSC responding)' if osc_live else ('IN-USE (Ableton Live listening)' if udp_11000 else 'FREE (open Live & select AbletonOSC)')}")
-    print(f"UDP 11001 : {'ACTIVE (StageRig OSC listener)' if udp_11001 else 'FREE'}")
+    print(f"UDP 11001 : {'ACTIVE (Third Hand OSC listener)' if udp_11001 else 'FREE'}")
 
     fw = _windows_firewall_status(port)
     if fw == "MISSING":
@@ -108,7 +108,7 @@ def run_doctor(port: int = 8765):
 
 
 def main():
-    p = argparse.ArgumentParser(description="StageRig universal cross-platform installer & doctor")
+    p = argparse.ArgumentParser(description="Third Hand universal cross-platform installer & doctor")
     p.add_argument("--install", action="store_true", help="Install AbletonOSC into Ableton User Library")
     p.add_argument("--force", action="store_true", help="Reinstall AbletonOSC even if present")
     p.add_argument("--doctor", action="store_true", help="Run cross-platform health checks")

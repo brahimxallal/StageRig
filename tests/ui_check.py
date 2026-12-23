@@ -985,9 +985,9 @@ def pairing(page, base):
 
 
 def new_version(page, base):
-    """The window on the PC tells about a newer StageRig, quietly, and can be told to stop looking."""
+    """The window on the PC tells about a newer Third Hand, quietly, and can be told to stop looking."""
     assert page.locator("#versions").is_hidden(), "The demo speaks of new versions, and it never looks."
-    told = {"on": True, "release": "", "page": "", "file": "StageRig-Setup.exe", "state": ""}
+    told = {"on": True, "release": "", "page": "", "file": "ThirdHand-Setup.exe", "state": ""}
     asked = []
 
     def network(route):
@@ -1005,10 +1005,10 @@ def new_version(page, base):
     page.get_by_text("Updates itself", exact=True).wait_for()
     assert page.locator("#newRow").is_hidden(), "It announces a version that isn't there."
     check(page, "versions-none", 964, 721)
-    told.update(release="2.0.0 beta 5", page="https://github.com/brahimxallal/StageRig/releases/tag/v2.0.0-beta.5",
+    told.update(release="2.0.0 beta 5", page="https://github.com/brahimxallal/Third-Hand/releases/tag/v2.0.0-beta.5",
                 state="ready")
     page.evaluate("refresh()")
-    page.get_by_text("StageRig 2.0.0 beta 5 is out").wait_for()
+    page.get_by_text("Third Hand 2.0.0 beta 5 is out").wait_for()
     link = page.locator("#newPage")
     assert link.get_attribute("href") == told["page"] and link.get_attribute("rel") == "noopener noreferrer"
     assert link.bounding_box()["height"] >= 40
@@ -1018,7 +1018,7 @@ def new_version(page, base):
     for state, title, words, linked in (
             ("waiting", "is out", "when nothing is playing", True), ("installing", "is out", "comes back by itself", False),
             ("failed", "is out", "could not install it", True), ("refused", "is out", "keeps working", False),
-            ("manual", "is out", "Download StageRig-Setup.exe", True), ("updated", "was updated", "as they were", True)):
+            ("manual", "is out", "Download ThirdHand-Setup.exe", True), ("updated", "was updated", "as they were", True)):
         told["state"] = state
         page.evaluate("refresh()")
         page.locator("#newHow", has_text=words).wait_for()
@@ -1033,7 +1033,7 @@ def new_version(page, base):
     page.click("#versionsTurn")
     page.get_by_text("Updates itself", exact=True).wait_for()
     assert asked == ["versions-now", "versions-off", "versions-on"], asked
-    told["file"] = "StageRig.exe"
+    told["file"] = "ThirdHand.exe"
     page.evaluate("refresh()")
     page.get_by_text("Looks for new versions once a day").wait_for()
     assert "replace this copy yourself" in page.locator("#versionsHow").inner_text()
@@ -1168,7 +1168,7 @@ def dead_link(browser, port, codes):
     stage_page.evaluate("perform({type: 'recordTake', bars: 0, from: 'start', clapper: false})")
     title(stage_page, "Recording")
     relay.open.clear()
-    stage_page.get_by_text("Reconnecting to StageRig").wait_for(timeout=12000)
+    stage_page.get_by_text("Reconnecting to Third Hand").wait_for(timeout=12000)
     title(stage_page, "Phone offline")
     assert stage_page.locator("#takeLine").inner_text() == "Recording goes on in Live by itself."
     assert not stage_page.locator("#takeBar button:visible").count(), "Offline, the take bar still has buttons."
@@ -1263,7 +1263,7 @@ def stream(browser):
         run = page.evaluate("app.state.run")
         pc.kill()
         pc.wait()
-        page.get_by_text("Reconnecting to StageRig").wait_for()
+        page.get_by_text("Reconnecting to Third Hand").wait_for()
         pc = start()
         page.wait_for_function(f"app.state.run !== '{run}' && app.sseOk")
         page.wait_for_selector(".pad")

@@ -6,7 +6,7 @@ The layout under the root folder:
     library.json        the index, the only file that points at the others, so it is written last
     charts/<12 hex>.json    one chart per file, named after its content, never changed
     edits/<12 hex>.json     the player's chords and key, one file per recording
-    library.lock        held by the running StageRig
+    library.lock        held by the running Third Hand
 """
 
 import bisect
@@ -34,6 +34,12 @@ CHART_FORMAT = 1
 PAGE_FORMAT = 1
 RATE = 44100
 STEMS = ("bass", "drums", "guitar", "keys", "vocals")
+def own_folder(place, old="StageRig", new="Third Hand"):
+    """Our folder in the player's Music or Videos, or on a drive. Until version 2.0 this was called StageRig. A place that
+    has that folder keeps it, because Live sets and the song list point into it."""
+    return place / (old if (place / old).is_dir() else new)
+
+
 WAV_NAME = re.compile(r"StageRig-[0-9a-f]{12}\.wav")
 CHART_NAME = re.compile(r"[0-9a-f]{12}\.json")
 SOURCE = re.compile(r"yt:[A-Za-z0-9_-]{11}|file:[0-9a-f]{12}")
@@ -52,9 +58,9 @@ MAX_WANTS = 8
 CACHE_LIMIT = 4_000_000_000
 MADE_KEYS = ("offset", "downbeat", "meter", "factor", "bpm", "lock", "pitch", "mute", "renderer")
 CHANGED = "This song changed. Tap the chord again."
-NEWER = "Your songs were saved by a newer StageRig. Update StageRig to change them."
-IN_USE = "StageRig is already running on this PC."
-NO_FOLDER = "The PC can't open StageRig's folders for songs. Check the drive with your Music folder, then restart StageRig."
+NEWER = "Your songs were saved by a newer Third Hand. Update Third Hand to change them."
+IN_USE = "Third Hand is already running on this PC."
+NO_FOLDER = "The PC can't open Third Hand's folders for songs. Check the drive with your Music folder, then restart Third Hand."
 REBUILT = "The song list was damaged and has been rebuilt. Your lists are missing."
 OUTDATED = "The list changed meanwhile. Check it before you undo."
 
@@ -131,19 +137,19 @@ def file_hash(path, go=lambda: True):
 
 
 def wav_frames(path):
-    """Frames of the only kind of WAV StageRig writes. ValueError for anything else."""
+    """Frames of the only kind of WAV Third Hand writes. ValueError for anything else."""
     size = os.path.getsize(path)
     with open(path, "rb") as f:
         head = f.read(44)
     if len(head) != 44:
-        raise ValueError("Not a StageRig WAV.")
+        raise ValueError("Not a Third Hand WAV.")
     riff, total, wave, fmt, n, tag, channels, rate, _, align, bits, data, length = struct.unpack(
         "<4sI4s4sIHHIIHH4sI", head
     )
     if (riff, wave, fmt, n, tag, channels, rate, align, bits, data) != (
         b"RIFF", b"WAVE", b"fmt ", 16, 1, 2, RATE, 4, 16, b"data"
     ) or (total != size - 8 or length != size - 44 or length % 4 or not RATE <= length // 4 <= RATE * 900):
-        raise ValueError("Not a StageRig WAV.")
+        raise ValueError("Not a Third Hand WAV.")
     return length // 4
 
 
@@ -865,7 +871,7 @@ def from_schema_2(chart, grid, options):
 
 # --- The library itself ---
 def _lock_file(path):
-    """An open file that only one StageRig can hold, or None."""
+    """An open file that only one Third Hand can hold, or None."""
     f = open(path, "a+b")
     try:
         if sys.platform == "win32":
@@ -918,7 +924,7 @@ class Library:
         self.new = False  # This is the first start: nobody has a setlist yet.
         self.trouble = ""
         self.changes = 0  # counts changes since the start, for the pages
-        self.undos = []  # (number, setlist, sentence, step back), the newest last. Gone when StageRig closes
+        self.undos = []  # (number, setlist, sentence, step back), the newest last. Gone when Third Hand closes
         self._undone = 0
         self._held = None
         self._dirty = 0.0
@@ -1080,7 +1086,7 @@ class Library:
                 need(RECORDING_ID.fullmatch(rid) and raw["stagerig_edits"] == 1)
                 docs[rid] = check_doc(raw)
             except (OSError, ValueError, KeyError, TypeError):
-                pass  # The file stays: a newer StageRig may read it.
+                pass  # The file stays: a newer Third Hand may read it.
         return docs
 
     def _rebuild(self):
@@ -2052,7 +2058,7 @@ class Library:
     def setting(self, name, value=None):
         """"online" or "advance". Without a value: read it.
 
-        Online search is on until the player turns it off. An older StageRig kept it off by itself under another name."""
+        Online search is on until the player turns it off. An older Third Hand kept it off by itself under another name."""
         key, turned = ("alone", True) if name == "online" else (name, False)
         if value is None:
             with self.lock:

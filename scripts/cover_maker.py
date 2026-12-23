@@ -2,7 +2,7 @@
 
 A job comes as one line of JSON on stdin, and answers go as lines of JSON to stdout: first what the phone needs to show
 the take at once, then the progress, then the finished video. It ends as soon as stdin closes, so nothing goes on
-without StageRig. Paths and the words of errors never leave this process.
+without Third Hand. Paths and the words of errors never leave this process.
 """
 
 import errno

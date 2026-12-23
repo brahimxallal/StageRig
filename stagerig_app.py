@@ -32,13 +32,13 @@ def matching_server(port: int, demo: bool) -> bool:
         if health.get("app") == "StageRig":
             if health.get("release") == server.RELEASE and health.get("demo") is demo:
                 return True
-            raise RuntimeError("Another StageRig version or mode is running. Quit it and open StageRig again.")
+            raise RuntimeError("Another Third Hand version or mode is running. Quit it and open Third Hand again.")
         if {"osc_install", "osc_connected", "frozen_exe", "sse_clients"} <= health.keys():
             raise RuntimeError(
                 f"StageRig 1 is still running. Open http://127.0.0.1:{port}/connect, "
-                "choose Quit server, then open StageRig again."
+                "choose Quit server, then open Third Hand again."
             )
-    raise RuntimeError(f"Port {port} is busy. Close the app using it or start StageRig with --port and a free port.")
+    raise RuntimeError(f"Port {port} is busy. Close the app using it or start Third Hand with --port and a free port.")
 
 
 def open_desktop_window(url: str) -> None:
@@ -63,10 +63,10 @@ def open_desktop_window(url: str) -> None:
 
 
 def preload():
-    """Read every Python module out of StageRig.exe now.
+    """Read every Python module out of ThirdHand.exe now.
 
     A module is otherwise read from the EXE when something first needs it, which fails once a portable
-    StageRig's USB drive is unplugged. Extension modules and pages are already unpacked on the PC.
+    Third Hand's USB drive is unplugged. Extension modules and pages are already unpacked on the PC.
     """
     try:
         from pyimod02_importers import pyz_archive  # exists only inside the EXE
@@ -80,7 +80,7 @@ def preload():
 
 
 def close_songs():
-    """End the Studio worker, so it doesn't keep working or writing after StageRig is gone."""
+    """End the Studio worker, so it doesn't keep working or writing after Third Hand is gone."""
     songs = getattr(server.rig, "songs", None)
     if songs:
         try:
@@ -105,12 +105,12 @@ def serve(port: int):
 
 
 def main():
-    p = argparse.ArgumentParser(description="StageRig")
+    p = argparse.ArgumentParser(description="Third Hand")
     p.add_argument("--port", type=int)
     p.add_argument("--demo", action="store_true", help="Try the stage controls without Ableton Live")
     p.add_argument("--background", action="store_true", help="Run silently without opening the pairing window")
     p.add_argument("--no-uac", action="store_true", help="Skip automatic first-run firewall UAC prompt")
-    # For Setup, when it brings StageRig up to date.
+    # For Setup, when it brings Third Hand up to date.
     p.add_argument("--self-test", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("--install-bridge", action="store_true", help=argparse.SUPPRESS)
     args = p.parse_args()
@@ -136,7 +136,7 @@ def main():
     except RuntimeError as exc:
         if not args.background and sys.platform == "win32":
             import ctypes
-            ctypes.windll.user32.MessageBoxW(None, str(exc), "StageRig", 0x30)
+            ctypes.windll.user32.MessageBoxW(None, str(exc), "Third Hand", 0x30)
         raise SystemExit(str(exc)) from exc
     if running:
         if not args.background:

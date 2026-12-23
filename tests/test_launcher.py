@@ -40,7 +40,7 @@ class LauncherTests(unittest.TestCase):
 
     def test_demo_skips_firewall_and_uses_separate_port(self):
         with (
-            patch("sys.argv", ["StageRig.exe", "--demo", "--background"]),
+            patch("sys.argv", ["ThirdHand.exe", "--demo", "--background"]),
             patch.object(app, "matching_server", return_value=False),
             patch.object(app.server, "DEMO", False),
             patch.object(app.server, "run_server") as run,
@@ -55,7 +55,7 @@ class LauncherTests(unittest.TestCase):
     def test_what_setup_asks_of_a_new_version_starts_no_server_and_shows_nothing(self):
         for option, work in (("--self-test", "page_key"), ("--install-bridge", "ensure_ableton_osc_installed")):
             with (
-                patch("sys.argv", ["StageRig.exe", option]),
+                patch("sys.argv", ["ThirdHand.exe", option]),
                 patch.object(app, "matching_server", side_effect=AssertionError("It looked for a server.")),
                 patch.object(app.server, work) as done,
             ):

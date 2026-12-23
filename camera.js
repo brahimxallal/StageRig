@@ -549,7 +549,7 @@ function advice() {
 var MESSAGES = {
   start: ['One moment', ''],
   trying: ['One moment', 'The phone tries out how sharp it can film.'],
-  asking: ['Allow the camera', 'Tap Allow when the phone asks. StageRig films only while you record, and the video goes to your PC and nowhere else.'],
+  asking: ['Allow the camera', 'Tap Allow when the phone asks. Third Hand films only while you record, and the video goes to your PC and nowhere else.'],
   denied: ['The camera is blocked', apple ?
     'Tap the button next to the address, then the three dots or Website Settings. Set Camera to Allow. Then tap Try again.' :
     'Allow the camera for this page in the settings of your browser. Then tap Try again.'],
@@ -587,7 +587,7 @@ function render() {
   var left = films.filter(function(f) { return f !== rolling; }).reduce(function(sum, f) { return sum + f.size - f.sent; }, 0);
   if (link === 'pair') {
     title = 'Scan the code';
-    text = 'In the StageRig window on the PC, choose Camera. Then scan the code with this phone.';
+    text = 'In the Third Hand window on the PC, choose Camera. Then scan the code with this phone.';
   } else if (link === 'elsewhere' || link === 'busy') {
     title = link === 'busy' ? 'Another phone is filming' : 'Another phone is the camera now';
     text = link === 'busy' ? 'You can switch when the take is over.' : 'Only one phone films at a time.';
@@ -609,7 +609,7 @@ function render() {
   } else if (link === 'off') {
     body = 'waiting';
     title = 'Looking for the PC';
-    text = 'Check that StageRig runs there and that both are in the same Wi-Fi.' + (left ? ' Keep this page open. A video is still on this phone.' : '');
+    text = 'Check that Third Hand runs there and that both are in the same Wi-Fi.' + (left ? ' Keep this page open. A video is still on this phone.' : '');
   } else if (films.length) {
     body = 'waiting';
     title = 'Saving the video';

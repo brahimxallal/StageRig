@@ -69,7 +69,7 @@ class ManifestTests(unittest.TestCase):
         for blob in (unsealed, b"\xff\xfe", b"[" * 200000, b'{"stagerig_setlist": NaN}', b" " * 2_000_001, b"[]"):
             with self.assertRaisesRegex(ValueError, "damaged"):
                 sf.check_manifest(blob)
-        with self.assertRaisesRegex(ValueError, "newer StageRig"):
+        with self.assertRaisesRegex(ValueError, "newer Third Hand"):
             sf.check_manifest(sf.sealed(dict(good_body(), stagerig_setlist=2)))
 
     @staticmethod
@@ -103,7 +103,7 @@ class FolderCase(Case):
         for title, vid in zip(("Northbound", "Open Water"), self.vids):
             self.library.list_add(self.lid, {"title": title, "version": vid,
                                              "recording": self.library.about(vid)["recording"]})
-        self.folder = self.usb / sf.FOLDERS / "My songs"
+        self.folder = self.usb / sf.FOLDERS[1] / "My songs"
 
     @staticmethod
     def drive(path, **more):
@@ -191,7 +191,13 @@ class TakeTests(FolderCase):
         carrier = self.carrier()
         carrier.take(other)
         carrier.join(10)
-        self.assertTrue((self.usb / sf.FOLDERS / "My songs 2" / "setlist.json").is_file())
+        self.assertTrue((self.usb / sf.FOLDERS[1] / "My songs 2" / "setlist.json").is_file())
+
+    def test_a_drive_from_version_2_0_keeps_its_folder(self):
+        (self.usb / sf.FOLDERS[0]).mkdir(parents=True)
+        self.take()
+        self.assertTrue((self.usb / sf.FOLDERS[0] / "My songs" / "setlist.json").is_file())
+        self.assertFalse((self.usb / sf.FOLDERS[1]).exists())
 
     def test_taking_again_removes_only_our_own_files(self):
         self.take()

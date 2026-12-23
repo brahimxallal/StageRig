@@ -1,7 +1,7 @@
-"""Prepared songs inside Ableton Live, one part of the StageRig bridge.
+"""Prepared songs inside Ableton Live, one part of the Third Hand bridge.
 
 A song is one audio track with one recording at bar 1. Many can wait in the set, muted, and at most one is heard.
-StageRig changes only tracks that carry its note and that the note of the set knows. Everything else is the player's.
+Third Hand changes only tracks that carry its note and that the note of the set knows. Everything else is the player's.
 A request runs in small pieces, one per step, because Live applies many changes only after a call has ended."""
 
 import json
@@ -15,6 +15,13 @@ import zlib
 from pathlib import Path
 
 
+def music_folder():
+    """Where the recordings are, the same as own_folder() in library.py. Live sets point into the folder of version 2.0
+    and older, when this was called StageRig, so a PC that has it keeps it."""
+    old = Path.home() / "Music" / "StageRig"
+    return old if old.is_dir() else Path.home() / "Music" / "Third Hand"
+
+
 KEY = "stagerig_songs"     # our notes, which Live saves with the track and with the set
 WAV = re.compile(r"StageRig-([0-9a-f]{12})\.wav\Z")
 LOOK = 0.5                 # seconds between two looks at the set
@@ -22,7 +29,7 @@ READ = 5.0                 # seconds until the notes are read again, because Und
 SETTLE = 1.0               # seconds Live gets to do what it was told
 TICK = 0.15                # seconds between two positions
 PACKET = 7600              # bytes, Live's socket takes 8 KB
-BROKEN = "Close and reopen Ableton Live once. StageRig was updated."
+BROKEN = "Close and reopen Ableton Live once. Third Hand was updated."
 SONG = {"id", "file", "name", "title", "seconds", "bpm", "beats", "meter", "follows", "out", "long", "used"}
 
 log = logging.getLogger("abletonosc")
@@ -66,7 +73,7 @@ def clip_mark(clip):
 
 
 def find_take(song, take):
-    """The clip of a take if it still is what StageRig recorded, else None."""
+    """The clip of a take if it still is what Third Hand recorded, else None."""
     match = None
     for track in song.tracks:
         if track.name == take["track"]:
@@ -82,7 +89,7 @@ def find_take(song, take):
 def show_takes(song, takes, file):
     """Switches the takes of one song on and those of all other songs off. True if a note changed.
 
-    A take of song A would sound under song B. A clip that the player changed stays as it is, and only what StageRig
+    A take of song A would sound under song B. A clip that the player changed stays as it is, and only what Third Hand
     switched off is switched on again. Takes without a song belong to the player's own Arrangement."""
     changes = []
     for take in takes:
@@ -156,7 +163,7 @@ def _put(thing, name, value):
             return True
         setattr(thing, name, value)
     except Exception as error:
-        log.warning("StageRig couldn't set %s: %s", name, error)
+        log.warning("Third Hand couldn't set %s: %s", name, error)
     return False
 
 
@@ -370,7 +377,7 @@ class Songs:
         except Refused as no:
             code, detail = (no.args + ("",))[:2]
         except Exception:
-            log.warning("StageRig couldn't finish a song request", exc_info=True)
+            log.warning("Third Hand couldn't finish a song request", exc_info=True)
             code = "failed"
         self.job = self.work = None
         self.stale = True
@@ -576,7 +583,7 @@ class Songs:
 
     def _path(self, order):
         """The recording on this PC. Only a finished file of our own folder counts, never a path from outside."""
-        path = Path.home() / "Music" / "StageRig" / order["file"]
+        path = music_folder() / order["file"]
         try:
             info = os.lstat(str(path))
         except OSError:
@@ -674,7 +681,7 @@ class Songs:
     def _claim(self, track, order, made):
         """From now on this track is ours. The set learns it first, so that no note is ever without its number.
 
-        `made`: StageRig added the track. A track that the player brought is never deleted to make room."""
+        `made`: Third Hand added the track. A track that the player brought is never deleted to make room."""
         note = {"v": 1, "id": "%012x" % random.getrandbits(48), "name": track.name, "follows": False,
                 "out": _output(track), "long": None, "used": 0, "made": made}
         note.update((key, order[key]) for key in ("file", "title", "seconds", "bpm", "beats", "meter"))
@@ -724,7 +731,7 @@ class Songs:
             except Refused:
                 raise
             except Exception as error:
-                log.warning("StageRig couldn't add a recording: %s", error)
+                log.warning("Third Hand couldn't add a recording: %s", error)
                 raise Refused("import")
             yield
             self._check_owner(track, note)
@@ -794,7 +801,7 @@ class Songs:
                 restore()
             if len(new) != 1:
                 raise Refused("room")
-            track.name = "StageRig: " + order["title"]
+            track.name = "Third Hand: " + order["title"]
             return track, self._claim(track, order, True)
         except Exception:
             # No step has elapsed. Even a failing create can have appended a track.
@@ -991,7 +998,7 @@ class Songs:
             self.take.show(file)
             self.take.leave()   # Keep a review only after the switch has succeeded.
         except Exception:
-            log.warning("StageRig couldn't switch the takes", exc_info=True)
+            log.warning("Third Hand couldn't switch the takes", exc_info=True)
             raise Refused("uncertain")
 
     def _only(self, track, note=None):

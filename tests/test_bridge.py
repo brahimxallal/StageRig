@@ -19,7 +19,7 @@ PLAYED = [(b, 0.5, 60) for b in range(0, 400)]  # The player plays on every beat
 
 
 class Stage:
-    """Live with the bridge in it, and StageRig, which asks for the state once a second."""
+    """Live with the bridge in it, and Third Hand, which asks for the state once a second."""
 
     LIVE = FakeLive
 
@@ -72,13 +72,13 @@ class Stage:
         return self.tap("/stagerig/take", "record", start, end, limit, quiet, bars, *film)
 
     def sound(self, number):
-        """What StageRig hears about the sound of a take."""
+        """What Third Hand hears about the sound of a take."""
         self.live.ask("/stagerig/sound", number)
         self.run(.05)
         return self.sounds.get(number)
 
     def ours(self):
-        return [t for t in self.song.tracks if t.name == "StageRig sound"]
+        return [t for t in self.song.tracks if t.name == "Third Hand sound"]
 
     def take(self, action, *args):
         return self.tap("/stagerig/take", action, *args)
@@ -135,14 +135,14 @@ class SoundTests(StageCase):
                 stage.until("playing")
                 self.assertEqual((sound.arm, sound.mute), (False, True))
                 report = stage.sound(number)
-                self.assertTrue(report["file"].startswith("C:/Set/Samples/Recorded/StageRig sound"))
+                self.assertTrue(report["file"].startswith("C:/Set/Samples/Recorded/Third Hand sound"))
                 self.assertAlmostEqual(report["start"], 64, delta=.1)
                 self.assertEqual((report["tempo"], report["warped"]), (120, options.get("warps", True)))
                 at = cover.line_up(report)
                 # Beat 64 lies a little after the start of the file.
                 self.assertAlmostEqual(at["began"] + .125, began, delta=.03)
                 self.assertLess(at["unsure"], .002)
-                self.assertEqual(len(stage.ours()), 1)  # Until StageRig has the file.
+                self.assertEqual(len(stage.ours()), 1)  # Until Third Hand has the file.
                 stage.until("review")
                 self.assertNotIn(sound.arrangement_clips[-1], stage.live.heard)
                 stage.live.ask("/stagerig/sound", number, 1)
@@ -189,7 +189,7 @@ class SoundTests(StageCase):
         self.assertEqual((len(stage.song.tracks), stage.sound(number)), (1, ""))
         stage.live.ask("/stagerig/soun*")
         stage.run(.05)
-        self.assertEqual(stage.sounds[0], "")  # That is how StageRig learns that this bridge can do it.
+        self.assertEqual(stage.sounds[0], "")  # That is how Third Hand learns that this bridge can do it.
 
     def test_a_take_goes_on_without_sound(self):
         for options, why in ((dict(most_tracks=1), "Live has no room for another track."),
@@ -376,7 +376,7 @@ class BridgeTests(StageCase):
         first, second = stage.record(bars=1), stage.record(bars=1)
         stage.until("recording").run(1)
         self.assertEqual(stage.answers[first], 1)
-        self.assertEqual(stage.answers[second], "StageRig is already recording.")
+        self.assertEqual(stage.answers[second], "Third Hand is already recording.")
         stage.take("stop"), stage.take("stop")
         stage.until("review").run(1)
         self.assertEqual(stage.path(), ["idle", "countIn", "recording", "playing", "review"])
@@ -446,12 +446,23 @@ class BridgeTests(StageCase):
                 stage.until("review")
                 stage.take("redo", 0)
                 stage.until("recording").until("review").run(.5)
-                kept = [t for t in stage.song.tracks if t.name == "StageRig kept"]
+                kept = [t for t in stage.song.tracks if t.name == "Third Hand kept"]
                 self.assertEqual([[(c.name, c.start_time, c.end_time) for c in t.arrangement_clips] for t in kept],
                                  [[("old", 0.0, 16.0)]])  # Once, whole, and not what lies behind the take.
                 self.assertTrue(kept[0].mute)
                 self.assertEqual([t.name for t in stage.song.tracks if t.can_be_armed and t.arm], [track.name])
                 self.assertTidy(stage)
+
+    def test_copies_from_version_2_0_are_used_again(self):
+        stage = self.stage()
+        kept = stage.live.track("StageRig kept", armed=True)
+        kept.arm = False
+        stage.live.clip(stage.keys, 0.0, 16.0, "old")
+        stage.record(4.0, end=8.0, quiet=0.0)
+        stage.until("review").run(.5)
+        self.assertEqual([c.name for c in kept.arrangement_clips], ["old"])
+        self.assertEqual([t.name for t in stage.song.tracks], [stage.keys.name, "StageRig kept"])
+        self.assertTidy(stage)
 
     def test_nothing_is_recorded_if_an_old_clip_cannot_be_kept(self):
         for options in ({"copies": "raise"}, {"copies": "silent"}, {"most_tracks": 1}):
@@ -510,14 +521,14 @@ class BridgeTests(StageCase):
                     stage = self.stage()
                     stage.live.track("Voice", audio=True)
                     if there:
-                        path = Path(folder) / "Music/StageRig/StageRig-sync-48k.wav"
+                        path = Path(folder) / "Music/Third Hand/StageRig-sync-48k.wav"
                         path.parent.mkdir(parents=True)
                         path.touch()
                     stage.record(4.0, end=8.0, quiet=0.0)
                     stage.until("playing").run(.2)
                     stage.take("keep", 1, 0)
                     stage.until("idle").run(1)
-                    guides = [c.start_time for t in stage.song.tracks if t.name == "StageRig sync"
+                    guides = [c.start_time for t in stage.song.tracks if t.name == "Third Hand sync"
                               for c in t.arrangement_clips]
                     self.assertEqual(guides, [4.0] * there)
                     self.assertEqual("sync guide" in stage.states[-1][5], not there)
@@ -643,14 +654,14 @@ class BridgeTests(StageCase):
         self.assertGreater(stage.live.calls, calls)  # Only listeners were taken back.
 
     def test_clips_tell_songs_and_takes_apart(self):
-        # Only a track that StageRig brought in itself is a prepared song. A name proves nothing.
+        # Only a track that Third Hand brought in itself is a prepared song. A name proves nothing.
         owned = patch.object(stagerig_songs.Songs, "owns", lambda part, track: track.name == "Song")
         owned.start()
         self.addCleanup(owned.stop)
         stage = self.stage()
         backing = stage.live.track("Backing", audio=True)
         prepared = stage.live.track("Song", audio=True)
-        stage.live.track("StageRig song 1", audio=True)
+        stage.live.track("Third Hand song 1", audio=True)
         stage.live.track("Group", group=True)
         stage.live.clip(backing, 0.0, 64.0, "a", "C:/a.wav")
         stage.live.clip(backing, 64.0, 128.0, "b", "C:/b.wav").muted = True

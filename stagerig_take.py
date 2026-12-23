@@ -5,20 +5,20 @@ changes a moment after the call. So everything is a chain of jobs, generators th
 """
 
 import json
-from pathlib import Path
 import time
 import zlib
 
 try:
-    from .stagerig_songs import clip_mark, show_takes
-    from .stagerig_sound import SOUND, Sound, arm_only, armed_tracks
+    from .stagerig_songs import clip_mark, music_folder, show_takes
+    from .stagerig_sound import SOUNDS, Sound, arm_only, armed_tracks
 except ImportError:
-    from stagerig_songs import clip_mark, show_takes
-    from stagerig_sound import SOUND, Sound, arm_only, armed_tracks
+    from stagerig_songs import clip_mark, music_folder, show_takes
+    from stagerig_sound import SOUNDS, Sound, arm_only, armed_tracks
 
 
-SYNC, KEPT = "StageRig sync", "StageRig kept"     # Tracks we make ourselves
-OURS = (SYNC, KEPT, SOUND)
+# Tracks we make ourselves, and their names in sets of version 2.0 and older.
+SYNC, KEPT = "Third Hand sync", ("Third Hand kept", "StageRig kept")
+OURS = (SYNC, "StageRig sync", *KEPT, *SOUNDS)
 SONG_TAKES = "stagerig_song_takes"
 TAKE, UNHEARD, SONG = 1, 2, 4                     # Flags of a clip
 PART = 7800      # The most text in one packet
@@ -106,7 +106,7 @@ class Take:
         self.guides = []         # Beats where a sync guide goes as soon as Live stands still
         self.faults = 0
         self.key = 0             # Readings of the clips so far
-        self.rows = None         # What StageRig knows about the clips
+        self.rows = None         # What Third Hand knows about the clips
         self.reading = None
         self.due = None          # When to read the clips again.
         self.ears = []
@@ -143,7 +143,7 @@ class Take:
         number, action = args[0], args[1]
         if action in ("record", "redo"):
             if self.state in ("countIn", "recording"):
-                raise ValueError("StageRig is already recording.")
+                raise ValueError("Third Hand is already recording.")
             if action == "redo" and self.state == "idle":
                 raise ValueError("There is no take to redo.")
             if not self.moved:  # Else we are about to stop Live ourselves.
@@ -182,7 +182,7 @@ class Take:
                     raise ValueError("Stop playback first.")
                 self._then(self._play_back())
         else:
-            raise ValueError("Update StageRig on this PC.")
+            raise ValueError("Update Third Hand on this PC.")
         return (1, number)
 
     def _locate(self, song, args):
@@ -446,7 +446,7 @@ class Take:
         tape.song = self.song_file()
         tape.tracks = tracks
         tape.before = [(t, tuple(t.arrangement_clips)) for t in song.tracks
-                       if t.can_be_armed and not self.owns(t) and t.name != SOUND]
+                       if t.can_be_armed and not self.owns(t) and t.name not in SOUNDS]
         self.moved = True
         song.record_mode = True
         # Most often this also starts Live. Starting it a second time would start it over.
@@ -464,7 +464,7 @@ class Take:
                     self._start(self._cancel())
                     return
         if not -NEAR <= song.current_song_time - tape.start <= beats:
-            raise ValueError("Live started at another place, so StageRig stopped the recording.")
+            raise ValueError("Live started at another place, so Third Hand stopped the recording.")
         self.first = None
         self._show("recording")
         yield from self._listen()
@@ -472,7 +472,7 @@ class Take:
     def _cancel(self, message=""):
         """Back to where we were before Record or Redo was tapped."""
         if not self.told and self.first and not message:
-            self._show("countIn")  # Without a sign of its request, StageRig would go on waiting for the Redo.
+            self._show("countIn")  # Without a sign of its request, Third Hand would go on waiting for the Redo.
         yield from self._halt()
         self.sound.drop()
         song = self._song()
@@ -563,7 +563,7 @@ class Take:
         tape = self.tape
         tape.song = self.song_file()
         for track in song.tracks:
-            if track.can_be_armed and not self.owns(track) and track.name != SOUND:
+            if track.can_be_armed and not self.owns(track) and track.name not in SOUNDS:
                 clips = tuple(track.arrangement_clips)
                 running = [c for c in clips if c.is_recording]
                 tape.before.append((track, tuple(c for c in clips if c not in running)))
@@ -614,7 +614,7 @@ class Take:
         yield
 
     def _add_guide(self, beat):
-        path = Path.home() / "Music" / "StageRig" / "StageRig-sync-48k.wav"
+        path = music_folder() / "StageRig-sync-48k.wav"
         try:
             if not path.is_file() or path.is_symlink():
                 raise ValueError("The guide click is missing.")
@@ -628,7 +628,7 @@ class Take:
     def _save_old_clips(self, song, tracks):
         """Recording replaces what lies on the main lane. Live keeps takes in lanes, but not every other clip."""
         tape, taken = self.tape, set(self._takes(song))
-        copies = [(_source(c), c.start_time, c.end_time) for t in song.tracks if t.name == KEPT
+        copies = [(_source(c), c.start_time, c.end_time) for t in song.tracks if t.name in KEPT
                   for c in t.arrangement_clips]
         for track in tracks:
             for clip in tuple(track.arrangement_clips):
@@ -662,7 +662,7 @@ class Take:
     def _copy(self, song, track, clip):
         start, end, made = clip.start_time, clip.end_time, False
         for kept in song.tracks:
-            if (kept.name == KEPT and kept.has_audio_input == track.has_audio_input
+            if (kept.name in KEPT and kept.has_audio_input == track.has_audio_input
                     and not any(c.start_time < end and c.end_time > start for c in kept.arrangement_clips)):
                 break
         else:
@@ -673,7 +673,7 @@ class Take:
             kept, made = song.tracks[-1], True
         try:
             if made:
-                kept.name, kept.mute = KEPT, True
+                kept.name, kept.mute = KEPT[0], True
                 self._rearm()
             kept.duplicate_clip_to_arrangement(clip, start)
             if not any(_close(c.start_time, start) and _close(c.end_time, end) for c in kept.arrangement_clips):
@@ -683,7 +683,7 @@ class Take:
                 song.delete_track(len(song.tracks) - 1)
             raise
 
-    # --- What StageRig knows about the clips ---
+    # --- What Third Hand knows about the clips ---
 
     @staticmethod
     def _mark(clip):

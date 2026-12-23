@@ -34,7 +34,7 @@ if ($LASTEXITCODE) { throw 'Could not prepare PyInstaller and the package for th
 $source = Get-Content -Raw -LiteralPath "$root\server.py"
 if ($source -notmatch '(?m)^VERSION\s*=\s*["''](\d+\.\d+\.\d+)["'']') { throw 'Expected VERSION in server.py.' }
 $version = $Matches[1]
-# An installed StageRig finds this in Setup's properties and installs only the release it was told about.
+# An installed Third Hand finds this in Setup's properties and installs only the release it was told about.
 if ($source -notmatch '(?m)^RELEASE\s*=\s*VERSION(\s*\+\s*"( beta \d+)")?\s*$') { throw 'Expected RELEASE in server.py.' }
 $release = $version + $Matches[2]
 $tuple = $version.Replace('.', ',') + ',0'
@@ -46,16 +46,16 @@ try {
     @"
 VSVersionInfo(ffi=FixedFileInfo(filevers=($tuple), prodvers=($tuple)), kids=[
     StringFileInfo([StringTable('040904B0', [
-        StringStruct('ProductName', 'StageRig'), StringStruct('FileDescription', 'StageRig'),
+        StringStruct('ProductName', 'Third Hand'), StringStruct('FileDescription', 'Third Hand'),
         StringStruct('ProductVersion', '$version'), StringStruct('FileVersion', '$version'),
-        StringStruct('OriginalFilename', 'StageRig.exe')
+        StringStruct('OriginalFilename', 'ThirdHand.exe')
     ])]), VarFileInfo([VarStruct('Translation', [1033, 1200])])
 ])
 "@ | Set-Content -Encoding ascii -LiteralPath "$stage\version.txt"
 
     $piArgs = @(
         '-m','PyInstaller','--noconfirm','--clean','--onefile','--noconsole',
-        '--name','StageRig','--icon',"$root\stagerig.ico",'--version-file',"$stage\version.txt",
+        '--name','ThirdHand','--icon',"$root\stagerig.ico",'--version-file',"$stage\version.txt",
         '--paths',$root,'--distpath',$dist,'--workpath',"$stage\work",'--specpath',$stage,
         '--add-data',"$root\ui.html;.",'--add-data',"$root\connect.html;.",
         '--add-data',"$root\band.html;.",'--add-data',"$root\awake.js;.",'--add-data',"$root\pair.html;.",'--add-data',"$root\fonts\fonts.css;fonts",
@@ -72,14 +72,14 @@ VSVersionInfo(ffi=FixedFileInfo(filevers=($tuple), prodvers=($tuple)), kids=[
     & $python @piArgs
     if ($LASTEXITCODE) { throw 'PyInstaller failed.' }
     # Before Setup is built, so the installed and the portable EXE are the same file.
-    & $python "$PSScriptRoot\mark_exe.py" "$dist\StageRig.exe"
-    if ($LASTEXITCODE) { throw 'Could not mark StageRig.exe for USB drives.' }
-    Write-Output "Built $dist\StageRig.exe ($version)"
+    & $python "$PSScriptRoot\mark_exe.py" "$dist\ThirdHand.exe"
+    if ($LASTEXITCODE) { throw 'Could not mark ThirdHand.exe for USB drives.' }
+    Write-Output "Built $dist\ThirdHand.exe ($version)"
 
     if (-not $PortableOnly) {
-        & $Iscc /Qp "/DAppVersion=$version" "/DAppRelease=$release" "$PSScriptRoot\StageRig.iss"
+        & $Iscc /Qp "/DAppVersion=$version" "/DAppRelease=$release" "$PSScriptRoot\ThirdHand.iss"
         if ($LASTEXITCODE) { throw 'Inno Setup failed.' }
-        Write-Output "Built $dist\StageRig-Setup.exe ($version)"
+        Write-Output "Built $dist\ThirdHand-Setup.exe ($version)"
     }
 } finally {
     $resolved = (Resolve-Path -LiteralPath $stage).Path

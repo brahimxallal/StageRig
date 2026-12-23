@@ -1,8 +1,8 @@
-"""An installed StageRig brings itself up to date on Windows, from a stand-in for GitHub on this PC.
+"""An installed Third Hand brings itself up to date on Windows, from a stand-in for GitHub on this PC.
 
-Run it after scripts/build-exe.ps1, on a PC without a StageRig of your own: it installs, updates and uninstalls the
+Run it after scripts/build-exe.ps1, on a PC without a Third Hand of your own: it installs, updates and uninstalls the
 real thing. The older copy is built from the same source with three changes: its version, the stand-in's address, and
-five seconds of quiet instead of five minutes. What it updates to is dist/StageRig-Setup.exe as people get it.
+five seconds of quiet instead of five minutes. What it updates to is dist/ThirdHand-Setup.exe as people get it.
 """
 
 import argparse
@@ -25,7 +25,7 @@ import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
-APP = Path(os.environ.get("LOCALAPPDATA", ""), "Programs", "StageRig")
+APP = Path(os.environ.get("LOCALAPPDATA", ""), "Programs", "Third Hand")
 STATE, LOG, WAITING = (APP / "runtime" / name for name in ("new-version.json", "update.log", "update"))
 STAND_IN = "http://127.0.0.1:8790/"
 BASE = "http://127.0.0.1:8765/api/"
@@ -43,7 +43,7 @@ class GitHub(http.server.BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        with contextlib.suppress(OSError):  # StageRig stops a download when something plays.
+        with contextlib.suppress(OSError):  # Third Hand stops a download when something plays.
             self.wfile.write(body)
 
     def log_message(self, *args):
@@ -80,7 +80,7 @@ def osc(address, *args):
 def offer(tag, setup, sent=None):
     """GitHub has this release from now on. sent: what comes when somebody downloads it."""
     GitHub.release = {"tag_name": tag, "draft": False, "prerelease": "-beta." in tag, "assets": [
-        {"name": "StageRig-Setup.exe", "state": "uploaded", "size": len(setup),
+        {"name": "ThirdHand-Setup.exe", "state": "uploaded", "size": len(setup),
          "digest": "sha256:" + hashlib.sha256(setup).hexdigest()}]}
     GitHub.sends = sent or setup
     GitHub.seen.clear()
@@ -129,11 +129,11 @@ def install(setup):
 
 
 def start():
-    """StageRig as it is a day after its window was first open, without a memory of earlier updates."""
+    """Third Hand as it is a day after its window was first open, without a memory of earlier updates."""
     LOG.unlink(missing_ok=True)
     STATE.parent.mkdir(exist_ok=True)
     STATE.write_text(json.dumps({"on": True, "asked": 0, "latest": None, "tried": None}))
-    process = subprocess.Popen([str(APP / "StageRig.exe"), "--background", "--no-uac"])
+    process = subprocess.Popen([str(APP / "ThirdHand.exe"), "--background", "--no-uac"])
     wait(lambda: bool(release()), True, 60)
     return process
 
@@ -161,20 +161,20 @@ def older_setup(folder, iscc):
     subprocess.run([sys.executable, "-m", "venv", str(copy / "tools" / "build-env")], check=True)
     subprocess.run(["powershell", "-ExecutionPolicy", "Bypass", "-File", str(copy / "scripts" / "build-exe.ps1"),
                     "-Iscc", iscc], check=True)
-    return copy / "dist" / "StageRig-Setup.exe"
+    return copy / "dist" / "ThirdHand-Setup.exe"
 
 
 def broken_setup(folder, iscc, name):
-    """A Setup of the right version whose StageRig.exe does not start as one."""
+    """A Setup of the right version whose ThirdHand.exe does not start as one."""
     copy = folder / "broken"
     for part in ("dist", "scripts"):
         (copy / part).mkdir(parents=True)
-    for file in ("scripts/StageRig.iss", "stagerig.ico", "LICENSE", "THIRD-PARTY-NOTICES.txt"):
+    for file in ("scripts/ThirdHand.iss", "stagerig.ico", "LICENSE", "THIRD-PARTY-NOTICES.txt"):
         shutil.copy(ROOT / file, copy / file)
-    shutil.copy(Path(os.environ["SystemRoot"], "System32", "taskkill.exe"), copy / "dist" / "StageRig.exe")
+    shutil.copy(Path(os.environ["SystemRoot"], "System32", "taskkill.exe"), copy / "dist" / "ThirdHand.exe")
     subprocess.run([iscc, "/Qp", "/DAppVersion=" + name.split()[0], "/DAppRelease=" + name,
-                    str(copy / "scripts" / "StageRig.iss")], check=True)
-    return (copy / "dist" / "StageRig-Setup.exe").read_bytes()
+                    str(copy / "scripts" / "ThirdHand.iss")], check=True)
+    return (copy / "dist" / "ThirdHand-Setup.exe").read_bytes()
 
 
 def check(older, newer, broken, new):
@@ -218,7 +218,7 @@ def check(older, newer, broken, new):
     stays(12, release=old, state="ready", setup_ran=False)
 
     print("With Live closed it updates itself and comes back", flush=True)
-    links = [Path.home() / "Desktop" / "StageRig.lnk"]
+    links = [Path.home() / "Desktop" / "Third Hand.lnk"]
     for link in links:
         link.unlink(missing_ok=True)
     live.playing = live.take = None
@@ -259,8 +259,8 @@ def main():
     parser.add_argument("--iscc", required=True, help="ISCC.exe of Inno Setup 7")
     parser.add_argument("--older", type=Path, help="An older Setup that was built for this check before")
     args = parser.parse_args()
-    if sys.platform != "win32" or (APP / "StageRig.exe").exists():
-        raise SystemExit("Run this on Windows without an installed StageRig.")
+    if sys.platform != "win32" or (APP / "ThirdHand.exe").exists():
+        raise SystemExit("Run this on Windows without an installed Third Hand.")
     source = (ROOT / "server.py").read_text(encoding="utf-8")
     new = re.search('^VERSION = "(.*)"', source, re.M)[1] + (re.search('^RELEASE = VERSION \\+ "(.*)"', source, re.M) or ("", ""))[1]
     server = http.server.ThreadingHTTPServer(("127.0.0.1", int(STAND_IN.split(":")[2][:-1])), GitHub)
@@ -269,7 +269,7 @@ def main():
         folder = Path(folder).resolve()
         older = args.older or older_setup(folder, args.iscc)
         try:
-            check(older, (ROOT / "dist" / "StageRig-Setup.exe").read_bytes(), broken_setup(folder, args.iscc, new), new)
+            check(older, (ROOT / "dist" / "ThirdHand-Setup.exe").read_bytes(), broken_setup(folder, args.iscc, new), new)
         except BaseException:
             print("--- Answers:", release(), state(), "--- Requests:", GitHub.seen)
             tell(STATE, 5)

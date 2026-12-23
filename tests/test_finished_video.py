@@ -643,7 +643,7 @@ class CoversTests(unittest.TestCase):
         self.python = None
         self.add()
         self.assertIn("download tools" if os.name == "nt" else "Windows", self.covers.view("k1")["text"])
-        self.assertFalse(self.covers.busy())  # Or StageRig would never update itself.
+        self.assertFalse(self.covers.busy())  # Or Third Hand would never update itself.
         self.python = [sys.executable]
         self.state("ready")
 

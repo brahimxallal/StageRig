@@ -1,5 +1,5 @@
 // Keeps a phone's screen on. Browsers hide navigator.wakeLock on plain http pages, which is how
-// phones open StageRig, so they get a tiny silent video instead. Chrome ignores a hidden video
+// phones open Third Hand, so they get a tiny silent video instead. Chrome ignores a hidden video
 // that is muted or has no sound track, and no browser starts one before the first tap.
 var keepAwake = (function() {
   var wanted = false, lock = null, video = null;

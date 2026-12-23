@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="theme-color" content="#111214">
-<title>StageRig | Connect</title>
+<title>Third Hand | Connect</title>
 <link rel="icon" href="/icon.svg">
 <link rel="stylesheet" href="/fonts/fonts.css">
 <style>
@@ -82,7 +82,7 @@ details { border-bottom:1px solid #373b42; padding:4px 0 }
 </head>
 <body>
 <header>
-  <div class="brand"><img src="/icon.svg" alt="">StageRig <span id="version"></span></div>
+  <div class="brand"><img src="/icon.svg" alt="">Third Hand <span id="version"></span></div>
   <a class="primary" href="/">Open Stage</a>
 </header>
 <main>
@@ -93,7 +93,7 @@ details { border-bottom:1px solid #373b42; padding:4px 0 }
         <button id="band" aria-pressed="false">Band view</button>
         <button id="camera" aria-pressed="false" hidden>Camera</button>
       </div>
-      <img id="code" width="240" height="240" alt="Scan to control StageRig" hidden>
+      <img id="code" width="240" height="240" alt="Scan to control Third Hand" hidden>
       <h2 id="noNet">Looking for a network…</h2>
       <h2 id="title">Scan with your phone</h2>
       <p id="hint">Join the same network as this PC. Keep this code private.</p>
@@ -116,7 +116,7 @@ details { border-bottom:1px solid #373b42; padding:4px 0 }
       <h1 id="headline" role="status">Checking your setup…</h1>
       <div class="row" id="liveRow"><h2 id="live">Ableton Live</h2><p id="guidance"></p>
         <ol id="first" hidden>
-          <li>Open Ableton Live. If it was open while you installed StageRig, close it and open it again.</li>
+          <li>Open Ableton Live. If it was open while you installed Third Hand, close it and open it again.</li>
           <li>In Live, open Settings and choose Tempo &amp; MIDI. In some versions it is called Link, Tempo &amp; MIDI.</li>
           <li>Under Control Surface, choose AbletonOSC in an empty row.</li>
         </ol>
@@ -158,7 +158,7 @@ details { border-bottom:1px solid #373b42; padding:4px 0 }
       <button id="forget">Forget paired devices</button>
     </div>
   </details>
-  <footer><span id="clients"></span><button id="quit">Quit StageRig</button></footer>
+  <footer><span id="clients"></span><button id="quit">Quit Third Hand</button></footer>
 </main>
 <script>
 var $ = function(id) { return document.getElementById(id); };
@@ -261,23 +261,23 @@ function showVersions(v) {
   $('newRow').hidden = !v || !v.release;
   if (!v) return;
   looks = v.on;
-  var own = v.file === 'StageRig-Setup.exe';
+  var own = v.file === 'ThirdHand-Setup.exe';
   $('versionsTitle').textContent = own ? (v.on ? 'Updates itself' : 'Doesn’t update itself') :
     v.on ? 'Looks for new versions once a day' : 'Doesn’t look for new versions';
-  $('versionsHow').textContent = 'Once a day, when nothing is playing, StageRig asks GitHub which versions are out. ' +
+  $('versionsHow').textContent = 'Once a day, when nothing is playing, Third Hand asks GitHub which versions are out. ' +
     (own ? 'It downloads a newer one and installs it when Live is closed. ' : 'It tells you here, and you replace this copy yourself. ') +
-    'The request names only StageRig. GitHub sees your internet address, like any website you open.';
+    'The request names only Third Hand. GitHub sees your internet address, like any website you open.';
   $('versionsTurn').textContent = v.on ? 'Turn off' : 'Turn on and look now';
-  $('newName').textContent = v.state === 'updated' ? 'StageRig was updated to ' + v.release : 'StageRig ' + v.release + ' is out';
+  $('newName').textContent = v.state === 'updated' ? 'Third Hand was updated to ' + v.release : 'Third Hand ' + v.release + ' is out';
   $('newHow').textContent = {
-    waiting: 'StageRig downloads it by itself when nothing is playing.',
-    ready: 'It is downloaded. With Live closed, StageRig installs it when you quit, or after five minutes without a phone.',
-    installing: 'StageRig is installing it and comes back by itself.',
+    waiting: 'Third Hand downloads it by itself when nothing is playing.',
+    ready: 'It is downloaded. With Live closed, Third Hand installs it when you quit, or after five minutes without a phone.',
+    installing: 'Third Hand is installing it and comes back by itself.',
     updated: 'Your rig, songs and phones are as they were.',
-    failed: 'StageRig could not install it. To do that yourself, download StageRig-Setup.exe from the page and open it when you are not playing. Your saved rig stays.',
-    refused: 'The download was not the file that GitHub lists, so StageRig deleted it. The version you have keeps working.',
-    manual: own ? 'Download StageRig-Setup.exe from the page and open it when you are not playing. Your saved rig stays.' :
-      v.file ? 'Download StageRig.exe from the page. Then quit StageRig and replace the old file. Your saved rig stays.' : ''
+    failed: 'Third Hand could not install it. To do that yourself, download ThirdHand-Setup.exe from the page and open it when you are not playing. Your saved rig stays.',
+    refused: 'The download was not the file that GitHub lists, so Third Hand deleted it. The version you have keeps working.',
+    manual: own ? 'Download ThirdHand-Setup.exe from the page and open it when you are not playing. Your saved rig stays.' :
+      v.file ? 'Download ThirdHand.exe from the page. Then quit Third Hand and replace the old file. Your saved rig stays.' : ''
   }[v.state];
   $('newNow').hidden = v.state !== 'ready';
   $('newPage').hidden = v.state === 'refused' || v.state === 'installing';
@@ -303,17 +303,17 @@ function display(h) {
   $('oscRow').classList.toggle('ok', osc.ok);
   $('osc').textContent = h.demo ? 'Live is untouched' : 'AbletonOSC' + (h.bridge ? ' connected' : osc.status === 'live_running' ? ' update is waiting' : osc.ok ? ' installed' : ' needs attention');
   $('library').textContent = h.demo ? 'Changes stay in this session.' :
-      osc.status === 'custom_script' || osc.status === 'linked_script' ? 'Your existing script was preserved. Repair to install the StageRig bridge with a backup.' :
+      osc.status === 'custom_script' || osc.status === 'linked_script' ? 'Your existing script was preserved. Repair to install the Third Hand bridge with a backup.' :
       osc.status === 'library_offline' ? 'Reconnect your User Library drive.' :
       !osc.ok ? osc.error || 'Install the bundled script from the Windows setup.' :
-      on && !h.bridge ? 'Restart Live to load the StageRig bridge.' :
+      on && !h.bridge ? 'Restart Live to load the Third Hand bridge.' :
       osc.status === 'updated' ? 'Script updated. Restart Live if it was open.' :
       (osc.configured ? 'Using the library selected in Live.' : 'Using your Ableton User Library.');
   if ($('rigNotice').textContent !== h.rig_notice) $('rigNotice').textContent = h.rig_notice;
   $('fix').hidden = osc.ok || h.demo;
   $('netRow').classList.toggle('ok', network.length > 0 && h.firewall_ok);
   $('route').textContent = !network.length ? 'No active network' : h.firewall_ok ? 'Phone link ready' : 'Check Windows Firewall';
-  $('netStatus').textContent = h.firewall_ok ? 'Port ' + h.http_port + ' on this PC' : 'Allow StageRig on your local network to pair phones.';
+  $('netStatus').textContent = h.firewall_ok ? 'Port ' + h.http_port + ' on this PC' : 'Allow Third Hand on your local network to pair phones.';
   $('allow').hidden = h.firewall_ok || h.demo;
   $('windows').hidden = h.demo || h.platform !== 'Windows';
   $('repair').hidden = $('rescan').hidden = h.demo;
@@ -339,15 +339,15 @@ function action(name) {
       if (name === 'shutdown' && result.ok) {
         stopped = true;
         clearInterval(timer);
-        document.body.innerHTML = '<main><h1>StageRig stopped</h1><p>You can close this window.</p></main>';
+        document.body.innerHTML = '<main><h1>Third Hand stopped</h1><p>You can close this window.</p></main>';
         return;
       }
       if (name==='forget' && result.ok) { $('code').removeAttribute('src'); showCode(); }
       // The AbletonOSC row already explains its own problems.
       var own = name === 'detect' || name === 'install-osc';
-      $('feedback').textContent = result.ok ? (result.backup ? 'Previous script saved in StageRig Backups.' : '') : own && result.status ? '' : result.error || 'Check your settings and try again.';
+      $('feedback').textContent = result.ok ? (result.backup ? 'Previous script saved in Third Hand Backups.' : '') : own && result.status ? '' : result.error || 'Check your settings and try again.';
       refresh();
-    }).catch(function() { $('feedback').textContent = 'Reopen StageRig to try again.'; });
+    }).catch(function() { $('feedback').textContent = 'Reopen Third Hand to try again.'; });
 }
 $('control').onclick = function() { role = 'control'; showCode(); };
 $('band').onclick = function() { role = 'band'; showCode(); };
@@ -370,7 +370,7 @@ $('copy').onclick = function() {
 $('allow').onclick = function() { action('firewall'); };
 $('fix').onclick = $('rescan').onclick = function() { action('detect'); };
 $('repair').onclick = function() {
-  if (confirm('Back up the existing AbletonOSC folder and install the StageRig version? Restart Live afterwards.')) action('install-osc');
+  if (confirm('Back up the existing AbletonOSC folder and install the Third Hand version? Restart Live afterwards.')) action('install-osc');
 };
 $('openLive').onclick=function(){action('open-live');};
 $('forget').onclick=function(){

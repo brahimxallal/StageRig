@@ -1,7 +1,6 @@
-"""StageRig extensions to AbletonOSC. Runs inside Live, without app dependencies."""
+"""Third Hand extensions to AbletonOSC. Runs inside Live, without app dependencies."""
 
 from functools import partial
-from pathlib import Path
 import re
 import socket
 import struct
@@ -10,19 +9,19 @@ import time
 try:  # Inside Live these files are a package.
     from .stagerig_follow import Follow
     from .stagerig_take import Take, add_audio
-    from .stagerig_songs import Songs
+    from .stagerig_songs import Songs, music_folder
 except ImportError:
     from stagerig_follow import Follow
     from stagerig_take import Take, add_audio
-    from stagerig_songs import Songs
+    from stagerig_songs import Songs, music_folder
 
 
-OWN = "StageRig Pitch"
+OWN = "Third Hand Pitch", "StageRig Pitch"  # The second one is from version 2.0. It gets the new name with its next change.
 DRUMS = 99  # Sent in place of a key for tracks that must never be transposed.
 
 
 def _own_pitch(track):
-    """The one Pitch effect StageRig may change. Every other device belongs to the player."""
+    """The one Pitch effect Third Hand may change. Every other device belongs to the player."""
     return next((d for d in track.devices if d.class_name == "MidiPitcher" and d.name.startswith(OWN)), None)
 
 
@@ -30,7 +29,7 @@ def _knob(device, track):
     # Class IDs and original names survive renaming and localised labels.
     knob = next((p for p in device.parameters if p.original_name == "Pitch"), None)
     if knob is None or not knob.is_enabled or not device.is_active:
-        raise ValueError("Turn on the StageRig Pitch effect on " + track.name + " in Live.")
+        raise ValueError("Turn on the Third Hand Pitch effect on " + track.name + " in Live.")
     return knob
 
 
@@ -40,7 +39,7 @@ def _is_drums(track):
 
 def _label(key, octave):
     # Two numbers share one knob, so the name keeps them apart when the set is opened again.
-    return OWN + (" (key %+d, octave %+d)" % (key, octave) if key or octave else "")
+    return OWN[0] + (" (key %+d, octave %+d)" % (key, octave) if key or octave else "")
 
 
 def _read_shift(track, device):
@@ -74,7 +73,7 @@ def _status(manager, song, args):
         int(getattr(song, "is_counting_in", False)),
         999,  # Version 2.0 beta 2 and older read one shared pitch here.
         len(getattr(song, "return_tracks", ())),
-        2,  # From here on: track, key and octave for each StageRig Pitch.
+        2,  # From here on: track, key and octave for each Third Hand Pitch.
     ) + tuple(shifts)
 
 
@@ -86,7 +85,7 @@ def _returns(manager, song, args):
 def _shift(manager, song, args):
     """Set key and octave on several tracks. Changes all of them or none."""
     if len(args) % 3 != 1 or any(type(a) is not int for a in args):
-        raise ValueError("Update StageRig on this PC.")
+        raise ValueError("Update Third Hand on this PC.")
     plan = []
     for index, key, octave in zip(args[1::3], args[2::3], args[3::3]):
         if not (0 <= index < len(song.tracks) and abs(key) <= 11 and abs(octave) <= 4):
@@ -148,21 +147,21 @@ def _import_wav(manager, song, args):
     # Only consume completed local Studio renders. Never accept paths over OSC.
     if (len(args) != 2 or type(args[1]) not in (int, float)
             or not re.fullmatch(r"StageRig-[0-9a-f]{12}\.wav", str(args[0]))):
-        raise ValueError("Choose a finished StageRig WAV.")
-    root = Path.home() / "Music" / "StageRig"
+        raise ValueError("Choose a finished Third Hand WAV.")
+    root = music_folder()
     path = root / args[0]
     bpm = float(args[1])
     if not (20 <= bpm <= 999 and path.is_file() and path.resolve().parent == root.resolve()):
         raise ValueError("Check the Studio file and tempo.")
-    add_audio(song, path, 0.0, "StageRig cover", bpm)
+    add_audio(song, path, 0.0, "Third Hand cover", bpm)
     return (1,)
 
 
 class Voice:
-    """Sends to StageRig at once. AbletonOSC's own socket would suffer on Windows while StageRig is closed."""
+    """Sends to Third Hand at once. AbletonOSC's own socket would suffer on Windows while Third Hand is closed."""
 
     def __init__(self):
-        self.asked = None  # When StageRig last asked for anything
+        self.asked = None  # When Third Hand last asked for anything
         self.socket = None
 
     def say(self, address, *values):
@@ -182,7 +181,7 @@ class Voice:
         try:
             self.socket.sendto(self._text(address) + self._text(tags) + data, ("127.0.0.1", 11001))
         except OSError:
-            pass  # StageRig was just closed. It asks again when it is back.
+            pass  # Third Hand was just closed. It asks again when it is back.
 
     @staticmethod
     def _text(text):
