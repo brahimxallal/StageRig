@@ -15,6 +15,10 @@ RATE = 44100
 STEMS = ("drums", "bass", "other", "vocals", "guitar", "keys")
 
 
+class Trouble(Exception):
+    """A reason the player can understand. The text is one of the codes of the host."""
+
+
 _warm = {}
 
 
