@@ -59,6 +59,7 @@ class Performance:
         self._has_takes = demo        # The bridge can run takes.
         self._film_wait = None        # A record or redo that waits for the camera: (kind, intent, film, deadline)
         self._film = None             # The film of the running take: [film, take id, take has begun]
+        self._sounds = {}             # Takes whose sound we still ask Live for: id: [film, times asked]
         self.film_failed = ""         # Why the camera didn't start. The player decides how to go on.
         self.reset()
         if demo:
@@ -78,6 +79,7 @@ class Performance:
         self._play_id = 0
         self.live_version = ""
         self.can_import = self.can_insert_pitch = False
+        self.can_sound = False        # The bridge can record Live's sound for a video.
         self.root, self.scale = None, ""
         self.can_shift = False
         self._forget_shift()
@@ -277,6 +279,7 @@ class Performance:
         self._send("/stagerig/stat*")
         self._send("/stagerig/clips")
         self._send("/stagerig/return*")
+        self._send("/stagerig/soun*")
         self._send("/live/song/start_listen/beat")
         self._send("/live/song/start_listen/record_mode")
         self._send("/live/song/start_listen/metronome")
@@ -302,12 +305,16 @@ class Performance:
         send("/live/song/get/current_song_time")
         send("/live/song/get/record_mode")
         send("/live/song/get/is_playing")
+        for take_id in list(self._sounds):
+            self._ask_sound(take_id)
         # An unmatched wildcard on stock AbletonOSC is silent.
         send("/stagerig/stat*")  # AbletonOSC '*' matches one or more characters.
         if self._query_tick % 3 == 0:
             if not self.live_version:
                 send("/live/application/get/version")
             send("/stagerig/return*")
+            if not self.can_sound:
+                send("/stagerig/soun*")
             for prop in ("cue_points", "root_note", "scale_name", "signature_numerator",
                          "signature_denominator", "metronome"):
                 send("/live/song/get/" + prop)
@@ -382,6 +389,8 @@ class Performance:
             return self._read_take(args)
         if address == "/stagerig/clips":
             return self._read_clips(args)
+        if address == "/stagerig/sound":
+            return self._read_sound(args)
         if address == "/stagerig/set":
             # A new picture of the set: the clips may have moved with the tracks. The caller reads on.
             if json.loads(args[1])["part"] == 1:
@@ -517,9 +526,13 @@ class Performance:
             if take_id == self._film[1] and take in ("recording", "review"):
                 self._film[2] = True
             if take not in ("countIn", "recording"):
-                film, _, begun = self._film
+                film, number, begun = self._film
                 self._film = None
                 self.rig.camera.cut(film, begun)  # A take that was cancelled while counting in leaves no video.
+                if begun and not self.demo:
+                    self._sounds[number] = [film, 0]
+                    self.rig.camera.wants_sound(film)
+                    self._ask_sound(number)
 
     def _give_up(self, message):
         """Live did not take a record or redo: show what was there before."""
@@ -586,6 +599,39 @@ class Performance:
             self.rig.camera.cut(film, False)
         self.take_step += 1
 
+    def _ask_sound(self, number):
+        film, asked = self._sounds[number]
+        if not self.can_sound or asked >= 15:
+            del self._sounds[number]
+            self.rig.camera.no_sound(film, "Live did not answer." if self.can_sound else
+                                     "Close and reopen Ableton Live once. StageRig was updated.")
+            return
+        self._sounds[number][1] += 1
+        self._send("/stagerig/sound", number)
+
+    def _read_sound(self, args):
+        """Where Live put the sound of a filmed take, or why there is none."""
+        now = time.perf_counter()
+        if args[0] != 1:
+            return False
+        self.can_sound = True
+        number, text = args[1], args[2]
+        if number not in self._sounds or not text:
+            return False
+        report = json.loads(text)
+        film, _ = self._sounds.pop(number)
+
+        def have():
+            self._send("/stagerig/sound", number, 1)
+        if "why" in report:
+            self.rig.camera.no_sound(film, str(report["why"])[:100])
+            have()
+        else:
+            # Both clocks are the one of Windows. If they ever aren't, the way of this message is the only link.
+            lag = now - float(report["now"])
+            self.rig.camera.take_sound(film, report, 0.0 if -.001 < lag < .5 else lag, have)
+        return True
+
     # --- Taps ---
 
     def _armed(self):
@@ -621,6 +667,8 @@ class Performance:
     def _start_take(self, action, values, span, choices, film):
         """Send record or redo and show the count-in at once."""
         self._film = film and [film, self._request + 1, False]
+        if film and self.can_sound:
+            values += (1,)
         before = (self.take, self.playing, self._span)
         self.error = ""
         self._count_end = 0.0

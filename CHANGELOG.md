@@ -10,9 +10,9 @@
 - One-tap recording. A take starts at the beginning of the song unless you choose the playhead, stops at the end of
   the song or when you press Stop, and plays back with Keep or Redo. Redo keeps the earlier take. After Keep, Play
   starts with the take. An optional sync flash and click help line up video.
-- Film your takes with a second phone. One tap on Record starts its camera and then Live, and the video comes to the
-  PC while you play. A break in the Wi-Fi loses nothing. Nothing to install on the phone. The StageRig window on the
-  PC has a camera test.
+- Film your takes with a second phone. One tap on Record starts its camera and then Live. The video comes to the PC
+  while you play, and Live's own sound of the take is saved next to it. A break in the Wi-Fi loses nothing. Nothing to
+  install on the phone. The StageRig window on the PC has a camera test.
 - The phone follows Live: levels, sends, mute, solo and rack controls changed in Live show at once.
 - Metronome switch and Back to start on the Song tab.
 - Send sliders show the names of your return tracks.

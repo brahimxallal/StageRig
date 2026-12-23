@@ -97,7 +97,9 @@ The controller QR code and PIN give full control, so keep them private. **Forget
 2. Scan the code with the phone that will film. It has to be in the same Wi-Fi as the PC. Bluetooth is too slow for video.
 3. Safari warns you once, because the page comes from your PC and not from the internet. Tap **Show Details**, then visit the website, and allow the camera.
 
-From then on, Record films the take as well. The camera starts first, so the video covers the whole take, and it lands in `Videos\StageRig`. The video has no sound yet. If the Wi-Fi drops, the phone films on and sends the rest later, so keep its page open until it says Ready. An iPhone needs iOS 16.4 or newer.
+From then on, Record films the take as well. The camera starts first, so the video covers the whole take, and it lands in `Videos\StageRig`. If the Wi-Fi drops, the phone films on and sends the rest later, so keep its page open until it says Ready. An iPhone needs iOS 16.4 or newer.
+
+Live's own sound of the take lands next to the video as a file of its own. To get it, StageRig records Live's output on an extra track named StageRig sound, and removes that track once the file is copied. If Live has no room for the track, you still get the video. Nobody has tried this part with a real Live yet, only with a stand-in.
 
 **Test the camera** in the same window films up to five minutes and shows what arrived. We tested filming with Chrome's test picture only, not with a real iPhone.
 
@@ -176,7 +178,7 @@ GitHub Actions runs these on every change. On Windows it also builds the two fil
 | :--- | :--- |
 | `server.py` | Rig state, AbletonOSC link and web server |
 | `performance.py` | Locators, recording, transpose and demo timeline |
-| `stagerig_bridge.py`, `stagerig_take.py`, `stagerig_follow.py` | Run inside Live next to AbletonOSC: the bridge, recording, and following the set |
+| `stagerig_bridge.py`, `stagerig_take.py`, `stagerig_sound.py`, `stagerig_follow.py` | Run inside Live next to AbletonOSC: the bridge, recording, Live's sound for a video, and following the set |
 | `set_songs.py`, `live_picture.py`, `demo_take.py` | Song starts and ends, the set as the phones see it, and recording in the demo |
 | `new_version.py`, `self_update.py` | Look for a newer StageRig, and download, check and install it when nobody needs StageRig |
 | `ableton_setup.py`, `osc_bundle.py` | Find Live and install a verified AbletonOSC |
@@ -185,6 +187,7 @@ GitHub Actions runs these on every change. On Windows it also builds the two fil
 | `ui.html`, `song.js`, `song.css`, `band.html`, `connect.html`, `pair.html` | Controller, band view, pairing window and PIN page |
 | `awake.js` | Keeps phone screens on |
 | `camera.py`, `camera.html`, `camera.js`, `mediabunny.mjs` | The camera phone: its videos on the PC, its page, and the library that writes them |
+| `cover.py` | Gets Live's sound of a filmed take, and works out how it lines up with the video |
 | `scripts/StageRig.iss` | Windows installer |
 
 ## Credits and license

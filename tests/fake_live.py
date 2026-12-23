@@ -15,6 +15,7 @@ STEP = 0.01  # Seconds between two runs of the timer
 LIVE_11 = ("Song.start_time", "Song.is_ableton_link_enabled", "Track.take_lanes", "Track.create_audio_clip",
            "Clip.is_take_lane_clip", "Clip.start_time_listener")
 Note = namedtuple("Note", "pitch start_time duration velocity mute")
+LEAD = 0.25  # Beats of sound before the first beat of a recording
 _numbers = itertools.count(1)
 
 
@@ -105,7 +106,7 @@ class Thing:
 
 class Clip(Thing):
     READ = ("start_time", "end_time", "name", "muted", "is_audio_clip", "is_midi_clip", "is_recording", "file_path",
-            "is_take_lane_clip")
+            "is_take_lane_clip", "sample_rate", "sample_length", "start_marker", "warping", "warp_markers")
     WRITE = ("name", "muted")
     CALL = ("get_notes_extended",)
     WATCH = ("start_time", "end_time", "name", "muted", "is_recording")
@@ -117,6 +118,22 @@ class Clip(Thing):
         self.muted = self.is_recording = self.is_take_lane_clip = False
         self.is_audio_clip = track.has_audio_input
         self.is_midi_clip = not self.is_audio_clip
+        # A recording has a little sound from before its first beat. Two markers say where the beats are in the file.
+        self.sample_rate, self.warping, self.markers = 48000.0, live.warps, None
+        self.start_marker = LEAD if live.warps else LEAD * 60 / live.song.tempo if hasattr(live, "song") else 0.0
+
+    @property
+    def sample_length(self):
+        return int((self.end_time - self.start_time + 2 * LEAD) * 60 / self.live.song.tempo * self.sample_rate)
+
+    @property
+    def warp_markers(self):
+        return self.markers or [SimpleNamespace(beat_time=b, sample_time=b * 60 / self.live.song.tempo)
+                                for b in (0.0, 32.0)]
+
+    @warp_markers.setter
+    def warp_markers(self, markers):
+        self.markers = markers
 
     @property
     def file_path(self):
@@ -182,18 +199,19 @@ class Mixer(Thing):
 
 
 class Routing(Thing):
-    READ = ("display_name",)
+    READ = ("display_name", "category")
 
-    def __init__(self, live, name):
+    def __init__(self, live, name, category="external"):
         super().__init__(live)
-        self.display_name = name
+        self.display_name, self.category = name, category
 
 
 class Track(Thing):
     READ = ("name", "arm", "mute", "can_be_armed", "implicit_arm", "is_foldable", "has_midi_input", "has_audio_input",
             "output_meter_level", "current_monitoring_state", "arrangement_clips", "take_lanes", "devices", "solo",
-            "color", "group_track", "mixer_device", "input_routing_type", "input_routing_channel")
-    WRITE = ("name", "arm", "mute", "solo", "current_monitoring_state")
+            "color", "group_track", "mixer_device", "input_routing_type", "input_routing_channel",
+            "available_input_routing_types", "clip_slots")
+    WRITE = ("name", "arm", "mute", "solo", "current_monitoring_state", "input_routing_type")
     CALL = ("duplicate_clip_to_arrangement", "create_audio_clip", "delete_clip")
     WATCH = ("name", "arm", "mute", "solo", "color", "arrangement_clips", "devices", "input_routing_type",
              "input_routing_channel")
@@ -209,6 +227,8 @@ class Track(Thing):
         self.mixer_device = Mixer(live, len(live.song.return_tracks) if hasattr(live, "song") else 0)
         self.input_routing_type, self.input_routing_channel = Routing(live, "All Ins"), Routing(live, "All Channels")
         self.writing, self.covered, self.loud_at = None, [], -9.0
+        self.clip_slots = []
+        self.born = live.steps if hasattr(live, "steps") else 0
 
     @property
     def arm(self):
@@ -219,6 +239,17 @@ class Track(Thing):
     @arm.setter
     def arm(self, on):
         self._arm = bool(on)
+        if on and self.live.one_arm:
+            for other in self.live.song.tracks:
+                other._arm = other is self
+
+    @property
+    def available_input_routing_types(self):
+        """A track that was just made does not know them yet."""
+        kinds = [Routing(self.live, "All Ins")]
+        if self.has_audio_input and self.live.steps - self.born > self.live.delay:
+            kinds += [Routing(self.live, name, "resampling") for name in self.live.resampling]
+        return kinds
 
     @property
     def output_meter_level(self):
@@ -249,7 +280,7 @@ class Track(Thing):
 
     def record_from(self, beat):
         self.covered = [n for c in self.arrangement_clips for n in c.notes]
-        file = "C:/Set/Samples/Recorded/%s-%d.wav" % (self.name, next(_numbers)) if self.has_audio_input else ""
+        file = "%s/%s-%d.wav" % (self.live.recorded, self.name, next(_numbers)) if self.has_audio_input else ""
         self.writing = Clip(self.live, self, beat, beat, self.name, file)
         self.writing.is_recording = True
         self.arrangement_clips = self.arrangement_clips + [self.writing]
@@ -621,7 +652,8 @@ class Manager:
 
 class FakeLive:
     def __init__(self, delay=1, record_starts=True, count_in=0, plays_while_counting=True, stop_ends_record=False,
-                 arms_new=True, copies="work", most_tracks=99, link=False, seek_moves_resume=False, missing=()):
+                 arms_new=True, copies="work", most_tracks=99, link=False, seek_moves_resume=False, missing=(),
+                 warps=True, one_arm=False, resampling=("Resampling",)):
         self.delay = delay                        # Steps until Live has done what a script asked for
         self.record_starts = record_starts        # Live's setting "Start Playback with Record"
         self.count_in = count_in                  # Live's own count-in in bars: 0, 1, 2 or 4
@@ -630,6 +662,10 @@ class FakeLive:
         self.arms_new = arms_new                  # Live 12.4 arms a new track by itself
         self.copies = copies                      # "work", "raise", or "silent": nothing happens
         self.most_tracks, self.link, self.seek_moves_resume = most_tracks, link, seek_moves_resume
+        self.warps = warps                        # Live warps what it records
+        self.one_arm = one_arm                    # Arming a track disarms the others
+        self.resampling = resampling              # What Live calls its own output, as an input
+        self.recorded = "C:/Set/Samples/Recorded"
         self.missing = frozenset(missing)         # What this version of Live doesn't have, like "Song.start_time"
         self.now, self.steps, self.queue, self.timers = 1000.0, 0, [], []
         self.reads = self.writes = self.calls = self.touches = 0

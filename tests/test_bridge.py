@@ -9,6 +9,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+import cover
 from server import osc_decode
 import stagerig_bridge
 import stagerig_songs
@@ -25,6 +26,7 @@ class Stage:
     def __init__(self, test, notes=PLAYED, **options):
         self.live = live = self.LIVE(**options)
         self.states, self.answers, self.clips, self.number = [], {}, [], 0
+        self.sounds = {}
         live.played = list(notes)
         clock = patch.object(time, "perf_counter", lambda: live.now)
         network = patch.object(stagerig_bridge.socket, "socket", lambda *_: self)
@@ -56,6 +58,8 @@ class Stage:
                 self.states.append(args[1:])
         elif address == "/stagerig/clips":
             self.clips.append(json.loads(args[1]))
+        elif address == "/stagerig/sound":
+            self.sounds[args[1]] = args[2] and json.loads(args[2])
         elif address in ("/stagerig/take", "/stagerig/locate", "/stagerig/play"):
             self.answers[args[1]] = args[0] or args[2]
 
@@ -64,8 +68,17 @@ class Stage:
         self.live.ask(address, self.number, *args)
         return self.number
 
-    def record(self, start=0.0, end=-1.0, limit=-1.0, quiet=2.0, bars=0):
-        return self.tap("/stagerig/take", "record", start, end, limit, quiet, bars)
+    def record(self, start=0.0, end=-1.0, limit=-1.0, quiet=2.0, bars=0, film=()):
+        return self.tap("/stagerig/take", "record", start, end, limit, quiet, bars, *film)
+
+    def sound(self, number):
+        """What StageRig hears about the sound of a take."""
+        self.live.ask("/stagerig/sound", number)
+        self.run(.05)
+        return self.sounds.get(number)
+
+    def ours(self):
+        return [t for t in self.song.tracks if t.name == "StageRig sound"]
 
     def take(self, action, *args):
         return self.tap("/stagerig/take", action, *args)
@@ -89,7 +102,7 @@ class Stage:
         return [state[1] for state in self.states]
 
 
-class BridgeTests(unittest.TestCase):
+class StageCase(unittest.TestCase):
     def stage(self, **options):
         return Stage(self, **options)
 
@@ -99,6 +112,136 @@ class BridgeTests(unittest.TestCase):
         self.assertFalse(stage.song.record_mode)
         self.assertFalse(stage.song.running)
 
+
+class SoundTests(StageCase):
+    """A filmed take also records what Live plays."""
+
+    def filmed(self, stage, **more):
+        return stage.record(64.0, end=72.0, quiet=0.0, bars=2, film=(1,), **more)
+
+    def test_the_sound_of_a_filmed_take_is_found_and_its_track_goes_away(self):
+        for options in (dict(), dict(delay=3, arms_new=False), dict(record_starts=False, count_in=1),
+                        dict(resampling=("Ausgang",)), dict(warps=False),
+                        dict(missing=LIVE_11, seek_moves_resume=True, record_starts=False)):
+            with self.subTest(**options):
+                stage = self.stage(**options)
+                drums = stage.live.track("Drums", armed=True)
+                number = self.filmed(stage)
+                stage.until("recording", 40)
+                sound, began = stage.ours()[0], stage.live.now
+                self.assertEqual((sound.arm, sound.mute, sound.current_monitoring_state), (True, False, 2))
+                self.assertEqual(sound.input_routing_type.category, "resampling")
+                self.assertTrue(stage.keys.arm and drums.arm)
+                stage.until("playing")
+                self.assertEqual((sound.arm, sound.mute), (False, True))
+                report = stage.sound(number)
+                self.assertTrue(report["file"].startswith("C:/Set/Samples/Recorded/StageRig sound"))
+                self.assertAlmostEqual(report["start"], 64, delta=.1)
+                self.assertEqual((report["tempo"], report["warped"]), (120, options.get("warps", True)))
+                at = cover.line_up(report)
+                # Beat 64 lies a little after the start of the file.
+                self.assertAlmostEqual(at["began"] + .125, began, delta=.03)
+                self.assertLess(at["unsure"], .002)
+                self.assertEqual(len(stage.ours()), 1)  # Until StageRig has the file.
+                stage.until("review")
+                self.assertNotIn(sound.arrangement_clips[-1], stage.live.heard)
+                stage.live.ask("/stagerig/sound", number, 1)
+                stage.run(.3)
+                self.assertEqual((stage.ours(), stage.sound(number)), ([], ""))
+                self.assertTrue(stage.keys.arm and drums.arm)
+                self.assertTidy(stage)
+
+    def test_a_take_that_is_not_filmed_leaves_the_set_alone(self):
+        stage = self.stage()
+        number = stage.record(64.0, end=72.0, quiet=0.0)
+        stage.until("review", 40)
+        self.assertEqual((len(stage.song.tracks), stage.sound(number)), (1, ""))
+        stage.live.ask("/stagerig/soun*")
+        stage.run(.05)
+        self.assertEqual(stage.sounds[0], "")  # That is how StageRig learns that this bridge can do it.
+
+    def test_a_take_goes_on_without_sound(self):
+        for options, why in ((dict(most_tracks=1), "Live has no room for another track."),
+                             (dict(one_arm=True), "Live arms only one track at a time."),
+                             (dict(resampling=()), "Live can't record its own output."),
+                             (dict(missing=("Track.available_input_routing_types",)), "Live can't record its own output.")):
+            with self.subTest(why=why, **options):
+                stage = self.stage(**options)
+                number = self.filmed(stage)
+                stage.until("review", 40)
+                self.assertEqual(stage.path(), ["idle", "countIn", "recording", "playing", "review"])
+                self.assertEqual(stage.sound(number)["why"], why)
+                self.assertEqual(len(stage.keys.arrangement_clips), 1)
+                self.assertTrue(stage.keys.arm)
+                stage.run(.3)
+                self.assertEqual(stage.ours(), [])
+                self.assertTidy(stage)
+
+    def test_a_cancelled_count_in_and_an_empty_take_leave_no_track(self):
+        stage = self.stage()
+        self.filmed(stage)
+        stage.until("countIn").run(1)
+        self.assertEqual(len(stage.ours()), 1)
+        stage.take("stop")
+        stage.until("idle").run(.3)
+        self.assertEqual((stage.ours(), stage.keys.arm), ([], True))
+        stage = self.stage(notes=[])
+        self.filmed(stage)
+        stage.until("recording", 40).until("idle").run(.3)
+        self.assertEqual(stage.states[-1][5], "Nothing was recorded.")
+        self.assertEqual(stage.ours(), [])
+
+    def test_a_redo_uses_the_track_again_and_the_first_sound_is_not_lost(self):
+        stage = self.stage()
+        first = self.filmed(stage)
+        stage.until("review", 40)
+        second = stage.take("redo", 2, 1)
+        stage.until("recording", 40).until("review", 40)
+        one, two = stage.sound(first), stage.sound(second)
+        self.assertNotEqual(one["file"], two["file"])
+        stage.live.ask("/stagerig/sound", first, 1)
+        stage.run(.3)
+        self.assertEqual(len(stage.ours()), 1)  # The second one still needs it.
+        stage.live.ask("/stagerig/sound", second, 1)
+        stage.run(.3)
+        self.assertEqual(stage.ours(), [])
+
+    def test_panic_during_a_filmed_take_keeps_its_sound(self):
+        stage = self.stage()
+        number = self.filmed(stage)
+        stage.until("recording", 40).run(2)
+        stage.live.ask("/stagerig/panic", 1)
+        stage.until("idle").run(.3)
+        self.assertIn("file", stage.sound(number))
+        self.assertFalse(stage.ours()[0].arm)
+
+    def test_what_the_player_puts_on_the_track_stays(self):
+        stage = self.stage()
+        number = self.filmed(stage)
+        stage.until("review", 40)
+        stage.live.clip(stage.ours()[0], 200.0, 208.0, "Guitar", "C:/Mine/guitar.wav")
+        stage.live.ask("/stagerig/sound", number, 1)
+        stage.run(.3)
+        self.assertEqual(len(stage.ours()[0].arrangement_clips), 2)
+        self.filmed(stage)  # So it is the player's now, and the next take makes one of its own.
+        stage.until("recording", 40)
+        self.assertEqual([t.arm for t in stage.ours()], [False, True])
+
+    def test_the_tempo_may_change_and_long_takes_fit_into_one_packet(self):
+        stage = self.stage()
+        stage.song.tempos[40.0] = 90.0
+        number = stage.record(0.0, end=60.0, quiet=0.0, film=(1,))
+        stage.until("review", 80)
+        self.assertEqual(stage.sound(number)["tempo"], -1)
+        stage = self.stage()
+        number = stage.record(0.0, end=1400.0, quiet=0.0, film=(1,))
+        stage.until("recording").run(705)
+        report = stage.sound(number)
+        self.assertGreater(len(report["times"]), 80)
+        self.assertLess(len(json.dumps(report)), 7800)
+
+
+class BridgeTests(StageCase):
     def test_a_take_starts_at_its_place_whatever_live_is_set_to(self):
         """Also if Live stood somewhere else before, and its start marker at a third place."""
         options = itertools.product(range(4), (True, False), (0, 1, 2, 4), (True, False), (True, False))

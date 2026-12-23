@@ -52,6 +52,7 @@ class FakeLive:
     def answer(self, address, args):
         if address.startswith("/stagerig/"):
             address = address.replace("stat*", "status").replace("return*", "returns")
+            address = address.replace("soun*", "sound")
             return address, self.handlers[address](list(args))
         prop = address.rpartition("/get/")[2]
         if address == "/live/song/get/track_names":

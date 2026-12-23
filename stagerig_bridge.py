@@ -280,7 +280,7 @@ def attach(manager):
 
     def local(address, callback):
         numbered = address in ("/stagerig/take", "/stagerig/locate", "/stagerig/play", "/stagerig/put",
-                               "/stagerig/song")
+                               "/stagerig/song", "/stagerig/sound")
 
         def handle(args):
             # The pinned OSCServer updates this address for each received packet.

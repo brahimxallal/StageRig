@@ -18,6 +18,8 @@ import threading
 import time
 from pathlib import Path
 
+import cover
+
 POLL = 5.0          # Seconds a question of the phone waits for news.
 SILENT = 8.0        # A phone that has said nothing for longer is out of reach.
 PATIENCE = 600.0    # How long the PC waits for the rest of a video.
@@ -168,6 +170,9 @@ class Film:
         self.page = ""                # The page that makes it.
         self.path = None
         self.why = ""                 # Set if it is shorter than its take.
+        self.sound = ""               # Live's sound of the take: "" (none wanted), wait, here or missing
+        self.sound_file = None
+        self.sound_facts = {}
         self.took = 0.0               # Seconds from the end of the take to the whole video.
         self.facts = {}
 
@@ -210,7 +215,7 @@ class Camera:
         self.told = {}         # What the phone said last.
         self.roll_key = None   # The film the phone should be making now.
         self.films = {}        # Films that are not complete yet, oldest first.
-        self.ended = []        # Keys of the last films that are complete.
+        self.ended = {}        # The last films that are complete, by their keys.
         self.last = None       # The last film of a take, for its result.
         self.test = None
         self.stuck = ""        # "full" or "blocked" while videos can't be saved.
@@ -296,6 +301,9 @@ class Camera:
                 film.size = part.stat().st_size if part.exists() else 0
                 film.state, film.adopted = "sending", True
                 film.seconds = _number(about.get("seconds"), 0, 86400)
+                sound = part.with_name(Path(str(about.get("sound") or "none")).name)
+                if sound.suffix in cover.SOUNDS and sound.exists():
+                    film.sound, film.sound_file, film.sound_facts = "here", sound, dict(about["sound_facts"])
                 self.films[film.key] = film
             except (OSError, ValueError, KeyError, TypeError):
                 note.unlink()
@@ -304,7 +312,9 @@ class Camera:
         """A few words next to an unfinished video, for a start of StageRig that knows nothing about it."""
         if not film.test:
             note = Path(str(film.part) + ".json")
-            note.write_text(json.dumps({"key": film.key, "title": film.title, "seconds": film.seconds}), "utf-8")
+            note.write_text(json.dumps({
+                "key": film.key, "title": film.title, "seconds": film.seconds,
+                "sound": film.sound_file and film.sound_file.name, "sound_facts": film.sound_facts}), "utf-8")
 
     def _news(self):
         self.number += 1
@@ -385,7 +395,7 @@ class Camera:
             self.films.pop(film.key, None)
             if self.last is film:
                 self.last = None
-            for path in (film.part, Path(str(film.part) + ".json")):
+            for path in (film.part, Path(str(film.part) + ".json"), film.sound_file or film.part):
                 try:
                     path.unlink()
                 except OSError:
@@ -406,7 +416,79 @@ class Camera:
             self.changed()
 
     def busy(self):
-        return bool(self.films)
+        return bool(self.films) or any(f.sound == "wait" for f in list(self.ended.values()))
+
+    # --- Live's sound of the take ---
+
+    def _film(self, key):
+        return self.films.get(key) or self.ended.get(key)
+
+    def wants_sound(self, key):
+        """The take is over, and Live is asked where its sound is."""
+        film = self._film(key)
+        if film:
+            film.sound = "wait"
+            self.changed()
+
+    def no_sound(self, key, why):
+        film = self._film(key)
+        if film and film.sound != "here":
+            film.sound, film.sound_facts = "missing", {"why": why}
+            self._save_facts(film)
+            self.changed()
+
+    def take_sound(self, key, report, ahead, have):
+        """Get the file that Live recorded, without holding anybody up. have() tells Live that it is safe here."""
+        film = self._film(key)
+        if film:
+            threading.Thread(target=self._fetch, args=(film, report, ahead, have), name="take-sound", daemon=True).start()
+
+    def _fetch(self, film, report, ahead, have):
+        try:
+            facts = cover.line_up(report, ahead)
+            facts["began"] += film.wall
+        except (ValueError, KeyError, TypeError, OverflowError, ZeroDivisionError) as e:
+            self.log("take-sound-place", error=type(e).__name__)
+            facts = {}  # The sound is still worth having.
+        for wait in (.3, 1, 2, 4, 0):
+            try:
+                file = cover.copy_sound(report, film.part.with_suffix(".sound"))
+                break
+            except (OSError, KeyError) as e:
+                self.log("take-sound-copy", error=type(e).__name__)
+                if not wait:
+                    self.no_sound(film.key, "It is still in Live, on the track StageRig sound.")
+                    return
+                time.sleep(wait)
+        with film.lock:
+            gone = film.state == "gone"
+            if gone:
+                file.unlink(missing_ok=True)
+            else:
+                film.sound, film.sound_file, film.sound_facts = "here", file, facts
+                if film.key in self.films:
+                    self._note_quietly(film)
+        if not gone:
+            self._save_facts(film)
+        have()
+        self.changed()
+
+    def _save_facts(self, film):
+        """Put sound and facts next to the video, whichever of them comes last."""
+        with film.lock:
+            if film.state not in ("done", "short") or film.test or not film.path or film.path.suffix != ".mp4":
+                return
+            facts = dict(film.facts, seconds=film.seconds, whole=not film.why)
+            try:
+                if film.sound_file and film.sound_file.stem != film.path.stem:
+                    film.sound_file = film.sound_file.replace(film.path.with_suffix(film.sound_file.suffix))
+                if film.sound in ("here", "missing"):
+                    facts["sound"] = dict(film.sound_facts)
+                    if film.sound_file:
+                        facts["sound"]["file"] = film.sound_file.name
+                film.path.with_suffix(".json").write_text(json.dumps(facts, indent=1), "utf-8")
+            except OSError as e:
+                self.log("camera-facts", error=type(e).__name__)
 
     # --- What the phone says ---
 
@@ -522,8 +604,6 @@ class Camera:
                     os.replace(film.part, film.path)
                     if not film.test:
                         Path(str(film.part) + ".json").unlink(missing_ok=True)
-                        film.path.with_suffix(".json").write_text(json.dumps(
-                            dict(film.facts, seconds=film.seconds, whole=not why), indent=1), "utf-8")
                 except OSError as e:
                     self.log("camera-name", error=type(e).__name__)
                     film.path = film.path if film.path and film.path.exists() else film.part
@@ -533,9 +613,12 @@ class Camera:
                 why = why or "error"
             film.why = why
             film.took = time.monotonic() - (film.cut or time.monotonic())
+        self._save_facts(film)
         with self.cond:
             self.films.pop(film.key, None)
-            self.ended = (self.ended + [film.key])[-20:]
+            self.ended[film.key] = film
+            for old in list(self.ended)[:-20]:
+                del self.ended[old]
             self._news()
         self.log("camera-film", state=film.state, why=why, seconds=round(film.seconds, 1), size=film.size)
         self.changed()
@@ -572,10 +655,11 @@ class Camera:
                 return "The camera phone is out of reach. The rest of the video comes when it is back."
             share = f", {min(99, 100 * film.size // film.total)} %" if film.total else ""
             return "Saving the video" + share
-        if film.state == "done":
-            return "Video saved"
         if film.size:
-            return f"The video ends at {_clock_text(film.seconds)}. {WHY[film.why]}"
+            text = f"The video ends at {_clock_text(film.seconds)}. {WHY[film.why]}" if film.why else "Video saved"
+            if film.sound == "missing":
+                text += f"{'' if film.why else ', but without the sound of Live.'} {film.sound_facts['why']}"
+            return "Saving the sound" if film.sound == "wait" and not film.why else text
         return f"No video of this take. {WHY[film.why]}"
 
     def window(self):
