@@ -220,6 +220,17 @@ class Lines(io.StringIO):
         raise AssertionError("no answer")
 
 
+class Clock:
+    """Stands in for the time module of the worker."""
+
+    now, looks = 1000.0, 0
+    sleep = staticmethod(time.sleep)
+
+    def monotonic(self):
+        self.looks += 1
+        return self.now
+
+
 @unittest.skipUnless(NUMPY, "Optional Studio analysis dependency")
 class Protocol(unittest.TestCase):
     def setUp(self):
@@ -265,9 +276,7 @@ class Protocol(unittest.TestCase):
         self.ask(6, "ping")
         self.assertTrue(self.out.last(6)["ok"])
         self.worker.hear({"op": "pace", "pace": "gentle"})
-        end = time.monotonic() + 5
-        while {"id": 5, "held": True} not in self.out.messages() and time.monotonic() < end:
-            time.sleep(0.005)
+        self.until(lambda: {"id": 5, "held": True} in self.out.messages())
         self.assertEqual(self.out.messages().count({"id": 5, "held": True}), 1)
         begin = time.monotonic()
         self.worker.hear({"op": "cancel", "job": 5})
@@ -299,14 +308,25 @@ class Protocol(unittest.TestCase):
             free.wait(20)
 
         self.worker.do_search = slow
-        with patch.object(studio_daemon, "SILENT", 0.05), patch.object(studio_daemon, "STUCK", 0.5):
+        clock = Clock()
+        with patch.object(studio_daemon, "time", clock):
             self.ask(9, text="x")
-            time.sleep(0.9)
-            said = len(self.out.messages())
-            self.assertGreater(said, 3)
-            time.sleep(0.3)
-            self.assertEqual(len(self.out.messages()), said)
-        free.set()
+            said = {"id": 9, "phase": "beat", "percent": 40}
+            self.until(lambda: self.out.messages().count(said) == 1)
+            clock.now += studio_daemon.SILENT + 1
+            self.until(lambda: self.out.messages().count(said) == 2)
+            clock.now += studio_daemon.STUCK
+            looked = clock.looks
+            self.until(lambda: clock.looks > looked + 3)
+            self.assertEqual(self.out.messages().count(said), 2)
+            free.set()
+            self.out.last(9)
+
+    def until(self, true):
+        end = time.monotonic() + 10
+        while not true():
+            self.assertLess(time.monotonic(), end, "nothing happened")
+            time.sleep(0.005)
 
     def test_reasons(self):
         def wrapped(inner):
@@ -321,7 +341,7 @@ class Protocol(unittest.TestCase):
             (offline, "offline"),
             (wrapped(offline), "offline"),
             (URLError(socket.timeout()), "slow"),
-            (HTTPError("https://secret.example", 403, "no", {}, None), "refused"),
+            (HTTPError("https://secret.example", 403, "no", {}, io.BytesIO()), "refused"),
             (wrapped(ValueError("private")), "refused"),
             (OSError(errno.ENOSPC, "full"), "space"),
             (KeyError("C:/Users/name"), "failed"),
@@ -493,7 +513,7 @@ class Harmony(unittest.TestCase):
         _, spans = self.hear([self.C, self.G, None, None, self.C, self.G])
         self.assertIn((-1, -1, "maj", 4), spans)
 
-    def test_a_walking_bass_does_not_change_the_chord(self):
+    def test_a_walking_bass_and_a_place_nobody_can_name(self):
         beats = np.arange(17) / 2
         score = np.zeros((16, len(song_audio.STATES)))
         path = np.zeros(16, int)  # state 0: C major over C
@@ -502,6 +522,9 @@ class Harmony(unittest.TestCase):
             bass[step, 0, low] = 5
         spans = song_audio._spans(beats, path, score, bass, beats[:-1] % 4, np.zeros(16, bool), np.ones(16), (0, 1))
         self.assertEqual([s[:5] for s in spans], [[0.0, 8.0, 0, 0, "maj"]])
+        # If most of what sounds is foreign to the best chord, nobody can tell the chord.
+        spans = song_audio._spans(beats, path, score, bass, beats[:-1] % 4, np.zeros(16, bool), np.full(16, 0.3), (0, 1))
+        self.assertEqual(spans, [[0.0, 8.0, -2, -2, "maj", 0.0]])
 
     def test_sections(self):
         quiet, loud = tones([self.C] * 16)[1], tones([self.G] * 16)[0]

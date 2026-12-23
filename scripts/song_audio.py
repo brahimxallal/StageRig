@@ -994,6 +994,7 @@ def harmony(chart, full, parts=None, offset=0.0, step=lambda: None):
         "chords": _spans(beats, path, score, lowest, place, _silent(chords, 0.04 if tier else 0.01), belongs, SURE[tier]),
     }
 
+
 def _silent(chords, limit):
     """Steps where nobody plays a chord: the music stops, or only drums go on."""
     strongest = chords[:, :NOTES].max(1)
