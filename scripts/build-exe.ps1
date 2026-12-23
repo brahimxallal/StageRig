@@ -60,11 +60,15 @@ VSVersionInfo(ffi=FixedFileInfo(filevers=($tuple), prodvers=($tuple)), kids=[
         '--add-data',"$root\scripts\studio_audio.py;scripts",
         '--add-data',"$root\scripts\song_audio.py;scripts",'--add-data',"$root\scripts\studio_daemon.py;scripts",
         '--add-data',"$root\studio_device.py;.",'--add-data',"$root\song.py;.",'--add-data',"$root\chords.py;.",'--add-data',"$root\song.js;.",'--add-data',"$root\song.css;.",
+        '--add-data',"$root\THIRD-PARTY-NOTICES.txt;.",'--add-data',"$root\LICENSE;.",
         '--add-data',"$stage\AbletonOSC;bundled\AbletonOSC",
         "$root\stagerig_app.py"
     )
     & $python @piArgs
     if ($LASTEXITCODE) { throw 'PyInstaller failed.' }
+    # Before Setup is built, so the installed and the portable EXE are the same file.
+    & $python "$PSScriptRoot\mark_exe.py" "$dist\StageRig.exe"
+    if ($LASTEXITCODE) { throw 'Could not mark StageRig.exe for USB drives.' }
     Write-Output "Built $dist\StageRig.exe ($version)"
 
     if (-not $PortableOnly) {

@@ -1,14 +1,19 @@
+import ast
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
+import re
+import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import zipfile
 
 import osc_bundle
 import stagerig_app as app
+import studio
 
 
 class LauncherTests(unittest.TestCase):
@@ -45,6 +50,131 @@ class LauncherTests(unittest.TestCase):
             self.assertTrue(app.server.DEMO)
             run.assert_called_once_with(8766)
             firewall.assert_not_called()
+
+
+class QuitTests(unittest.TestCase):
+    def test_every_way_out_ends_the_studio_worker_first(self):
+        order = []
+        songs = Mock()
+        songs.close.side_effect = lambda: order.append("close")
+        rig = Mock(songs=songs)
+
+        def quit_button(port):
+            os._exit(0)  # what the Quit button and Setup lead to
+
+        def interrupted(port):
+            raise KeyboardInterrupt
+
+        with patch.object(app.server, "rig", rig), patch.object(os, "_exit", lambda code: order.append("exit")):
+            with patch.object(app.server, "run_server", quit_button):
+                app.serve(1)
+            self.assertEqual(order[:2], ["close", "exit"])
+            order.clear()
+            with patch.object(app.server, "run_server", interrupted), self.assertRaises(KeyboardInterrupt):
+                app.serve(1)
+            self.assertEqual(order, ["close"])
+
+    def test_quit_works_without_songs_and_when_closing_fails(self):
+        for rig in (None, Mock(spec=[]), Mock(songs=Mock(close=Mock(side_effect=RuntimeError("x"))))):
+            with patch.object(app.server, "rig", rig), patch.object(app.server.obs, "record_error"):
+                app.close_songs()
+
+    def test_every_module_in_the_exe_is_read_at_the_start(self):
+        fake = Mock()
+        fake.pyz_archive.toc = {"wave": None, "no_such_module": None, "zipfile": None}
+        with patch.dict(sys.modules, {"pyimod02_importers": fake}), patch("importlib.import_module") as load:
+            load.side_effect = [None, ImportError(), None]
+            app.preload()
+        self.assertEqual([c.args[0] for c in load.call_args_list], ["wave", "no_such_module", "zipfile"])
+
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def imported(path, lazy=True):
+    """Module names a file imports. With lazy=False only those it needs to be imported at all."""
+    todo = [ast.parse(path.read_text(encoding="utf-8"))]
+    while todo:
+        node = todo.pop()
+        if isinstance(node, ast.Import):
+            yield from (a.name.split(".")[0] for a in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            yield from [node.module.split(".")[0]] if node.module else (a.name for a in node.names)
+        elif lazy or not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            todo.extend(ast.iter_child_nodes(node))
+
+
+def local_modules(starts, lazy=True):
+    """The project's own files that the starts need, following their imports."""
+    found, todo = set(), list(starts)
+    while todo:
+        path = todo.pop()
+        if path in found:
+            continue
+        found.add(path)
+        for name in imported(path, lazy or path.parent.name == "scripts"):
+            todo.extend(p for p in (ROOT / f"{name}.py", ROOT / "scripts" / f"{name}.py") if p.is_file())
+    return found
+
+
+class PackagedFilesTests(unittest.TestCase):
+    """A file the build forgets must fail here, not on a customer's PC."""
+
+    def setUp(self):
+        script = (ROOT / "scripts" / "build-exe.ps1").read_text(encoding="utf-8")
+        self.packed = set()
+        for source, target in re.findall(r'"\$root\\([^";]+);([^"]+)"', script):
+            source = source.replace("\\", "/")
+            folder = "" if target == "." else target + "/"
+            self.packed.update(folder + p.name for p in ROOT.glob(source))
+            self.assertTrue(list(ROOT.glob(source)), f"build-exe.ps1 packs {source}, which is not there.")
+        self.host = local_modules([ROOT / "stagerig_app.py"])
+
+    def test_the_app_finds_its_modules(self):
+        # PyInstaller follows imports from stagerig_app.py with only the project folder on the path.
+        self.assertIn(ROOT / "server.py", self.host)
+        self.assertEqual([p.name for p in self.host if p.parent != ROOT], [])
+
+    def test_every_page_and_file_the_app_reads_is_packed(self):
+        read = {name for path in self.host for name in re.findall(r"""["']([\w-]+\.(?:html|js|css))["']""", path.read_text(encoding="utf-8"))}
+        read = {name for name in read if (ROOT / name).is_file()}
+        self.assertTrue({"ui.html", "band.html", "song.js", "song.css"} <= read)
+        self.assertEqual(sorted(read - self.packed), [])
+        self.assertTrue({"fonts/fonts.css", "THIRD-PARTY-NOTICES.txt", "LICENSE"} <= self.packed)
+
+    def test_the_worker_scripts_and_their_imports_are_packed(self):
+        # The add-on's own Python runs these as loose files. It cannot see into the EXE.
+        scripts = list((ROOT / "scripts").glob("*.py"))
+        scripts.remove(ROOT / "scripts" / "mark_exe.py")  # used by the build only
+        needed = {p.relative_to(ROOT).as_posix() for p in local_modules(scripts, lazy=False)}
+        self.assertEqual(sorted(needed - self.packed), [])
+
+    def test_every_file_the_script_inside_live_needs_is_copied_there(self):
+        data = io.BytesIO()
+        with zipfile.ZipFile(data, "w") as archive:
+            archive.writestr(f"AbletonOSC-{osc_bundle.COMMIT}/__init__.py", "def create_instance(c_instance):\n    return Manager(c_instance)\n")
+        sha = hashlib.sha256(data.getvalue()).hexdigest()
+        with tempfile.TemporaryDirectory() as tmp, patch.object(osc_bundle, "ARCHIVE_SHA256", sha), patch(
+            "osc_bundle.urllib.request.urlopen", return_value=io.BytesIO(data.getvalue())
+        ):
+            dest = Path(tmp) / "AbletonOSC"
+            osc_bundle.prepare_bundle(dest)
+            needed = {p.name for p in local_modules([ROOT / "stagerig_bridge.py"])}
+            self.assertEqual(sorted(n for n in needed if not (dest / n).is_file()), [])
+
+
+class NoticeTests(unittest.TestCase):
+    def test_every_download_is_named_with_its_version(self):
+        notices = (ROOT / "THIRD-PARTY-NOTICES.txt").read_text(encoding="utf-8").lower()
+        for item in studio.PACK + ([studio.STEM] if studio.STEM else []):
+            name = item[0].rsplit("/", 1)[-1]
+            if name.endswith(".whl"):
+                wanted = name.split("-")[1]
+            elif name.endswith(".onnx"):
+                wanted = name
+            else:  # the Python and Deno archives carry their version in the address
+                wanted = re.search(r"\d+\.\d+\.\d+", item[0]).group()
+            self.assertIn(wanted.lower(), notices, f"THIRD-PARTY-NOTICES.txt leaves out {name}")
 
 
 class BundleTests(unittest.TestCase):

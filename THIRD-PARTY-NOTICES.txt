@@ -1,0 +1,79 @@
+StageRig: other people's software
+
+StageRig itself is released under the MIT License (see LICENSE). This file lists what
+the app contains and what it downloads. Versions are the ones pinned in the build and in
+studio.py. Licenses were read from package data on PyPI, license files on GitHub and the
+files inside the downloads, on 23 December 2026.
+
+
+Inside StageRig.exe and StageRig-Setup.exe
+
+Python 3.12, the latest 3.12 release on the build machine
+  Python Software Foundation License. https://github.com/python/cpython
+  The Windows build of Python includes OpenSSL (Apache 2.0), libffi (MIT), bzip2, zlib,
+  xz, expat and mpdecimal, under the terms named in Python's license file.
+  It also includes Microsoft Visual C++ runtime files, under Microsoft's redistributable terms.
+PyInstaller 6.22.3, start program
+  GPL version 2 or later, with an exception that allows it in programs under any license.
+  https://github.com/pyinstaller/pyinstaller
+Inno Setup 7, in StageRig-Setup.exe only
+  Inno Setup License. https://github.com/jrsoftware/issrc
+AbletonOSC, commit 0ca68214bd62c9b5cb641ca34006cfd70ba94430
+  MIT License, Copyright (c) Daniel John Jones and contributors.
+  https://github.com/ideoforms/AbletonOSC
+  Its license file is copied into Live's folder with it.
+Space Grotesk font
+  SIL Open Font License 1.1, Copyright 2020 The Space Grotesk Project Authors.
+  https://github.com/floriankarsten/space-grotesk
+IBM Plex Mono font
+  SIL Open Font License 1.1, Copyright 2017 IBM Corp. with Reserved Font Name "Plex".
+  https://github.com/IBM/plex
+
+
+Downloaded by Studio, only after you choose Enable Studio
+
+Studio runs on your PC. StageRig downloads each file from the address pinned in studio.py
+and checks it before use. These files are not part of StageRig.
+
+Python 3.14.11, embeddable package
+  Python Software Foundation License. https://www.python.org/downloads/
+Microsoft Visual C++ runtime (msvc_runtime 14.51.36231, two DLL files are used)
+  Proprietary, Microsoft's redistributable terms.
+  https://pypi.org/project/msvc-runtime/14.51.36231/
+yt-dlp 2026.12.12
+  The Unlicense. https://github.com/yt-dlp/yt-dlp
+yt-dlp-ejs 0.9.0
+  The Unlicense, MIT and ISC. https://github.com/yt-dlp/ejs
+Deno 2.9.10
+  MIT License, Copyright 2018-2026 the Deno authors. https://github.com/denoland/deno
+FFmpeg 9.0.2, "essentials" build by gyan.dev
+  GNU General Public License version 3. This build has GPL parts such as x264 and x265.
+  StageRig runs it as a separate program and does not contain it.
+  Source code: https://github.com/FFmpeg/FFmpeg and https://www.gyan.dev/ffmpeg/builds/
+imageio-ffmpeg 0.8.2, the package FFmpeg comes in
+  BSD 2-Clause. https://github.com/imageio/imageio-ffmpeg
+NumPy 2.5.5
+  BSD 3-Clause, with parts under 0BSD, MIT, Zlib and CC0. https://github.com/numpy/numpy
+ONNX Runtime with DirectML 1.24.4
+  MIT License, Copyright (c) Microsoft Corporation. https://github.com/microsoft/onnxruntime
+  Its ThirdPartyNotices.txt is kept in the Studio folder.
+DirectML 1.15.4 (DirectML.dll, inside the package above)
+  Microsoft Software License Terms, not MIT.
+  https://www.nuget.org/packages/Microsoft.AI.DirectML/1.15.4/License
+packaging 26.4
+  Apache 2.0 or BSD 2-Clause. https://github.com/pypa/packaging
+FlatBuffers 26.12.11
+  Apache 2.0. https://github.com/google/flatbuffers
+Protocol Buffers for Python 7.37.1
+  BSD 3-Clause. https://github.com/protocolbuffers/protobuf
+Beat This beat and downbeat model (logmel.onnx, beat_this_small0.onnx)
+  Original work: MIT License, Copyright (c) 2024 Institute of Computational Perception,
+  JKU Linz. https://github.com/CPJKU/beat_this
+  ONNX files: https://huggingface.co/nilsbc/beat-this-onnx
+  Not checked: the license stated for these converted files.
+HTDemucs 6-source separation model (htdemucs_6s_fp16weights.onnx)
+  Code of the original: MIT License, Copyright (c) Meta Platforms, Inc.
+  https://github.com/facebookresearch/demucs
+  ONNX file: https://huggingface.co/StemSplitio/htdemucs-6s-onnx
+  Not checked: the license stated for this file, and whether the training recordings allow
+  selling an app that uses these weights.
