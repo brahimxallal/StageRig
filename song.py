@@ -571,7 +571,7 @@ class Songs:
                         ask.source = (self.library.about(ask.version) or {}).get("source", "")
                     elif row["recording"]:
                         ask.source = self._source_of(row["recording"])
-                    if not ask.source:
+                    if not ask.source and not ask.version:
                         self._match(ask, wish)
                     return ask
         raise ValueError("That song is not in this setlist.")
@@ -620,6 +620,12 @@ class Songs:
                 self.carrier.first(ask.item or ask.version)
                 ask.work, ask.phase = "copy", "copying"
                 return ""
+            if self.library.about(ask.version) is None:  # A row whose song never arrived from the drive.
+                ask.version = ""
+                self._match(ask, None)
+                if ask.version:
+                    return self._resolve(ask)
+        if ask.version:
             # The same mix again. It keeps its first beat and its tempo, so the player's own chords still fit.
             made = self._entry(ask.version).get("made")
             if made:
