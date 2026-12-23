@@ -10,6 +10,7 @@ import threading
 import time
 import unittest
 import wave
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
@@ -22,6 +23,10 @@ try:
     import cover_plan
 except ImportError:
     np = None
+try:
+    import cover_card
+except ImportError:
+    cover_card = None
 try:
     from imageio_ffmpeg import get_ffmpeg_exe  # The same FFmpeg that Studio brings.
 except ImportError:
@@ -280,7 +285,7 @@ class MakerTests(unittest.TestCase):
         notes = [[c, 60, 80, .3] for c in self.clicks] + run(7, 8, .8)
         return {"video": str(video), "sound": str(sound), "ahead": self.BEGAN - self.SOUND_BEGAN,
                 "video_rate": self.VIDEO_RATE, "sound_rate": self.SOUND_RATE, "video_seconds": seconds,
-                "width": size[0], "notes": sorted(notes), "bars": BARS, "preview": str(self.folder / "k.preview.mp4"),
+                "width": size[0], "height": size[1], "notes": sorted(notes), "bars": BARS, "preview": str(self.folder / "k.preview.mp4"),
                 "part": str(self.folder / "k.cover"), "out": str(self.folder / "take cover.mp4"), **more}
 
     def pictures(self, path):
@@ -294,7 +299,50 @@ class MakerTests(unittest.TestCase):
         loud = np.flatnonzero(np.abs(data) > .2) / 48000
         return loud[np.r_[True, np.diff(loud) > .3]]
 
+    def stand_in(self):
+        """Instead of a graphics card: the same steps on the processor."""
+        target = patch.object(cover_card, "Card", partial(cover_card.Card, providers=["CPUExecutionProvider"]))
+        target.start()
+        self.addCleanup(target.stop)
+
     def test_sound_picture_and_moves_fit(self):
+        self.fits()
+
+    @unittest.skipIf(cover_card is None, "needs onnxruntime")
+    def test_sound_picture_and_moves_fit_on_a_graphics_card(self):
+        self.stand_in()
+        real, used = cover_card.Card.func.move, []
+        with patch.object(cover_card.Card.func, "move", lambda card, *a: used.append(1) or real(card, *a)):
+            self.fits()
+        self.assertGreater(len(used), 300)
+
+    @unittest.skipIf(cover_card is None, "needs onnxruntime")
+    def test_a_card_with_other_pictures_is_not_used(self):
+        self.stand_in()
+        self.assertIsNotNone(cover_maker.card({"width": 64, "height": 36}))
+        self.assertIsNone(cover_maker.card({"width": 64, "height": 36, "careful": True}))
+        self.assertIsNone(cover_maker.card({"width": 0, "height": 0}))
+        shades = iter((100, 103))
+        with patch.object(cover_card.Card.func, "move", lambda *_: [np.full((1, 1, 2, 2), next(shades), np.uint8)]):
+            self.assertIsNone(cover_maker.card({"width": 64, "height": 36}))
+
+    @unittest.skipIf(cover_card is None, "needs onnxruntime")
+    def test_a_card_that_gives_up_halfway_costs_only_time(self):
+        self.stand_in()
+        job, real, used = self.job(notes=[]), cover_card.Card.func.move, []
+
+        def move(card, *picture):
+            used.append(1)
+            if len(used) > 50:
+                raise RuntimeError("The card is gone")
+            return real(card, *picture)
+
+        with patch.object(cover_card.Card.func, "move", move):
+            cover_maker.make(job)
+        self.assertEqual((len(used), self.said[-1]), (51, {"done": True}))
+        self.assertGreater(len(self.pictures(job["out"])[0]), 300)
+
+    def fits(self):
         job = self.job()
         cover_maker.make(job)
         self.assertEqual(self.said[-1], {"done": True})
@@ -424,11 +472,12 @@ class MakerTests(unittest.TestCase):
         job, ways = self.job(notes=[]), []
         real = cover_maker.render
 
-        def render(job, plan, peak, way=()):
+        def render(job, plan, peak, way=(), card=None):
             ways.append(list(way))
             return real(job, plan, peak, ["-hwaccel", "nonsense"] if way else [])
 
-        with patch.object(cover_maker, "decoder", lambda job: ["-hwaccel", "any"]), patch.object(cover_maker, "render", render):
+        with patch.object(cover_maker, "decoder", lambda job: ["-hwaccel", "any"]), \
+                patch.object(cover_maker, "card", lambda job: None), patch.object(cover_maker, "render", render):
             cover_maker.make(job)
         self.assertEqual(ways, [["-hwaccel", "any"], []])
         self.assertEqual(self.said[-1], {"done": True})

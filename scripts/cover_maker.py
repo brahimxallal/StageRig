@@ -6,9 +6,11 @@ without StageRig. Paths and the words of errors never leave this process.
 """
 
 import errno
+import itertools
 import json
 import os
 from pathlib import Path
+import queue
 import re
 import subprocess
 import sys
@@ -29,8 +31,7 @@ SMALL = 96, 54
 ROUGH = 2          # The moves are made in a picture this much bigger than the video. The deepest needs all of it.
 CARD = ["-hwaccel", "d3d11va"] if os.name == "nt" else []  # Every graphics card that Windows knows.
 FFMPEG = Path(sys.executable).parent / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
-CALM = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
-IDLE = getattr(subprocess, "IDLE_PRIORITY_CLASS", 0)  # Live keeps the processor whenever it needs it.
+CALM = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)  # Live keeps the processor whenever it needs it.
 running = []
 
 
@@ -42,18 +43,18 @@ def say(**message):
     print(json.dumps(message, allow_nan=False), flush=True)
 
 
-def start(args, priority=CALM, **more):
+def start(args, stdin=subprocess.DEVNULL, **more):
     program = str(FFMPEG) if FFMPEG.exists() else "ffmpeg"
     process = subprocess.Popen(
-        [program, "-hide_banner", "-nostdin", "-y", *map(str, args)], stdin=subprocess.DEVNULL,
-        creationflags=priority | getattr(subprocess, "CREATE_NO_WINDOW", 0), **more)
+        [program, "-hide_banner", "-nostdin", "-y", *map(str, args)], stdin=stdin,
+        creationflags=CALM | getattr(subprocess, "CREATE_NO_WINDOW", 0), **more)
     running.append(process)
     return process
 
 
-def run(args, priority=CALM):
+def run(args):
     """Returns what FFmpeg wrote to stdout and to stderr."""
-    process = start(args, priority, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    process = start(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     out, words = process.communicate()
     if process.returncode:
         raise problem(words)
@@ -156,15 +157,25 @@ def fitted(times=1.0):
     return "scale=%s:%s:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos" % size
 
 
-def picture_filter(job, plan):
-    """The part that is kept, then the moves inside the camera's picture, and only then the black around it."""
+def kept(job, plan, after=0.0):
+    """The part of the film that is kept, as evenly as the camera took it. after: how many seconds of it nobody read."""
     long = plan["end"] - plan["start"]
     rows, rate = job.get("taken") or cover_plan.even(()), job["video_rate"] / job["sound_rate"]
     shift = job["ahead"] / job["sound_rate"] - plan["start"]
     shift += centred([(until * rate + shift, first * rate + shift, step * rate) for until, first, step in rows], long)
-    steps = ["setpts='(%s)/TB'" % placed(rows, rate, shift, "T"),
-             "fps=%d:start_time=0" % FPS, "trim=end=%.4f" % long]
-    frames = plan["keyframes"]
+    return ["setpts='(%s)/TB'" % placed(rows, rate, shift, "(T+%.6f)" % after if after else "T"),
+            "fps=%d:start_time=0" % FPS, "trim=end=%.4f" % long]
+
+
+def framed(plan):
+    """The black around the picture, and the fades."""
+    return ["pad=%d:%d:-1:-1" % (WIDE, HIGH), "setsar=1", "format=yuv420p", "fade=t=in:d=%.2f" % plan["fade_in"],
+            "fade=t=out:st=%.3f:d=%.2f" % (plan["end"] - plan["start"] - plan["fade_out"], plan["fade_out"])]
+
+
+def picture_filter(job, plan):
+    """The part that is kept, then the moves inside the camera's picture, and only then the black around it."""
+    steps, frames = kept(job, plan), plan["keyframes"]
     zoomed = [(b[0], str(int(max(a[1], b[1]) > 1))) for a, b in zip(frames, frames[1:])]
     if any(on == "1" for _, on in zoomed):
         zoom, (x, y) = "(%s)" % curve(frames), plan["aim"]
@@ -176,15 +187,69 @@ def picture_filter(job, plan):
         steps.append("perspective=%s:interpolation=cubic:eval=frame:enable='%s'" % (
             ":".join("x%d='%s':y%d='%s'" % (i, a, i, b) for i, (a, b) in enumerate(corners)),
             pick(zoomed, "t")))  # Elsewhere the picture passes untouched.
-    steps += [fitted(), "pad=%d:%d:-1:-1" % (WIDE, HIGH), "setsar=1", "format=yuv420p"]
-    steps += ["fade=t=in:d=%.2f" % plan["fade_in"], "fade=t=out:st=%.3f:d=%.2f" % (long - plan["fade_out"], plan["fade_out"])]
-    return ",".join(steps)
+    return ",".join([*steps, fitted(), *framed(plan)])
+
+
+def card(job):
+    """What moves the pictures on the graphics card, many times as fast. Nothing if this PC has no card that does it right."""
+    size = job.get("width", 0), job.get("height", 0)
+    if job.get("careful") or not all(size):
+        return None
+    scale = min(WIDE / size[0], HIGH / size[1])
+    try:
+        import cover_card
+        return cover_card.Card(size, [int(n * scale + .5) // 2 * 2 for n in size])
+    except Exception:  # No ONNX Runtime, no card, or one that can't be trusted.
+        return None
+
+
+def through(card, plan, source, sink):
+    """Takes every picture from the film to the card, and from there to the finished video, all three at the same time."""
+    big, small = queue.Queue(3), queue.Queue(3)
+
+    def read():
+        name, *facts = source.stdout.readline().split()
+        if [b"W%d" % card.size[0], b"H%d" % card.size[1]] != facts[:2]:
+            raise Failed
+        small.put([b" ".join([name, b"W%d" % card.fit[0], b"H%d" % card.fit[1], *facts[2:]]) + b"\n"])
+        room = itertools.cycle([np.empty(card.size[0] * card.size[1] * 3 // 2, np.uint8) for _ in range(5)])
+        while source.stdout.readline():  # The word FRAME, and then its bytes.
+            data = next(room)  # Three wait, the card has one and one gets filled.
+            if source.stdout.readinto(data) < data.size:
+                raise Failed
+            big.put(data)
+        if source.wait():  # It broke off between two pictures.
+            raise Failed
+        big.put(None)
+
+    def move():
+        n = 0
+        while (data := big.get()) is not None:
+            small.put([b"FRAME\n", *card.move(data, cover_plan.zoom_at(plan["keyframes"], n / FPS), plan["aim"])])
+            n += 1
+        small.put(None)
+
+    def write():
+        while (parts := small.get()) is not None:
+            for part in parts:
+                sink.stdin.write(part)
+        sink.stdin.close()
+
+    def work(one):
+        try:
+            one()
+        except Exception:  # Then the video ends too early, and render() says so.
+            for process in (source, sink):
+                process.kill()
+
+    for one in (read, move, write):
+        threading.Thread(target=work, args=(one,), daemon=True).start()
 
 
 def decoder(job):
     """How FFmpeg should read the video: with the graphics card, if that is right and quick here.
 
-    Both ways have to give the same pictures to the last bit, so the first seconds of this very video show whether the
+    Both ways have to give the same pictures to the last bit, so the first pictures of this very video show whether the
     card can be trusted. Nobody has to know which cards and drivers are good.
     """
     if not CARD or job.get("careful"):
@@ -193,30 +258,37 @@ def decoder(job):
     for way in (CARD, []):
         begun = time.monotonic()
         try:
-            out, _ = run(["-v", "error", *way, "-i", job["video"], "-map", "0:v:0", "-frames:v", 4 * FPS,
-                          "-pix_fmt", "yuv420p", "-f", "framemd5", "-"], IDLE)
+            out, _ = run(["-v", "error", *way, "-i", job["video"], "-map", "0:v:0", "-frames:v", 10,
+                          "-pix_fmt", "yuv420p", "-f", "framecrc", "-"])
         except Failed:
             return []
         seen.append((out, time.monotonic() - begun))
-    (card, took), (right, _) = seen
-    return CARD if card == right and took < 2 else []  # Twice as fast as it was filmed is never what holds the video up.
+    (card, took), (right, other) = seen
+    return CARD if card == right and took < other + 1 else []  # Both are measured in the same rush.
 
 
-def render(job, plan, peak, way=()):
+def render(job, plan, peak, way=(), card=None):
     long, quiet = plan["end"] - plan["start"], plan["fade_out"] if plan["cut"] else .03
     sound = ["atrim=%.6f:%.6f" % (plan["start"], plan["end"]), "asetpts=PTS-STARTPTS", "aresample=48000",
              "afade=d=0.01", "afade=t=out:st=%.3f:d=%.2f" % (long - quiet, quiet)]
     if peak > .89:  # Live can record louder than a video can hold. The rest of the sound stays as it was.
         sound.insert(2, "volume=%.4f" % (.89 / peak))
     script, part = Path(job["preview"]).with_suffix(".filter"), Path(job["part"])
-    script.write_text("[0:v:0]%s[v];[1:a:0]%s[a]" % (picture_filter(job, plan), ",".join(sound)), "utf-8")
+    picture = ",".join(framed(plan)) if card else picture_filter(job, plan)
+    script.write_text("[0:v:0]%s[v];[1:a:0]%s[a]" % (picture, ",".join(sound)), "utf-8")
     threads = max(2, (os.cpu_count() or 2) // 2)
+    film = ["-f", "yuv4mpegpipe", "-i", "pipe:0"] if card else [*way, "-i", job["video"]]
     process = start([
-        "-v", "error", "-progress", "pipe:1", *way, "-i", job["video"], "-i", job["sound"], "-/filter_complex", script,
+        "-v", "error", "-progress", "pipe:1", *film, "-i", job["sound"], "-/filter_complex", script,
         "-map", "[v]", "-map", "[a]", "-filter_threads", threads, "-threads", threads, "-c:v", "libx264",
         "-preset", "veryfast", "-crf", 19, "-maxrate", "20M", "-bufsize", "40M", "-profile:v", "high", "-g", 2 * FPS,
         "-c:a", "aac", "-b:a", "256k", "-ac", 2, "-movflags", "+faststart", "-f", "mp4", part],
-        IDLE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        stdin=subprocess.PIPE if card else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if card:
+        after = max(0.0, (plan["start"] * job["sound_rate"] - job["ahead"]) / job["video_rate"] - 1)  # Nothing before is needed.
+        through(card, plan, start([
+            "-v", "error", *way, "-ss", "%.6f" % after, "-i", job["video"], "-map", "0:v:0", "-vf", ",".join(kept(job, plan, after)),
+            "-pix_fmt", "yuv420p", "-f", "yuv4mpegpipe", "pipe:1"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL), process)
     words, told = [], -1
     reader = threading.Thread(target=lambda: words.append(process.stderr.read()), daemon=True)
     reader.start()
@@ -245,7 +317,7 @@ def render(job, plan, peak, way=()):
 def check(path, long):
     """Read the whole file once more before anybody is told that it is ready."""
     _, words = run(["-v", "error", "-progress", "pipe:2", "-i", path, "-map", "0:v", "-map", "0:a", "-c", "copy",
-                    "-f", "null", "-"], IDLE)
+                    "-f", "null", "-"])
     ends = re.findall(rb"out_time_us=(\d+)", words)
     if not ends or abs(int(ends[-1]) / 1e6 - long) > .25:
         raise Failed
@@ -261,6 +333,9 @@ def make(job):
             errors.append(error)
 
     job["taken"] = taken(job)
+    cards = [threading.Thread(target=task, args=pair) for pair in (("card", card), ("way", decoder))]
+    for one in cards:
+        one.start()
     tasks = [threading.Thread(target=task, args=pair) for pair in (("sound", listen), ("motion", look), ("late", preview))]
     for one in tasks:
         one.start()
@@ -273,13 +348,17 @@ def make(job):
     plan = cover_plan.plan(sound, RATE, job.get("notes") or (), job.get("bars") or (), results["motion"],
                            min(cover_plan.DEEPEST, max(.4, job["width"] / WIDE - 1)), covered)
     say(preview={"plan": plan, "late": round(results["late"], 4)})
-    way = decoder(job)
-    try:
-        render(job, plan, peak, way)
-    except Failed:
-        if not way:
-            raise
-        render(job, plan, peak)
+    for one in cards:
+        one.join()
+    way = tuple(results["way"])
+    tries = list(dict.fromkeys([(way, results["card"]), (way, None), ((), None)]))
+    for one in tries:
+        try:
+            render(job, plan, peak, *one)
+            break
+        except Failed:  # The same again, but with less trust in the card.
+            if one is tries[-1]:
+                raise
     say(done=True)
 
 

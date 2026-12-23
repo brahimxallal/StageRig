@@ -178,7 +178,7 @@ class Cover:
             "video": str(self.video), "sound": str(self.video.with_name(sound["file"])),
             "ahead": facts["began"] - sound["began"] - shift / 1000,
             "video_rate": facts["rate"], "sound_rate": sound["rate"], "video_seconds": facts["seconds"],
-            "width": facts.get("width", 0),  # How far the picture can move in before it gets blurred.
+            "width": facts.get("width", 0), "height": facts.get("height", 0),
             "notes": sound.get("notes", []), "bars": sound.get("bars", []),
             "preview": str(folder / f"{self.key}.preview.mp4"), "part": str(self.video.with_name(self.key + ".cover")),
             "careful": self.tries > 1, "out": str(self.out)}
