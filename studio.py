@@ -93,7 +93,7 @@ class Worker:
         self.proc = self.group = self.lines = None
         self.provider, self.phase, self.starts, self.quiet_since = "", "", 0, clock()
         self.closed = False
-        self._count, self._pace, self._told = 0, "full", "full"
+        self._count, self._pace, self._told, self._unload = 0, "full", "full", 0
 
     def alive(self):
         proc = self.proc
@@ -102,6 +102,11 @@ class Worker:
     def pace(self, value):
         """"full", "gentle" or "hold". Only noted here: the thread that waits for an answer sends it."""
         self._pace = value
+
+    def unload(self):
+        """The PC's memory is full. A separation takes the most of it and frees none while it waits, so it ends."""
+        if self.phase == "separating":
+            self._unload = self._count
 
     def ask(self, op, stop=None, progress=None, held=None, **fields):
         """The answer to one question. Ends within 2 seconds after stop is set, whatever the process does."""
@@ -168,6 +173,9 @@ class Worker:
         heard, asked, wanted, still = self.clock(), None, None, False
         while True:
             now = self.clock()
+            if self._unload == number:
+                self.kill()
+                raise Trouble("memory")
             if stop is not None and stop.is_set() and asked is None:
                 asked = now
                 self._send(op="cancel", job=number)

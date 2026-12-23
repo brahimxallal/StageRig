@@ -48,6 +48,7 @@ WHY = {
     "beat": ("No beat found. Choose another version.", ""),
     "audio": ("This recording can't be read. Choose another version.", ""),
     "space": ("Free at least %d MB on the PC, then tap Try again.", "space"),
+    "memory": ("The PC is short of memory. Close other programs, then tap Try again.", "retry"),
     "twice": ("This song stopped the download tools twice. Choose another version, or tap Try again.", "retry"),
     "gone": ("The recording is missing on this PC.", "retry"),
     "changed": ("The recording was changed on this PC.", "retry"),
@@ -58,6 +59,7 @@ STUDIO_WHY = {
     "offline": "No internet on the PC. Try again when it is back.",
     "slow": "The download stopped. Try again, it goes on where it stopped.",
     "space": "Free at least %d MB on the PC, then try again.",
+    "memory": "The PC is short of memory. Close other programs, then try again.",
     "damaged": "A download was damaged. Try again.",
     "start": "The download tools don't start on this PC. Restart the PC, then try again.",
 }
@@ -142,6 +144,7 @@ class Songs:
         self._errands = deque()                 # small steps on the disk
         self._refines = []                      # versions whose Pro chart the player asked for
         self._no_pro = set()                    # versions whose Pro chart failed since the start
+        self._short = False                     # a separation filled the PC's memory since the start
         self._old = None                        # folders of the old cache that are left to read
         self._setup = ""                        # a sentence while the add-on is or will be installed
         self._chores = []                       # taps on the PC page: "gpu", "space"
@@ -1351,8 +1354,10 @@ class Songs:
             self._stood = None
         elif self._stood is None:
             self._stood = now
-        if self.job and int(now) % 5 == 0:
+        if (self.job or self._tight) and int(now) % 5 == 0:
             self._tight = memory_tight(self._tight)
+            if self._tight:
+                self.studio.worker.unload()
         if self._taking() or self._tight or self._playing and self._heard is not None and now - self._heard > 3:
             pace = "hold"
         elif self._playing or self.live.busy():
@@ -1470,7 +1475,7 @@ class Songs:
         if self._studio_state() == "ready" and self.studio.stems():
             if not self._model and self._made:
                 return Job("model", what="")
-            if self._model and (self._cap["provider"] == "dml" or not self._cap["tested"]):
+            if self._model and not self._short and (self._cap["provider"] == "dml" or not self._cap["tested"]):
                 version = self._pro_wanted()
                 if version:
                     return Job("refine", version=version, asked=False)
@@ -1564,6 +1569,8 @@ class Songs:
     def _failed(self, job, code, amount=0, text=""):
         if job.stop.is_set():
             return
+        if code == "memory":
+            self._short, self._message = True, STUDIO_WHY[code]  # Nothing else tells of a Pro chart that failed.
         if job.kind == "install":
             said = STUDIO_WHY.get(code, STUDIO_WHY["start"])
             self._message = said % amount if code == "space" else said

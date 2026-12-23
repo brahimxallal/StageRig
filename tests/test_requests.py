@@ -193,6 +193,9 @@ class World:
         self.settle()
         return out
 
+    def separates(self):
+        return self.studio.worker.phase == "separating" and self.studio.worker.alive()
+
     def prepared(self):
         return [row[1] for row in log(self.studio) if row[0] == "prepare"]
 
@@ -331,6 +334,77 @@ class GateTests(Case):
         self.assertEqual(w.next["offer"], "space")
         w.tap("retry", id=w.next["id"])
         w.until(lambda: w.active == "Alpha")
+
+    def test_gate_4_new_songs_go_on_when_the_memory_is_free_again(self):
+        w = self.world(search=0.3)
+        with patch.object(song, "memory_tight", return_value=True):
+            search = threading.Thread(target=w.songs.online, args=("alpha",))  # It ends while the memory is short.
+            search.start()
+            w.until(lambda: w.songs.job)
+            w.seconds(5)
+            search.join()
+            w.until(lambda: w.songs.job is None)
+        self.assertEqual(w.songs._pace, "hold")
+        with patch.object(song, "memory_tight", return_value=False):
+            w.load("Alpha")
+            w.seconds(6)
+            w.until(lambda: w.active == "Alpha")
+
+    def test_gate_4_a_separation_that_fills_the_memory_stops_and_says_so(self):
+        self.fills_the_memory()
+
+    def test_gate_4_a_separation_that_waits_for_live_with_the_memory_full_ends_too(self):
+        self.fills_the_memory(play=True)
+
+    def fills_the_memory(self, play=False):
+        with patch.object(studio, "STEM", ("https://example.com/stem.onnx", "0" * 64, 0)):
+            w = self.world(step=0.05, steps=20)
+            (w.studio.tools / "stem.onnx").write_bytes(b"x")
+            song.save_device(w.studio.tools, "cpu", "test")
+            with patch.object(song, "memory_tight", side_effect=lambda was: w.separates()):
+                w.load("Alpha", want={"mute": ["bass"]})
+                w.until(w.separates)
+                if play:
+                    w.play()
+                    w.until(lambda: w.next["phase"] == "paused")
+                w.seconds(5)
+                w.until(lambda: w.next["phase"] == "failed")
+                self.assertEqual((w.next["text"], w.next["offer"]), (song.WHY["memory"][0], "retry"))
+                self.assertFalse(w.studio.worker.alive())
+                w.seconds(20)
+                w.settle()
+                self.assertEqual((w.next["phase"], len(w.prepared())), ("failed", 1))
+            with patch.object(song, "memory_tight", return_value=False):
+                w.stop()
+                behave(w.studio, seconds=8)
+                w.tap("retry", id=w.next["id"])
+                w.until(lambda: w.active == "Alpha")
+
+    def test_gate_4_without_memory_no_pro_chart_starts_by_itself_again(self):
+        with patch.object(studio, "STEM", ("https://example.com/stem.onnx", "0" * 64, 0)):
+            w = self.world()
+            (w.studio.tools / "stem.onnx").write_bytes(b"x")
+            song.save_device(w.studio.tools, "cpu", "test")
+            versions = w.save("Alpha", "Beta")
+            behave(w.studio, seconds=8, step=0.05, steps=40)
+            song.save_device(w.studio.tools, "dml", "test")
+            w.songs._know()
+            refined = lambda: [row for row in log(w.studio) if row[0] == "refine"]  # noqa: E731
+            with patch.object(song, "memory_tight", side_effect=lambda was: w.separates()):
+                w.load("Beta")
+                w.seconds(8)
+                w.until(w.separates)
+                w.seconds(5)
+                w.until(lambda: w.songs.job is None)
+            self.assertEqual(w.songs.pc()["message"], song.STUDIO_WHY.get("memory"))
+            behave(w.studio, seconds=8)
+            with patch.object(song, "memory_tight", return_value=False):
+                w.load("Alpha")
+                w.seconds(20)
+                w.settle()
+                self.assertEqual(len(refined()), 1)
+                w.tap("refine", rendition=versions[0])  # The player may still ask for one.
+                w.until(lambda: w.songs.chart(versions[0])["tier"] == "pro")
 
 
 class TableTests(Case):
