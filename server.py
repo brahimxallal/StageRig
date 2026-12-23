@@ -1,4 +1,6 @@
 import argparse
+import gzip
+import hashlib
 import http.server
 import json
 import math
@@ -22,8 +24,6 @@ from pathlib import Path
 import ableton_setup
 from performance import Performance
 from qr_svg import qr_svg
-from studio import CoverStudio
-from studio_device import studio_root
 
 VERSION = "2.0.0"
 RELEASE = VERSION + " beta 4"
@@ -511,6 +511,48 @@ def sse_event(name: str, data) -> str:
     return f"event: {name}\ndata: {json.dumps(data, ensure_ascii=False, separators=(',', ':'))}\n\n"
 
 
+class Message(str):
+    """Events on their way to one phone, and when the position in them was heard."""
+    heard = 0.0
+
+
+CLOCK = "event: clock\ndata: {"
+
+
+def stamp(message: Message) -> str:
+    """A clock says when it was written and how old its position was by then."""
+    if CLOCK not in message:
+        return message
+    now = time.monotonic()
+    return message.replace(CLOCK, f'{CLOCK}"sent":{int(now * 1000)},"age":{int((now - message.heard) * 1000)},')
+
+
+def page_key() -> str:
+    """Changes with the pages, so that an open one knows when to load itself again."""
+    digest = hashlib.sha256()
+    for name in ("ui.html", "song.js", "song.css", "band.html"):
+        digest.update(Path(ASSET_DIR, name).read_bytes())
+    return digest.hexdigest()[:8]
+
+
+def demo_songs(rig):
+    """Invented songs for the demo, or None: then every songs address says it is not ready."""
+    if not DEMO:
+        return None
+    try:
+        from demo_songs import DemoSongs
+    except ImportError:
+        return None
+    return DemoSongs(rig)
+
+
+def download_name(chart, extension: str) -> str:
+    """ "Artist - Title" without anything a file system or a header could trip over."""
+    words = " - ".join(filter(None, ((chart or {}).get("artist"), (chart or {}).get("title"))))
+    words = re.sub(r'[\x00-\x1f\x7f\\/:*?"<>|]+', " ", words)
+    return (" ".join(words.split()).strip(" .")[:120] or "StageRig") + extension
+
+
 def state_patch(old: dict, new: dict):
     """The "set" and "tracks" of a patch from one state to the next. Both are empty if nothing changed."""
     # The position travels in clock events.
@@ -531,7 +573,7 @@ def state_patch(old: dict, new: dict):
 def band_view(state: dict, rev: str) -> dict:
     """What the band page shows. The slow part is left out if the page has it already."""
     view = {key: state.get(key) for key in (
-        "tempo", "connected", "is_playing", "key", "song_time", "beats_per_bar", "demo")}
+        "tempo", "connected", "is_playing", "key", "song_time", "beats_per_bar", "demo", "page")}
     slow = {"locators": state.get("locators"), "notes": state["ui"].get("notes", {}),
             "order": state["ui"].get("locatorOrder", [])}
     # Made from the content, so it still fits after a restart of the PC.
@@ -542,6 +584,11 @@ def band_view(state: dict, rev: str) -> dict:
 
 
 class RigController:
+    songs = None  # Songs, or DemoSongs in the demo.
+    page = ""
+    heard = 0.0  # When the position that was last sent arrived.
+    song_seq = library_rev = band_song = None  # What the phones have been told about songs.
+
     def __init__(self):
         self.lock = threading.RLock()
         self.send_lock = threading.Lock()
@@ -576,9 +623,10 @@ class RigController:
         if not DEMO:
             self._load_data()
         self.performance = Performance(self, demo=DEMO)
-        self.studio = None if DEMO else CoverStudio(studio_root())
-        if self.studio:
-            self.studio.is_playing = lambda: self.is_playing
+        self.page = page_key()
+        songs = demo_songs(self)
+        if songs:
+            self.use_songs(songs)
         self.osc_install = ensure_ableton_osc_installed(force=False)
         self.live_program = None if DEMO else ableton_setup.live_program()
 
@@ -820,44 +868,100 @@ class RigController:
         with self.sse_lock:
             return self._publish()
 
-    def subscribe(self) -> queue.Queue:
-        """A new phone's queue of events. The full state is first, and every later patch builds on it."""
+    def use_songs(self, songs) -> None:
+        self.songs = songs
+        # May be called with the lock held, so it only wakes the broadcasting thread.
+        songs.changed = lambda what: self._changed.set()
+
+    def song_now(self, role="control") -> dict:
+        with self.lock:
+            return self.songs.now(role)
+
+    def subscribe(self, songs=False, band=False) -> queue.Queue:
+        """A new phone's queue of events. The full picture is first, and every later event builds on it."""
         q = queue.Queue(maxsize=PHONE_QUEUE)
+        q.songs, q.band = songs, band
         with self.sse_lock:
-            q.put(sse_event("state", self._publish()))
+            self._put(q, self._whole(q, self._publish()))
             self.sse_clients.add(q)
         return q
+
+    def _put(self, q, text: str) -> None:
+        message = Message(text)
+        message.heard = self.heard
+        q.put_nowait(message)
+
+    def _whole(self, q, state: dict) -> str:
+        """Everything a phone needs when it knows nothing, or has fallen behind."""
+        out = sse_event("band", band_view(state, "")) if q.band else sse_event("state", state)
+        if q.songs and self.songs:
+            out += sse_event("song", self.song_now("band" if q.band else "control"))
+            if not q.band:
+                out += sse_event("library", {"rev": self.songs.rev})
+        return out
+
+    def _song_news(self):
+        """The events about songs that are new, for a controller and for the band."""
+        control = band = ""
+        if self.songs.seq != self.song_seq:
+            self.song_seq = self.songs.seq
+            control = sse_event("song", self.songs.now())
+            view = self.songs.now("band")
+            # What happens to Next is no news for the band.
+            if view["active"] != self.band_song:
+                self.band_song = view["active"]
+                band = sse_event("song", view)
+        if self.songs.rev != self.library_rev:
+            self.library_rev = self.songs.rev
+            control += sse_event("library", {"rev": self.library_rev})
+        return control, band
 
     def _publish(self) -> dict:
         """Needs sse_lock. Every state that leaves for a phone comes from here, so that patches fit it."""
         with self.lock:
             # A copy, because lists in the snapshot may change once the lock is free.
             text = json.dumps(self.get_snapshot(), ensure_ascii=False)
+            song, band_song = self._song_news() if self.songs else ("", "")
         new = json.loads(text)
         old, self.sent = self.sent, new
         if old is None:
             return new
-        message = ""
+        message = clock = band = ""
         changed, tracks = state_patch(old, new)
         if changed or tracks:
             self.version += 1
             new["version"] = self.version
             message = sse_event("patch", {"run": new["run"], "base": old["version"], "version": self.version,
                                           "set": changed, "tracks": tracks})
-        if (old["song_time"], old["count_in"]) != (new["song_time"], new["count_in"]):
-            message += sse_event("clock", {k: new[k] for k in (
-                "run", "song_time", "tempo", "is_playing", "count_in")})
-        if message:
-            for q in self.sse_clients:
+        # Live going silent empties the position. A phone keeps the last one it got instead.
+        silenced = not new["connected"] and not new["song_time"] and old["song_time"]
+        if (old["song_time"], old["count_in"]) != (new["song_time"], new["count_in"]) and not silenced:
+            self.heard = time.monotonic()
+            clock = sse_event("clock", dict({k: new[k] for k in ("run", "tempo", "is_playing", "count_in")},
+                                            song_time=round(new["song_time"], 3)))
+        if any(q.band for q in self.sse_clients):
+            before, view = band_view(old, ""), band_view(new, "")
+            del before["song_time"], view["song_time"]
+            if before != view:
+                view = band_view(new, before["rev"])
+                if silenced:
+                    del view["song_time"]
+                band = sse_event("band", view)
+        for q in self.sse_clients:
+            out = (band if q.band else message) + clock
+            if q.songs:
+                out += band_song if q.band else song
+            if not out:
+                continue
+            try:
+                self._put(q, out)
+            except queue.Full:
+                # This phone fell far behind. One full picture replaces all it has missed.
                 try:
-                    q.put_nowait(message)
-                except queue.Full:
-                    # This phone fell far behind. One full state replaces all it has missed.
-                    try:
-                        while True:
-                            q.get_nowait()
-                    except queue.Empty:
-                        q.put_nowait(sse_event("state", new))
+                    while True:
+                        q.get_nowait()
+                except queue.Empty:
+                    self._put(q, self._whole(q, new))
         return new
 
     def _recv_loop(self) -> None:
@@ -1247,6 +1351,7 @@ class RigController:
             return {
                 **self.performance.snapshot(),
                 "demo": DEMO,
+                "page": self.page,
                 "storage_error": self.storage_error,
                 "recovered": self.recovered,
                 "connected": self.connected,
@@ -1718,12 +1823,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         self._send_json({"ok": True, "next": "/" if role == "control" else "/band"}, pair=role)
 
-    def _send_bytes(self, data: bytes, content_type: str, code: int = 200, cache: str = "no-store", pair=None):
+    def _send_bytes(self, data: bytes, content_type: str, code: int = 200, cache: str = "no-store", pair=None,
+                    headers=()):
         self.send_response(code)
         if pair:
             self._send_pairing_cookie(pair)
         self.send_header("Content-Type", content_type)
         self.send_header("Cache-Control", cache)
+        for name, value in headers:
+            self.send_header(name, value)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
         self.send_header("Referrer-Policy", "no-referrer")
@@ -1731,9 +1839,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def _send_json(self, obj, code: int = 200, pair=None):
-        self._send_bytes(json.dumps(obj, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8", code,
-                         pair=pair)
+    def _send_json(self, obj, code: int = 200, pair=None, cache: str = "no-store", headers=()):
+        data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        if len(data) > 1024 and "gzip" in self.headers.get("Accept-Encoding", ""):
+            data = gzip.compress(data, 5)
+            headers = (*headers, ("Content-Encoding", "gzip"), ("Vary", "Accept-Encoding"))
+        self._send_bytes(data, "application/json; charset=utf-8", code, cache, pair, headers)
+
+    def _unchanged(self, tag: str, cache: str) -> bool:
+        """Answer 304 if the browser has this version already."""
+        if self.headers.get("If-None-Match") != tag:
+            return False
+        self.send_response(304)
+        self.send_header("ETag", tag)
+        self.send_header("Cache-Control", cache)
+        self.end_headers()
+        return True
 
     def _discard_body(self):
         """Closing with unread data resets the connection, and the phone can lose the answer."""
@@ -1771,6 +1892,143 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.connection.settimeout(usual)
         return json.loads(body.decode("utf-8"))
 
+    def _refuse(self, error: str, code: int):
+        self._send_json({"ok": False, "error": error}, code)
+
+    def _send_chart(self, chart, asked: str):
+        if not chart:
+            self._refuse("This song is not on the PC any more.", 404)
+            return
+        tag = f'"{chart["rev"]}"'
+        # Only an address that names the revision may be kept for good.
+        cache = "private, max-age=31536000, immutable" if asked == chart["rev"] else "no-store"
+        if not self._unchanged(tag, cache):
+            self._send_json(chart, cache=cache, headers=(("ETag", tag),))
+
+    def _send_song_file(self, rendition: str, kind: str):
+        content = rig.songs.file(rendition, kind) if kind in ("wav", "text", "chordpro") else None
+        stream = None
+        if isinstance(content, Path):
+            try:
+                stream = content.open("rb")
+            except OSError:
+                content = None
+        if content is None:
+            self._refuse("This file is not on the PC.", 404)
+            return
+        name = download_name(rig.songs.chart(rendition), {"wav": ".wav", "text": ".txt", "chordpro": ".cho"}[kind])
+        plain = name.encode("ascii", "replace").decode("ascii")
+        disposition = f"attachment; filename=\"{plain}\"; filename*=UTF-8''{urllib.parse.quote(name)}"
+        if not stream:
+            self._send_bytes(content.encode("utf-8"), "text/plain; charset=utf-8",
+                             headers=(("Content-Disposition", disposition),))
+            return
+        with stream:
+            self.send_response(200)
+            self.send_header("Content-Type", "audio/wav")
+            self.send_header("Content-Disposition", disposition)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Content-Length", str(os.fstat(stream.fileno()).st_size))
+            self.end_headers()
+            shutil.copyfileobj(stream, self.wfile)
+
+    def _stream(self, songs=False, band=False):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache")
+        self.send_header("Connection", "keep-alive")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+        q = rig.subscribe(songs, band)
+        allowed = ("control", "band") if band else ("control",)
+        try:
+            while self._role() in allowed:
+                try:
+                    message = q.get(timeout=3.0)
+                except queue.Empty:
+                    # A named event, so the phone can tell a quiet rig from a dead link.
+                    message = Message("event: ping\ndata: 1\n\n")
+                if self._role() not in allowed:
+                    break
+                self.wfile.write(stamp(message).encode("utf-8"))
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+            pass
+        finally:
+            # So that a phone that was unpaired sees the end, and not a connection that says nothing.
+            self.close_connection = True
+            with rig.sse_lock:
+                rig.sse_clients.discard(q)
+
+    def _get_songs(self, path: str, query: str, role) -> bool:
+        """Everything about songs that is only read. False if the request is for something else."""
+        if path in ("/song.js", "/song.css"):
+            data = Path(ASSET_DIR, path[1:]).read_bytes()
+            tag = f'"{hashlib.sha256(data).hexdigest()[:16]}"'
+            if not self._unchanged(tag, "no-cache"):
+                kind = "text/css" if path.endswith(".css") else "text/javascript"
+                self._send_bytes(data, kind + "; charset=utf-8", cache="no-cache", headers=(("ETag", tag),))
+            return True
+        if path == "/api/band/events" and role:
+            self._stream(songs=True, band=True)
+            return True
+        band_chart = path == "/api/band/chart" and role
+        if not (band_chart or role == "control" and (path == "/api/songs" or path.startswith("/api/songs/"))):
+            return False
+        asked = urllib.parse.parse_qs(query)
+        text, rendition, rev = (asked.get(key, [""])[0] for key in ("q", "r", "rev"))
+        if path == "/api/songs/pc" and not self._is_local_pc():
+            self._refuse("Open this on the StageRig PC.", 403)
+        elif not rig.songs:
+            self._refuse("Songs are not ready yet.", 503)
+        elif band_chart:
+            active = rig.song_now("band")["active"]
+            if active and active["rendition"] == rendition:
+                self._send_chart(rig.songs.chart(rendition, rev), rev)
+            else:
+                self._refuse("This song is no longer playing.", 404)
+        elif path == "/api/songs":
+            self._send_json(rig.songs.home(self._is_local_pc()))
+        elif path == "/api/songs/find":
+            self._send_json({"items": rig.songs.find(text)})
+        elif path == "/api/songs/online":
+            self._send_json({"items": rig.songs.online(text)})
+        elif path == "/api/songs/chart":
+            self._send_chart(rig.songs.chart(rendition, rev), rev)
+        elif path == "/api/songs/file":
+            self._send_song_file(rendition, asked.get("as", [""])[0])
+        elif path == "/api/songs/places":
+            self._send_json(rig.songs.places())
+        elif path == "/api/songs/pc":
+            self._send_json(rig.songs.pc())
+        else:
+            return False
+        return True
+
+    def _post_songs(self, path: str, body: dict) -> bool:
+        """Everything about songs that the player asks for. False if the request is for something else."""
+        if path == "/api/studio":  # A page from before the update.
+            self._refuse("Reload this page. Covers are now under Song.", 400)
+            return True
+        if path not in ("/api/songs", "/api/songs/pc"):
+            return False
+        local = self._is_local_pc()
+        if path == "/api/songs/pc" and not local:
+            self._refuse("Open this on the StageRig PC.", 403)
+        elif not rig.songs:
+            self._refuse("Songs are not ready yet.", 503)
+        else:
+            try:
+                self._send_json(rig.songs.pc_do(body) if path == "/api/songs/pc" else rig.songs.do(body, local=local))
+            except ValueError as e:
+                self._refuse(str(e), 400)
+            except Exception as e:
+                # The text of anything unexpected can name folders of the PC.
+                obs.record_error("songs", e, action=body.get("do"))
+                self._refuse("That did not work. Try again.", 400)
+        return True
+
     def do_GET(self):
         obs.inc("http_req")
         parsed = urllib.parse.urlparse(self.path)
@@ -1780,6 +2038,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._pair(path[6:])
             return
         role = self._role()
+        if self._get_songs(path, parsed.query, role):
+            return
         if path in ("/api/network", "/api/qr.svg", "/connect") and not self._is_local_pc():
             self._send_bytes(b"Open the pairing window on the StageRig PC.", "text/plain", 403)
             return
@@ -1788,7 +2048,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._send_bytes(Path(ASSET_DIR, "band.html").read_bytes(), "text/html; charset=utf-8")
             else:
                 rev = urllib.parse.parse_qs(parsed.query).get("rev", [""])[0]
-                self._send_json(band_view(rig.get_snapshot(), rev))
+                view = band_view(rig.get_snapshot(), rev)
+                if rig.songs:
+                    view["song"] = rig.song_now("band")
+                self._send_json(view)
             return
         if (path.startswith("/api/") or path in ("/", "/index.html", "/band")) and role != "control":
             if path.startswith("/api/"):
@@ -1835,12 +2098,6 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             self._send_json({"error": "font not found"}, 404)
             return
-        if path == "/song.css":
-            self._send_bytes(Path(ASSET_DIR,"song.css").read_bytes(),"text/css; charset=utf-8")
-            return
-        if path == "/song.js":
-            self._send_bytes(Path(ASSET_DIR,"song.js").read_bytes(),"text/javascript; charset=utf-8")
-            return
         if path == "/awake.js":
             self._send_bytes(Path(ASSET_DIR, "awake.js").read_bytes(), "text/javascript; charset=utf-8")
             return
@@ -1859,54 +2116,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                  "buses": len(snapshot["buses"]), "tracks": len(snapshot["tracks"])})
             return
         if path == "/api/studio":
-            status = rig.studio.status() if rig.studio else {"message": "Cover preparation is off in demo mode."}
-            self._send_json(dict(status, local=self._is_local_pc()))
-            return
-        if path == "/api/cover.wav" and rig.studio:
-            result = rig.studio.result_path()
-            if not result or not os.path.isfile(result):
-                self._send_json({"error": "Prepare a track first."}, 404)
-                return
-            with open(result, "rb") as stream:
-                self.send_response(200)
-                self.send_header("Content-Type", "audio/wav")
-                self.send_header("Content-Disposition", 'attachment; filename="StageRig.wav"')
-                self.send_header("Cache-Control", "no-store")
-                self.send_header("Content-Length", str(os.fstat(stream.fileno()).st_size))
-                self.end_headers()
-                shutil.copyfileobj(stream, self.wfile)
+            self._send_json({"message": "Reload this page. Covers are now under Song."})
             return
         if path == "/api/state":
             qs = urllib.parse.parse_qs(parsed.query)
             if qs.get("sync", ["0"])[0] == "1":
                 rig.request_full_sync("api-state-sync", reset_sig=True)
                 time.sleep(0.32)
-            self._send_json(rig._broadcast_now())
+            state = rig._broadcast_now()
+            if qs.get("songs") == ["1"] and rig.songs:
+                state = dict(state, song=rig.song_now())
+            self._send_json(state)
             return
         if path == "/api/events":
-            self.send_response(200)
-            self.send_header("Content-Type", "text/event-stream; charset=utf-8")
-            self.send_header("Cache-Control", "no-cache")
-            self.send_header("Connection", "keep-alive")
-            self.send_header("X-Accel-Buffering", "no")
-            self.end_headers()
-            q = rig.subscribe()
-            try:
-                while self._role() == "control":
-                    try:
-                        msg = q.get(timeout=3.0)
-                    except queue.Empty:
-                        # A named event, so the phone can tell a quiet rig from a dead link.
-                        msg = "event: ping\ndata: 1\n\n"
-                    if self._role() != "control":
-                        break
-                    self.wfile.write(msg.encode("utf-8"))
-                    self.wfile.flush()
-            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
-                pass
-            finally:
-                with rig.sse_lock:
-                    rig.sse_clients.discard(q)
+            self._stream(songs=urllib.parse.parse_qs(parsed.query).get("songs") == ["1"])
             return
 
         self._send_json({"error": "not found"}, 404)
@@ -1932,36 +2155,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._send_json({"ok": False, "error": f"invalid json: {e}"}, 400)
             return
 
-        if path == "/api/studio" and rig.studio:
-            try:
-                if body.get("action")=="studio_bar":
-                    chart=rig.studio.status().get("chart")
-                    beat=body.get("beat_start")
-                    if not chart or type(beat) not in (float,int) or not 0<=beat<chart["total_beats"]:
-                        raise ValueError("Choose an available bar.")
-                    rig.performance.jump_section(beat)
-                    self._send_json({"ok":True})
-                elif body.get("action") == "studio_jump":
-                    status = rig.studio.status()
-                    index = body.get("index")
-                    if (not rig.connected or not status.get("ready") or type(index) is not int
-                            or not 0 <= index < len(status.get("sections", []))):
-                        raise ValueError("Connect Live and prepare a track with sections first.")
-                    with rig.lock:
-                        rig.performance.jump_section(status["sections"][index]["time"])
-                    self._send_json({"ok": True})
-                elif body.get("action") == "studio_import":
-                    path = rig.studio.result_path()
-                    status = rig.studio.status()
-                    if not path or not status.get("ready") or not rig.connected:
-                        raise ValueError("Connect Live and prepare a track first.")
-                    with rig.lock:
-                        rig.performance.import_wav(path, status["bpm"], status.get("chart"))
-                    self._send_json({"ok": True})
-                else:
-                    self._send_json(rig.studio.perform(body, local=self._is_local_pc()))
-            except (ValueError, TypeError, OSError, RuntimeError) as exc:
-                self._send_json({"ok": False, "error": str(exc) if isinstance(exc,ValueError) else "Check Studio and try again."}, 400)
+        if self._post_songs(path, body):
             return
 
         if path == "/api/perform":
