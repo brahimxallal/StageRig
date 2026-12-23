@@ -105,10 +105,11 @@ details { border-bottom:1px solid #373b42; padding:4px 0 }
       <p id="rigNotice" role="alert"></p>
       <p id="feedback" role="status"></p>
       <div class="row" id="newRow" hidden><h2 id="newName"></h2><p id="newHow"></p>
+        <button id="newNow">Update now</button>
         <a id="newPage" target="_blank" rel="noopener noreferrer">Open the page</a></div>
       <details id="versions" hidden>
         <summary id="versionsTitle"></summary>
-        <p>While this window is open and nothing is playing, StageRig asks GitHub once a day which versions are out. The request names only StageRig. GitHub sees your internet address, like any website you open. StageRig never downloads or installs a version by itself.</p>
+        <p id="versionsHow"></p>
         <button id="versionsTurn"></button>
       </details>
     </section>
@@ -132,7 +133,7 @@ details { border-bottom:1px solid #373b42; padding:4px 0 }
 </main>
 <script>
 var $ = function(id) { return document.getElementById(id); };
-var role = 'control', network = [], pins = {}, busy = false, stopped = false, looks = true, timer;
+var role = 'control', network = [], pins = {}, busy = false, stopped = false, looks = true, release = '', timer;
 function showCode() {
   var url = $('network').value;
   $('noNet').hidden = !!url;
@@ -175,15 +176,32 @@ function showVersions(v) {
   $('newRow').hidden = !v || !v.release;
   if (!v) return;
   looks = v.on;
-  $('versionsTitle').textContent = v.on ? 'Looks for new versions once a day' : 'Doesn’t look for new versions';
+  var own = v.file === 'StageRig-Setup.exe';
+  $('versionsTitle').textContent = own ? (v.on ? 'Updates itself' : 'Doesn’t update itself') :
+    v.on ? 'Looks for new versions once a day' : 'Doesn’t look for new versions';
+  $('versionsHow').textContent = 'Once a day, when nothing is playing, StageRig asks GitHub which versions are out. ' +
+    (own ? 'It downloads a newer one and installs it when Live is closed. ' : 'It tells you here, and you replace this copy yourself. ') +
+    'The request names only StageRig. GitHub sees your internet address, like any website you open.';
   $('versionsTurn').textContent = v.on ? 'Turn off' : 'Turn on and look now';
-  $('newName').textContent = 'StageRig ' + v.release + ' is out';
-  $('newHow').textContent = v.file === 'StageRig.exe' ? 'Download StageRig.exe from the page. Then quit StageRig and replace the old file. Your saved rig stays.' :
-    v.file ? 'Download ' + v.file + ' from the page and open it when you are not playing. Your saved rig stays.' : '';
+  $('newName').textContent = v.state === 'updated' ? 'StageRig was updated to ' + v.release : 'StageRig ' + v.release + ' is out';
+  $('newHow').textContent = {
+    waiting: 'StageRig downloads it by itself when nothing is playing.',
+    ready: 'It is downloaded. With Live closed, StageRig installs it when you quit, or after five minutes without a phone.',
+    installing: 'StageRig is installing it and comes back by itself.',
+    updated: 'Your rig, songs and phones are as they were.',
+    failed: 'StageRig could not install it. To do that yourself, download StageRig-Setup.exe from the page and open it when you are not playing. Your saved rig stays.',
+    refused: 'The download was not the file that GitHub lists, so StageRig deleted it. The version you have keeps working.',
+    manual: own ? 'Download StageRig-Setup.exe from the page and open it when you are not playing. Your saved rig stays.' :
+      v.file ? 'Download StageRig.exe from the page. Then quit StageRig and replace the old file. Your saved rig stays.' : ''
+  }[v.state];
+  $('newNow').hidden = v.state !== 'ready';
+  $('newPage').hidden = v.state === 'refused' || v.state === 'installing';
   if (v.page) $('newPage').href = v.page;
 }
 function display(h) {
   var osc = h.osc_install, on = h.osc_connected;
+  if (release && release !== h.release) location.reload();  // This page belongs to the version before.
+  release = h.release;
   $('version').textContent = 'v' + h.release;
   $('headline').textContent = h.demo ? 'Demo rig' : on ? (h.tracks ? 'Ready to play' : 'Live connected') :
       osc.status === 'live_running' ? 'Close Live to finish' : !osc.ok ? 'Check AbletonOSC' : 'Waiting for Live';
@@ -230,7 +248,7 @@ function refresh() {
 }
 function action(name) {
   $('feedback').textContent = 'Checking…';
-  fetch('/api/local/' + name, {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'})
+  fetch('/api/local/' + name, {method:'POST', headers:{'Content-Type':'application/json'}, body:name === 'shutdown' ? '{"window":true}' : '{}'})
     .then(function(r) { return r.json(); }).then(function(result) {
       if (name === 'shutdown' && result.ok) {
         stopped = true;
@@ -268,6 +286,7 @@ $('forget').onclick=function(){
   }
 };
 $('versionsTurn').onclick = function() { action(looks ? 'versions-off' : 'versions-on'); };
+$('newNow').onclick = function() { action('versions-now'); };
 $('quit').onclick = function() { action('shutdown'); };
 document.querySelectorAll('[data-action]').forEach(function(b) { b.onclick = function() { action(b.dataset.action); }; });
 refresh();

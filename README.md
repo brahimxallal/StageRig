@@ -94,13 +94,25 @@ The controller QR code and PIN give full control, so keep them private. **Forget
 
 Snapshots, songs and settings are in `rig_data.json` next to StageRig. A copy of the last good version is kept as `rig_data.json.bak`, and Settings has Export and Import.
 
-## New versions
+## Updates
 
-StageRig tells you in its window on the PC when a newer version is out, with a link to the download page. You decide when to install it. StageRig never downloads or installs a version by itself.
+StageRig installed with **StageRig-Setup.exe** keeps itself up to date:
 
-To find out, it asks GitHub for the public list of StageRig releases, at most once a day. It asks only while its window on the PC is open and nothing is playing, and for the first time a day after you first open it. The request names StageRig and has no version number, and nothing about you, your PC or your Live set. GitHub sees your internet address, like any website you open. If you run a final version, you hear only about final versions.
+- **It looks** once a day while it runs, but not while something plays. The first look is a day after you first open its window on the PC. It asks GitHub for the public list of StageRig releases. Without an answer it tries again an hour later.
+- **It downloads** a newer Setup from this project's releases on GitHub. It waits until nothing plays, records or is being prepared and no phone was touched for a minute, and it stops when Live starts to play.
+- **It installs** when you quit StageRig with **Quit** while Live is closed, or when Live has been closed and no phone connected for five minutes. In that second case StageRig comes back by itself. While Live is open, nothing is installed. With Live closed, **Update now** in the window does it at once.
 
-To stop it, open **Looks for new versions once a day** in that window and choose **Turn off**. Turning it on again looks at once.
+Before Setup runs, StageRig compares its size, its SHA-256 and the version inside it with what GitHub lists for that release. Setup then starts the new version once as a test, and replaces the old one only if that works. If an update fails, the version you have stays in use. StageRig tries the same file once more on another day, and after that its window tells you how to install it yourself. Your rig, songs, setlists, recordings and paired phones stay as they are.
+
+This protects you from a damaged or exchanged download. StageRig trusts this project's GitHub account, so it can't protect you if somebody takes over that account.
+
+If you run a final version, you get only final versions. If you run a beta, you get newer betas until the final version is out.
+
+The portable **StageRig.exe** doesn't replace itself. It looks in the same way and shows a link when a newer version is out.
+
+The requests name StageRig and have no version number, and nothing about you, your PC or your Live set. The download address has the version that is fetched. GitHub sees your internet address, like any website you open.
+
+To turn all of this off, open **Updates itself** in the window on the PC and choose **Turn off**. In a portable copy it is called **Looks for new versions once a day**. Turning it on again looks at once.
 
 Apart from this, StageRig goes online only for things you turn on: the Studio download, online search, and links or titles you load as songs. Demo mode never goes online.
 
@@ -151,7 +163,7 @@ GitHub Actions runs these on every change. On Windows it also builds the two fil
 | `performance.py` | Locators, recording, transpose and demo timeline |
 | `stagerig_bridge.py`, `stagerig_take.py`, `stagerig_follow.py` | Run inside Live next to AbletonOSC: the bridge, recording, and following the set |
 | `set_songs.py`, `live_picture.py`, `demo_take.py` | Song starts and ends, the set as the phones see it, and recording in the demo |
-| `new_version.py` | Looks for a newer StageRig and says so on the PC |
+| `new_version.py`, `self_update.py` | Look for a newer StageRig, and download, check and install it when nobody needs StageRig |
 | `ableton_setup.py`, `osc_bundle.py` | Find Live and install a verified AbletonOSC |
 | `song.py`, `library.py`, `setlist_folder.py`, `live_songs.py`, `stagerig_songs.py` | Songs: the work, what is saved, setlists on a drive, and loading into Live |
 | `studio.py`, `studio_device.py`, `scripts/studio_*.py`, `scripts/song_audio.py`, `chords.py` | Studio and the chord analysis |

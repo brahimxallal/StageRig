@@ -34,6 +34,9 @@ if ($LASTEXITCODE) { throw 'Could not prepare PyInstaller.' }
 $source = Get-Content -Raw -LiteralPath "$root\server.py"
 if ($source -notmatch '(?m)^VERSION\s*=\s*["''](\d+\.\d+\.\d+)["'']') { throw 'Expected VERSION in server.py.' }
 $version = $Matches[1]
+# An installed StageRig finds this in Setup's properties and installs only the release it was told about.
+if ($source -notmatch '(?m)^RELEASE\s*=\s*VERSION(\s*\+\s*"( beta \d+)")?\s*$') { throw 'Expected RELEASE in server.py.' }
+$release = $version + $Matches[2]
 $tuple = $version.Replace('.', ',') + ',0'
 New-Item -ItemType Directory -Path $stage, $dist -Force | Out-Null
 try {
@@ -72,7 +75,7 @@ VSVersionInfo(ffi=FixedFileInfo(filevers=($tuple), prodvers=($tuple)), kids=[
     Write-Output "Built $dist\StageRig.exe ($version)"
 
     if (-not $PortableOnly) {
-        & $Iscc /Qp "/DAppVersion=$version" "$PSScriptRoot\StageRig.iss"
+        & $Iscc /Qp "/DAppVersion=$version" "/DAppRelease=$release" "$PSScriptRoot\StageRig.iss"
         if ($LASTEXITCODE) { throw 'Inno Setup failed.' }
         Write-Output "Built $dist\StageRig-Setup.exe ($version)"
     }

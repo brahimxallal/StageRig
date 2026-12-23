@@ -178,6 +178,10 @@ jobs:
           if ((Get-FileHash "$app\runtime\pairing.json").Hash -ne $keys) { throw 'The update changed the pairing keys.' }
           if ((Get-Content -Raw "$app\rig_data.json") -notmatch 'FromBeta') { throw 'The update lost the rig.' }
           Setup "$app\unins000.exe"
+      - name: An installed StageRig updates itself
+        run: |
+          python -u tests/update_check.py --iscc $env:ISCC
+          if ($LASTEXITCODE) { throw 'StageRig did not update itself as it should.' }
       - name: Portable StageRig on a USB stick that is pulled out
         run: |
           powershell -ExecutionPolicy Bypass -File scripts/test-portable.ps1

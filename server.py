@@ -26,7 +26,7 @@ import ableton_setup
 import live_picture
 from demo_songs import DemoSongs
 from library import atomic_write_json
-from new_version import NewVersion
+from new_version import ALONE, BUSY, CLOSED, IDLE, NewVersion
 from performance import Performance
 from qr_svg import qr_svg
 from song import Songs
@@ -562,7 +562,8 @@ class RigController:
     page = ""
     heard = 0.0  # When the position that was last sent arrived.
     song_seq = library_rev = band_song = None  # What the phones have been told about songs.
-    versions = None  # Tells about a newer StageRig. The demo never looks.
+    versions = None  # Brings StageRig up to date. The demo never does.
+    touched = -60.0  # When a phone last asked for something.
 
     def __init__(self):
         self.lock = threading.RLock()
@@ -597,7 +598,7 @@ class RigController:
         self.data = json.loads(json.dumps(DEFAULT_DATA))
         if not DEMO:
             self._load_data()
-            self.versions = NewVersion(Path(RUNTIME_DIR, "new-version.json"), RELEASE)
+            self.versions = NewVersion(Path(RUNTIME_DIR, "new-version.json"), RELEASE, self.rest, obs.log)
         self.performance = Performance(self, demo=DEMO)
         self.page = page_key()
         self.use_songs(DemoSongs(self) if DEMO else Songs(self, app=RELEASE))
@@ -1256,6 +1257,11 @@ class RigController:
         except Exception as exc:
             obs.record_error("transport-poll", exc)
         self.tell_songs("poll")
+        try:
+            if self.versions:
+                self.versions.tick()
+        except Exception as exc:
+            obs.record_error("update", exc)  # The checks below matter more.
         if DEMO or tick % 3:
             return
         self._retry_load()
@@ -1661,6 +1667,25 @@ class RigController:
             return bool(self.songs and self.songs.live.busy())
         except Exception:
             return False
+
+    def _songs_at_work(self) -> bool:
+        songs = self.songs
+        try:
+            return bool(songs.thread or songs.ask and songs.ask.work or songs.run and songs.run.ended is None
+                        or (songs.carrier.work or {}).get("state") == "running" or songs.live.busy())
+        except Exception:
+            return True  # Nothing is known about them, so leave them alone.
+
+    def rest(self) -> int:
+        """How much StageRig may do by itself now, without anybody noticing. For new_version.py."""
+        live = self.connected or ableton_setup.live_running()
+        music = self.is_playing or self.performance.recording or self.performance.take != "idle"
+        if live and music or time.monotonic() - self.touched < 60 or self._songs_at_work():
+            return BUSY
+        if live or HTTP_PORT != 8765:  # Setup finds StageRig only on its usual port.
+            return IDLE
+        with self.sse_lock:
+            return CLOSED if self.sse_clients else ALONE
 
     def health(self) -> dict:
         with self.lock:
@@ -2131,7 +2156,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "port": HTTP_PORT,
                 "endpoints": eps,
                 "pins": self.server.show_pins(),
-                "versions": rig.versions and rig.versions.page(rig.is_playing or rig.performance.take != "idle"),
+                "versions": rig.versions and rig.versions.page(),
             })
             return
         if path == "/api/qr.svg":
@@ -2175,6 +2200,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._send_json({"message": "Reload this page. Covers are now under Song."})
             return
         if path == "/api/state":
+            rig.touched = time.monotonic()  # A phone without the live stream asks for this again and again.
             qs = urllib.parse.parse_qs(parsed.query)
             if qs.get("sync", ["0"])[0] == "1":
                 rig.request_full_sync("api-state-sync", reset_sig=True)
@@ -2211,6 +2237,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._send_json({"ok": False, "error": f"invalid json: {e}"}, 400)
             return
 
+        if not path.startswith("/api/local/"):
+            rig.touched = time.monotonic()
         if self._post_songs(path, body):
             return
 
@@ -2271,22 +2299,34 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if action in ("versions-on", "versions-off"):
                 self._send_json(rig.versions.turn(action == "versions-on"))
                 return
+            if action == "versions-now":
+                self._send_json(rig.versions.now())
+                return
             if action == "forget":
                 rig.tell_songs("forget")
                 self.server.rotate_pairing()
                 self._send_json({"ok": True})
                 return
             if action == "shutdown":
+                # An update that StageRig started itself has to ask. A Setup that the player opened doesn't.
+                if body.get("update") is True and not (rig.versions and rig.versions.may_replace()):
+                    self._send_json({"ok": False, "error": "StageRig is in use."})
+                    return
                 self._send_json({"ok": True})
-                threading.Timer(0.2, quit_now).start()
+                threading.Timer(0.2, quit_now, (body.get("window") is True,)).start()
                 return
 
         self._send_json({"error": "not found"}, 404)
 
 
-def quit_now() -> None:
-    """The Quit button. Songs end their work first, so that nothing half-finished stays on the disk."""
+def quit_now(by_player: bool = False) -> None:
+    """Songs end their work first, so that nothing half-finished stays on the disk."""
     rig.tell_songs("close")
+    try:
+        if by_player and rig.versions and not ableton_setup.live_running():
+            rig.versions.leave()
+    except Exception as exc:
+        obs.record_error("update-at-quit", exc)
     os._exit(0)
 
 

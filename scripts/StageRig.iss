@@ -1,9 +1,15 @@
+; StageRig runs this Setup by itself with /UPDATE=reopen (it comes back afterwards) or /UPDATE=quit (it was closed).
+#ifndef AppRelease
+  #define AppRelease AppVersion
+#endif
 ; Keep AppId and the install scope unchanged across releases.
 [Setup]
 AppId=StageRig
 AppName=StageRig
 AppVersion={#AppVersion}
 VersionInfoVersion={#AppVersion}.0
+; StageRig compares this with the release it downloaded Setup from.
+VersionInfoProductTextVersion={#AppRelease}
 AppPublisher=StageRig
 AppPublisherURL=https://github.com/brahimxallal/StageRig
 SetupIconFile=..\stagerig.ico
@@ -30,8 +36,9 @@ Source: "..\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"
 
 [Icons]
-Name: "{userprograms}\StageRig"; Filename: "{app}\StageRig.exe"
-Name: "{userdesktop}\StageRig"; Filename: "{app}\StageRig.exe"
+; An update doesn't bring back a shortcut that the player deleted.
+Name: "{userprograms}\StageRig"; Filename: "{app}\StageRig.exe"; Check: not IsUpdate
+Name: "{userdesktop}\StageRig"; Filename: "{app}\StageRig.exe"; Check: not IsUpdate
 
 [Run]
 Filename: "{app}\StageRig.exe"; Flags: nowait skipifsilent
@@ -50,6 +57,14 @@ ConfirmUninstall=Remove %1 from this PC?%n%nStudio, its downloads and the phone 
 UninstalledAll=%1 was removed. Your recordings stay in Music\StageRig.
 
 [Code]
+var
+  Stopped: Boolean;
+
+function IsUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:UPDATE|}') <> '';
+end;
+
 // The original portable release had no version resource or installer registration.
 function IsLegacy(const Filename: String): Boolean;
 begin
@@ -74,14 +89,15 @@ begin
   end;
 end;
 
-// Both versions answer on this PC only. Port 8766 is the demo.
-procedure AskToQuit;
+// Both versions answer on this PC only. Port 8766 is the demo. An update may be told to come another time.
+function AskToQuit: Boolean;
 var
   Http: Variant;
   Port: Integer;
   Url: String;
 begin
-  for Port := 8765 to 8766 do
+  Result := True;
+  for Port := 8766 downto 8765 do
     try
       Url := 'http://127.0.0.1:' + IntToStr(Port) + '/api/';
       Http := CreateOleObject('WinHttp.WinHttpRequest.5.1');
@@ -92,8 +108,14 @@ begin
       if Pos('"osc_install"', Http.ResponseText) > 0 then begin
         Http.Open('POST', Url + 'local/shutdown', False);
         Http.SetRequestHeader('Content-Type', 'application/json');
-        Http.Send('{}');
-        Log('Asked StageRig to quit on port ' + IntToStr(Port));
+        if IsUpdate then Http.Send('{"update": true}') else Http.Send('{}');
+        Log('Asked StageRig to quit on port ' + IntToStr(Port) + ': ' + Http.ResponseText);
+        if Pos('"ok": true', Http.ResponseText) > 0 then
+          Stopped := True
+        else if IsUpdate then begin
+          Result := False;
+          Exit;
+        end;
       end;
     except
       Log('No StageRig on port ' + IntToStr(Port));
@@ -114,16 +136,34 @@ begin
   end;
 end;
 
-procedure StopStageRig;
+function StopStageRig: Boolean;
 var
   Attempt: Integer;
 begin
-  AskToQuit;
+  Result := AskToQuit;
+  if not Result then Exit;
   for Attempt := 1 to 50 do begin
     if not InUse(ExpandConstant('{app}\StageRig.exe')) then Exit;
     Sleep(200);
   end;
   Log('StageRig is still running.');
+  Result := False;
+end;
+
+// A version that this PC blocks or can't run must not replace one that works.
+function Starts: Boolean;
+var
+  Code: Integer;
+begin
+  Result := False;
+  try
+    ExtractTemporaryFile('StageRig.exe');
+    Result := Exec(ExpandConstant('{tmp}\StageRig.exe'), '--self-test', '', SW_HIDE, ewWaitUntilTerminated, Code)
+      and (Code = 0);
+    Log('The new StageRig.exe ended with code ' + IntToStr(Code));
+  except
+    Log('The new StageRig.exe could not be unpacked: ' + GetExceptionMessage);
+  end;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -141,7 +181,21 @@ begin
     end else if not IsLegacy(Exe) then
       Result := 'Setup cannot identify the existing StageRig.exe. Move that file before installing.';
   end;
-  if Result = '' then StopStageRig;
+  if Result <> '' then Exit;
+  if IsUpdate and not Starts then
+    Result := 'The new StageRig does not start on this PC.'
+  else if not StopStageRig and IsUpdate then
+    Result := 'StageRig is in use.';
+end;
+
+// Also after an update that failed, so that StageRig is there again in any case.
+procedure DeinitializeSetup;
+var
+  Code: Integer;
+begin
+  if Stopped and (ExpandConstant('{param:UPDATE|}') = 'reopen') and
+      not Exec(ExpandConstant('{app}\StageRig.exe'), '--background --no-uac', '', SW_SHOWNORMAL, ewNoWait, Code) then
+    Log('StageRig did not start again: ' + SysErrorMessage(Code));
 end;
 
 function InitializeUninstall: Boolean;
@@ -155,6 +209,7 @@ var
   Index: Integer;
   Exe: String;
 begin
+  if IsUpdate then Exit;
   for Index := 0 to 2 do begin
     Exe := OldFolder(Index) + '\StageRig.exe';
     if IsLegacy(Exe) then RegisterExtraCloseApplicationsResource(Exe);
@@ -185,8 +240,12 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  Index: Integer;
+  Index, Code: Integer;
 begin
-  if CurStep = ssPostInstall then
+  if CurStep <> ssPostInstall then Exit;
+  if IsUpdate then
+    // Live is closed now. Next time it may be open before StageRig, and then its script couldn't be replaced.
+    Exec(ExpandConstant('{app}\StageRig.exe'), '--install-bridge', '', SW_HIDE, ewWaitUntilTerminated, Code)
+  else
     for Index := 0 to 2 do MoveOldVersion(OldFolder(Index));
 end;
