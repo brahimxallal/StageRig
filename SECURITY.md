@@ -1,0 +1,22 @@
+# Security
+
+## Report a problem
+
+Please don't open a public issue. Use [Report a vulnerability](https://github.com/brahimxallal/StageRig/security/advisories/new) on GitHub, which only I can read. Say which version you use and how to repeat the problem.
+
+I maintain StageRig alone, so an answer can take a few days. Fixes go into the newest version. Older versions don't get their own.
+
+## How StageRig protects your rig
+
+- Phones need the pairing code or the PIN from the window on the PC. **Forget paired devices** makes new ones.
+- The band view and the camera phone have codes of their own. The band can only read, and the camera phone can only film and get its videos.
+- The connection to the phones you play with is not encrypted. Use a network you trust, such as your own hotspot.
+- An installed StageRig updates itself from this repository only, and checks the file against the fingerprint that GitHub lists.
+
+## Check a download
+
+The files aren't code-signed. Each release lists the SHA-256 fingerprint of its files. Compare it with yours in PowerShell:
+
+```powershell
+Get-FileHash StageRig-Setup.exe
+```

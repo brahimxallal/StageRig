@@ -1,0 +1,10 @@
+# The workflows use fixed versions of GitHub's actions, so that nobody can swap them. Dependabot proposes newer ones.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
