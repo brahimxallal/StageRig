@@ -160,6 +160,11 @@ class Cover:
             return "Check sync. The clock of the PC was changed during the take."
         if facts.get("pause", 0) > .5:
             return f"Check the picture. It stands still for {facts['pause']:.1f} seconds."
+        if facts.get("missing", 0) > .03 * facts.get("frames", 0):
+            share = facts["missing"] / (facts["missing"] + facts["frames"])
+            return f"Check the picture. {100 * share:.0f} % of its pictures are missing."
+        if facts.get("sharp", 1) < .4:
+            return "Check the picture. The Wi-Fi was slow, so it may be less sharp."
         return ""
 
     def job(self, folder, shift):
@@ -171,7 +176,7 @@ class Cover:
             "video_rate": facts["rate"], "sound_rate": sound["rate"], "video_seconds": facts["seconds"],
             "notes": sound.get("notes", []), "bars": sound.get("bars", []),
             "preview": str(folder / f"{self.key}.preview.mp4"), "part": str(self.video.with_name(self.key + ".cover")),
-            "out": str(self.out)}
+            "careful": self.tries > 1, "out": str(self.out)}
 
 
 class Covers:

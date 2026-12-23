@@ -30,6 +30,19 @@ except ImportError:
     x509 = None
 
 
+def box(kind, *content):
+    data = b"".join(content)
+    return (len(data) + 8).to_bytes(4, "big") + kind + data
+
+
+def recording(width, height, *fragments):
+    """The bones of a video as the camera page makes it, with so many pictures in each part."""
+    entry = box(b"hvc1", bytes(24), width.to_bytes(2, "big"), height.to_bytes(2, "big"), bytes(50))
+    table = box(b"stbl", box(b"stsd", bytes(7), b"\1", entry))
+    return box(b"ftyp", b"isom") + box(b"moov", box(b"trak", box(b"mdia", box(b"minf", table)))) + b"".join(
+        box(b"moof", box(b"traf", box(b"trun", bytes(4), n.to_bytes(4, "big")))) + box(b"mdat", b"trun" * 9) for n in fragments)
+
+
 class ClockTests(unittest.TestCase):
     def test_slow_trips_and_a_fast_clock_are_taken_out(self):
         dice = random.Random(1)
@@ -225,6 +238,29 @@ class FilmTests(Phone):
         self.say()
         self.assertTrue(self.camera.view()["ready"])
 
+    def test_a_film_that_never_ends_stops_before_the_disk_is_full(self):
+        key = self.film()
+        with patch.object(camera, "FILM_LIMIT", 6):
+            self.assertEqual(self.camera.piece(key, 0, b"abcd", 5), (4, ""))
+            self.assertIsNone(self.camera.piece(key, 4, b"efgh", 9))  # The phone lets go of it instead of asking for ever.
+        self.assertIsNone(self.say(rolling=key)["roll"])
+        self.assertEqual(self.camera.view()["film"], "The video ends at 0:05. It was longer than the PC saves in one video.")
+        self.assertEqual(self.camera.last.path.read_bytes(), b"abcd")
+
+    def test_a_five_minute_take_fits_on_the_disk_before_it_starts(self):
+        minutes = 5 * 60 * 40e6 / 8  # At the most that a phone sends.
+        self.assertGreater(camera.ROOM, 2 * minutes + 3e8)
+        self.assertGreater(camera.FILM_LIMIT, 10 * minutes)
+        self.assertIn(f"{camera.ROOM / 1e9:.0f} GB", camera.TROUBLE["full"])
+
+    def test_the_window_says_how_much_room_the_videos_take(self):
+        self.say(hello=True)
+        with patch.object(camera.shutil, "disk_usage", return_value=Mock(free=71.4e9)):
+            self.assertEqual(self.camera.window()["disk"], "71.4 GB are free there.")
+            (self.camera.videos / "take.mp4").write_bytes(bytes(3_000_000))
+            self.now += 31
+            self.assertEqual(self.camera.window()["disk"], "They take 3 MB, and 71.4 GB are free. StageRig never deletes one.")
+
     def test_a_folder_that_windows_protects_is_replaced(self):
         (self.folder / "videos").rmdir()
         (self.folder / "videos").write_text("a file is in the way")
@@ -240,6 +276,22 @@ class TroubleTests(Phone):
         self.say(state="left")
         self.assertIsNone(self.camera.view())
         self.assertFalse(self.camera.expected())
+
+    def test_less_than_4k_is_said_and_never_hidden(self):
+        best = {"width": 3840, "height": 2160, "fps": 30, "codec": "hevc", "limit": ""}
+        for more, picture, why in (
+                ({}, "4K (3840 × 2160) at 30", ""),
+                ({"width": 1920, "height": 1080, "limit": "camera"}, "Full HD (1920 × 1080) at 30", "This camera can't do 4K."),
+                ({"width": 1920, "height": 1080, "limit": "phone"}, "Full HD (1920 × 1080) at 30", "The phone can't keep up in 4K."),
+                ({"width": 1920, "height": 1080}, "Full HD (1920 × 1080) at 30", "This camera can't do 4K."),
+                ({"width": 1280, "height": 720, "limit": "camera"}, "1280 × 720 at 30", "This camera can't do 4K."),
+                ({"limit": "power"}, "4K (3840 × 2160) at 30", camera.LESS["power"]),
+                ({"fps": 20}, "4K (3840 × 2160) at 20", "The camera gives only 20 pictures a second. More light can help.")):
+            with self.subTest(more):
+                self.say(hello=True, **dict(best, **more))
+                self.assertEqual(self.camera.window()["picture"], f"It films in {picture} pictures a second.{why and ' ' + why}")
+                view = self.camera.view()
+                self.assertEqual((view["ready"], view["text"]), (True, why and "Camera ready. " + why))
 
     def test_the_player_reads_what_is_wrong(self):
         self.say(hello=True, state="denied")
@@ -330,12 +382,42 @@ class TroubleTests(Phone):
         self.now += camera.TEST_SECONDS + 1
         self.camera.tick()
         self.assertIsNone(self.camera.roll_key)
-        self.finish(key, 4, skipped=2, pause=.1)
+        self.finish(key, 4, pause=.1)
         test = self.camera.window()["test"]
         self.assertEqual((test["state"], test["video"]), ("done", True))
-        self.assertIn("Picture 1920 × 1080, 30.0 pictures a second, H.264.", test["lines"])
+        self.assertIn("Picture 1920 × 1080 (Full HD), 30.0 pictures a second, H.264.", test["lines"])
         self.assertIn("Phone: Safari 26.1.", test["lines"])
         self.assertEqual(self.videos(), [])
+
+    def test_the_camera_test_counts_what_is_really_in_the_file(self):
+        def tested(data, **more):
+            self.say(hello=True, width=3840, height=2160, fps=30)
+            key = self.camera.roll(test=True)
+            self.say(rolling=key)
+            self.camera.piece(key, 0, data, 5)
+            self.camera.cut(key)
+            self.finish(key, len(data), **{"seconds": 10, "width": 3840, "height": 2160, "codec": "hevc", "frames": 301, **more})
+            return "\n".join(self.camera.window()["test"]["lines"])
+
+        lines = tested(recording(3840, 2160, 150, 149))
+        self.assertIn("Picture 3840 × 2160 (4K), 29.9 pictures a second, HEVC.", lines)
+        self.assertIn("No picture is missing.", lines)  # Two less in ten seconds is only the camera's own clock.
+        self.assertNotIn("Wi-Fi", lines)
+        # The phone says that all is well, and the file says something else.
+        lines = tested(recording(1920, 1080, 150, 75), pause=.4)
+        self.assertIn("Picture 1920 × 1080 (Full HD), 22.5 pictures a second, HEVC.", lines)
+        self.assertIn("76 of 301 pictures are missing. The longest pause was 0.40 s.", lines)
+        self.assertNotIn("Low Power Mode", lines)  # Nobody knows whether the phone was too slow.
+        lines = tested(recording(3840, 2160, 225), skipped=76, sharp=.42)
+        self.assertIn("switch off Low Power Mode", lines)
+        self.assertIn("The Wi-Fi was too slow, so the video has 42 % of the best quality.", lines)
+        # An upright video lies on its side in the file.
+        self.assertIn("Picture 2160 × 3840 (4K)", tested(recording(3840, 2160, 301), width=2160, height=3840))
+        self.assertIn("Picture 3840 × 2160 (4K), 30.1", tested(b"no video"))
+        nested = b""
+        for _ in range(3000):
+            nested = box(b"moov", nested)
+        self.assertIn("Picture 3840 × 2160 (4K), 30.1", tested(nested))
 
 
 class TakeWithCamera(Take):

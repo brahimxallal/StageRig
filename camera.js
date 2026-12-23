@@ -4,8 +4,20 @@
 (function() {
 'use strict';
 var PIECE = 1024 * 1024;
-var MEMORY = 300 * 1024 * 1024;  // Three minutes and more without the PC. A phone closes pages that take much more.
-var BITS = 12e6;                 // For 1920 x 1080. Other sizes get their share.
+var MEMORY = 300e6;              // Bytes of video this page keeps at most. A phone closes pages that take much more.
+var WAITING = 120e6;             // What may wait for a slow Wi-Fi, so that the video is there soon after the take.
+var CALM = 24e6;                 // Less than that is no reason to save.
+var LONGEST = 330;               // Seconds of a take that fit in the memory even if the PC is gone the whole time.
+var LEAST = 3e6;                 // Bits a second. 4K gets ugly below.
+var HELD = 12;                   // Pictures on their way through the encoder. A phone gives a camera only so many.
+var SIZES = [[3840, 2160], [1920, 1080]];
+// The first one that keeps up wins. HEVC needs half the bits, and iPhones make it at the size they film in. Safari's
+// H.264 can take pictures and never give any back, so nothing is trusted before it has worked. The numbers are bits a
+// second for 3840 x 2160.
+var CODECS = [
+  ['hevc', 'hvc1.1.6.L153.B0', 'quality', 25e6], ['hevc', 'hvc1.1.6.L153.B0', 'realtime', 25e6],
+  ['avc', 'avc1.640033', 'realtime', 40e6], ['avc', 'avc1.424033', 'realtime', 40e6],
+  ['vp9', 'vp09.00.51.08', 'realtime', 25e6], ['av1', 'av01.0.13M.08', 'realtime', 20e6]];
 var el = function(id) { return document.getElementById(id); };
 var video = el('picture');
 var apple = /iPhone|iPad|iPod/.test(navigator.userAgent) || /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1;
@@ -24,12 +36,13 @@ function sleep(ms) { return new Promise(function(done) { setTimeout(done, ms); }
 
 var page = random(), phone = remembered('stagerig_camera_phone', random());
 var facing = remembered('stagerig_camera_side', 'environment');
-var state = 'start';     // start, asking, denied, taken, old, broken, hidden, ready. The PC knows these words.
+var state = 'start';     // start, asking, trying, denied, taken, old, broken, hidden, ready. The PC knows these words.
 var link = 'new';        // new, on, off, pair, elsewhere, busy
 var hello = true, seen = 0, asked = '', rounds = 0;
 var lib = null, stream = null, camera = {}, opening = 0;
+var known = {};          // What each camera of this phone films in, so that it is tried out only once.
 var films = [], rolling = null, wake = function() {};
-var samples = [];
+var samples = [], sent = [];
 
 /* === Talking to the PC === */
 // A stalled network neither answers nor fails, so every request gets a time limit.
@@ -43,7 +56,7 @@ async function post(path, body, ms, kind) {
 }
 function report(more) {
   return Object.assign({page: page, phone: phone, state: state, browser: navigator.userAgent, width: camera.width,
-    height: camera.height, fps: camera.fps, codec: camera.codec, seen: seen,
+    height: camera.height, fps: camera.fps, codec: camera.codec, limit: camera.limit, seen: seen,
     rolling: rolling && rolling.begun ? rolling.key : '',
     film: rolling && rolling.begun ? {key: rolling.key, began: rolling.first, clock: samples.slice(-15)} : null}, more);
 }
@@ -119,55 +132,125 @@ function closeCamera() {
   if (stream) stream.getTracks().forEach(function(t) { t.onended = null; t.stop(); });
   stream = video.srcObject = null;
 }
+function getCamera(size) {
+  function ask(wanted) { return navigator.mediaDevices.getUserMedia({audio: false, video: wanted}); }
+  function otherwise(wanted) {
+    return function(e) {
+      if (e.name !== 'OverconstrainedError') throw e;
+      return ask(wanted);
+    };
+  }
+  // First exactly this size, because a browser may take a wish for it lightly.
+  return ask({facingMode: {exact: facing}, width: {exact: size[0]}, height: {exact: size[1]}, frameRate: {ideal: 30}})
+    .catch(otherwise({facingMode: {ideal: facing}, width: {ideal: size[0]}, height: {ideal: size[1]}, frameRate: {ideal: 30}}))
+    .catch(otherwise(true));
+}
 async function openCamera() {
   closeCamera();
-  var mine = opening;
   if (!window.VideoEncoder || !video.requestVideoFrameCallback || !navigator.mediaDevices) return set('old');
   set('asking');
-  var wanted = {facingMode: {ideal: facing}, width: {ideal: 1920}, height: {ideal: 1080}, frameRate: {ideal: 30}};
+  var mine = opening, best = null, most = 0, open = 0;
   try {
-    var got;
-    try {
-      got = await navigator.mediaDevices.getUserMedia({audio: false, video: wanted});
-    } catch (e) {
-      if (e.name !== 'OverconstrainedError') throw e;
-      got = await navigator.mediaDevices.getUserMedia({audio: false, video: true});
+    for (var i = 0; i < SIZES.length; i++) {
+      var size = await startCamera(SIZES[i], mine);
+      if (!size) return;
+      open = i;
+      if (known[facing] && known[facing].width * known[facing].height === size[0] * size[1]) return ready(known[facing]);
+      set('trying');
+      most = most || Math.max(size[0], size[1]);
+      var tried = await tryCodecs(size, mine);
+      if (mine !== opening) return;
+      if (tried && (!best || tried.share > best.share)) best = Object.assign(tried, {asked: i});
+      if (best && best.share >= 0.9 || size[0] * size[1] <= 1920 * 1080) break;
     }
-    if (mine !== opening) return got.getTracks().forEach(function(t) { t.stop(); });
-    stream = got;
-    var track = stream.getVideoTracks()[0];
-    track.onended = function() {  // Another app or a call can take the camera away.
-      if (rolling) rolling.stop('ended');
-      set('taken');
-    };
-    video.srcObject = stream;
-    video.play().catch(function() {});
-    if (!lib) lib = await import('/mediabunny.mjs');
-    await new Promise(function(done) { video.requestVideoFrameCallback(done); });
-    if (mine !== opening) return;
-    var frame = new VideoFrame(video, {timestamp: 0});
-    var wide = frame.codedWidth, high = frame.codedHeight;
-    frame.close();
-    camera = {width: wide, height: high, fps: track.getSettings().frameRate || 30,
-      bitrate: Math.round(BITS * Math.min(1, wide * high / (1920 * 1080)))};
-    var size = {width: wide, height: high, bitrate: camera.bitrate, latencyMode: 'realtime'};
-    // iPhones and PCs all read the first one. The others are for browsers without it.
-    var codecs = ['avc', 'vp9', 'av1'];
-    for (var i = 0; i < codecs.length && !camera.codec; i++) {
-      for (var how of ['prefer-hardware', 'no-preference']) {
-        if (!camera.codec && await lib.canEncodeVideo(codecs[i], Object.assign({hardwareAcceleration: how}, size))) {
-          camera.codec = codecs[i];
-          camera.how = how;
-        }
-      }
-    }
-    if (mine !== opening) return;
-    set(camera.codec ? 'ready' : 'old');
+    if (!best) return set('old');
+    if (best.asked !== open && !await startCamera(SIZES[best.asked], mine)) return;  // Nothing kept up, and that was the best of it.
+    if (Math.max(best.width, best.height) < 3840) best.limit = most < 3840 ? 'camera' : 'phone';
+    // A phone that was only hot or saved power gets another chance the next time.
+    if (best.limit !== 'phone' && best.limit !== 'power') known[facing] = best;
+    ready(best);
   } catch (e) {
     if (mine !== opening) return;
     closeCamera();
     set(e.name === 'NotAllowedError' ? 'denied' : e.name === 'NotReadableError' || e.name === 'AbortError' ? 'taken' : 'broken');
   }
+}
+function ready(found) {
+  camera = found;
+  set('ready');
+}
+function silent() { return new DOMException('The camera gives no pictures', 'AbortError'); }
+// Returns the size of its pictures, or nothing if the camera was closed or opened again meanwhile.
+async function startCamera(size, mine) {
+  if (stream) stream.getTracks().forEach(function(t) { t.onended = null; t.stop(); });
+  var got = await getCamera(size);
+  if (mine !== opening) return got.getTracks().forEach(function(t) { t.stop(); });
+  stream = got;
+  stream.getVideoTracks()[0].onended = function() {  // Another app or a call can take the camera away.
+    if (rolling) rolling.stop('ended');
+    set('taken');
+  };
+  video.srcObject = stream;
+  video.play().catch(function() {});
+  if (!lib) lib = await import('/mediabunny.mjs');
+  await Promise.race([new Promise(function(done) { video.requestVideoFrameCallback(done); }), sleep(8000).then(function() { throw silent(); })]);
+  if (mine !== opening) return;
+  var frame = new VideoFrame(video, {timestamp: 0});
+  size = [frame.codedWidth, frame.codedHeight];
+  frame.close();
+  return size;
+}
+// Browsers say that they can do what they can't, so a second of the real picture has to come out of the encoder in time.
+async function tryCodecs(size, mine) {
+  var best = null, part = Math.pow(Math.min(1, size[0] * size[1] / (3840 * 2160)), 0.75);
+  for (var how of ['prefer-hardware', 'no-preference']) {
+    for (var one of CODECS) {
+      var config = {codec: one[1], width: size[0], height: size[1], bitrate: Math.round(one[3] * part), framerate: 30,
+        latencyMode: one[2], hardwareAcceleration: how};
+      if (one[0] === 'avc') config.avc = {format: 'avc'};
+      if (one[0] === 'hevc') config.hevc = {format: 'hevc'};
+      var result = await tryOut(config, mine);
+      if (mine !== opening) return;
+      if (result && result.share > (best ? best.share : 0)) {
+        best = Object.assign(result, {codec: one[0], config: config, width: size[0], height: size[1]});
+      }
+      if (best && best.share >= 0.9) return best;
+    }
+  }
+  return best;
+}
+async function tryOut(config, mine) {
+  var out = 0, given = 0, calls = -1, first = null, last = null, failed = false, over = false, encoder;
+  try {
+    if (!(await VideoEncoder.isConfigSupported(config)).supported) return null;
+    encoder = new VideoEncoder({output: function() { out++; }, error: function() { failed = true; }});
+    encoder.configure(config);
+  } catch (e) { return null; }
+  await new Promise(function(done) {
+    var limit = setTimeout(done, 4000);
+    video.requestVideoFrameCallback(function picture(now, meta) {
+      if (over) return;
+      last = [now, meta.presentedFrames];
+      first = first || last;
+      calls++;
+      if (failed || mine !== opening || last[1] - first[1] >= (out ? 40 : 30)) { clearTimeout(limit); return done(); }
+      video.requestVideoFrameCallback(picture);
+      if (given - out >= HELD || encoder.encodeQueueSize > 3) return;
+      var frame = new VideoFrame(video, {timestamp: Math.round((now - first[0]) * 1000)});
+      try { encoder.encode(frame, {keyFrame: !given}); given++; } catch (e) { failed = true; }
+      frame.close();
+    });
+  });
+  over = true;
+  if (!failed && out && mine === opening) await Promise.race([encoder.flush().catch(function() { failed = true; }), sleep(1000)]);
+  if (encoder.state !== 'closed') encoder.close();
+  if (failed || mine !== opening) return null;
+  if (!first || last[1] === first[1]) throw silent();
+  // In a second or so, a picture more or less is nothing.
+  var shown = last[1] - first[1], fps = shown * 1000 / (last[0] - first[0]);
+  var told = stream.getVideoTracks()[0].getSettings().frameRate || 30;
+  return {share: Math.min(1, out / calls), fps: Math.abs(fps - told) < 3 ? told : fps,
+    limit: calls < shown * 0.9 ? 'power' : ''};  // To save power, a phone shows pages at half the speed.
 }
 
 // How far a player has to turn the picture clockwise. Most browsers say so on each frame. An iPhone doesn't, and gives
@@ -181,73 +264,138 @@ function turnOf(frame) {
 }
 
 /* === Filming === */
+// Bits a second for the next moment of a film. While the Wi-Fi keeps up, that is all of them. When videos pile up on this
+// phone, it is what the Wi-Fi carries and the room that is left, so that a long take still fits. Pictures are never left out for it.
+function bitsFor(held, speed, filmed, full) {
+  if (held < CALM) return full;
+  var room = Math.max(0, (speed > 0 ? WAITING : MEMORY) - held);
+  return Math.max(LEAST, Math.min(full, 8 * (0.9 * speed + room / Math.max(60, LONGEST - filmed))));
+}
+function held() { return films.reduce(function(sum, f) { return sum + f.size - f.sent; }, 0); }
+// Bytes a second that reached the PC lately.
+function speed() {
+  var now = performance.now();
+  sent = sent.filter(function(s) { return now - s[0] < 10000; });
+  return sent.reduce(function(sum, s) { return sum + s[1]; }, 0) / 10;
+}
 function film(key) {
-  var f = {key: key, begun: false, over: false, whole: false, why: '', first: 0, last: 0, frames: 0, skipped: 0, pause: 0,
-    pieces: [], size: 0, sent: 0, width: 0, height: 0, codec: camera.codec};
-  var output = null, source = null, busy = 0;
+  var config = Object.assign({}, camera.config), full = config.bitrate;
+  var f = {key: key, full: full, begun: false, over: false, whole: false, why: '', first: 0, last: 0, done: 0, frames: 0, given: 0,
+    skipped: 0, count: 0, pause: 0, bits: full, sharp: 1, pieces: [], size: 0, sent: 0, width: 0, height: 0, codec: camera.codec};
+  var output = null, source = null, encoder = null, ready = null, canvas = null;
+  var heard = performance.now(), keyed = -1, checks = 0, sum = 0;
 
   function add(data) {
     if (f.whole) return;
-    f.pieces.push({at: f.size, data: data, seconds: f.last});
+    f.pieces.push({at: f.size, data: data, seconds: f.done});
     f.size += data.byteLength;
-    if (f.size - f.sent > MEMORY) f.stop('memory');
+    if (held() > MEMORY) f.stop('memory');
     wake();
   }
-  function failed() { f.stop('error'); }
+  function failed() {
+    known = {};  // What worked before doesn't now.
+    if (f.over) return;
+    f.stop('error');
+    openCamera();
+  }
+  // Once a second. A camera or an encoder that gives nothing any more doesn't always say so.
+  var watch = setInterval(function() {
+    var now = performance.now();
+    if (now - heard > 5000) {
+      f.stop(f.given - f.frames > 3 ? 'error' : 'ended');
+      return openCamera();
+    }
+    if (!encoder) return;
+    var bits = bitsFor(held(), speed(), f.last, full);
+    sum += f.bits / full;
+    f.sharp = sum / ++checks;
+    if (Math.abs(bits / f.bits - 1) < 0.15 && bits !== full || bits === f.bits) return;
+    f.bits = bits;
+    try { encoder.configure(Object.assign(config, {bitrate: Math.round(bits)})); } catch (e) { failed(); }
+  }, 1000);
   function picture(now, meta) {
     if (f.over) return;
     video.requestVideoFrameCallback(picture);
     // When the camera took it, if the browser tells.
     var at = Math.abs(meta.captureTime - now) < 1000 ? meta.captureTime : now;
-    if (!f.frames) f.first = at;
+    if (!f.given) f.first = at;
     var seconds = (at - f.first) / 1000;
-    if (f.frames) {
-      if (seconds <= f.last) return;
+    if (f.given && seconds <= f.last) return;
+    if (f.count) f.skipped += Math.max(0, meta.presentedFrames - f.count - 1);  // The page was too late for these.
+    f.count = meta.presentedFrames;
+    // The phone can't keep up. A missing picture is better than a late one.
+    if (encoder && (encoder.encodeQueueSize > 3 || f.given - f.frames >= HELD)) { f.skipped++; return; }
+    var frame = new VideoFrame(video, {timestamp: Math.round(seconds * 1e6)});
+    try {
+      if (!encoder) begin(frame);
+      if (frame.codedWidth !== config.width || frame.codedHeight !== config.height) frame = fit(frame);
       f.pause = Math.max(f.pause, seconds - f.last);
-    }
-    if (busy > 3) { f.skipped++; return; }  // The phone can't keep up. A missing picture is better than a late one.
-    var frame = new VideoFrame(video, {timestamp: Math.round(seconds * 1e6)}), sample;
-    if (!output) begin(frame);
-    f.frames++;
-    f.last = seconds;
-    busy++;
-    sample = new lib.VideoSample(frame);
-    ready.then(function() { return source.add(sample); }).catch(failed).then(function() { busy--; sample.close(); });
+      f.last = seconds;
+      encoder.encode(frame, {keyFrame: Math.floor(seconds) > keyed});  // One a second, so that a player can start anywhere.
+      keyed = Math.floor(seconds);
+      f.given++;
+    } catch (e) { failed(); }
+    frame.close();
   }
-  var ready = null;
+  // Some phones turn the pixels when they are turned. The size of a video can't change, so this puts black around them.
+  function fit(frame) {
+    var size = Math.min(config.width / frame.codedWidth, config.height / frame.codedHeight);
+    var wide = frame.codedWidth * size, high = frame.codedHeight * size;
+    canvas = canvas || Object.assign(document.createElement('canvas'), {width: config.width, height: config.height});
+    var paint = canvas.getContext('2d', {alpha: false});
+    paint.fillRect(0, 0, config.width, config.height);
+    paint.drawImage(frame, (config.width - wide) / 2, (config.height - high) / 2, wide, high);
+    var made = new VideoFrame(canvas, {timestamp: frame.timestamp});
+    frame.close();
+    return made;
+  }
   function begin(frame) {
     var turn = turnOf(frame), side = turn % 180;
-    f.width = side ? camera.height : camera.width;
-    f.height = side ? camera.width : camera.height;
-    source = new lib.VideoSampleSource({
-      codec: camera.codec, bitrate: camera.bitrate, keyFrameInterval: 1, latencyMode: 'realtime',
-      hardwareAcceleration: camera.how, sizeChangeBehavior: 'contain',
-      onEncodedPacket: function() {
-        if (f.begun || f.over) return;
-        f.begun = true;  // The first picture is in the video, so the PC may start the take.
-        render();
-        tell();
-      }
-    });
+    config.width = frame.codedWidth;  // Other than before if the phone was turned since.
+    config.height = frame.codedHeight;
+    f.width = side ? config.height : config.width;
+    f.height = side ? config.width : config.height;
+    source = new lib.EncodedVideoPacketSource(camera.codec);
     output = new lib.Output({
       format: new lib.Mp4OutputFormat({fastStart: 'fragmented', minimumFragmentDuration: 0.9}),
       target: new lib.AppendOnlyStreamTarget(new WritableStream({write: add}))
     });
     output.addVideoTrack(source, {rotation: turn});
     ready = output.start();
+    encoder = new VideoEncoder({error: failed, output: function(chunk, meta) {
+      f.frames++;
+      f.done = chunk.timestamp / 1e6;
+      heard = performance.now();
+      ready = ready.then(function() { return source.add(lib.EncodedPacket.fromEncodedChunk(chunk), meta); });
+      ready.catch(failed);
+      if (f.begun || f.over) return;
+      f.begun = true;  // The first picture is in the video, so the PC may start the take.
+      render();
+      tell();
+    }});
+    encoder.configure(config);
+  }
+  async function finish() {
+    if (encoder.state === 'configured') await encoder.flush();
+    await ready;
+    await output.finalize();
   }
   f.stop = async function(why) {
     if (f.over) return;
     f.over = true;
     f.why = why;
+    clearInterval(watch);
     if (rolling === f) rolling = null;
     render();
     // A phone that is put away may never finish this. What is complete until then is a good video already.
-    if (output) await Promise.race([output.finalize().catch(function() { f.why = f.why || 'error'; }), sleep(6000)]);
+    if (output) await Promise.race([finish().catch(function() { f.why = f.why || 'error'; }), sleep(6000)]);
+    if (encoder && encoder.state !== 'closed') encoder.close();
     f.whole = true;
     wake();
   };
   f.drop = function() {
+    clearInterval(watch);
+    if (encoder && encoder.state !== 'closed') encoder.close();
     if (output && !f.whole) output.cancel().catch(function() {});
     f.over = f.whole = true;
     f.pieces = [];
@@ -257,6 +405,7 @@ function film(key) {
   };
   // The PC says how much it has. Everything before that can go.
   f.saved = function(size) {
+    sent.push([performance.now(), size - f.sent]);
     f.sent = size;
     while (f.pieces.length && f.pieces[0].at + f.pieces[0].data.byteLength <= size) f.pieces.shift();
   };
@@ -292,8 +441,8 @@ async function send() {
         r = await post('/api/piece?' + piece.about, piece.body, 20000, 'application/octet-stream');
       } else {
         r = await post('/api/done', {
-          key: f.key, size: f.size, began: f.first, seconds: f.last, frames: f.frames, skipped: f.skipped, pause: f.pause,
-          width: f.width, height: f.height, codec: f.codec, why: f.why,
+          key: f.key, size: f.size, began: f.first, seconds: f.done, frames: f.frames, skipped: f.skipped, pause: f.pause,
+          sharp: f.sharp, fps: camera.fps, width: f.width, height: f.height, codec: f.codec, why: f.why,
           clock: samples.filter(function(s) { return s[0] > f.first - 20000 && s[0] < f.first + f.last * 1000 + 20000; })
         }, 20000);
         if (r.status === 200 && r.data.size === f.size) { f.drop(); continue; }
@@ -315,6 +464,7 @@ async function send() {
 /* === What this page shows === */
 var MESSAGES = {
   start: ['One moment', ''],
+  trying: ['One moment', 'The phone tries out how sharp it can film.'],
   asking: ['Allow the camera', 'Tap Allow when the phone asks. StageRig films only while you record, and the video goes to your PC and nowhere else.'],
   denied: ['The camera is blocked', apple ?
     'Tap the button next to the address, then the three dots or Website Settings. Set Camera to Allow. Then tap Try again.' :
@@ -324,6 +474,15 @@ var MESSAGES = {
   broken: ['The camera did not start', 'Tap Try again. If that does not help, close the browser and scan the code again.'],
   hidden: ['One moment', '']
 };
+// What this phone films in, and why it is not 4K.
+function quality() {
+  var pictures = Math.round(camera.fps), wide = Math.max(camera.width, camera.height);
+  return 'Films in ' + (wide >= 3840 ? '4K' : wide >= 1920 ? 'Full HD' : camera.width + ' × ' + camera.height) + ', ' +
+    pictures + ' pictures a second.' + ({
+      phone: ' This phone can’t keep up in 4K.', camera: ' This camera can’t do 4K.',
+      power: ' Some pictures get lost. Switch off Low Power Mode on this phone.'
+    }[camera.limit] || '');
+}
 function clock(seconds) { return Math.floor(seconds / 60) + ':' + String(Math.floor(seconds % 60) + 100).slice(1); }
 function show(id, text) {
   if (el(id).textContent !== text) el(id).textContent = text;
@@ -347,7 +506,8 @@ function render() {
     body = 'filming';
     title = 'Recording';
     time = clock(rolling.last);
-    text = link === 'off' ? 'The PC does not answer. This phone films on and sends the video later.' : '';
+    text = link === 'off' ? 'The PC does not answer. This phone films on and sends the video later.' :
+      rolling.bits < rolling.full / 2 ? 'The Wi-Fi is slow. The picture gets less sharp for now, so that all of it arrives.' : '';
   } else if (link === 'off') {
     body = 'waiting';
     title = 'Looking for the PC';
@@ -359,9 +519,9 @@ function render() {
   } else {
     body = 'ready';
     title = 'Ready';
-    text = matchMedia('(orientation: portrait)').matches ?
+    text = quality() + ' ' + (matchMedia('(orientation: portrait)').matches ?
       'Turn the phone on its side for a wide picture. If the page does not turn with it, switch off the rotation lock.' :
-      'Press Record on the phone you play with.';
+      'Press Record on the phone you play with.');
   }
   document.body.className = body;
   video.hidden = body === 'message';
