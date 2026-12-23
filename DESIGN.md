@@ -22,3 +22,8 @@ zero decorative gradients, and zero all-caps micro-label spam.
 - Strict 4px spacing scale (`4, 8, 12, 16, 20, 24`).
 - Full-bleed viewport (`100dvh`) split by 1px hairlines. Every interactive target >= 40px, real `<button>`
   or `role="slider"` semantics, visible `:focus-visible` ring, and `prefers-reduced-motion` support.
+## Song pages
+- Four tabs: Stage, Mixer, Setlist, Song. `song.css` uses the tokens of the page that loads it and brings no colours of its own.
+- The current chord keeps one size and one place for the whole song, set by its widest chord. State changes never move it.
+- One row at the bottom of the chart: the next song, Play and Record. Everything else is behind a button.
+- The band page reads the song only: its own instrument and capo, never the keyboards' transpose.

@@ -1,5 +1,7 @@
 """Opt-in Windows Cover Studio. No third-party modules are imported by StageRig."""
 
+from song import Songs
+from studio_device import FLAGS, child_env, device, require_space, probe_device, save_device
 import hashlib
 import json
 import os
@@ -28,8 +30,10 @@ STEM = ("https://huggingface.co/StemSplitio/htdemucs-6s-onnx/resolve/"
 # Pinned AMD64 artifacts. Extract the embeddable interpreter and wheels together,
 # keeping Python's isolated ._pth file. No pip, system Python or user plugins.
 PACK = [
-    ("https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp.exe",
-     "4ecf269cf8d492df9a1e5c8b52658a2b531bb18cb7739045229707fa3d8c76b6"),
+    (PYPI + "57/99/0571bb13baed5596b7b941254a51ed1bb70fa81e6f8d2bac25b104a84aa3/msvc_runtime-14.51.36231-cp314-cp314-win_amd64.whl",
+     "55a017355394fa78f87dbab6967cf2131398671ca0a77f8c97dadfc6c6f3de38"),
+    (PYPI + "c8/b0/648ddb4e9c0a03af66f85e363f8034def1ca281c48e73118238e00676299/yt_dlp-2026.12.12-py3-none-any.whl",
+     "76b13e5485f34841bf10807be1103bb9d8e0551c0aef9aedbfd0e8eb69d9d974"),
     ("https://github.com/denoland/deno/releases/download/v2.9.10/deno-x86_64-pc-windows-msvc.zip",
      "a450f28de01bcad49005eb4a1963883e871c19a0a1f642292882e5d079f3482d"),
     (PYPI + "d9/07/73b19acba7237928a8199c5526d9370b842bf51db457c4cbe835d7d2b9cd/imageio_ffmpeg-0.8.2-py3-none-win_amd64.whl",
@@ -38,8 +42,8 @@ PACK = [
      "52b9775fe08eb7344068fb2ea161482cd78fdccbbe921603271cd60aaaec5964"),
     (PYPI + "74/e2/494516771374b43060c1b778b371cba53d576abd3aee1275eecd73896e3b/numpy-2.5.5-cp314-cp314-win_amd64.whl",
      "20145b11776d2f7570cd61351b156a51d3a341822282095baa819d87272bc710"),
-    (PYPI + "da/50/bcc038601b4c044f07925ac11dc04e8ad4bbea87db9b4b3a2ac0823c6ddb/onnxruntime-1.32.0-cp314-cp314-win_amd64.whl",
-     "2b08ee990d00ab2ee129c5e039f7339963335a4d76f5bd22bfb4f896ae1cec0a"),
+    (PYPI + "b7/04/816932a3ade867a687e406716ca76e0774c6b921545b45818e3ebfcc54ce/onnxruntime_directml-1.24.4-cp314-cp314-win_amd64.whl",
+     "51d86bb949488e572b00422f344990a4a81d982416d73b6c0e4ced2bcd423d19"),
     (PYPI + "ba/7b/5504f91c9c2733f693d7759e50ede5d27119d4da7e5836c46d3b5ff81d56/packaging-26.4-py3-none-any.whl",
      "81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2"),
     (PYPI + "e6/7f/bcc7654037a71c703a330be75a85a76b0b548c8d0edbfe092a662d268724/flatbuffers-26.12.11-py3-none-any.whl",
@@ -86,8 +90,8 @@ def youtube_link(value):
 def _settings(intent):
     url, offset = youtube_link(intent.get("url"))
     mute = intent.get("mute", [])
-    if not isinstance(mute, list) or len(mute) > 4 or any(
-        part not in ("drums", "bass", "vocals", "keys") for part in mute
+    if not isinstance(mute, list) or len(mute) > 5 or any(
+        part not in ("drums", "bass", "vocals", "keys", "guitar") for part in mute
     ):
         raise ValueError("Select valid instruments to mute.")
     pitch = intent.get("pitch", 0)
@@ -110,21 +114,26 @@ def _settings(intent):
 class CoverStudio:
     def __init__(self, data_dir):
         self.base = Path(data_dir).resolve() / "runtime"
-        self.tools = self.base / "studio-1"
+        self.tools = self.base / "studio-2"
         self.output = Path.home() / "Music" / "StageRig"
+        self.is_playing = lambda: False
+        self.songs = Songs(self)
         self.lock = threading.Lock()
         self.cancel = threading.Event()
         enabled = (self.tools / "installed").is_file()
         self.state = dict(enabled=enabled, busy=False, phase="idle", message="",
                           bpm=None, downbeat=None, ready=False, file=None, results=[], sections=[])
 
+        if enabled:
+            threading.Thread(target=self.songs.warm,daemon=True).start()
+
     def status(self):
         with self.lock:
-            return self.state.copy()
+            return dict(self.state, **device(self.tools))
 
     def result_path(self):
         state = self.status()
-        if state["ready"]:
+        if state["ready"] and re.fullmatch(r"StageRig-[0-9a-f]{12}\.wav",state["file"] or ""):
             path = self.output / state["file"]
             if path.is_file() and not path.is_symlink():
                 return str(path)
@@ -132,19 +141,33 @@ class CoverStudio:
 
     def perform(self, intent, local=False):
         action = intent.get("action")
+        if action=="studio_reveal":
+            path=self.result_path()
+            if not local or not path or sys.platform!="win32":
+                raise ValueError("Open the prepared WAV on the StageRig PC.")
+            subprocess.Popen(["explorer.exe","/select,",path])
+            return {"ok":True}
+        if action in ("studio_refine","studio_instant","studio_suggest","studio_prefetch_setlist","studio_pick_candidate","studio_edit_chord"):
+            return self.songs.perform(intent)
         query = settings = None
         with self.lock:
             if action == "studio_cancel":
                 self.cancel.set()
+                self.songs.stop()
                 return {"ok": True}
             if self.state["busy"]:
                 return {"ok": False, "error": "A Studio job is already running."}
-            if action == "studio_enable":
+            if action=="studio_recheck_gpu" and local and self.state["enabled"]:
+                self.state.update(busy=True,phase="checking",message="Testing DirectML…")
+                self.cancel.clear()
+                threading.Thread(target=self.songs.recheck,daemon=True).start()
+                return {"ok":True}
+            if action in ("studio_enable","studio_repair"):
                 if not local:
                     return {"ok": False, "error": "Enable Cover Studio on the computer running StageRig."}
                 if sys.platform != "win32":
                     return {"ok": False, "error": "Cover Studio requires Windows x64."}
-                if self.state["enabled"]:
+                if self.state["enabled"] and action=="studio_enable":
                     return {"ok": True}
             elif action == "studio_search" and self.state["enabled"]:
                 query = intent.get("query")
@@ -158,7 +181,7 @@ class CoverStudio:
                     settings = _settings(intent)
                 except ValueError as exc:
                     return {"ok": False, "error": str(exc)}
-                self.state.update(bpm=None, downbeat=None, ready=False, file=None, sections=[])
+                self.state.update(chart=None, bpm=None, downbeat=None, ready=False, file=None, sections=[])
             else:
                 return {"ok": False, "error": "Enable Cover Studio on your PC first."}
             self.cancel.clear()
@@ -187,6 +210,8 @@ class CoverStudio:
                     result = dict(enabled=True)
                     message = "Cover Studio is ready."
                 else:
+                    require_space(self.base)
+                    require_space(self.output)
                     result = self._prepare(Path(temp), *settings)
                     message = "WAV saved in Music/StageRig. Start the clip at bar 1."
             self._update("done", message, busy=False, **result)
@@ -215,6 +240,7 @@ class CoverStudio:
         return target
 
     def _install(self, tmp):
+        require_space(tmp,install=True)
         package = tmp / "package"
         package.mkdir()
         for n, item in enumerate(PACK, 1):
@@ -223,32 +249,65 @@ class CoverStudio:
             file = self._download(item, tmp)
             if file.suffix in (".whl", ".zip"):
                 with zipfile.ZipFile(file) as archive:
-                    archive.extractall(package)
+                    if file.name.startswith("msvc_runtime-"):
+                        # App-local VC++ imports required by ONNX on stock Windows.
+                        for dll in ("msvcp140.dll","msvcp140_1.dll"):
+                            data=archive.read("msvc_runtime-14.51.36231.data/data/"+dll)
+                            (package/dll).write_bytes(data)
+                    else:
+                        archive.extractall(package)
                 file.unlink()
             else:
                 file.rename(package / file.name)
         (package / "imageio_ffmpeg/binaries/ffmpeg-win-x86_64-v9.0.2.exe").rename(package / "ffmpeg.exe")
         self._update("install", "Checking audio tools…")
         for exe, args in (("ffmpeg", ["-version"]), ("deno", ["--version"]),
-                          ("yt-dlp", ["--ignore-config", "--no-plugin-dirs", "--version"]),
+                          ("python", ["-X","utf8","-m","yt_dlp","--ignore-config", "--no-plugin-dirs", "--version"]),
                           ("python", [WORKER, "check"])):
             self._run(tmp, [package / (exe + ".exe"), *args], 90,
                       f"Cannot start {exe}. Check Windows x64 support and try again.")
         self._check()
         (package / "installed").touch()
-        package.rename(self.tools)
+        # Keep the working pack until all replacement dependencies pass.
+        self.songs.stop()
+        with self.songs.io:
+            previous=tmp/"previous"
+            if self.tools.exists():
+                if (self.tools/"device_cap.json").exists():
+                    shutil.copyfile(self.tools/"device_cap.json",package/"device_cap.json")
+                self.tools.rename(previous)
+            try:
+                package.rename(self.tools)
+            except Exception:
+                if previous.exists():
+                    previous.rename(self.tools)
+                raise
+        threading.Thread(target=self.songs.warm,daemon=True).start()
 
     def _run(self, folder, args, timeout, error):
+        audio=len(args)>2 and args[1]==WORKER and args[2] in ("separate","estimate")
+        gpu=audio and probe_device(self.tools)["provider"]=="dml"
+        try:
+            self._execute(folder,args,timeout,error)
+        except RuntimeError:
+            if not gpu:
+                raise
+            save_device(self.tools,"cpu","Audio worker failed on GPU")
+            self.songs.stop()
+            self._execute(folder,args,timeout,error)
+
+    def _execute(self, folder, args, timeout, error):
+        if len(args)>2 and args[2]=="separate" and self.is_playing() and device(self.tools)["provider"]=="cpu":
+            raise RuntimeError("Stop Live playback to separate instruments on CPU.")
         self._check()
         end = time.monotonic() + timeout
-        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        flags = FLAGS
         with subprocess.Popen(args, cwd=folder, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                               stderr=subprocess.DEVNULL, creationflags=flags,
-                              env=dict(os.environ, PYINSTALLER_RESET_ENVIRONMENT="1",
-                                       DENO_NO_UPDATE_CHECK="1", DENO_NO_PROMPT="1")) as proc:
+                              env=child_env(folder)) as proc:
             while proc.poll() is None:
                 if self.cancel.wait(0.2) or time.monotonic() > end:
-                    # A one-file yt-dlp also has a child interpreter.
+                    # The extractor may have started a JS runtime.
                     if os.name == "nt" and proc.poll() is None:
                         subprocess.run(["taskkill.exe", "/T", "/F", "/PID", str(proc.pid)],
                                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -262,7 +321,7 @@ class CoverStudio:
 
     def _yt_dlp(self):
         return [
-            self.tools / "yt-dlp.exe", "--ignore-config", "--no-plugin-dirs", "--no-cache-dir",
+            self.tools / "python.exe", "-X", "utf8", "-m", "yt_dlp", "--ignore-config", "--no-plugin-dirs", "--no-cache-dir",
             "--no-remote-components", "--no-js-runtimes", "--js-runtimes", f"deno:{self.tools / 'deno.exe'}",
             "--socket-timeout", "15", "--retries", "2",
         ]
@@ -297,7 +356,7 @@ class CoverStudio:
     def _prepare(self, tmp, url, offset, pitch, mute, factor, bpm, beat, sections=False):
         self._update("download", "Fetching audio…")
         self._run(tmp, [
-            *self._yt_dlp(), "--no-playlist", "--max-filesize", "120M", "--match-filters",
+            *self._yt_dlp(), "--concurrent-fragments", "8", "--no-playlist", "--max-filesize", "120M", "--match-filters",
             "duration <= 900 & !is_live", "--fixup", "never", "-f", "bestaudio",
             "-o", "input.audio", "--", url,
         ], 240, "Could not fetch audio. Try another public video under 15 minutes.")
@@ -347,5 +406,10 @@ class CoverStudio:
         self._check()
         self.output.mkdir(parents=True, exist_ok=True)
         file = "StageRig-" + secrets.token_hex(6) + ".wav"
-        shutil.move(str(tmp / "aligned.wav"), str(self.output / file))
+        stage=self.output/(file+".tmp")
+        try:
+            shutil.move(str(tmp/"aligned.wav"),str(stage))
+            os.replace(stage,self.output/file)
+        finally:
+            stage.unlink(missing_ok=True)
         return dict(ready=True, file=file, bpm=bpm, downbeat=beat, sections=suggestions)

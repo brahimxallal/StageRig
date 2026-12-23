@@ -78,6 +78,8 @@ def _windows_firewall_status(port: int) -> str:
 
 
 def run_doctor(port: int = 8765):
+    from studio_device import doctor
+    doctor()
     print(f"OS        : {sys.platform} | Python {sys.version.split()[0]}")
     print(f"Host      : {socket.gethostname()}")
     rs_dirs = find_remote_scripts_dirs()

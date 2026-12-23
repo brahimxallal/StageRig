@@ -3,6 +3,7 @@
 Needs `pip install playwright` and Chrome. Set STAGERIG_BROWSER to "chromium" after `playwright install chromium`,
 or to the path of another Chromium-based browser.
 """
+import json
 import os
 import socket
 import sys
@@ -16,7 +17,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import server
 
 SHOTS = Path(sys.argv[1]) if len(sys.argv) > 1 else None
-OVERFLOW = """Array.from(document.querySelectorAll('.shell,.rail,.bus-bar,.ch-strip,.mixer-layout,.pad-grid,.buses,.deck,.part-pane,.dialog,.console,.take-bar,body'))
+OVERFLOW = """Array.from(document.querySelectorAll('.shell,.rail,.bus-bar,.ch-strip,.mixer-layout,.pad-grid,.buses,.part-pane,.dialog,.console,.take-bar,.song,.lists,.chart,.next,.dock,body'))
     .filter(e => e.scrollWidth > e.clientWidth + 2).map(e => e.className || e.tagName)"""
 
 
@@ -87,6 +88,7 @@ def stage(page, base):
     takes(page)
 
     # Metronome and back to start.
+    song_tab(page)
     page.click("#metro")
     page.wait_for_selector('#metro[aria-pressed=true]')
     page.click("#metro")
@@ -95,15 +97,15 @@ def stage(page, base):
     page.wait_for_function("app.state.song_time === 48")
     page.click("#toStart")
     page.wait_for_function("app.state.song_time === 0")
-    check(page, "studio")
+    check(page, "song-list")
     page.click("#tabMix")
     assert page.locator(".ch-strip").first.locator(".h-bar-top span:first-child").all_inner_texts() == ["Reverb", "Delay"]
     check(page, "mixer-sends")
     # The band view below shows the notes of the section at the playhead, so go back to it.
     page.evaluate("perform({type: 'jumpLocator', index: 2})")
     page.wait_for_function("app.state.song_time === 48")
-    page.click("#tabStudio")
-    check(page, "deck")
+    song_tab(page)
+    check(page, "song-record")
     mixer(page)
     sliders(page)
     page.click("#cfgBtn")
@@ -135,7 +137,7 @@ BAR = """() => { const bar = $('takeBar').getBoundingClientRect(), bad = [];
 
 
 def bar_everywhere(page, name):
-    for tab in ("#tabPerform", "#tabMix", "#tabSetlist", "#tabStudio"):
+    for tab in ("#tabPerform", "#tabMix", "#tabSetlist", "#tabSong"):
         page.click(tab)
         for width, height in SIZES:
             check(page, f"{name}-{tab[4:].lower()}-{width}x{height}", width, height)
@@ -160,20 +162,29 @@ def tap(page, selector):
     page.click(selector)
 
 
+def song_tab(page):
+    """The list of the Song tab with the recording options open."""
+    page.click("#tabSong")
+    if page.locator("#songBack").is_visible():
+        page.click("#songBack")
+    if page.locator("#recPanel").is_hidden():
+        page.click("#planLine")
+
+
 def takes(page):
     """Record, Cancel, Stop, Redo, Listen and Keep, and a take that ends by itself."""
-    page.click("#tabStudio")
+    song_tab(page)
     page.select_option("#from", "playhead")
     page.select_option("#bars", "1")
     page.reload()
     page.wait_for_selector(".pad")
-    page.click("#tabStudio")
+    song_tab(page)
     assert [page.input_value("#from"), page.input_value("#bars")] == ["playhead", "1"], "Settings were forgotten."
     page.select_option("#from", "start")
     help_text = page.locator("#takeHelp").inner_text()
     assert "bars 1 to 32. Stops by itself." in help_text.replace("Bars", "bars"), help_text
     for width, height in ((740, 300), (844, 390), (320, 568)):
-        check(page, f"studio-{width}x{height}", width, height)
+        check(page, f"record-{width}x{height}", width, height)
         for select in ("#from", "#bars"):
             box = page.locator(select).bounding_box()
             assert box["height"] >= 40 and box["y"] + box["height"] <= height, f"{select} is cut off at {height}"
@@ -326,6 +337,128 @@ def mixer(page):
     page.click("#tabPerform")
     page.click("#tabMix")
     assert not page.locator(".macros-pane").count(), "Parameters came back by themselves."
+
+
+# Targets a finger can miss, and words that are cut off.
+SMALL = """Array.from(document.querySelectorAll('.song button, .song input, .song a, .next button'))
+    .filter(e => { const r = e.getBoundingClientRect(); return r.width && (r.height < 40 || r.width < 40); })
+    .map(e => e.id || e.textContent)"""
+# The same rows as tests/test_chords.py writes from chords.py: tonic, mode, root, bass, quality and the three spellings.
+NAMES = """rows => rows.flatMap(r => ['Pro', 'Clean', 'Nashville'].map((style, i) => {
+    const got = Song.name(r[2], r[3], r[4], r[0], r[1], style);
+    return got === r[5 + i] ? '' : r.slice(0, 5).join(' ') + ' ' + style + ': ' + got + ', not ' + r[5 + i];
+})).filter(Boolean)"""
+# Clock events on a clock that the test moves. A beat is 500 ms.
+CLOCK = """() => { const real = performance.now; let t = 10000; performance.now = () => t;
+    const sample = (beat, sent, playing) => Clock.sample({song_time: beat, tempo: 120, is_playing: playing, sent: sent, age: 0});
+    const out = [];
+    Clock.reset();
+    sample(8, 1000, true); t += 500; out.push(Clock.read());
+    sample(8.8, 1500, true); out.push(Clock.read());  // A little old: never a step back.
+    t += 5000; out.push(Clock.read());  // Silence: the position stops.
+    sample(3, 7000, false); out.push(Clock.read());
+    performance.now = real; Clock.reset();
+    return out; }"""
+
+
+def look(page, name):
+    for width, height in ((390, 844), (320, 568), (844, 390), (1050, 640)):
+        check(page, f"{name}-{width}x{height}", width, height)
+        small = page.evaluate(SMALL)
+        assert not small, f"{name} {width}x{height}: too small to tap: {small}"
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.evaluate("applyTheme('light')")
+    check(page, f"{name}-light")
+    page.evaluate("applyTheme('dark')")
+
+
+def songs(browser, base):
+    """The Song tab: list, chart, what a player reads, the band's page and the news a phone must survive."""
+    server.rig.perform({"type": "stop"})
+    page = browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True)
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+    page.wait_for_selector(".pad")
+    assert page.locator(".rail .tab").all_inner_texts() == ["Stage", "Mixer", "Setlist", "Song"]
+    rows = json.loads((Path(__file__).parent / "chord_names.json").read_text(encoding="utf-8"))
+    wrong = page.evaluate(NAMES, rows)
+    assert not wrong, f"{len(wrong)} chord names differ from chords.py, for example {wrong[:3]}"
+    read = page.evaluate(CLOCK)
+    assert read[0] == 9 and read[1] >= read[0] and read[2] < 11 and read[3] == 3, f"The clock read {read}"
+
+    page.click("#tabSong")
+    page.wait_for_selector(".pick")
+    look(page, "songs")
+    # What is typed stays when news arrives.
+    page.fill("#songInput", "north")
+    server.rig.songs.do({"do": "check"})
+    server.rig._schedule_broadcast()
+    page.wait_for_timeout(300)
+    assert page.evaluate("[document.activeElement.id, $('songInput').value]") == ["songInput", "north"]
+    page.fill("#songInput", "")
+
+    page.click('.pick[data-value="i_6"]')  # A long title and long chord names.
+    page.wait_for_selector(".map .bar")
+    look(page, "chart")
+    cut = """Array.from(document.querySelectorAll('#nowChord, #nextChord, .map .bar .in'))
+        .filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth).map(e => e.textContent)"""
+    assert not page.evaluate(cut), f"Chord names are cut off: {page.evaluate(cut)}"
+    before = page.locator("#nowChord").bounding_box()
+    band = browser.new_page(viewport={"width": 390, "height": 844})
+    band.set_default_timeout(5000)
+    band.goto(base + "/band")
+    band.wait_for_selector("#bandChart .map .bar")
+
+    # The keyboards' transpose moves what the player reads, never what the band reads.
+    concert = page.locator("#bar1 .in").inner_text()
+    page.click("#tShift")
+    page.click('[data-act="match"]')
+    page.click("#tShift")
+    for _ in range(2):
+        server.rig.perform({"type": "transpose", "step": 1})
+    page.wait_for_function("app.state.transpose === 2")
+    page.wait_for_function("$('tShift').textContent.includes('Play in Bb')")
+    assert page.locator("#bar1 .in").inner_text() != concert
+    assert band.locator("#bar1 .in").inner_text() == concert, "The band reads the keyboards' transpose."
+    for _ in range(2):
+        server.rig.perform({"type": "transpose", "step": -1})
+    page.wait_for_function("app.state.transpose === 0")
+
+    page.click("#play")
+    page.wait_for_function("$('songState').textContent === 'Playing'")
+    band.wait_for_function("document.getElementById('songState').textContent === 'Playing'")
+    now = page.locator("#nowChord").bounding_box()
+    assert (now["x"], now["y"], now["height"]) == (before["x"], before["y"], before["height"]), "The chord moved."
+    page.locator("#bar5").click()
+    assert "Jump?" in page.locator("#bar5").inner_text(), "One tap jumped while playing."
+    page.click("#play")
+    page.wait_for_function("$('songState').textContent === 'Ready in Live'")
+
+    page.evaluate("Song.link(false)")
+    assert page.inner_text("#songState").startswith("Reconnecting")
+    assert page.locator(".map .bar").count(), "A lost link erased the chart."
+    page.evaluate("Song.link(true)")
+
+    # A phone without the live stream asks again and again, and still follows.
+    old = browser.new_context(viewport={"width": 390, "height": 844}).new_page()
+    old.set_default_timeout(8000)
+    old.add_init_script("window.EventSource = undefined")
+    old.goto(base + "/band")
+    old.wait_for_selector("#bandChart .map .bar")
+    old.close()
+
+    # Pages that changed on the PC reload, but not while something is typed.
+    page.click("#songBack")
+    page.focus("#songInput")
+    assert page.evaluate("stale('new')") is False
+    page.evaluate("document.activeElement.blur()")
+    assert page.evaluate("stale('new')") is True
+
+    server.rig.songs.do({"do": "close"})
+    server.rig._schedule_broadcast()
+    band.wait_for_selector("#cues", state="visible")  # No song: the locators again.
+    band.close()
+    page.close()
 
 
 def late_answer(browser, base):
@@ -533,6 +666,8 @@ def stream(browser):
         }"""
         deadline = time.monotonic() + 5
         while page.evaluate(differs):
+            if time.monotonic() >= deadline:
+                print(page.evaluate("fetch('/api/state').then(r => r.json()).then(s => [s.song_time, app.state.song_time, s.is_playing])"))
             assert time.monotonic() < deadline, f"The page differs from the PC in {page.evaluate(differs)}"
             page.wait_for_timeout(50)
 
@@ -560,7 +695,7 @@ def stream(browser):
             connectSSE(); }""")
         page.wait_for_function("app.sseOk")
         asked = []
-        page.on("request", lambda r: asked.append(r.url) if r.url.endswith("/api/state") and r.resource_type == "fetch"
+        page.on("request", lambda r: asked.append(r.url) if r.url.endswith("/api/state?songs=1") and r.resource_type == "fetch"
                 else None)
         page.evaluate("perform({type: 'selectPatch', track: 1})")
         page.wait_for_timeout(300)
@@ -616,6 +751,7 @@ def main():
         dead_link(browser, port, server.http_srv.pairing)
         pairing(page, base)
         stream(browser)
+        songs(browser, base)
         assert not errors, errors
         browser.close()
     print("UI check passed.")
