@@ -75,6 +75,7 @@ def stage(page, base):
     page.click("#tabSetlist")
     page.locator(".jump").nth(2).click()
     page.wait_for_function("app.state.song_time === 48")
+    page.wait_for_function("document.querySelectorAll('.cue-row')[2].classList.contains('current')")  # Drawn a little later.
     page.locator(".cue-row.current button").nth(1).click()
     page.fill("#chart", "Dm7   G7   Cmaj7")
     page.click("#saveNotes")
