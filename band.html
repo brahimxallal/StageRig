@@ -8,103 +8,175 @@
 <link rel="stylesheet" href="/fonts/fonts.css">
 <link rel="icon" href="/icon.svg">
 <style>
-* {box-sizing:border-box}
-body {margin:0; background:#111214; color:#f3f2ee; font:600 18px "Space Grotesk",sans-serif; min-height:100vh; min-height:100dvh; display:flex; flex-direction:column}
-header,footer {display:flex; gap:16px; justify-content:space-between; align-items:center; background:#181a1d; padding:20px; flex-wrap:wrap}
-#time {font:500 16px "IBM Plex Mono",monospace}
-main {margin:auto 0; padding:6vw; overflow-wrap:anywhere}
-#now {font-size:clamp(48px,11vw,160px); line-height:1.05; letter-spacing:-.05em; margin:0}
-#notes {font-size:clamp(26px,5vw,72px); margin-top:24px; white-space:pre-wrap; color:#f5b700}
-#next {font-size:clamp(20px,3vw,40px); overflow-wrap:anywhere}
-#beats {display:flex; gap:8px; background:#111214}
-#beats span {flex:1; height:12px; background:#373b42}
-#beats .on {background:#f5b700}
-#wakeHint {margin:0; padding:10px 20px; background:#f5b700; color:#111214; font-size:16px; text-align:center}
-#status,footer span {color:#b6bcc6}
-button {background:none; color:inherit; font:inherit; padding:8px; border:1px solid #626871; min-height:44px}
-@media(prefers-reduced-motion:reduce){#beats{display:none}}
+html { --canvas:#111214; --surface:#181A1D; --surface-active:#22252A; --hairline:#2D3138; --ink-1:#F3F2EE; --ink-2:#A6ACB5; --accent:#F5B700; --accent-ink:#111214; --kill:#C62828; color-scheme:dark }
+html[data-theme=light] { --canvas:#E6E4DE; --surface:#F2F0EB; --surface-active:#FFFFFF; --hairline:#C8C4BA; --ink-1:#141517; --ink-2:#52514C; --accent:#C23E0A; --accent-ink:#FFFFFF; color-scheme:light }
+:root { --font-ui:"Space Grotesk",-apple-system,"Segoe UI",sans-serif; --font-mono:"IBM Plex Mono",ui-monospace,Consolas,monospace }
+* { box-sizing:border-box; -webkit-tap-highlight-color:transparent }
+html,body { margin:0; height:100% }
+body { display:flex; flex-direction:column; height:100vh; height:100dvh; overflow:hidden; background:var(--canvas); color:var(--ink-1); font:600 16px/1.4 var(--font-ui); padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left) }
+[hidden] { display:none !important }
+#bandChart { flex:1; min-height:0; display:flex }
+#cues { flex:1; min-height:0; display:flex; flex-direction:column }
+header,footer { display:flex; gap:16px; justify-content:space-between; align-items:center; flex-wrap:wrap; background:var(--surface); padding:12px 16px }
+#time { font:500 16px var(--font-mono) }
+main { flex:1; min-height:0; overflow-y:auto; display:flex; flex-direction:column; justify-content:center; padding:16px 6vw; overflow-wrap:anywhere }
+#now { font-size:clamp(44px,11vw,160px); line-height:1.05; letter-spacing:-.05em; margin:0 }
+#notes { font-size:clamp(24px,5vw,72px); margin-top:24px; white-space:pre-wrap; color:var(--accent) }
+#status,footer span { color:var(--ink-2) }
+#next { font-size:clamp(20px,3vw,40px); overflow-wrap:anywhere }
+#dots { display:flex; gap:8px }
+#dots span { flex:1; height:12px; background:var(--hairline) }
+#dots .on { background:var(--accent) }
+button { background:none; color:inherit; font:inherit; padding:8px; border:1px solid var(--hairline); min-height:44px; min-width:44px }
+button:focus-visible { outline:3px solid currentColor; outline-offset:-4px }
+#wakeHint { margin:0; padding:12px 16px; background:var(--accent); color:var(--accent-ink); text-align:center }
+@media (prefers-reduced-motion:reduce) { #dots { display:none } }
 </style>
 <link rel="stylesheet" href="/song.css">
 </head>
 <body>
-<header><div>StageRig / Band view</div><span id="time"></span><button id="toggle" aria-pressed="true">Beat on</button></header>
-<div id="beats" aria-hidden="true"></div>
 <div id="bandChart" hidden></div>
-<main><p id="status" role="status">Connecting…</p><h1 id="now">Waiting for Live</h1><div id="notes"></div></main>
-<footer><span>Up next</span><strong id="next">—</strong></footer>
+<div id="cues">
+  <header><span>StageRig band view</span><span id="time"></span><button id="toggle" type="button" aria-pressed="true">Beat on</button></header>
+  <div id="dots" aria-hidden="true"></div>
+  <main><p id="status" role="status">Connecting…</p><h1 id="now">Waiting for Live</h1><div id="notes"></div></main>
+  <footer><span>Up next</span><strong id="next">–</strong></footer>
+</div>
 <p id="wakeHint" hidden>Tap once to keep this screen on</p>
 <script src="/song.js"></script>
 <script src="/awake.js"></script>
 <script>
 var el = function(id) { return document.getElementById(id); };
-var beat = 0, sampled = 0, state, pulse = true;
+var app = {state: {connected: false}, linkDown: false};
 var slow = {rev: ''};  // Locators, notes and their order. The PC sends them again only when they change.
-var media = matchMedia('(prefers-reduced-motion: reduce)');
-el('toggle').hidden = media.matches;
+var stream = null, live = false, heard = Date.now(), timer = null, pulse = true;
+try { document.documentElement.setAttribute('data-theme', localStorage.getItem('stagerig_theme') || 'dark'); } catch (e) {}
+
+// A stalled network neither answers nor fails, so every request gets a time limit.
+function request(url, options, ms) {
+  var ctl = window.AbortController ? new AbortController() : null;
+  var limit = setTimeout(function() { if (ctl) ctl.abort(); }, ms || 4000);
+  return fetch(url, ctl ? {cache: 'no-store', signal: ctl.signal} : {cache: 'no-store'}).then(function(r) {
+    clearTimeout(limit);
+    if (r.status === 403) location.reload();  // Pairing was reset.
+    return r.json();
+  });
+}
+
+el('toggle').hidden = matchMedia('(prefers-reduced-motion: reduce)').matches;
 el('toggle').onclick = function() {
   pulse = !pulse;
   this.textContent = pulse ? 'Beat on' : 'Beat off';
-  this.setAttribute('aria-pressed',String(pulse));
+  this.setAttribute('aria-pressed', String(pulse));
 };
 // Plain http pages may only keep the screen on after a tap.
 keepAwake(true);
 el('wakeHint').hidden = 'wakeLock' in navigator;
 document.addEventListener('click', function() { el('wakeHint').hidden = true; });
+Song.mount(el('bandChart'), true);
+
+function setText(id, text) { if (el(id).textContent !== text) el(id).textContent = text; }
 function render() {
-  if (!state || state.active_song) return;
-  var cues = state.locators || [], timeline = state.song_time;
-  if (state.is_playing) timeline += (performance.now() - sampled) * state.tempo / 60000;
-  var current = cues.filter(function(c) { return c.time <= timeline; }).pop();
-  function key(c) { return JSON.stringify([c.name,c.time]); }
+  var chart = Song.onChart(), state = app.state;
+  el('bandChart').hidden = !chart;
+  el('cues').hidden = chart;
+  if (chart || app.linkDown || !state.connected) {
+    if (!chart) {
+      setText('status', 'Offline');
+      setText('now', app.linkDown ? 'Reconnecting…' : 'Waiting for Live');
+      ['notes', 'time', 'dots', 'next'].forEach(function(id) { setText(id, ''); });
+    }
+    return;
+  }
+  var cues = state.locators || [], beat = Clock.read();
+  var current = cues.filter(function(c) { return c.time <= beat; }).pop();
+  function key(c) { return JSON.stringify([c.name, c.time]); }
   var order = state.order || [];
   function rank(c) { var i = order.indexOf(key(c)); return i < 0 ? order.length + cues.indexOf(c) : i; }
-  var list = cues.slice().sort(function(a,b) { return rank(a)-rank(b); });
-  var next = list[list.indexOf(current)+1];
-  el('now').textContent = current ? current.name : (cues.length ? 'Count in' : 'Waiting for locators');
-  el('notes').textContent = current && state.notes[key(current)] || '';
-  el('next').textContent = next ? next.name : '—';
-  el('time').textContent = (state.key ? state.key + '   /   ' : '') + state.tempo + ' BPM';
-  el('status').textContent = (state.demo ? 'Demo   /   ' : '') + (state.is_playing ? 'Playing' : 'Stopped');
-  var dots = el('beats'), n = Math.min(32, Math.max(1, Math.round(state.beats_per_bar || 4)));
+  var list = cues.slice().sort(function(a, b) { return rank(a) - rank(b); });
+  var next = list[list.indexOf(current) + 1];
+  setText('now', current ? current.name : cues.length ? 'Count in' : 'Waiting for locators');
+  setText('notes', current && state.notes[key(current)] || '');
+  setText('next', next ? next.name : '–');
+  setText('time', (state.key ? state.key + '   /   ' : '') + state.tempo + ' BPM');
+  setText('status', (state.demo ? 'Demo   /   ' : '') + (Clock.playing() ? 'Playing' : 'Stopped'));
+  var dots = el('dots'), n = Math.min(32, Math.max(1, Math.round(state.beats_per_bar || 4)));
   if (dots.children.length !== n) {
     dots.innerHTML = '';
-    for (var i=0;i<n;i++) dots.appendChild(document.createElement('span'));
+    for (var i = 0; i < n; i++) dots.appendChild(document.createElement('span'));
   }
-  beat = Math.floor(timeline) % n;
-  for (var j=0;j<n;j++) dots.children[j].className = state.is_playing && pulse && j === beat ? 'on' : '';
+  for (var j = 0; j < n; j++) dots.children[j].className = Clock.playing() && pulse && j === Math.floor(beat) % n ? 'on' : '';
 }
-function refresh() {
-  var ctl = window.AbortController ? new AbortController() : null;
-  var limit = setTimeout(function() { if (ctl) ctl.abort(); }, 4000);
-  var req = fetch('/api/band?rev=' + slow.rev, ctl ? {cache:'no-store', signal:ctl.signal} : {cache:'no-store'});
-  req.then(function(r) { if (r.status === 403) location.reload(); if (!r.ok) throw Error('Pair this phone again'); return r.json(); }).then(function(data) {
-    if (data.locators) slow = {rev:data.rev, locators:data.locators, notes:data.notes, order:data.order};
-    Object.assign(data, slow);
-    if (!data.connected) throw Error('Waiting for Live');
-    if (!state || !data.is_playing || state.song_time !== data.song_time) sampled = performance.now();
-    state = data;
-    var song=data.active_song;
-    el('bandChart').hidden=!song;
-    ['main','footer','#beats','#toggle'].forEach(function(sel){document.querySelector(sel).style.display=song?'none':'';});
-    if(song){
-      if(!el('songChart'))Song.mount(el('bandChart'),true);
-      data.transpose=song.transpose;
-      Song.clock(data);
-      Song.show(song);
-      el('time').textContent=data.tempo+' BPM';
-    }
-    render();
-  }).catch(function(e) {
-    state = null;
-    el('bandChart').hidden=true;
-    document.querySelector('main').style.display='';
-    el('status').textContent = 'Offline';
-    el('now').textContent = e instanceof TypeError || e.name === 'AbortError' ? 'Reconnecting…' : e.message;
-    ['notes','time','beats','next'].forEach(function(id) { el(id).textContent = ''; });
-  }).then(function() { clearTimeout(limit); setTimeout(refresh, document.hidden ? 2000 : 200); });
+
+function sample(d) {
+  var was = Clock.playing();
+  Clock.sample(d);
+  if (was !== Clock.playing()) Song.transport();
 }
-refresh();
-setInterval(function() { if (state && state.is_playing && !document.hidden) render(); }, 50);
+function apply(view, polled) {
+  heard = Date.now();
+  if (view.locators) slow = {rev: view.rev, locators: view.locators, notes: view.notes, order: view.order};
+  Object.assign(view, slow);
+  var moved = view.is_playing !== app.state.is_playing || view.tempo !== app.state.tempo;
+  app.state = view;
+  if (polled || moved) sample(view);
+  if (view.song) Song.now(view.song);
+  if (app.linkDown) { app.linkDown = false; Song.link(true); }
+  render();
+}
+function lost() {
+  if (!app.linkDown) { app.linkDown = true; Song.link(false); }
+  render();
+}
+
+// Without the live stream the page asks again and again.
+function poll() {
+  clearTimeout(timer);
+  if (live) return;
+  request('/api/band?rev=' + slow.rev).then(function(view) {
+    if (!live) apply(view, true);
+  }).catch(lost).then(function() { timer = setTimeout(poll, document.hidden ? 2000 : 500); });
+}
+function connect() {
+  if (stream) stream.close();
+  stream = null;
+  live = false;
+  heard = Date.now();
+  if (!window.EventSource) return poll();
+  Clock.reset();
+  var source = stream = new EventSource('/api/band/events');
+  function on(name, fn) {
+    source.addEventListener(name, function(event) {
+      if (source !== stream) return;
+      heard = Date.now();
+      live = true;
+      if (app.linkDown) { app.linkDown = false; Song.link(true); }
+      fn(JSON.parse(event.data));
+    });
+  }
+  on('band', function(view) { apply(view, false); });
+  on('clock', sample);
+  on('song', function(song) { Song.now(song); render(); });
+  on('ping', function() {});
+  source.onerror = function() {
+    if (source !== stream) return;
+    live = false;
+    lost();
+    poll();
+  };
+  poll();  // Until the first event, and for a PC that has no stream.
+}
+// A phone that walks out of range gets no error, only silence.
+setInterval(function() {
+  if (!document.hidden && live && Date.now() - heard > 8000) { lost(); connect(); }
+}, 1000);
+document.addEventListener('visibilitychange', function() {
+  if (document.visibilityState === 'visible') connect();
+  else if (stream) { stream.close(); stream = null; live = false; }
+});
+window.addEventListener('online', connect);
+setInterval(function() { if (!document.hidden) render(); }, 100);
+connect();
 </script>
 </body>
 </html>
