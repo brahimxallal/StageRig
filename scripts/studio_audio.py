@@ -1,244 +1,219 @@
-"""Local DirectML and CPU inference. Only the separately installed Cover Studio runs this script."""
+"""Networks, separated instruments and FFmpeg for the song worker. Runs only in the separately installed add-on.
+
+python studio_audio.py probe    does DirectML start on this graphics card
+python studio_audio.py check    is everything there that a song needs
+"""
 
 import os
-import json
 from pathlib import Path
+import subprocess
 import sys
-import wave
+import threading
 
-sys.path.insert(0,str(Path(__file__).resolve().parent.parent))
+# The embedded Python knows neither folder. They come last, so nothing in them can hide a real package.
+sys.path += [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent)]
+# ruff: noqa: E402
 import numpy as np
-from studio_device import device, save_device
-
 
 RATE = 44100
 STEMS = ("drums", "bass", "other", "vocals", "guitar", "keys")
+BEATS = ("logmel.onnx", "beat_this_small0.onnx")
+SEPARATOR = "htdemucs_6s_fp16weights.onnx"
+TOOLS = Path(sys.executable).parent
+SIZE = 343980  # Fixed input of the separation network.
+OVERLAP = SIZE // 4
 
 
 class Trouble(Exception):
-    """A reason the player can understand. The text is one of the codes of the host."""
+    """A known reason why something can't be done. The code leads to the sentence for the player."""
+
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
 
 
-_warm = {}
-
-
-TOOLS=Path(sys.executable).parent
-
-
-def session_for(name,gpu):
+def session_for(name, gpu, threads=2):
     import onnxruntime as ort
-    options=ort.SessionOptions()
-    options.intra_op_num_threads=min(4,max(2,(os.cpu_count() or 2)//2))
-    options.inter_op_num_threads=1
-    options.enable_mem_pattern=False
-    options.execution_mode=ort.ExecutionMode.ORT_SEQUENTIAL
-    providers=["CPUExecutionProvider"]
-    if gpu:
-        providers.insert(0,"DmlExecutionProvider")
-    session=ort.InferenceSession(str(TOOLS/name),options,providers=providers)
+
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = threads
+    options.inter_op_num_threads = 1
+    options.enable_mem_pattern = False
+    options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    providers = ["DmlExecutionProvider"] * gpu + ["CPUExecutionProvider"]
+    session = ort.InferenceSession(str(TOOLS / name), options, providers=providers)
     session.disable_fallback()
-    if gpu and session.get_providers()[0]!="DmlExecutionProvider":
+    if gpu and session.get_providers()[0] != "DmlExecutionProvider":
         raise RuntimeError("DirectML unavailable")
     return session
 
 
-def release_models():
-    import gc
-    _warm.clear()
-    gc.collect()
+class Networks:
+    """Loaded networks. `networks(name)` runs like a session, but a long run can be stopped in the middle."""
+
+    def __init__(self, provider="cpu", threads=2):
+        self.gpu, self.threads = provider == "dml", threads
+        self.gentle = False  # Live is playing: one thread, and the graphics card belongs to Live.
+        self._loaded, self._lock, self._run = {}, threading.Lock(), None
+
+    def load(self, name):
+        gpu = self.gpu and not self.gentle
+        key = name, gpu, 1 if self.gentle else self.threads
+        with self._lock:
+            if key not in self._loaded:
+                try:
+                    self._loaded[key] = session_for(*key)
+                except Exception:
+                    raise Trouble("gpu" if gpu else "failed") from None
+            return self._loaded[key], gpu
+
+    def __call__(self, name, wait=lambda: None):
+        """`wait` is asked before every run and again after a stop. It raises if the job has ended."""
+        return _Network(self, name, wait)
+
+    def stop(self):
+        """End the present run. It starts again as soon as its `wait` returns."""
+        run = self._run
+        if run is not None:
+            run.terminate = True
+
+    def forget(self):
+        """Give the memory back. The separation needs most of it."""
+        with self._lock:
+            self._loaded.clear()
 
 
-class GPUModel:
-    def __init__(self,name):
-        self.session=session_for(name,True)
+class _Network:
+    def __init__(self, networks, name, wait):
+        self.networks, self.name, self.wait = networks, name, wait
 
-    def get_providers(self):
-        return self.session.get_providers()
+    def run(self, outputs, feed):
+        import onnxruntime as ort
 
-    def run(self,*args):
-        try:
-            return self.session.run(*args)
-        except Exception:
-            gpu_failed()
-
-
-def gpu_failed():
-    # Discard the entire driver context. The supervisor replays once on CPU.
-    save_device(TOOLS,"cpu","DirectML inference failed")
-    os._exit(71)
-
-
-def model(name):
-    if name in _warm:
-        return _warm[name]
-    if device(TOOLS)["provider"]=="dml":
-        try:
-            session=GPUModel(name)
-        except Exception:
-            gpu_failed()
-    else:
-        session=session_for(name,False)
-    if name in ("logmel.onnx","beat_this_small0.onnx"):
-        _warm[name]=session
-    return session
+        while True:
+            options = self.networks._run = ort.RunOptions()
+            self.wait()
+            session, gpu = self.networks.load(self.name)
+            try:
+                return session.run(outputs, feed, options)
+            except Exception:
+                if not options.terminate:
+                    raise Trouble("gpu" if gpu else "failed") from None
+            finally:
+                self.networks._run = None
 
 
-def peaks(logits):
-    # The Beat This! export predicts 50 frames/s. Keep local peaks within +/- 3 frames.
-    frames = logits.ravel()
-    windows = np.lib.stride_tricks.sliding_window_view(np.pad(frames, 3), 7)
-    return np.flatnonzero((frames > 0) & (windows.argmax(axis=1) == 3))
-
-
-def refine(samples, frame):
-    """Find a clear attack near the 20 ms prediction without chasing other beats."""
-    center = frame * RATE // 50
-    radius, width = RATE // 40, RATE // 200
-    start = max(0, center - radius - width)
-    region = samples.reshape(-1, 2)[start:center + radius + width]
-    if len(region) <= 2 * width:
-        return frame / 50
-    level = np.abs(region.astype(np.float32)).max(axis=1)
-    total = np.concatenate(([0], np.cumsum(level)))
-    energy = total[width:] - total[:-width]
-    index = int(np.argmax(energy[width:] - energy[:-width]))
-    before, after = energy[index], energy[index + width]
-    if after < 2 * before or after < 10 * width:
-        return frame / 50
-    # A clean preceding silence gives an exact onset even if the transient ramps up.
-    if not np.any(level[index:index + width // 2]):
-        audible = np.flatnonzero(level[index:index + 2 * width])
-        return (start + index + int(audible[0])) / RATE
-    return (start + index + width) / RATE
-
-
-def estimate(source):
-    with wave.open(source, "rb") as audio:
-        data = np.frombuffer(audio.readframes(RATE * 60), "<i2")
-    # Stereo 44.1 kHz to mono 22.05 kHz.
-    mono = data[:data.size // 4 * 4].reshape(-1, 4).mean(axis=1, dtype=np.float32) / 32768
-    if len(mono) < 22050:
-        return None, None
-    mel = model("logmel.onnx").run(None, {"audio": mono[None]})[0]
-    tracker = model("beat_this_small0.onnx")
-    chunks = []
-    for start in range(0, len(mel), 1500):
-        block = mel[start:start + 1500]
-        if len(block) < 50:
-            break
-        chunks.append(tracker.run(None, {"mel": block[None]}))
-    beats, downs = (peaks(np.concatenate(group, axis=1)) for group in zip(*chunks))
-    if len(beats) < 5:
-        return None, None
-    # Use several beats per estimate to reduce frame quantization noise.
-    width = min(16, len(beats) // 2)
-    spans = beats[width:] - beats[:-width]
-    bpm = round(float(3000 * width / np.median(spans)), 1)
-    if not len(downs):
-        return bpm, None
-    first = int(beats[np.abs(beats - downs[0]).argmin()])
-    return bpm, refine(data, first)
-
-
-def suggest_sections(source, bpm, downbeat):
-    """Compare four-bar phrases in the original mix, before muting instruments."""
-    bar = RATE * 240 / bpm
-    start = round(downbeat * RATE)
-    window = np.hanning(2048)
-    bands = np.unique(np.geomspace(2, 900, 36).astype(int))
-    features = []
-    with wave.open(source, "rb") as audio:
-        bars = int((audio.getnframes() - start) / bar)
-        if bars < 8:
-            return []
-        audio.setpos(start)
-        for i in range(bars):
-            count = round(bar * (i + 1)) - round(bar * i)
-            data = np.frombuffer(audio.readframes(count), "<i2")
-            mono = data.reshape(-1, 2).mean(axis=1)
-            offsets = np.linspace(0, len(mono) - len(window), 32, dtype=int)
-            frames = np.lib.stride_tricks.sliding_window_view(mono, len(window))[offsets]
-            spectrum = np.abs(np.fft.rfft(frames * window)).mean(axis=0)
-            profile = np.sqrt(np.add.reduceat(spectrum, bands))
-            features.append(profile / max(1, np.linalg.norm(profile)))
-    features = np.asarray(features)
-
-    # Reward differences between phrases and discount variation within each phrase.
-    scores = np.zeros(bars)
-    for i in range(4, bars - 3):
-        left, right = features[i - 4:i], features[i:i + 4]
-        difference = np.sum((left.mean(axis=0) - right.mean(axis=0)) ** 2)
-        scores[i] = difference - 0.5 * (left.var(axis=0).sum() + right.var(axis=0).sum())
-    boundaries = [0]
-    for index in np.argsort(-scores):
-        if scores[index] < 0.12 or len(boundaries) == 16:
-            break
-        if all(abs(index - other) >= 4 for other in boundaries):
-            boundaries.append(int(index))
-    if len(boundaries) == 1:
-        return []
-
-    # Give recurring material the same letter. Do not infer semantic roles from timbre.
-    boundaries.sort()
-    groups, suggestions = [], []
-    for begin, end in zip(boundaries, boundaries[1:] + [bars]):
-        phrase = features[begin:end].mean(axis=0)
-        group = next((i for i, ref in enumerate(groups)
-                      if np.sum((phrase - ref) ** 2) < 0.08), len(groups))
-        if group == len(groups):
-            groups.append(phrase)
-        name = "Section " + chr(ord("A") + group)
-        # Beat zero is the start of the count-in, so the first source bar starts at 4.
-        suggestions.append({"name": name, "time": (begin + 1) * 4})
-    return suggestions
-
-
-def separate(source, muted):
-    """Blend overlapping HTDemucs windows, keeping memory independent of song length."""
-    session = model("htdemucs_6s_fp16weights.onnx")
-    keep = [i for i, name in enumerate(STEMS) if name not in muted]
-    size = 343980  # Fixed input of the HTDemucs 6-source ONNX export.
-    overlap = size // 4
-    hop = size - overlap
-    fade = np.linspace(0, 1, overlap, dtype=np.float32)
-    tail = None
-    with wave.open(source, "rb") as audio, wave.open("mix.wav", "wb") as out:
-        out.setparams(audio.getparams())
-        for start in range(0, audio.getnframes(), hop):
-            audio.setpos(start)
-            frames = np.frombuffer(audio.readframes(size), "<i2").reshape(-1, 2)
-            block = np.zeros((1, 2, size), dtype=np.float32)
-            block[0, :, :len(frames)] = frames.T / 32768
-            stems = session.run(["stems"], {"mix": block})[0]
-            mix = stems[0, keep].sum(axis=0)
+def separate(data, path, network, step=lambda percent: None):
+    """Write the six instruments of a recording to `path` as (6, samples, 2). Memory doesn't grow with the song."""
+    part = path.with_name(path.name + ".part")
+    try:
+        stems = np.lib.format.open_memmap(part, mode="w+", dtype="<i2", shape=(6, len(data), 2))
+        fade = np.linspace(0, 1, OVERLAP, dtype="f")
+        tail = None
+        for start in range(0, len(data), SIZE - OVERLAP):
+            step(100 * start / len(data))
+            frames = data[start : start + SIZE]
+            block = np.zeros((1, 2, SIZE), "f")
+            block[0, :, : len(frames)] = frames.T / 32768
+            sound = network.run(["stems"], {"mix": block})[0][0]
             if tail is not None:
-                mix[:, :overlap] = mix[:, :overlap] * fade + tail * (1 - fade)
-            last = start + len(frames) == audio.getnframes()
-            samples = mix[:, :len(frames) if last else hop]
-            out.writeframes((np.clip(samples.T, -1, 1) * 32767).astype("<i2").tobytes())
-            if last:
+                sound[:, :, :OVERLAP] = sound[:, :, :OVERLAP] * fade + tail * (1 - fade)
+            end = min(start + SIZE, len(data))
+            stems[:, start:end] = _short(sound[:, :, : end - start] * 32767).transpose(0, 2, 1)
+            if end == len(data):
                 break
-            tail = mix[:, hop:].copy()
+            tail = sound[:, :, SIZE - OVERLAP :].copy()
+        stems.flush()
+        del stems  # Windows can't rename a file that is still mapped.
+        part.replace(path)
+    finally:
+        part.unlink(missing_ok=True)
+
+
+def _short(x):
+    return np.clip(np.rint(x), -32768, 32767).astype("<i2")
+
+
+class Mix:
+    """Some of the separated instruments together. Slices like a recording and reads only what is asked for."""
+
+    def __init__(self, stems, names):
+        self.stems, self.rows = stems, [STEMS.index(name) for name in names]
+
+    def __len__(self):
+        return self.stems.shape[1]
+
+    def __getitem__(self, part):
+        return _short(sum(self.stems[row, part].astype(np.int32) for row in self.rows))
+
+
+def ffmpeg(options, blocks, check=lambda: None):
+    """Run FFmpeg on an iterable of bytes and yield its output as 16-bit stereo. `check` may raise to end it."""
+    name = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
+    program = TOOLS / name if (TOOLS / name).exists() else name
+    process = subprocess.Popen(
+        [program, "-v", "error", "-protocol_whitelist", "pipe", *options, "-f", "s16le", "-ac", "2", "-ar", str(RATE), "pipe:1"],
+        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+
+    def feed():
+        try:
+            with process.stdin:
+                for block in blocks:
+                    process.stdin.write(block)
+        except (OSError, ValueError):
+            pass  # It ended early. The exit code tells.
+
+    writer = threading.Thread(target=feed, daemon=True)
+    writer.start()
+    try:
+        while True:
+            check()
+            sound = process.stdout.read(1 << 18)
+            if not sound:
+                break
+            yield np.frombuffer(sound[: len(sound) // 4 * 4], "<i2").reshape(-1, 2)
+        if process.wait(30):
+            raise Trouble("audio")
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        writer.join(5)
+        process.stdout.close()
+
+
+def pitched(blocks, half_tones, check=lambda: None):
+    """The same music higher or lower. The filter moves everything by a few milliseconds, which is taken back."""
+    raw = ["-f", "s16le", "-ar", str(RATE), "-ac", "2", "-i", "pipe:0", "-af", f"rubberband=pitch={2 ** (half_tones / 12):.9f}"]
+    click = np.rint(12000 * np.exp(-np.arange(300) / 60) * np.sin(np.arange(300) * 0.6)).astype("<i2")
+    test = np.zeros((RATE * 6, 2), "<i2")
+    begins = range(RATE // 2, RATE * 5, RATE // 2)
+    for a in begins:
+        test[a : a + 300] = click[:, None]
+    back = np.concatenate(list(ffmpeg(raw, [test.tobytes()], check)))
+    late = []
+    for a in begins:
+        level = abs(back[a - 3000 : a + 6000, 0].astype(int))
+        late.append(int(np.argmax(level > 0.3 * level.max())) - 3000)
+    late = int(np.median(late))
+    if late < 0:
+        yield np.zeros((-late, 2), "<i2")
+    for block in ffmpeg(raw, (memoryview(b).cast("B") for b in blocks), check):
+        yield block[max(0, late) :]
+        late = max(0, late - len(block))
 
 
 if __name__ == "__main__":
-    mode = sys.argv[1]
-    if mode=="probe":
-        if os.getenv("STAGERIG_FORCE_CPU")=="1":
+    if sys.argv[1:] == ["probe"]:
+        if os.getenv("STAGERIG_FORCE_CPU") == "1":
             sys.exit(1)
-        session=session_for("logmel.onnx",True)
-        mel=session.run(None,{"audio":np.zeros((1,2205),dtype=np.float32)})[0]
+        mel = session_for(BEATS[0], True).run(None, {"audio": np.zeros((1, 2205), "f")})[0]
         if not mel.size or not np.isfinite(mel).all():
             sys.exit(1)
-    elif mode == "check":
-        import yt_dlp
-        _ = yt_dlp.YoutubeDL
-        model("logmel.onnx")
-        model("beat_this_small0.onnx")
-    elif mode == "estimate":
-        Path("beats.json").write_text(json.dumps(estimate("track.wav")), encoding="ascii")
-    elif mode == "sections":
-        sections = suggest_sections("track.wav", float(sys.argv[2]), float(sys.argv[3]))
-        Path("sections.json").write_text(json.dumps(sections), encoding="ascii")
-    elif mode == "separate":
-        separate("track.wav", sys.argv[2:])
+    elif sys.argv[1:] == ["check"]:
+        from yt_dlp import YoutubeDL  # noqa: F401
+
+        for name in BEATS:
+            session_for(name, False)

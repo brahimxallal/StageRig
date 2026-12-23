@@ -11,8 +11,7 @@ Times are seconds in the recording, beats are quarter notes from the start of th
 
 import numpy as np
 
-from chords import QUAL, names, spell
-from studio_audio import RATE, Trouble, model, peaks, refine
+from studio_audio import RATE, Trouble
 
 ANALYSIS, RENDERER = 3, 2
 FPS = 50  # answers of the beat network per second
@@ -358,10 +357,11 @@ def chosen_meter(meter, rate, down):
     return max(rows)[1] if rows else 1.0
 
 
-def find_pulses(beat, bpm=None):
+def find_pulses(beat, bpm=None, step=lambda: None):
     """The best row of pulses and the strength of the best other tempo."""
     rows = []
     for length in pulse_lengths(beat):
+        step()
         pulses = chain(beat, local_length(beat, length))
         if len(pulses) > 7:
             rows.append((explained(beat, pulses), pulses))
@@ -480,14 +480,14 @@ def too_free(lines, bar, bpm):
     return keep
 
 
-def decide(data, heard, wish):
+def decide(data, heard, wish, step=lambda: None):
     """The exact bars of a recording, or Trouble("beat").
 
     `rows` are the bar lines as [beat in the WAV, second in the recording]. Between two rows time is linear.
     """
     beat, down = heard
     begin, end = sounding(data)
-    pulses, strength, other = find_pulses(beat, wish["bpm"])
+    pulses, strength, other = find_pulses(beat, wish["bpm"], step)
     times = exact_times(data, beat, pulses)
     # The network goes on counting through silence.
     keep = (times > begin - 0.06) & (times < end)
@@ -512,15 +512,14 @@ def decide(data, heard, wish):
     known = lines[inside] if inside.sum() > 2 else lines
     bpm, start, off = best_tempo(known, bar, wish["bpm"] and wish["bpm"] * factor)
     if not 20 <= bpm <= 300:
-        return decide(data, heard, dict(wish, factor=1.0))
-    song = dict(meter=meter, bar=bar, bpm=bpm, factor=factor, front=front, begin=begin, end=end)
+        return decide(data, heard, dict(wish, factor=1.0), step)
+    song = dict(meter=meter, bar=bar, bpm=bpm, factor=factor, front=front, lines=lines, end=end)
     song.update(drift=off, lock=False, even=False)
     # Pulses that hardly explain the music are no reason to change its time.
     even = too_free(lines, bar, bpm) if wish["lock"] and (off <= STEADY or strength > WEAK) else None
     beat_at = bar * (1 + np.arange(len(lines)))
     if even is None:
-        # The recording keeps its own time. Its bar lines fall between the lines of Live's grid.
-        song["rows"] = np.stack([bar + (lines - lines[0]) * bpm / 60, lines], axis=1)
+        song = unlocked(dict(song, unsure=[]))
     elif off <= STEADY:
         shift = start - (np.flatnonzero(inside)[0] if inside.sum() > 2 else 0) * bar * 60 / bpm
         song.update(lock=True, even=True, rows=np.stack([beat_at, shift + (beat_at - bar) * 60 / bpm], axis=1))
@@ -691,278 +690,339 @@ def _rise(part, step):
     return np.maximum(0, x[4:] - x[:-4])
 
 
-# --- The old way, until the worker speaks the new messages ---
+# --- Notes ------------------------------------------------------------------
+
+SLOW = RATE // 4  # 11025 Hz is enough for chords.
+SIZE, HOP = 4096, 512  # A window of 371 ms every 46 ms.
+LOW, NOTES = 24, 84  # MIDI C1 to B7
+FINE = 3  # places per half tone on the scale of the spectrum
 
 
-def estimate_full(data):
-    tracker = model("beat_this_small0.onnx")
-    encoder = model("logmel.onnx")
-    step = RATE // 50
-    scores = np.zeros((2, len(data) // step + 1))
-    weights = np.zeros(scores.shape[1])
-    for start in range(0, len(weights), 1350):
-        part = data[start * step : (start + 1500) * step]
-        mono = (
-            part[: len(part) // 2 * 2].reshape(-1, 4).mean(axis=1, dtype=np.float32)
-            / 32768
-        )
-        if len(mono) < 22050:
-            break
-        mel = encoder.run(None, {"audio": mono[None]})[0][:1500]
-        out = np.asarray(tracker.run(None, {"mel": mel[None]})).reshape(2, -1)
-        n = min(len(weights) - start, out.shape[1])
-        w = np.minimum(150, 1 + np.minimum(np.arange(n), np.arange(n)[::-1]))
-        scores[:, start : start + n] += out[:, :n] * w
-        weights[start : start + n] += w
-    beats, downs = map(peaks, scores / np.maximum(weights, 1))
-    if len(beats) < 5:
-        raise ValueError("No pulse")
-    intervals = np.diff(beats)
-    median = np.median(intervals)
-    # Reject duplicates, interpolate missed beats against a local tempo.
-    clean = [beats[0]]
-    for i, b in enumerate(beats[1:]):
-        typical = np.clip(
-            np.median(intervals[max(0, i - 6) : i + 7]), median * 0.75, median * 1.33
-        )
-        gap = b - clean[-1]
-        if gap < 0.55 * typical:
-            continue
-        clean.extend(np.linspace(clean[-1], b, max(1, round(gap / typical)) + 1)[1:])
-    times = np.array([refine(data, round(frame)) for frame in clean])
-    # Kick attacks often precede the network maximum by more than one frame.
-    energy = np.abs(data[:, 0].astype(float))
-    for i, t in enumerate(times):
-        a = max(0, round((t - 0.075) * RATE))
-        x = energy[a : round((t + 0.06) * RATE)]
-        if len(x) > 800:
-            c = np.cumsum(x)
-            diff = c[600:] - 2 * c[300:-300] + c[:-600]
-            peak = int(diff.argmax())
-            if diff[peak] > max(40000, 300 * np.mean(x) * 0.45):
-                times[i] = (a + peak + 300) / RATE
-    while (
-        len(times) > 2
-        and energy[round((times[-1] + 0.07) * RATE) :].max(initial=0) < 20
-    ):
-        times = times[:-1]
-    ix = np.array([np.argmin(abs(np.asarray(clean) - d)) for d in downs], dtype=int)
-    meter = int(np.median(np.diff(ix))) if len(ix) > 2 else 4
-    if meter not in (3, 4, 6):
-        meter = 4
-    start = int(ix[0]) if len(ix) else 0
-    # The network may extrapolate a pulse through a silent count-in.
-    while (
-        start + meter < len(times)
-        and energy[: round((times[start + meter] - 0.04) * RATE)].max(initial=0) < 20
-    ):
-        start += meter
-    times = times[start:]
-    width = min(16, len(times) // 2)
-    if width < 1:
-        raise ValueError("No complete beats")
-    ibi = float(np.median(times[width:] - times[:-width]) / width)
-    bpm = round(60 / ibi, 2)
-    drift = float(max(abs(times - times[0] - np.arange(len(times)) * 60 / bpm)) * 1000)
-    return dict(
-        bpm=bpm,
-        downbeat=float(times[0]),
-        meter=meter,
-        beats=times.tolist(),
-        drift=drift,
+def _slow(data, start, stop):
+    """Samples start to stop of the recording as mono at 11025 Hz, with silence outside of it."""
+    n = np.arange(-31, 32)
+    taps = (np.sinc(0.45 * n) * np.kaiser(63, 7)).astype("f")
+    x = _mono(data, start * 4 - 31, stop * 4 + 31) / 32768
+    return np.lib.stride_tricks.sliding_window_view(x, 63)[::4] @ (taps / taps.sum())
+
+
+def _scale(tuning):
+    """Weights that turn a spectrum into FINE places per half tone, for a band `tuning` half tones above A = 440."""
+    count = (NOTES + 15) * FINE
+    place = np.arange(count)
+    bins = np.arange(1, SIZE // 2 + 1) * SLOW / SIZE
+    where = (69 + 12 * np.log2(bins / 440) - tuning - LOW + 1) * FINE
+    weights = np.maximum(0, 1 - abs(np.concatenate([[-99], where]) - place[:, None]))
+    # The bins of low notes are further apart than the places. There the two nearest ones share the place.
+    middle = 440 * 2 ** ((LOW - 1 + place / FINE + tuning - 69) / 12) * SIZE / SLOW
+    for i in np.flatnonzero(middle * (2 ** (1 / 12 / FINE) - 1) < 1):
+        k = int(middle[i])
+        weights[i] = 0
+        weights[i, k : k + 2] = 1 - (middle[i] - k), middle[i] - k
+    return (weights / np.maximum(weights.sum(1, keepdims=True), 1e-6)).astype("f")
+
+
+def _spectra(data, tuning=0.0, every=1, step=lambda: None):
+    """Spectra on the note scale and the level of every window."""
+    window, weights = np.hanning(SIZE).astype("f"), _scale(tuning).T
+    out, level = [], []
+    starts = np.arange(0, len(data) // 4 + 1, HOP * every) - SIZE // 2
+    for block in np.array_split(starts, len(starts) // 256 + 1):
+        step()
+        sound = _slow(data, block[0], block[-1] + SIZE)
+        frames = np.lib.stride_tricks.sliding_window_view(sound, SIZE)[:: HOP * every]
+        out.append(abs(np.fft.rfft(frames * window)).astype("f") @ weights)
+        level.append(np.sqrt((frames[:, SIZE // 4 : -SIZE // 4] ** 2).mean(1)))
+    return np.concatenate(out), np.concatenate(level)
+
+
+def tuning_of(data):
+    """How far the band is above A = 440 in half tones, from -0.5 to 0.5."""
+    places = _spectra(data, every=8)[0][:, FINE * 24 : FINE * 72].sum(0).reshape(-1, FINE).sum(0)
+    return float(np.angle((places * np.exp(2j * np.pi * np.arange(FINE) / FINE)).sum()) / 2 / np.pi)
+
+
+def _peaks_only(spectra, width=12 * FINE + 1):
+    """How far every place stands out of the octave around it, so bright and dark sounds count the same."""
+    x = np.pad(spectra, ((0, 0), (width // 2 + 1, width // 2)), mode="reflect").astype(float)
+    x[:, 0] = 0
+    total, square = np.cumsum(x, 1), np.cumsum(x * x, 1)
+    mean = (total[:, width:] - total[:, :-width]) / width
+    spread = np.sqrt(np.maximum((square[:, width:] - square[:, :-width]) / width - mean**2, 0))
+    return (np.maximum(spectra - mean, 0) / np.maximum(spread, 1e-6 + 0.02 * spectra.max())).astype("f")
+
+
+def _played_note(fade):
+    """What each of the notes looks like on the scale, with overtones that get weaker by `fade`."""
+    x = np.arange((NOTES + 15) * FINE)[:, None]
+    note = np.arange(NOTES) + 1
+    shape = sum(
+        fade ** (h - 1) * np.maximum(0, 1 - abs(x - (note + 12 * np.log2(h)) * FINE) / 2) for h in range(1, 21)
     )
+    return (shape / np.linalg.norm(shape, axis=0)).astype("f")
 
 
-def render_grid_locked(data, grid, lock=True):
-    bar = RATE * 60 * grid["meter"] / grid["bpm"]
-    start = round(grid["downbeat"] * RATE)
-    if start >= len(data):
-        raise ValueError("Downbeat beyond song")
-    silence = np.zeros((round(bar), 2), dtype="<i2")
-    if not lock or grid["drift"] <= 15:
-        return np.concatenate([silence, data[start:]])
-    marks = [round(t * RATE) for t in grid["beats"][:: grid["meter"]]]
-    # Overlap-add with a unity-rate transient at every bar line. Distribute the
-    # small correction through the interior instead of repitching a whole bar.
-    output = [silence]
-    for i, (a, b) in enumerate(zip(marks, marks[1:])):
-        length = round((i + 2) * bar) - round((i + 1) * bar)
-        if not 0.75 <= (b - a) / length <= 1.33:
-            raise ValueError("Rubato zone")
-        # Crossfade short, equally spaced splices away from beat transients.
-        chunk = data[a:b].astype(float)
-        change = len(chunk) - length
-        x = np.arange(length)
-        left = np.floor(x * 4 / length)
-        phase = x * 4 / length - left
-        fade = np.clip((phase - 0.36) / 0.28, 0, 1)[:, None]
-        fade = 0.5 - 0.5 * np.cos(np.pi * fade)
-        first = np.clip(x + np.rint(left * change / 4).astype(int), 0, len(chunk) - 1)
-        second = np.clip(
-            x + np.rint((left + 1) * change / 4).astype(int), 0, len(chunk) - 1
-        )
-        output.append(
-            np.rint(chunk[first] * (1 - fade) + chunk[second] * fade).astype("<i2")
-        )
-    output.append(data[marks[-1] :])
-    return np.concatenate(output)
+def listen(data, tuning=0.0, step=lambda: None):
+    """Strength of the 84 notes every 46 ms, and the level in the last column."""
+    spectra, level = _spectra(data, tuning, 1, step)
+    spectra = _peaks_only(spectra)
+    shapes = np.concatenate([_played_note(fade) for fade in FADES], axis=1)
+    together = shapes.T @ shapes
+    out = np.zeros((len(spectra), NOTES + 1), "f")
+    for a in range(0, len(spectra), 512):
+        step()
+        sound = spectra[a : a + 512] @ shapes
+        found = np.maximum(sound / together.sum(1), 1e-6)
+        for _ in range(40):  # Multiplicative steps keep every strength above zero.
+            found *= sound / np.maximum(found @ together, 1e-9)
+        out[a : a + 512, :NOTES] = found.reshape(len(found), -1, NOTES).sum(1)
+    out[:, NOTES] = level
+    return out
 
 
-INTERVALS = [
-    [0, 4, 7],
-    [0, 3, 7],
-    [0, 3, 6],
-    [0, 4, 8],
-    [0, 2, 7],
-    [0, 5, 7],
-    [0, 4, 7, 9],
-    [0, 3, 7, 9],
-    [0, 4, 7, 11],
-    [0, 3, 7, 10],
-    [0, 4, 7, 10],
-    [0, 3, 7, 11],
-    [0, 3, 6, 9],
-    [0, 3, 6, 10],
-    [0, 2, 4, 7, 11],
-    [0, 2, 3, 7, 10],
-    [0, 2, 4, 7, 10],
-]
-TEMPLATES = np.array(
-    [
-        np.roll(np.isin(np.arange(12), tones), r)
-        for r in range(12)
-        for tones in INTERVALS
-    ]
-)
+# --- Chords -----------------------------------------------------------------
+
+TONES = {
+    "maj": (0, 4, 7),
+    "min": (0, 3, 7),
+    "dim": (0, 3, 6),
+    "aug": (0, 4, 8),
+    "sus2": (0, 2, 7),
+    "sus4": (0, 5, 7),
+    "maj6": (0, 4, 7, 9),
+    "min6": (0, 3, 7, 9),
+    "maj7": (0, 4, 7, 11),
+    "min7": (0, 3, 7, 10),
+    "7": (0, 4, 7, 10),
+    "minmaj7": (0, 3, 7, 11),
+    "dim7": (0, 3, 6, 9),
+    "hdim7": (0, 3, 6, 10),
+    "maj9": (0, 4, 7, 11, 2),
+    "min9": (0, 3, 7, 10, 2),
+    "9": (0, 4, 7, 10, 2),
+}
+QUALITIES = list(TONES)
+FADES = (0.45, 0.7, 0.92)  # overtones of dark, middle and bright sounds
+SOUND = np.zeros((2, 17, 37))
+SOUND[:, :, 1:] = np.tile([[(k in tones) * 3.0 - 1 for k in range(12)] for tones in TONES.values()], (1, 3))
+BASS = np.zeros((2, 12, 13))
+BASS[:, np.arange(12), np.arange(12) + 1] = 4.0
+CHANGE = np.array([2.0, 3.0, 5.0, 6.0])
+OWN, HOME, SURE = 0.5, 0.5, (0.0, 1.0)
+
+# Every chord with each of its first four notes in the bass: root, place in QUALITIES, bass above the root.
+STATES = np.array([(root, q, up) for root in range(12) for q, tones in enumerate(TONES.values()) for up in tones[:4]])
+STEP = 0.5  # quarter notes
+REST, UNKNOWN = -1, -2
 
 
-def chroma(x, low, high):
-    if len(x) < 256:
-        return np.zeros(12)
-    x = x[:16384]
-    spectrum = abs(np.fft.rfft(x * np.hanning(len(x)), 32768))
-    bins = (
-        np.flatnonzero(
-            (spectrum[1:-1] > spectrum[:-2]) & (spectrum[1:-1] >= spectrum[2:])
-        )
-        + 1
-    )
-    freq = bins * RATE / 32768
-    bins = bins[(freq >= low) & (freq <= high)]
-    pitches = np.rint(69 + 12 * np.log2(bins * RATE / 32768 / 440)).astype(int) % 12
-    values = np.bincount(pitches, weights=spectrum[bins], minlength=12)
-    return values / max(values.max(), 1e-6)
+def _between(x, low, high):
+    return np.clip((x - low) / (high - low), 0, 1)
 
 
-def analyze(audio, bass, bpm, meter):
-    step = RATE * 30 / bpm
-    x = audio.mean(axis=1, dtype="f")
-    y = bass.mean(axis=1, dtype="f") if bass is not None else x
-    if bass is not None:
-        x = x - y
-    pcs, low = [], []
-    for i in range(meter * 2, round(len(x) / step)):
-        a, b = round((i + 0.06) * step), round((i + 1) * step)
-        pcs.append(chroma(x[a:b], 95, 1300))
-        low.append(chroma(y[a:b], 32, 220 if bass is not None else 105))
-    if not pcs:
-        raise ValueError("Song too short")
-    pcs, low = np.array(pcs), np.array(low)
-    if bass is not None:
-        pcs = np.maximum(pcs, low * 0.8)
-    # Pool stable voices within the bar if most pitch classes persist.
-    for start in range(0, len(pcs), 2 * meter):
-        group = pcs[start : start + 2 * meter]
-        if len(group) < 4:
-            continue
-        common = np.median(group, axis=0)
-        if (
-            np.sum(common > 0.52) >= 3
-            and np.median(np.linalg.norm(group - common, axis=1)) < 1.1
-        ):
-            group[:] = 0.8 * common + 0.2 * group
-    # Discount transient upper partials using adjacent half-beats.
-    smoothed = np.median(
-        np.stack([np.roll(pcs, k, axis=0) for k in (-1, 0, 1)]), axis=0
-    )
-    pcs = 0.25 * pcs + 0.75 * smoothed
-    pcs[pcs < 0.46] = 0
-    templates = TEMPLATES.astype(float)
-    roots = np.arange(len(templates)) // len(QUAL)
-    strengths = pcs / np.maximum(np.linalg.norm(pcs, axis=1, keepdims=True), 0.001)
-    score = strengths @ (templates / np.sqrt(templates.sum(axis=1, keepdims=True))).T
-    score += low[:, roots] * 0.04
-    score -= np.maximum(0, templates.sum(axis=1) - 3) * 0.012
-    # Viterbi with a shared change cost, linear in the vocabulary size.
-    prev = score[0].copy()
-    links = []
-    for i in range(1, len(score)):
-        best = int(prev.argmax())
-        cost = 0.04 if i % (meter * 2) == 0 else 0.07 if i % 2 == 0 else 0.18
-        change = prev < prev[best] - cost
-        links.append(np.where(change, best, np.arange(len(prev))))
-        prev = np.maximum(prev, prev[best] - cost) + score[i]
-    path = [int(prev.argmax())]
+def _fold(strength, weight):
+    """Twelve pitch classes, each row with length one."""
+    notes = (strength * weight).reshape(len(strength), -1, 12).sum(1)  # LOW is a C.
+    return notes / np.maximum(np.linalg.norm(notes, axis=1, keepdims=True), 1e-3)
+
+
+def _evidence(chords, bass):
+    """For every step and root: the low, high and bass notes, counted from that root, as (steps, 12, 36)."""
+    note = LOW + np.arange(NOTES)
+    chords, bass = (np.log1p(20 * x / max(np.percentile(x, 99.5), 1e-6)) for x in (chords, bass))
+    low = _fold(chords, _between(note, 40, 53) * _between(note, 72, 64))
+    high = _fold(chords, _between(note, 64, 72) * _between(note, 104, 90))
+    deep = _fold(bass, _between(note, 58, 47))
+    return np.stack([np.concatenate([np.roll(x, -root, 1) for x in (low, high, deep)], 1) for root in range(12)], 1)
+
+
+def _steps(notes, times):
+    """The typical strengths between each pair of times: half median, half mean."""
+    at = times * SLOW / HOP
+    out = np.zeros((len(times) - 1, notes.shape[1]), "f")
+    for i, (a, b) in enumerate(zip(at, at[1:])):
+        part = notes[min(int(np.ceil(a + 0.5)), len(notes) - 1) :][: max(1, int(b) - int(np.ceil(a + 0.5)))]
+        out[i] = (np.median(part, 0) + part.mean(0)) / 2
+    return out
+
+
+def _best_path(score, cost):
+    """The best state for every step, if changing into step i costs cost[i]."""
+    total, links = score[0].copy(), []
+    for row, price in zip(score[1:], cost[1:]):
+        best = int(total.argmax())
+        change = total < total[best] - price
+        links.append(np.where(change, best, np.arange(len(total))))
+        total = np.where(change, total[best] - price, total) + row
+    path = [int(total.argmax())]
     for link in reversed(links):
         path.append(int(link[path[-1]]))
-    profile = pcs.sum(axis=0) + pcs[0] + pcs[-1]
-    keys = []
-    for mode, ref in [
-        (
-            "major",
-            [6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88],
-        ),
-        (
-            "minor",
-            [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17],
-        ),
-    ]:
-        for pc in range(12):
-            keys.append(
-                (
-                    np.dot(profile, np.roll(ref - np.mean(ref), pc)) / np.std(ref),
-                    pc,
-                    mode,
-                )
-            )
-    _, pc, mode = max(keys)
-    notes = names(pc, mode)
-    key = dict(
-        tonic_pc=pc,
-        mode=mode,
-        label=notes[pc] + " " + mode.title(),
-        prefer_flats=notes[1] == "Db",
-    )
-    spans = []
-    for i, index in enumerate(reversed(path)):
-        root, q = divmod(index, len(QUAL))
-        bottom = int(low[i].argmax())
-        if (
-            not TEMPLATES[index, bottom]
-            or low[i, bottom] / max(0.01, low[i].sum()) < 0.55
-        ):
-            bottom = root
-        beat = meter + i / 2
-        item = spell(root, list(QUAL)[q], bottom, key)
-        confidence = round(float(np.clip((score[i, index] - 0.65) * 3, 0, 1)), 3)
-        if spans and spans[-1]["symbol"] == item["symbol"]:
-            old = spans[-1]
-            old["beat_end"] = beat + 0.5
-            old["confidence"] += (
-                (confidence - old["confidence"])
-                * 0.5
-                / (old["beat_end"] - old["beat_start"])
-            )
+    return np.array(path[::-1])
+
+
+# The chords of a key by half tones above its first note, for the third of the chord: major, minor.
+SCALE = {"major": ({0, 5, 7}, {2, 4, 9}), "minor": ({3, 7, 8, 10}, {0, 5, 7})}
+MINOR = np.array([4 not in tones and 3 in tones for tones in TONES.values()])
+
+
+def _in_key(tonic, mode):
+    """For every state whether its chord belongs to the key."""
+    up, minor = (STATES[:, 0] - tonic) % 12, MINOR[STATES[:, 1]]
+    major_ones, minor_ones = (np.isin(up, list(found)) for found in SCALE[mode])
+    return np.where(minor, minor_ones, major_ones)
+
+
+def _key(path, strong):
+    """(tonic, mode) whose own chords fill most of the song. The first and last chord count more."""
+    weight = 1.0 + strong
+    weight[:8] += 2
+    weight[-8:] += 2
+    weight = weight * (path >= 0)
+
+    def fit(key):
+        tonic, mode = key
+        home = (STATES[path, 0] == tonic) & (MINOR[STATES[path, 1]] == (mode == "minor"))
+        return (weight * (_in_key(tonic, mode)[path] + HOME * home)).sum()
+
+    return max(((tonic, mode) for mode in SCALE for tonic in range(12)), key=fit)
+
+
+def harmony(chart, full, parts=None, offset=0.0, step=lambda: None):
+    """Key and chords on the grid of a chart. `full` is listen() of the recording, `parts` of the instruments that
+    carry the chords and of the bass alone, `offset` the second of the recording where the chart begins to count."""
+    beats = np.append(np.arange(chart["start"], chart["beats"] - 0.05, STEP), chart["beats"])
+    times = beat_to_second(np.array(chart["map"]), beats) + offset
+    tier = int(parts is not None)
+    chords, bass = (_steps(x, times) for x in (parts if tier else (full, full)))
+    level = _steps(full, times)[:, NOTES]
+    step()
+    evidence = _evidence(chords[:, :NOTES], bass[:, :NOTES])
+    root, q, up = STATES.T
+    weights, low = SOUND[tier], BASS[tier]
+    chord_score = evidence @ weights[:, 1:].T + weights[:, 0]
+    bass_score = evidence[:, :, 24:] @ low[:, 1:].T + low[:, 0]
+    score = chord_score[:, root, q] + bass_score[:, root, up]
+    bar = chart["meter"][0] * 4 / chart["meter"][1]
+    place = (beats[:-1] - chart["start"]) % bar
+    middle = 1.5 if chart["meter"][1] == 8 and chart["meter"][0] % 3 == 0 else 2.0
+    strong = place % middle < 0.01
+    cost = np.choose(np.where(place < 0.01, 0, np.where(strong, 1, np.where(place % 1 < 0.01, 2, 3))), CHANGE)
+    step()
+    key = _key(_best_path(score, cost), strong)
+    path = _best_path(score + OWN * _in_key(*key), cost)
+    return {
+        "tier": ("fast", "pro")[tier],
+        "analysis": ANALYSIS,
+        "tonic": key[0],
+        "mode": key[1],
+        "chords": _spans(chart, beats, path, score, bass_score, place, _missing(level, chords, bass)),
+    }
+
+def _missing(level, chords, bass):
+    """REST where the music stops, UNKNOWN where nobody plays notes, else 0."""
+    loud = np.percentile(level, 90)
+    sounding_notes = np.maximum(chords[:, :NOTES].max(1), bass[:, :NOTES].max(1))
+    weak = sounding_notes < 0.2 * np.median(sounding_notes)
+    return np.where(level < 0.01 * loud, REST, np.where(weak, UNKNOWN, 0))
+
+
+def _spans(chart, beats, path, score, bass_score, place, missing):
+    """[start, end, root, bass, quality, confidence] without gaps. The bass is decided once per chord and bar, so a
+    walking bass line doesn't change the chord."""
+    root, q, _ = STATES[path].T
+    root, q = np.where(missing, missing, root), np.where(missing, 0, q)
+    same = STATES[:, 0] * 100 + STATES[:, 1]
+    alone = np.where(same[None] == same[path][:, None], -np.inf, score).max(1)
+    margin = score[np.arange(len(path)), path] - alone
+    rows, sure = [], []
+    begin = 0
+    for i in range(1, len(path) + 1):
+        if i < len(path) and (root[i], q[i]) == (root[begin], q[begin]) and place[i] > 0.01:
+            continue
+        r, quality, low = int(root[begin]), QUALITIES[q[begin]], int(root[begin])
+        if r >= 0:
+            tones = np.array(TONES[quality][:4])
+            weight = np.where(place[begin:i] % 1 < 0.01, 1.0, 0.5)
+            weight[0] *= 2
+            low = (r + int(tones[(weight @ bass_score[begin:i, r, tones]).argmax()])) % 12
+        if rows and rows[-1][2:5] == [r, low, quality]:
+            rows[-1][1] = float(beats[i])
+            sure[-1] += list(margin[begin:i])
         else:
-            spans.append(
-                dict(
-                    item,
-                    beat_start=beat,
-                    beat_end=beat + 0.5,
-                    bar=int(beat // meter) + 1,
-                    beat_in_bar=beat % meter + 1,
-                    confidence=confidence,
-                    edited=False,
-                )
-            )
-    return key, spans
+            rows.append([float(beats[begin]), float(beats[i]), r, low, quality])
+            sure.append(list(margin[begin:i]))
+        begin = i
+    return [
+        [round(a, 4), round(b, 4), *chord, round(float(1 / (1 + np.exp(-SURE[0] - SURE[1] * np.mean(m)))), 2) if chord[0] >= 0 else 1.0 if chord[0] == REST else 0.0]
+        for (a, b, *chord), m in zip(rows, sure)
+    ]
+
+
+# --- Sections and the chart -------------------------------------------------
+
+
+def sections(data, chart):
+    """[start, end, name] of parts that sound different. Parts that sound alike get the same letter, because the
+    sound alone doesn't tell a verse from a chorus."""
+    bar = chart["meter"][0] * 4 / chart["meter"][1]
+    count = round((chart["beats"] - chart["start"]) / bar)
+    lines = chart["start"] + bar * np.arange(count + 1)
+    window = np.hanning(2048).astype("f")
+    bands = np.unique(np.geomspace(2, 900, 36).astype(int))
+    features = np.zeros((count, len(bands)))
+    for i, (a, b) in enumerate(_pairs(np.round(beat_to_second(np.array(chart["map"]), lines) * RATE).astype(int))):
+        sound = _mono(data, a, max(b, a + 4096))
+        starts = np.linspace(0, len(sound) - 2048, 32, dtype=int)
+        spectrum = abs(np.fft.rfft(np.lib.stride_tricks.sliding_window_view(sound, 2048)[starts] * window)).mean(0)
+        features[i] = np.sqrt(np.add.reduceat(spectrum, bands))
+        features[i] /= max(1, np.linalg.norm(features[i]))
+    # Four bars before and after a line should differ, and be alike among themselves.
+    change = np.zeros(count)
+    for i in range(4, count - 3):
+        left, right = features[i - 4 : i], features[i : i + 4]
+        change[i] = ((left.mean(0) - right.mean(0)) ** 2).sum() - 0.5 * (left.var(0).sum() + right.var(0).sum())
+    begins = [0]
+    for i in np.argsort(-change):
+        if change[i] < 0.12 or len(begins) == 16:
+            break
+        if all(abs(i - other) >= 4 for other in begins):
+            begins.append(int(i))
+    begins.sort()
+    letters, rows = [], []
+    for a, b in _pairs(begins + [count]):
+        sound = features[a:b].mean(0)
+        k = next((k for k, other in enumerate(letters) if ((sound - other) ** 2).sum() < 0.08), len(letters))
+        if k == len(letters):
+            letters.append(sound)
+        rows.append([float(lines[a]), float(lines[b]), "ABCDEFGHIJKLMNOP"[k]])
+    rows[-1][1] = chart["beats"]
+    return rows
+
+
+def _pairs(values):
+    return zip(values, values[1:])
+
+
+def unlocked(song):
+    """The same song in the time of the recording: its bar lines fall between the lines of Live's grid."""
+    lines = song["lines"]
+    rows = np.stack([song["bar"] + (lines - lines[0]) * song["bpm"] / 60, lines], axis=1)
+    unsure = song["unsure"] + ["alignment"] * song["lock"]
+    return dict(song, rows=rows, lock=False, even=False, downbeat=float(rows[song["front"], 1]), unsure=unsure)
+
+
+def chart_of(song):
+    """The chart without its chords: tempo, meter and the time map."""
+    rows = song["rows"]
+    if rows[0, 1] < 0:  # The first bar line can lie before the recording. The map begins with its first sample.
+        inside = rows[:, 1] > 0.001
+        rows = np.concatenate([[[float(second_to_beat(rows, 0)), 0.0]], rows[inside]])
+    return {
+        "bpm": song["bpm"],
+        "meter": song["meter"],
+        "beats": round(float(second_to_beat(rows, song["end"])), 4),
+        "start": round(float(song["rows"][song["front"], 0]), 4),
+        "lock": song["lock"],
+        "drift_ms": round(song["drift"] * 1000, 1),
+        "map": [[round(float(beat), 4), round(float(second), 4)] for beat, second in rows],
+    }
