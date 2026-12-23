@@ -1,16 +1,27 @@
-"""Shared by the stdlib host and the isolated Studio runtime."""
+"""What the PC can give to songs: its processor, memory, disk and thread priority. Standard library only."""
 
+from contextlib import contextmanager, suppress
 import json
 import os
 from pathlib import Path
+import secrets
 import shutil
 import subprocess
-import tempfile
+import time
 
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(
     subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0
 )
 AUDIO = Path(__file__).resolve().parent / "scripts" / "studio_audio.py"
+MB = 1_000_000
+
+
+class Trouble(Exception):
+    """A known reason why something can't be done. The code leads to the sentence for the player."""
+
+    def __init__(self, code, amount=0):
+        super().__init__(code)
+        self.code, self.amount = code, amount
 
 
 def studio_root():
@@ -34,45 +45,51 @@ def child_env(scratch):
     )
 
 
-def require_space(path, install=False):
-    while not path.exists():
-        path = path.parent
-    if shutil.disk_usage(path).free < (1_000_000_000 if install else 250_000_000):
-        raise RuntimeError(
-            "Free at least 1 GB to install Studio."
-            if install
-            else "Free at least 250 MB to prepare this song."
-        )
+# --- Which processor separates instruments ---
 
 
-def save_device(tools, provider, reason):
-    value = dict(provider=provider, reason=reason)
-    with tempfile.NamedTemporaryFile(
-        dir=tools, delete=False, mode="w", encoding="utf8"
-    ) as f:
-        json.dump(value, f)
-    os.replace(f.name, tools / "device_cap.json")
-    return value
+def _read(path):
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def pack_of(tools):
+    """The ID of the add-on in this folder, or "" for none and for the beta that did not write one."""
+    pack = _read(tools / "installed").get("pack")
+    return pack if isinstance(pack, str) else ""
 
 
 def device(tools):
+    """What to use now. "tested" is false until the graphics card was tried with this add-on."""
     if os.getenv("STAGERIG_FORCE_CPU") == "1":
-        return dict(provider="cpu", reason="Forced by STAGERIG_FORCE_CPU")
+        return dict(provider="cpu", reason="Forced by STAGERIG_FORCE_CPU", forced=True, tested=True)
+    value = _read(tools / "device_cap.json")
+    if value.get("provider") in ("cpu", "dml") and value.get("pack") == pack_of(tools):
+        return dict(provider=value["provider"], reason=str(value.get("reason", ""))[:200], forced=False, tested=True)
+    return dict(provider="cpu", reason="Not tested yet", forced=False, tested=False)
+
+
+def save_device(tools, provider, reason):
+    part = tools / ("." + secrets.token_hex(6) + ".part")
+    value = dict(provider=provider, reason=reason, pack=pack_of(tools), at=int(time.time()))
     try:
-        value = json.loads((tools / "device_cap.json").read_text(encoding="utf8"))
-        if isinstance(value, dict) and value.get("provider") in ("cpu", "dml"):
-            return value
-    except (OSError, ValueError):
-        pass
-    return dict(provider="cpu", reason="GPU not verified")
+        part.write_text(json.dumps(value), encoding="utf-8")
+        os.replace(part, tools / "device_cap.json")
+    finally:
+        with suppress(OSError):
+            part.unlink()
+    return device(tools)
 
 
-def probe_device(tools, recheck=False):
-    if os.getenv("STAGERIG_FORCE_CPU") == "1":
-        return device(tools)
-    if not recheck and (tools / "device_cap.json").exists():
-        return device(tools)
-    reason = "DirectML test failed"
+def probe(tools, again=False):
+    """Try the graphics card in a process of its own, because a bad driver can end the process or hang."""
+    now = device(tools)
+    if now["forced"] or now["tested"] and not again:
+        return now
+    provider, reason = "cpu", "The test on the graphics card failed"
     try:
         result = subprocess.run(
             [tools / "python.exe", "-X", "utf8", AUDIO, "probe"],
@@ -85,52 +102,94 @@ def probe_device(tools, recheck=False):
             stderr=subprocess.DEVNULL,
         )
         if result.returncode == 0:
-            return save_device(tools, "dml", "100 ms audio test passed")
+            provider, reason = "dml", "Tested with 100 ms of audio"
     except subprocess.TimeoutExpired:
-        reason = "DirectML test exceeded five seconds"
+        reason = "The test on the graphics card took longer than 5 seconds"
     except OSError:
-        reason = "Cannot start GPU test"
-    return save_device(tools, "cpu", reason)
+        reason = "The test on the graphics card didn't start"
+    return save_device(tools, provider, reason)
+
+
+# --- Disk, memory, priority ---
+
+
+def free(path):
+    """Free bytes on the drive of a folder that may not exist yet. None if the drive doesn't answer."""
+    path = Path(path)
+    while not path.exists() and path != path.parent:
+        path = path.parent
+    try:
+        return shutil.disk_usage(path).free
+    except OSError:
+        return None
+
+
+def need(path, amount):
+    left = free(path)
+    if left is not None and left < amount:
+        raise Trouble("space", -(-(amount - left) // (50 * MB)) * 50)
+
+
+def memory():
+    """(percent in use, free MB), or None where that is not known."""
+    if os.name == "nt":
+        import ctypes
+
+        class Status(ctypes.Structure):
+            _fields_ = [("size", ctypes.c_uint32), ("load", ctypes.c_uint32)] + [
+                (name, ctypes.c_uint64) for name in ("total", "free", "pages", "free_pages", "room", "free_room", "more")
+            ]
+
+        now = Status(size=ctypes.sizeof(Status))
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(now)):
+            return now.load, now.free // MB
+        return None
+    try:
+        with open("/proc/meminfo", encoding="ascii") as f:
+            rows = dict(line.split(":") for line in f)
+        total, left = (int(rows[name].split()[0]) // 1000 for name in ("MemTotal", "MemAvailable"))
+        return round(100 * (total - left) / total), left
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def memory_tight(was):
+    """True while the PC is short of memory. The way back needs more room, so it doesn't flicker."""
+    now = memory()
+    if now is None:
+        return False
+    used, left = now
+    return used >= 85 or left < 1000 if was else used >= 90 or left < 700
+
+
+@contextmanager
+def low_priority():
+    """This thread's work and its reading and writing wait for everybody else, above all for Live."""
+    if os.name != "nt":
+        yield
+        return
+    import ctypes
+
+    kernel = ctypes.windll.kernel32
+    kernel.GetCurrentThread.restype = ctypes.c_void_p
+    kernel.SetThreadPriority.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    began = kernel.SetThreadPriority(kernel.GetCurrentThread(), 0x00010000)  # THREAD_MODE_BACKGROUND_BEGIN
+    try:
+        yield
+    finally:
+        if began:
+            kernel.SetThreadPriority(kernel.GetCurrentThread(), 0x00020000)  # THREAD_MODE_BACKGROUND_END
 
 
 def doctor():
+    """Lines about the add-on for setup.py and the health page."""
+    from studio import Studio
+
     root = studio_root()
-    tools = root / "runtime" / "studio-2"
-    cache = root / "cache"
-    cap = device(tools)
-    ready = all(
-        (tools / name).is_file()
-        for name in (
-            "installed",
-            "python.exe",
-            "ffmpeg.exe",
-            "logmel.onnx",
-            "beat_this_small0.onnx",
-        )
-    )
-    print("Studio runtime", "ready" if ready else "missing or incomplete")
-    print(
-        "Studio provider",
-        "DirectML GPU" if cap["provider"] == "dml" else "CPU",
-        cap.get("reason", ""),
-    )
-    try:
-        print(
-            "Free disk space",
-            round(
-                shutil.disk_usage(root if root.exists() else Path.home()).free / 1e9, 1
-            ),
-            "GB",
-        )
-        entries = list(cache.glob("*/chart_*.json"))
-        for f in entries:
-            chart = json.loads(f.read_text(encoding="utf8"))
-            name = chart["audio_file"]
-            if (
-                Path(name).name != name
-                or not (Path.home() / "Music" / "StageRig" / name).is_file()
-            ):
-                raise ValueError()
-        print("Studio cache", len(entries), "charts OK" if entries else "charts yet")
-    except (OSError, ValueError, TypeError, KeyError):
-        print("Studio cache needs attention. Prepare missing songs again.")
+    studio = Studio(root, Path.home() / "Music" / "StageRig")
+    cap, left = device(studio.tools), free(root)
+    return [
+        "Studio: " + studio.look(),
+        "Studio processor: " + ("graphics card" if cap["provider"] == "dml" else "CPU") + ". " + cap["reason"],
+        "Free disk space: " + ("not known" if left is None else f"{left / 1e9:.1f} GB"),
+    ]

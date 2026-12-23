@@ -1,148 +1,275 @@
-import io
+"""Getting the add-on: every way to stop in the middle leaves the one that worked."""
+
+import hashlib
 import importlib.util
+import io
 import json
+import os
 from pathlib import Path
-import shutil
+import socket
+import sys
 import tempfile
 import threading
-import time
 import unittest
 from unittest.mock import patch
-import wave
+import urllib.error
+import zipfile
 
-from studio import CoverStudio, _settings, youtube_link
+import studio
+from studio import Stopped, Studio
+import studio_device
+from studio_device import Trouble
+
+FAKE = Path(__file__).parent / "fake_worker.py"
 
 
-URL = "https://www.youtube.com/watch?v=abc_123-XYZ"
+def packed(**files):
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        for name, data in files.items():
+            archive.writestr(name.replace("__", "/"), data)
+    return out.getvalue()
+
+
+def item(url, data, size=None):
+    return url, hashlib.sha256(data).hexdigest(), len(data) if size is None else size
+
+
+class Net:
+    """The internet: addresses with their bytes, and how it breaks."""
+
+    def __init__(self, files):
+        self.files, self.asked, self.cut, self.gone, self.ranges = files, [], {}, False, True
+
+    def __call__(self, request, timeout):
+        assert timeout == 30
+        begin = int((request.get_header("Range") or "bytes=0-")[6:-1])
+        self.asked.append((request.full_url, begin))
+        if self.gone:
+            raise urllib.error.URLError(socket.gaierror())
+        data = self.files[request.full_url]
+        if begin and begin >= len(data):
+            raise urllib.error.HTTPError(request.full_url, 416, "", {}, None)
+        begin = begin if self.ranges else 0
+        cut = self.cut.pop(request.full_url, None)
+        answer = io.BytesIO(data[begin:] if cut is None else data[begin:cut])
+        answer.status = 206 if begin else 200
+        return answer
 
 
 class StudioTests(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name)
-        self.studio = CoverStudio(self.root)
-        self.studio.output = self.root / "Music"
+        self.root = Path(folder.name) / "Bühne 音楽"
+        python = packed(**{"python.exe": b"python", "deno.exe": b"deno",
+                           "imageio_ffmpeg__binaries__ffmpeg-win-x86_64-v9.0.2.exe": b"ffmpeg"})
+        self.files = {"https://a.test/tools.zip": python, "https://a.test/logmel.onnx": b"mel" * 90_000,
+                      "https://a.test/beat_this_small0.onnx": b"beat" * 90_000}
+        self.stem = item("https://a.test/stems.onnx", b"stems" * 1000)
+        self.net = Net(dict(self.files, **{self.stem[0]: b"stems" * 1000}))
+        self.pack([item(url, data) for url, data in self.files.items()])
+        self.plan = self.root / "plan.json"
+        self.root.mkdir()
+        self.plan.write_text("{}")
+        self.ran = []
+        for patcher in (patch.object(studio, "WINDOWS", True), patch.object(studio, "STEM", self.stem),
+                        patch.object(studio.urllib.request, "urlopen", self.net),
+                        patch.dict(os.environ, APPDATA=str(self.root / "Roaming")),
+                        patch.object(Studio, "_run", lambda studio, args, stop: self.ran.append(args)),
+                        patch.object(Studio, "command", lambda studio, tools: [sys.executable, FAKE, self.plan]),
+                        patch.object(studio_device, "free", return_value=10 ** 12)):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.stop = threading.Event()
+        self.waits = []
+        self.stop.wait = lambda seconds: self.waits.append(seconds) or self.stop.is_set()
+        self.studio = Studio(self.root, self.root / "Music")
+        self.addCleanup(self.studio.close)
 
-    def test_canonical_links(self):
-        self.assertEqual(youtube_link(URL + "&list=ignored&t=1m30s"), (URL, 90))
-        self.assertEqual(youtube_link("https://youtu.be/abc_123-XYZ#t=7"), (URL, 7))
-        self.assertEqual(youtube_link("https://m.youtube.com/shorts/abc_123-XYZ?start=12"), (URL, 12))
+    def pack(self, items):
+        for name, value in (("PACK", items), ("PACK_ID", studio.mark("", [sha for _, sha, _ in items], 12))):
+            patcher = patch.object(studio, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
-    def test_no_arbitrary_inputs(self):
-        for url in ("file:///test", "https://youtube.com@localhost/watch?v=abc_123-XYZ",
-                    "https://youtu.be.evil/abc_123-XYZ", URL + "x", URL + "&t=20m", URL + "&t=--exec"):
-            with self.subTest(url=url), self.assertRaises(ValueError):
-                youtube_link(url)
-        for bad in ({"mute": ["--help"]}, {"downbeat": float("nan")}, {"sections": 1}, {"factor": True},
-                    {"bpm": -2}, {"pitch": 13}, {"pitch": "1.0"}):
-            with self.subTest(params=bad), self.assertRaises(ValueError):
-                _settings(dict(url=URL, **bad))
+    def leftovers(self):
+        return sorted(p.name for p in self.studio.base.iterdir() if p.name.startswith("studio-2"))
 
-    def test_install_requires_local_pc_and_verified_package(self):
-        with patch("studio.urllib.request.urlopen", return_value=io.BytesIO(b"corrupt")) as request:
-            self.assertFalse(self.studio.perform({"action": "studio_enable"})["ok"])
-            self.assertFalse(self.studio.perform({"action": "studio_prepare", "url": URL})["ok"])
-            request.assert_not_called()
-            with self.assertRaisesRegex(RuntimeError, "verification failed"):
-                self.studio._install(self.root)
-        self.assertFalse(self.studio.tools.exists())
-        self.assertIsNone(self.studio.result_path())
+    def test_nothing_is_touched_before_it_is_asked_for(self):
+        self.assertEqual((self.studio.state(), self.studio.worker.starts), ("off", 0))
+        self.assertFalse(self.studio.base.exists())
+        with patch.object(studio, "WINDOWS", False):
+            self.assertEqual(Studio(self.root, self.root).look(), "none")
 
-    def test_one_job_and_cancellation(self):
-        started = threading.Event()
+    def test_enable_checks_every_file_and_the_process(self):
+        percents = []
+        self.studio.look()
+        self.assertEqual(self.studio.size(), 1)
+        self.studio.install(self.stop, percents.append)
+        self.assertEqual((self.studio.state(), self.studio.size(), self.leftovers()), ("ready", 0, ["studio-2"]))
+        self.assertEqual(percents, sorted(percents))
+        self.assertEqual([args[0].name for args in self.ran], ["ffmpeg.exe", "deno.exe", "python.exe", "python.exe"])
+        self.assertIn("yt_dlp_ejs", self.ran[2][-1])
+        self.assertFalse(self.studio.worker.alive())  # The process starts with the first song.
+        self.assertEqual(Studio(self.root, self.root).look(), "ready")
 
-        def wait_for_cancel(*args):
-            started.set()
-            self.studio.cancel.wait(2)
-            self.studio._check()
+    def test_the_real_list_is_pinned(self):
+        spec = importlib.util.spec_from_file_location("pinned", studio.__file__)
+        real = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(real)
+        for url, sha, size in real.PACK + [real.STEM]:
+            self.assertRegex(url, r"^https://(files\.pythonhosted\.org|github\.com|www\.python\.org|huggingface\.co)/")
+            self.assertRegex(sha, r"^[0-9a-f]{64}$")
+            self.assertGreaterEqual(size, 0)
+        self.assertTrue(any("yt_dlp_ejs-0.9.0" in url for url, _, _ in real.PACK))
 
-        self.studio.state["enabled"] = True
-        request = {"action": "studio_prepare", "url": URL}
-        with patch.object(self.studio, "_prepare", side_effect=wait_for_cancel):
-            self.assertTrue(self.studio.perform(request)["ok"])
-            self.assertTrue(started.wait(2))
-            self.assertFalse(self.studio.perform(request)["ok"])
-            self.assertTrue(self.studio.perform({"action": "studio_cancel"})["ok"])
-            for _ in range(100):
-                if not self.studio.status()["busy"]:
-                    break
-                time.sleep(0.01)
-        self.assertEqual(self.studio.status()["phase"], "cancelled")
-        self.assertIsNone(self.studio.result_path())
+    def test_a_download_goes_on_where_it_broke_off(self):
+        url = "https://a.test/logmel.onnx"
+        self.net.cut[url] = 100_000
+        self.studio.install(self.stop)
+        self.assertEqual([begin for asked, begin in self.net.asked if asked == url], [0, 100_000])
+        self.assertEqual((self.studio.tools / "logmel.onnx").read_bytes(), self.files[url])
 
-    def test_search_needs_submit_and_returns_bounded_canonical_links(self):
-        def fake_yt(folder, args, *options):
-            self.assertEqual(args[-2:], ["--", "ytsearch5:--cover jazz"])
-            self.assertIn("--simulate", args)
-            rows = [{"title": "Live", "id": "abc_123-XYZ", "duration": 10, "live_status": "is_live"},
-                    {"title": "Invalid", "id": "file:///foo", "duration": 10},
-                    {"title": "Long", "id": "abc_123-XYZ", "duration": 999},
-                    {"title": "Bad", "id": "abc_123-XYZ", "duration": "bad"}]
-            rows.extend({"title": f"Track {n}", "id": f"abc_12{n}-XYZ", "duration": 72,
-                         "url": "https://other.invalid"} for n in range(7))
-            (folder / "results.jsonl").write_text("\n".join(map(json.dumps, rows)), encoding="utf-8")
+    def test_a_server_without_ranges_starts_again(self):
+        url = "https://a.test/logmel.onnx"
+        self.net.cut[url], self.net.ranges = 100_000, False
+        self.studio.install(self.stop)
+        self.assertEqual((self.studio.tools / "logmel.onnx").read_bytes(), self.files[url])
 
-        with patch.object(self.studio, "_run", side_effect=fake_yt) as run:
-            self.assertFalse(self.studio.perform({"action": "studio_search", "query": "search"})["ok"])
-            self.studio.state["enabled"] = True
-            for bad in ("", "  ", "x" * 121, "bad\nquery", URL, None):
-                self.assertFalse(self.studio.perform({"action": "studio_search", "query": bad})["ok"])
-            self.assertEqual(self.studio.status()["results"], [])
-            run.assert_not_called()
-            self.assertTrue(self.studio.perform({"action": "studio_search", "query": "--cover jazz"})["ok"])
-            for _ in range(100):
-                if not self.studio.status()["busy"]:
-                    break
-                time.sleep(0.01)
-        run.assert_called_once()
-        results = self.studio.status()["results"]
-        self.assertEqual(len(results), 5)
-        self.assertEqual(results[3], {"title": "Track 3", "url": URL})
+    def test_an_interrupted_install_keeps_what_was_checked(self):
+        """The app was closed in the middle. The next try loads only the rest."""
+        def break_off(args, stop):
+            raise Stopped
+        with patch.object(Studio, "_run", side_effect=break_off), self.assertRaises(Stopped):
+            self.studio.install(self.stop)
+        self.assertEqual((self.studio.state(), self.leftovers()), ("off", []))
+        self.net.asked.clear()
+        self.studio.look()
+        self.assertEqual(self.studio.size(), 0)
+        self.studio.install(self.stop)
+        self.assertEqual((self.net.asked, self.studio.state()), ([], "ready"))
 
-    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg is optional")
-    def test_bar_two_render(self):
-        with wave.open(str(self.root / "track.wav"), "wb") as audio:
-            audio.setparams((2, 2, 44100, 0, "NONE", ""))
-            audio.writeframes(bytes(4 * 11025) + b"\xff\x3f" * 2 + bytes(4 * 44100))
-        run = self.studio._run
+    def test_wrong_bytes_never_become_part_of_the_add_on(self):
+        url = "https://a.test/logmel.onnx"
+        self.net.files[url] = b"bad" * 90_000
+        with self.assertRaises(Trouble) as caught:
+            self.studio.install(self.stop)
+        self.assertEqual(caught.exception.code, "damaged")
+        self.assertEqual(len([1 for asked, _ in self.net.asked if asked == url]), 2)  # Once more from the start.
+        self.assertEqual((self.studio.state(), self.leftovers()), ("off", []))
 
-        def installed_ffmpeg(folder, args, *options):
-            run(folder, [shutil.which("ffmpeg"), *args[1:]], *options)
+    def test_a_zip_cannot_write_outside_its_folder(self):
+        for name in ("..__evil.txt", "__evil.txt", "C:evil.txt"):
+            bad = packed(**{name: b"x"})
+            self.pack([item("https://a.test/bad.zip", bad)])
+            self.net.files["https://a.test/bad.zip"] = bad
+            with self.subTest(name), self.assertRaises(Trouble):
+                self.studio.install(self.stop)
+        self.assertFalse(list(self.root.rglob("evil.txt")))
 
-        with patch.object(self.studio, "_run", side_effect=installed_ffmpeg):
-            for factor in (0.5, 1, 2):
-                result = self.studio._render(self.root, 0, [], factor, 120, 0.25)
-                self.assertEqual(result["bpm"], factor * 120)
-                self.assertEqual(result["sections"], [])
-                with wave.open(str(self.studio.output / result["file"]), "rb") as aligned:
-                    count_in = round(44100 * 240 / result["bpm"])
-                    self.assertEqual(aligned.readframes(count_in), bytes(count_in * 4))
-                    self.assertEqual(aligned.readframes(1), b"\xff\x3f" * 2)
+    def test_no_internet_and_a_slow_line_are_told_apart(self):
+        self.net.gone = True
+        with self.assertRaises(Trouble) as caught:
+            self.studio.install(self.stop)
+        self.assertEqual((caught.exception.code, self.waits), ("offline", [0, 2, 5, 10]))
+        self.net.gone = False
+        with patch.object(Studio, "_load", side_effect=TimeoutError), self.assertRaises(Trouble) as caught:
+            self.studio.install(self.stop)
+        self.assertEqual(caught.exception.code, "slow")
 
-    @unittest.skipUnless(importlib.util.find_spec("numpy"), "Optional Studio analysis dependency")
-    def test_section_proposals_follow_the_downbeat_and_count_in(self):
-        import numpy as np
-        from scripts.studio_audio import suggest_sections
+    def test_little_space_stops_before_the_download(self):
+        with patch.object(studio_device, "free", return_value=1), self.assertRaises(Trouble) as caught:
+            self.studio.install(self.stop)
+        self.assertEqual((caught.exception.code, self.net.asked), ("space", []))
 
-        source = str(self.root / "track.wav")
-        sample = np.arange(44100 * 2) / 44100
+    def test_cancel_failed_checks_and_a_dead_process_leave_the_old_add_on(self):
+        self.studio.install(self.stop)
+        (self.studio.tools / "mine.txt").write_text("old one")
+        def cancel(args, stop):
+            self.stop.set()
+        broken = [patch.object(Studio, "_run", side_effect=Trouble("start")),
+                  patch.object(Studio, "_run", side_effect=cancel),
+                  patch.object(Studio, "command", return_value=[sys.executable, "-c", "import os; os._exit(71)"]),
+                  patch.object(Studio, "command", return_value=[str(self.root / "missing.exe")])]
+        for trouble in broken:
+            with trouble, self.assertRaises((Trouble, Stopped)):
+                self.studio.install(self.stop)
+            self.stop.clear()
+            self.assertEqual((self.studio.state(), self.leftovers()), ("ready", ["studio-2"]))
+            self.assertTrue((self.studio.tools / "mine.txt").exists())
 
-        def write_song(notes):
-            with wave.open(source, "wb") as audio:
-                audio.setparams((2, 2, 44100, 0, "NONE", ""))
-                audio.writeframes(bytes(4 * 11025))
-                for hz in notes:
-                    tone = np.sin(2 * np.pi * hz * sample) * 16000
-                    audio.writeframes(tone.astype("<i2").repeat(2).tobytes())
+    def test_a_locked_folder_gives_the_old_add_on_its_name_back(self):
+        self.studio.install(self.stop)
+        (self.studio.tools / "mine.txt").write_text("old one")
+        real = os.rename
 
-        write_song([220] * 8 + [880] * 4 + [220] * 4)
-        self.assertEqual(suggest_sections(source, 120, 0.25), [
-            {"name": "Section A", "time": 4},
-            {"name": "Section B", "time": 36},
-            {"name": "Section A", "time": 52},
-        ])
-        write_song([220] * 12)
-        self.assertEqual(suggest_sections(source, 120, 0.25), [])
-        write_song([220] * 3 + [880] * 3)
-        self.assertEqual(suggest_sections(source, 120, 0.25), [])
+        def rename(source, target):
+            if Path(source).name == "studio-2.new":
+                raise PermissionError
+            real(source, target)
+
+        with patch.object(studio.os, "rename", rename), patch.object(studio.time, "sleep"), self.assertRaises(Trouble):
+            self.studio.install(self.stop)
+        self.assertEqual((self.studio.state(), self.leftovers()), ("ready", ["studio-2"]))
+        self.assertTrue((self.studio.tools / "mine.txt").exists())
+
+    def test_a_power_cut_between_the_two_renames(self):
+        self.studio.install(self.stop)
+        os.rename(self.studio.tools, self.studio.previous)
+        self.assertEqual(Studio(self.root, self.root).look(), "ready")
+
+    def test_repair_keeps_the_model_and_the_choice_of_the_processor(self):
+        self.studio.install(self.stop)
+        self.studio.model(self.stop)
+        studio_device.save_device(self.studio.tools, "dml", "Tested")
+        (self.studio.tools / "ffmpeg.exe").unlink()
+        self.assertEqual(self.studio.look(), "broken")
+        self.net.asked.clear()
+        self.studio.install(self.stop)
+        self.assertEqual((self.studio.look(), self.net.asked, self.studio.has_model()), ("ready", [], True))
+        self.assertEqual(studio_device.device(self.studio.tools)["provider"], "dml")
+
+    def test_an_update_tests_the_card_again_and_cleans_up_after_the_first_song(self):
+        self.studio.install(self.stop)
+        studio_device.save_device(self.studio.tools, "dml", "Tested")
+        self.pack(studio.PACK[::-1])
+        self.assertEqual((self.studio.look(), self.studio.older), ("off", True))
+        self.studio.install(self.stop)
+        self.assertFalse(studio_device.device(self.studio.tools)["tested"])
+        self.assertEqual((self.leftovers(), self.studio.unsettled), (["studio-2", "studio-2.previous"], True))
+        self.studio.settle()
+        self.assertEqual((self.leftovers(), self.studio.downloads.exists()), (["studio-2"], False))
+        self.studio.look()
+        self.assertFalse(self.studio.unsettled)
+
+    def test_beta_3_gives_its_models(self):
+        """Its folder is not a finished add-on, but 136 MB of it need no second download."""
+        for old in (self.studio.base / "studio-1", self.root / "Roaming" / "StageRig" / "runtime" / "studio-1"):
+            old.mkdir(parents=True)
+        (old / "stems.onnx").write_bytes(b"stems" * 1000)
+        (old / "logmel.onnx").write_bytes(b"damaged")
+        self.assertEqual((self.studio.look(), self.studio.older), ("off", True))
+        self.studio.install(self.stop)
+        asked = {url for url, _ in self.net.asked}
+        self.assertNotIn(self.stem[0], asked)
+        self.assertIn("https://a.test/logmel.onnx", asked)
+        self.assertTrue(self.studio.has_model())
+        self.studio.settle()
+        self.assertFalse(old.exists())
+
+    def test_the_model_comes_later_and_can_be_left_out(self):
+        self.studio.install(self.stop)
+        self.assertFalse(self.studio.has_model())
+        self.studio.model(self.stop)
+        self.assertTrue(self.studio.has_model())
+        self.net.asked.clear()
+        self.studio.model(self.stop)
+        self.assertEqual(self.net.asked, [])
+        with patch.object(studio, "STEM", None):
+            self.assertFalse(self.studio.stems() or self.studio.has_model())
+            self.studio.install(self.stop)
+
+
+if __name__ == "__main__":
+    unittest.main()
