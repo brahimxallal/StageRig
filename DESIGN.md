@@ -23,7 +23,8 @@ zero decorative gradients, and zero all-caps micro-label spam.
 - Full-bleed viewport (`100dvh`) split by 1px hairlines. Every interactive target >= 40px, real `<button>`
   or `role="slider"` semantics, visible `:focus-visible` ring, and `prefers-reduced-motion` support.
 ## Song pages
-- Four tabs: Stage, Mixer, Setlist, Song. `song.css` uses the tokens of the page that loads it and brings no colours of its own.
+- Three tabs: Stage, Mixer, Songs. What isn't needed for playing is in the menu beside the song field. `song.css` uses the tokens of the page that loads it and brings no colours of its own.
 - The current chord keeps one size and one place for the whole song, set by its widest chord. State changes never move it.
-- One row at the bottom of the chart: the next song, Play and Record. Everything else is behind a button.
+- One row at the bottom: Options, Play and Record. The next song joins it only when there is something to tap.
+- One line per song and one button: Play, Stop, Get or Try again. While a song downloads, its line shows the step, the percent and a thin bar, and only those change.
 - The band page reads the song only: its own instrument and capo, never the keyboards' transpose.

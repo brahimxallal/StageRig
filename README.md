@@ -10,7 +10,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-181A1D?style=flat-square" alt="MIT License" /></a>
 </p>
 
-StageRig turns an iPhone or Android phone into a patch switcher, mixer and setlist controller for Ableton Live. Open a Live set and your tracks appear on the phone as pads. The phone talks to your PC over Bluetooth, a hotspot, USB or Wi-Fi, and nothing goes through a cloud service.
+StageRig turns an iPhone or Android phone into a patch switcher, mixer and song player for Ableton Live. Open a Live set and your tracks appear on the phone as pads. The phone talks to your PC over Bluetooth, a hotspot, USB or Wi-Fi, and nothing goes through a cloud service.
 
 <p align="center">
   <img src="docs/stage.png" alt="StageRig stage view with eight instrument pads in two keyboard groups" width="100%" />
@@ -41,12 +41,12 @@ Demo mode shows a sample rig, opens no MIDI or OSC ports and saves nothing.
 - **Stage:** pads are grouped by the keyboard that plays them. A new patch is armed before the old one is disarmed. Layer stacks instruments, and Queue holds a patch until you tap Go, press Space or use a pedal on CC 66.
 - **Snapshots:** save the armed instruments with their levels, sends and rack macros. Tracks are matched by name, so reordering them in Live is fine.
 - **Mixer:** volume, sends and mute. Tap **Parameters** to open an instrument's controls. A fader moves only after your finger crosses its current position, so levels don't jump. What you change in Live shows on the phone at once.
-- **Setlist:** jump between the locators in your Live set, change their order and add chords or notes. You can also build songs from saved parts.
 - **Transpose:** one key for every keyboard, up to 11 semitones up or down, always in the top bar.
 - **Octave:** each keyboard has its own, up to 4 octaves up or down. StageRig finds the keyboards from your Live set.
 - **Record:** one tap. The take starts at the beginning of the song, or at the playhead if you choose, and stops at the end of the song or when you press Stop. It then plays back, with **Keep** or **Redo**. Redo keeps the earlier take. An optional screen flash and sync click help you line up video.
 - **Band view:** a second QR code gives your band a read-only page with the current section, chords and beat.
-- **Song:** prepare a recording on the PC, see its chords and load it into Live.
+- **Songs:** type a title. The recording downloads by itself, joins your open Live set and shows its chords.
+- **Sections:** jump between the locators in your Live set, change their order and add chords or notes. Open them from the menu next to the search field on **Songs**.
 - **Panic:** stops playback, disarms MIDI tracks and sends sustain off and all notes off to the MIDI output chosen for AbletonOSC.
 
 ### How transpose works
@@ -61,20 +61,23 @@ The phone screen stays on while StageRig is open. On a normal `http` connection 
 
 ## Songs
 
-The **Song** tab gets a recording ready to play in Live and shows its chords. Type a title or paste a link, then tap **Load**. The recording lands on StageRig's own track with one silent bar in front. It starts only when you tap Play. Your band sees the same song in the band view.
+Open **Songs**, type a title and tap **Get**. Typing mistakes are fine, and a link works too. StageRig finds the recording, downloads it, lines up its bars and puts it into your open Live set. The row shows how far it is, and a thin line on the **Songs** tab shows it from everywhere else.
 
+- **Your set keeps playing.** A new song joins on StageRig's own track, muted, with one silent bar in front. When you tap **Play**, Live takes the song's tempo and bars and starts it.
+- **Newest on top.** Every song you type is in one list. Tap a title to read its chords, also while another song plays.
+- **Wrong recording?** Open the chart, then **More** and **Wrong song?** to choose another one.
 - You can mute instruments, change the key or the tempo, and type your own chord over a wrong one.
 - Chords, key, tempo and sections are estimates, so check them before a gig.
-- A song you prepared once opens again without internet and without Studio.
-- Put your songs in a setlist, then take it to another PC on a USB drive. Open it there with the portable `StageRig.exe`. Once a song is copied you can pull the drive out.
-- Tap the setlist's name to switch or make one, and **Edit** to change its songs. Nothing you tap on a song there loads it.
+- A saved song opens again without internet.
 - Songs can be up to 12 minutes long, 15 minutes from a link.
 
-### What Studio downloads
+The menu next to the search field has the rest: edit the list, make more lists, put all songs into Live at once, and copy a list to a USB drive. Open that drive on another PC with the portable `StageRig.exe`. Once a song is copied you can pull the drive out.
 
-Preparing a new recording needs Studio, an optional download for Windows x64. You start it on the PC with **Enable Studio**. It is about 150 MB, and muting instruments needs one more file of 136 MB. `THIRD-PARTY-NOTICES.txt` lists each part and its license.
+### What gets downloaded
 
-Searches go to YouTube. While online search is on, what you type in the song field is sent to YouTube for suggestions. You can turn it off on the PC. The audio itself is processed on your PC. Only use audio you have permission to download, because YouTube's terms restrict downloading.
+New songs need a Windows x64 PC. The first time a phone opens **Songs**, StageRig gets its download tools by itself, about 150 MB. Muting instruments needs one more file of 136 MB. `THIRD-PARTY-NOTICES.txt` lists each part and its license.
+
+Searches go to YouTube, and so does what you type in the song field, for suggestions. You can turn that off on the PC: open **Songs**, the menu, **This PC**, then **Online search**. The audio itself is processed on your PC. Only use audio you have permission to download, because YouTube's terms restrict downloading.
 
 ## Connecting a phone
 
@@ -123,7 +126,7 @@ StageRig installed with **StageRig-Setup.exe** keeps itself up to date:
 - **It downloads** a newer Setup from this project's releases on GitHub. It waits until nothing plays, records or is being prepared and no phone was touched for a minute, and it stops when Live starts to play.
 - **It installs** when you quit StageRig with **Quit** while Live is closed, or when Live has been closed and no phone connected for five minutes. In that second case StageRig comes back by itself. While Live is open, nothing is installed. With Live closed, **Update now** in the window does it at once.
 
-Before Setup runs, StageRig compares its size, its SHA-256 and the version inside it with what GitHub lists for that release. Setup then starts the new version once as a test, and replaces the old one only if that works. If an update fails, the version you have stays in use. StageRig tries the same file once more on another day, and after that its window tells you how to install it yourself. Your rig, songs, setlists, recordings and paired phones stay as they are.
+Before Setup runs, StageRig compares its size, its SHA-256 and the version inside it with what GitHub lists for that release. Setup then starts the new version once as a test, and replaces the old one only if that works. If an update fails, the version you have stays in use. StageRig tries the same file once more on another day, and after that its window tells you how to install it yourself. Your rig, songs, lists, recordings and paired phones stay as they are.
 
 This protects you from a damaged or exchanged download. StageRig trusts this project's GitHub account, so it can't protect you if somebody takes over that account.
 
@@ -135,19 +138,19 @@ The requests name StageRig and have no version number, and nothing about you, yo
 
 To turn all of this off, open **Updates itself** in the window on the PC and choose **Turn off**. In a portable copy it is called **Looks for new versions once a day**. Turning it on again looks at once.
 
-Apart from this, StageRig goes online only for things you turn on: the Studio download, online search, and links or titles you load as songs. Demo mode never goes online.
+Apart from this, StageRig goes online only for songs: for the download tools, for suggestions while you type, and for the songs you get. **Online search** on the PC turns that off. Demo mode never goes online.
 
 ## Uninstall
 
-Uninstalling removes StageRig, Studio and its downloads, the cache and the phones' pairing keys. Your work stays:
+Uninstalling removes StageRig, the download tools, the cache and the phones' pairing keys. Your work stays:
 
 | What | Where |
 | :--- | :--- |
 | Recordings | `Music\StageRig` |
 | Videos | `Videos\StageRig` |
-| Song list, your chords and setlists | `%LOCALAPPDATA%\StageRig\library` |
+| Song list, your chords and lists | `%LOCALAPPDATA%\StageRig\library` |
 | Saved rig | `rig_data.json` in the StageRig folder |
-| Setlists you took along | `StageRig Setlists` on the drive or in Documents |
+| Lists you took along | `StageRig Setlists` on the drive or in Documents |
 
 Delete those folders yourself if you want everything gone. With the portable version, delete `StageRig.exe` and the folders above.
 
@@ -178,7 +181,7 @@ python tests/camera_check.py    # the same, and cryptography, numpy and imageio-
 powershell -ExecutionPolicy Bypass -File scripts/build-exe.ps1
 ```
 
-GitHub Actions runs these on every change. On Windows it also builds the two files, runs Studio with them, installs, updates and uninstalls, and pulls a virtual USB drive from under the portable version.
+GitHub Actions runs these on every change. On Windows it also builds the two files, runs the download tools with them, installs, updates and uninstalls, and pulls a virtual USB drive from under the portable version.
 
 | File | Purpose |
 | :--- | :--- |
@@ -188,8 +191,8 @@ GitHub Actions runs these on every change. On Windows it also builds the two fil
 | `set_songs.py`, `live_picture.py`, `demo_take.py` | Song starts and ends, the set as the phones see it, and recording in the demo |
 | `new_version.py`, `self_update.py` | Look for a newer StageRig, and download, check and install it when nobody needs StageRig |
 | `ableton_setup.py`, `osc_bundle.py` | Find Live and install a verified AbletonOSC |
-| `song.py`, `library.py`, `setlist_folder.py`, `live_songs.py`, `stagerig_songs.py` | Songs: the work, what is saved, setlists on a drive, and loading into Live |
-| `studio.py`, `studio_device.py`, `scripts/studio_*.py`, `scripts/song_audio.py`, `chords.py` | Studio and the chord analysis |
+| `song.py`, `library.py`, `setlist_folder.py`, `live_songs.py`, `stagerig_songs.py` | Songs: the work, what is saved, lists on a drive, and loading into Live |
+| `studio.py`, `studio_device.py`, `scripts/studio_*.py`, `scripts/song_audio.py`, `chords.py` | The download tools and the chord analysis |
 | `ui.html`, `song.js`, `song.css`, `band.html`, `connect.html`, `pair.html` | Controller, band view, pairing window and PIN page |
 | `awake.js` | Keeps phone screens on |
 | `camera.py`, `camera.html`, `camera.js`, `mediabunny.mjs` | The camera phone: its videos on the PC, its page, and the library that writes them |

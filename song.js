@@ -781,7 +781,7 @@ var Song = (function() {
     var p = places, html = sheetHead('Copy to a USB drive');
     if (!p) return html + '<p class="note">Looking for drives on the PC…</p>';
     html += p.missing.length ? '<p class="note bad">Stays behind: ' + p.missing.map(function(m) { return esc(m.title) + ' (' + esc(m.why) + ')'; }).join(', ') + '</p>' :
-      '<p class="note">All ' + p.total + ' songs are ready to take.</p>';
+      '<p class="note">All ' + p.total + ' songs are ready to copy.</p>';
     html += group('What to take', 'two', choice('Songs and charts<small>' + p.size + ' MB</small>', !charts_only, 'data-act="chartsOnly" data-value=""') +
       choice('Charts only<small>' + p.small + ' MB</small>', charts_only, 'data-act="chartsOnly" data-value="1"')) + '<h3>Where to put it, on the PC</h3>';
     var need = charts_only ? p.small : p.size;
@@ -789,7 +789,7 @@ var Song = (function() {
       var full = d.free < need;
       return '<div class="row"><button class="pick plain" data-act="place" data-value="' + esc(d.id) + '"' + (full ? ' disabled' : '') + '><b>' + esc(d.name) + '</b><small>' +
         (full ? 'Not enough space' : (d.free / 1000).toFixed(1) + ' GB free') + '</small></button></div>';
-    }).join('');
+    }).join('') + (p.drives.length ? '' : '<p class="note">Plug a USB drive into the PC.</p>');
   }
   function found(f, lead) {
     return '<div class="row"><button class="pick plain" data-act="found" data-value="' + esc(f.id) + '"><b>' + lead + esc(f.name) + '</b><small>' + f.offline +
@@ -812,7 +812,7 @@ var Song = (function() {
     if (s.state === 'ready' || s.state === 'broken') actions += button('pc', 'Repair the tools', 'repair') + button('pc', 'Check the graphics card', 'recheck_gpu');
     actions += choice('Online search', s.online, 'data-act="pc" data-value="online"');
     html += group('', s.state === 'ready' || s.state === 'broken' ? 'three' : 'one', actions) + '<p class="note">With online search on, searches go to YouTube.</p>';
-    html += line('<span class="num">' + pc.space.free + '</span> MB free', button('pc', 'Free space', 'free_space'));
+    html += line('<span class="num">' + (pc.space.free / 1000).toFixed(1) + '</span> GB free', button('pc', 'Free space', 'free_space'));
     return html + '<h3>Saved songs</h3>' + pc.songs.map(function(song) {
       var version = song.rendition || song.id;
       return line(esc(song.title), button('reveal', 'Reveal WAV', version) + button('pc', 'Remove', 'remove:' + version));

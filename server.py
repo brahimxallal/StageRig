@@ -34,7 +34,7 @@ from qr_svg import qr_svg
 from song import Songs
 
 VERSION = "2.0.0"
-RELEASE = VERSION + " beta 4"
+RELEASE = VERSION + " beta 5"
 OWN_PITCH = "StageRig Pitch"  # Same name as in stagerig_bridge.py, which runs inside Live.
 DEMO = False
 

@@ -83,7 +83,7 @@ class ManifestTests(unittest.TestCase):
     def test_safe_name(self):
         for text, name in (("CON", "_CON"), ("con.txt", "_con.txt"), ("AC/DC: Live?", "AC DC Live"),
                            ("  My songs... ", "My songs"), ("Bühne 音楽 Café", "Bühne 音楽 Café"), ("a\u202eb", "a b"),
-                           ("", "Setlist"), ("LPT¹", "_LPT¹"), ("x" * 80, "x" * 60)):
+                           ("", "Songs"), ("LPT¹", "_LPT¹"), ("x" * 80, "x" * 60)):
             self.assertEqual(sf.safe_name(text), name)
 
 

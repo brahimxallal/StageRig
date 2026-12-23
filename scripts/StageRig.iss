@@ -44,7 +44,7 @@ Name: "{userdesktop}\StageRig"; Filename: "{app}\StageRig.exe"; Check: not IsUpd
 Filename: "{app}\StageRig.exe"; Flags: nowait skipifsilent
 
 ; Uninstalling takes what can be downloaded or made again, and the phones' pairing keys.
-; The player's work stays: recordings, song list, chords typed over charts, setlists and rig_data.json.
+; The player's work stays: recordings, song list, chords typed over charts, lists and rig_data.json.
 [UninstallDelete]
 Type: filesandordirs; Name: "{localappdata}\StageRig\runtime"
 Type: filesandordirs; Name: "{localappdata}\StageRig\cache"
@@ -53,7 +53,7 @@ Type: dirifempty; Name: "{localappdata}\StageRig"
 Type: dirifempty; Name: "{app}"
 
 [Messages]
-ConfirmUninstall=Remove %1 from this PC?%n%nStudio, its downloads and the phone pairing are removed. Your recordings, songs, chord corrections and rig stay.
+ConfirmUninstall=Remove %1 from this PC?%n%nThe download tools and the phone pairing are removed. Your recordings, songs, chord corrections and rig stay.
 UninstalledAll=%1 was removed. Your recordings stay in Music\StageRig.
 
 [Code]

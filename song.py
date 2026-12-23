@@ -523,7 +523,9 @@ class Songs:
         """Typed words, a suggestion, a link or a saved song goes to the top of the list. A row that isn't there yet,
         or another recording for it, stays where it is. The rest happens by itself."""
         ask, store = self._read(body), self.library
-        wanted, saved = int(time.time() * 1000), ask.version and store.fresh(ask.version) == "offline"
+        # Always later than the songs that wait already, even in the same moment.
+        wanted = max([int(time.time() * 1000)] + [row["get"] + 1 for _, row in store.wanted()])
+        saved = ask.version and store.fresh(ask.version) == "offline"
         if ask.explicit and ask.item and not saved:
             ask.version = self._saved(ask.source, ask.wish)
             saved = ask.version and store.fresh(ask.version) == "offline"

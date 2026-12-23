@@ -4,7 +4,7 @@
 
 ### New
 - Windows installer. It upgrades version 1, keeps your rig and needs no administrator rights.
-- Setlist from Live's locators, with your own order and chord notes.
+- Jump between Live's locators from the phone, with your own order and chord notes.
 - Read-only band view with its own QR code.
 - Pairing with an address and a 6-digit PIN, for phones that can't scan.
 - One-tap recording. A take starts at the beginning of the song unless you choose the playhead, stops at the end of
@@ -16,22 +16,23 @@
 - Watch the take on your phone right after Stop, with Live's sound. The picture moves in where your playing stands out.
   With Studio, the PC makes a finished 1080 x 1920 video of it to save on your phone.
 - The phone follows Live: levels, sends, mute, solo and rack controls changed in Live show at once.
-- Metronome switch and Back to start on the Song tab.
+- Metronome switch and Back to start, under Options on the Songs tab.
 - Send sliders show the names of your return tracks.
 - Transpose for all keyboards together, from the top bar. It carries over when you change sounds.
 - Octave control for each keyboard.
 - Patch queue, with Space or pedal trigger.
 - Snapshots also save sends and rack macros.
 - Rig export and import, and a demo mode that needs no Ableton.
-- Song tab: type a title or paste a link, and StageRig prepares the recording with its chord chart and loads it into Live.
+- Songs tab: type a title, also with typing mistakes, or paste a link. The recording downloads by itself with a live
+  status, joins your open Live set while it plays, and shows its chords. Play starts it with its own tempo and bars.
 - Mute instruments, change key or tempo and correct chords by hand. The band view shows the chart.
-- Saved songs open without internet. Setlists travel on a USB drive and open with the portable version.
-- Make, name, open and delete setlists on the phone, and add, move or take out songs. Undo takes changes back.
-- Studio, an optional download on the PC of about 150 MB, plus 136 MB for muting instruments. Searches go to YouTube.
+- Saved songs open without internet. A list travels on a USB drive and opens with the portable version.
+- One list of songs, newest on top. Make more lists on the phone, and move or take out songs. Undo takes changes back.
+- The PC gets its download tools by itself, about 150 MB, plus 136 MB for muting instruments. Searches go to YouTube.
 - StageRig installed with Setup updates itself when Live is closed and no phone is connected, or when you quit. It
   looks once a day, never while you play, and you can turn it off in its window on the PC. The portable copy shows
   a link.
-- Uninstalling removes downloads, caches and pairing keys. Your recordings, songs, chords, setlists and rig stay.
+- Uninstalling removes downloads, caches and pairing keys. Your recordings, songs, chords, lists and rig stay.
 
 ### Changed
 - Phones must scan a pairing code. Version 1 let any device on the network take control.
@@ -52,9 +53,10 @@
 - Mixer strips fit on phones held sideways.
 - Parameters show the instrument when a MIDI effect comes before it.
 - Setup quits a running StageRig before replacing it.
+- The band view shows four bars in a row again instead of one.
 
 ### If you used beta 3
-- Cover Studio is now part of the Song tab. Enable Studio again on the PC. Most of it downloads once more, and your rig and pairing stay.
+- Cover Studio is now part of the Songs tab. Its tools download once more by themselves, and your rig and pairing stay.
 - Recordings that Cover Studio made stay in `Music\StageRig`. They don't appear in the song list.
 
 ### If you used beta 1 or 2
