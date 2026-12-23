@@ -2,6 +2,7 @@
 
 import json
 import os
+import signal
 from pathlib import Path
 import subprocess
 import sys
@@ -42,8 +43,15 @@ def behave(value, **plan):
 
 
 def log(value):
-    file = Path(str(value.plan) + ".log")
-    return [json.loads(line) for line in file.read_text(encoding="utf-8").splitlines()] if file.exists() else []
+    """What the stand-in has done. Its newest line may still be on its way to the disk, and Windows then shows
+    a line that is not finished."""
+    file, rows = Path(str(value.plan) + ".log"), []
+    for line in file.read_text(encoding="utf-8").splitlines() if file.exists() else []:
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            break
+    return rows
 
 
 class Fast:
@@ -116,7 +124,9 @@ class WorkerTests(unittest.TestCase):
     def test_a_process_that_hung_while_nobody_asked_is_replaced(self):
         value = self.studio()
         value.worker.ask("search", text="one")
-        os.kill(value.worker.proc.pid, 19)  # Stopped, not ended: it does not answer the ping.
+        # Stopped, not ended: it does not answer the ping. The number differs between Linux and macOS, and Windows
+        # has no such signal: there any number ends the process, which is replaced as well.
+        os.kill(value.worker.proc.pid, getattr(signal, "SIGSTOP", 19))
         now = value.worker.clock
         value.worker.clock = lambda: now() * 10  # Fast, and a new process still has 2 seconds.
         value.worker.quiet_since = -1000
