@@ -50,6 +50,7 @@ class DemoSongs:
         self.state = dict(UNSAVED)
         self.online_on, self.advance, self.studio_state = True, False, "ready"
         self.work, self.count, self.timers = None, 0, []
+        self.taps = {}  # The answers to taps that were already taken.
 
     # --- What Songs offers beside the pages ---
     def receive(self, address, args):
