@@ -1260,8 +1260,7 @@ class RigController:
         silent = False
         with self.lock:
             age = (now - self.last_rx_mono) if self.last_rx_mono > 0 else 999.0
-            # Live says nothing while it brings a long recording in.
-            if self.connected and age > (60.0 if self.songs and self.songs.live.busy() else 10.0):
+            if self.connected and age > (60.0 if self._songs_busy() else 10.0):
                 self.connected = False
                 self.picture = None
                 self.performance.reset()
@@ -1645,12 +1644,20 @@ class RigController:
         raise ValueError(f"Unknown intent type: {kind}")
 
     def _songs_health(self) -> dict:
-        if not self.songs:
-            return {}
-        studio = self.song_now()["studio"]
-        library = getattr(self.songs, "library", None)
-        return {"addon": studio["state"], "processor": studio["provider"],
-                "library": getattr(library, "trouble", "") or "ok"}
+        try:
+            studio = self.song_now()["studio"]
+            library = getattr(self.songs, "library", None)
+            return {"addon": studio.get("state", ""), "processor": studio.get("provider", ""),
+                    "library": getattr(library, "trouble", "") or "ok"}
+        except Exception:
+            return {}  # Health must answer whatever state the songs are in.
+
+    def _songs_busy(self) -> bool:
+        """Live is bringing a recording in, and says nothing while it does."""
+        try:
+            return bool(self.songs and self.songs.live.busy())
+        except Exception:
+            return False
 
     def health(self) -> dict:
         with self.lock:
