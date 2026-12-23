@@ -90,7 +90,8 @@ class DemoSongs:
         return False
 
     def span(self):
-        return None
+        song = self.active and self.chart(self.active["rendition"])
+        return {"id": song["rendition"], "song": "", "title": song["title"], "start": 0.0, "end": song["end"]} if song else None
 
     def active_id(self):
         return self.active["rendition"] if self.active else None

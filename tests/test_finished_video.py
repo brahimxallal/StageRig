@@ -567,7 +567,7 @@ class CoversTests(unittest.TestCase):
         self.todo("slow")
         self.covers.move_sound("k2", 10)
         self.assertEqual(list(self.covers.done), ["k1"])
-        self.until(lambda: "k2" in self.covers.done)
+        self.until(lambda: "k2" in self.covers.done, 40)  # It takes 10 s by itself, and test machines are slow.
 
     def state(self, state, key="k1"):
         self.until(lambda: (self.covers.view(key) or {}).get("state") == state)

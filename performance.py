@@ -32,6 +32,7 @@ def _prepare_click():
 
 _TAKE_TAPS = ("recordTake", "retake", "stopTake", "keepTake", "replayTake")
 FILM_WAIT = 5  # Seconds the camera phone has for its first picture.
+FADE = 1.0     # Seconds that a take of only a part goes on after its last bar. The video fades out there.
 _TAKE_RANK = {"countIn": 0, "recording": 1, "playing": 2, "review": 2, "idle": 3}
 
 
@@ -220,13 +221,26 @@ class Performance:
         live = getattr(getattr(self.rig, "songs", None), "live", None)
         return live.span() if live else None
 
-    def _plan(self, origin):
+    def _plan(self, origin, part=None):
         span = self._prepared()
+        if part is not None:
+            return self._part_plan(span, part)
         if span:  # A prepared song lies alone from bar 1, and the end of its recording is known.
             return {"name": span["title"], "start": -1.0 if origin == "playhead" else 0.0, "end": float(span["end"]),
                     "limit": -1.0, "quiet": 2.0, "sure": True}
         cues = [(c["name"], c["time"]) for c in self.locators]
         return take_plan(self.songs(), cues, self.song_time, origin, self.rig.tempo)
+
+    def _part_plan(self, span, part):
+        """The player picked the first and the last bar on the chart, and the take stops by itself."""
+        song, start, end = (part.get(key) if isinstance(part, dict) else None for key in ("song", "start", "end"))
+        if not span or song != span["id"] or any(type(beat) not in (int, float) for beat in (start, end)) \
+                or not 0 <= start < end <= span["end"] + .01:
+            raise ValueError("Choose the part again.")
+        # The song goes on a moment longer, so that the video can fade out without losing the last beat.
+        over = end < span["end"] - .01
+        return {"name": span["title"], "start": float(start), "end": float(end), "quiet": 2.0, "sure": True,
+                "limit": end + FADE * self.rig.tempo / 60 if over else -1.0}
 
     def _song_name(self, beat):
         song = song_at(self.songs(), beat)
@@ -753,10 +767,10 @@ class Performance:
             raise ValueError("Arm a track before recording.")
         bars = self._bars(intent)
         flash = self._flash_wanted(intent)
-        origin = "playhead" if intent.get("from") == "playhead" else "start"
+        origin = "playhead" if intent.get("from") == "playhead" and not intent.get("part") else "start"
+        plan = self._plan(origin, intent.get("part"))
         if not film and self._film_first("recordTake", intent):
             return
-        plan = self._plan(origin)
         start = self.song_time if plan["start"] < 0 else plan["start"]
         self._move_on()
         values = (plan["start"], plan["end"], plan["limit"], plan["quiet"], bars)

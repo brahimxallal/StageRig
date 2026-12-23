@@ -506,6 +506,9 @@
   .take-line.num { font-size:22px; font-weight:600; color:var(--ink-1); white-space:nowrap }
   .take-actions { display:flex; gap:8px; margin-left:auto }
   .take-actions .cta { min-height:48px; min-width:80px; font-size:16px }
+  #camCode { display:block; width:min(100%,260px); margin:0 auto; background:#fff }
+  #camLines { margin:0; padding-left:20px; font-size:14px; line-height:1.4; color:var(--ink-2) }
+  #camLines:empty { display:none }
   .cover { display:flex; flex-direction:column; flex:1; min-height:0; background:var(--surface) }
   .cover-room { display:flex; flex:1; min-height:120px; align-items:center; justify-content:center; background:#000 }
   .cover-view { position:relative; overflow:hidden; flex-shrink:0 }
@@ -688,7 +691,7 @@
     <div class="field"><label for="bars">Count-in</label><select id="bars"><option value="0">Off</option><option value="1">1 bar</option><option value="2">2 bars</option><option value="4">4 bars</option></select></div>
     <label id="filmLabel" class="check" hidden><input type="checkbox" id="film">Film the take with the camera phone</label>
     <label id="clapLabel" class="check"><input type="checkbox" id="clapper">Flash screen and add a muted sync click on Keep</label>
-    <button id="toStart" class="cta" type="button">Back to start</button><button id="metro" class="cta" type="button" aria-pressed="false">Metronome</button>
+    <button id="camera" class="cta" type="button">Camera phone</button><button id="toStart" class="cta" type="button">Back to start</button><button id="metro" class="cta" type="button" aria-pressed="false">Metronome</button>
   </div>
   <div id="dock" class="dock" role="group" aria-label="Transport" hidden><div id="nextLine" class="next" hidden></div><button id="options" type="button" aria-expanded="false">Options</button><button id="play" type="button"><span id="playText">Play</span><small id="playWhat"></small></button><button id="record" class="record" type="button">Record<small id="recordFilm" hidden>with the camera</small></button></div>
   <div id="takeBar" class="take-bar" hidden>
@@ -1928,7 +1931,10 @@ function takeCommand(type, soundOnly) {
     intent.bars = takePrefs.bars;
     intent.clapper = app.flash = takePrefs.clapper && canClap();
     intent.film = takePrefs.film && !soundOnly;
-    if (type === 'recordTake') intent.from = takePrefs.from;
+    if (type === 'recordTake') {
+      intent.from = takePrefs.from;
+      intent.part = Song.part();
+    }
     Cover.mine = intent.film;
   }
   haptic(16);
@@ -1951,10 +1957,12 @@ function planText() {
   if (!s.connected) return 'Open Ableton Live to record.';
   if (!s.can_record) return 'Close and reopen Ableton Live once, then record. StageRig was updated.';
   if (s.is_playing) return 'Stop playback, then tap Record.';
-  if (app.tab === 'song' && Song.onChart() && Song.other()) return 'Opens ' + Song.title() + ' in Live and records it from the start.';
+  if (app.tab === 'song' && Song.onChart() && Song.other()) return 'Opens ' + Song.title() + ' in Live and records ' +
+    (Song.part() ? Song.partText() + '.' : 'it from the start.');
   if (!plan) return 'Records from the ' + (playhead ? 'playhead' : 'start of the song') + '. Tap Stop when you finish.';
   var film = filmText();
   film = film && ' ' + film;
+  if (Song.part()) return 'Records ' + Song.partText() + '. Stops by itself.' + film;
   var first = barOf(playhead ? s.song_time : plan.start), song = plan.song ? plan.song + ', ' : '';
   var ends = plan.end !== null && lastBar(plan.end) >= first;
   var bars = ends ? 'bars ' + first + ' to ' + lastBar(plan.end) : 'from bar ' + first;
@@ -2280,6 +2288,55 @@ $('from').onchange = function() { setTakePref('from', this.value); };
 $('bars').onchange = function() { setTakePref('bars', Number(this.value)); };
 $('clapper').onchange = function() { setTakePref('clapper', this.checked); };
 $('film').onchange = function() { setTakePref('film', this.checked); };
+
+// The camera phone, as in the window on the PC. Only the first permission of Windows has to be given there.
+function openCameraDialog() {
+  var timer, waiting = false;
+  function ask(what) {
+    if (waiting) return;
+    waiting = true;
+    request('/api/camera', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({do:what})}).then(function(r) {
+      if (!r.ok) notify(r.error || 'That didn’t work. Try again.');
+    }).catch(function() { notify('Connection lost. Try again.'); }).then(function() { waiting = false; look(); });
+  }
+  function look() {
+    clearTimeout(timer);
+    if (!$('camText') || !$('backdrop').classList.contains('open')) return;
+    request('/api/camera').then(show).catch(function() {}).then(function() { clearTimeout(timer); timer = setTimeout(look, 1500); });
+  }
+  function show(c) {
+    if (!$('camText')) return;
+    var test = c.test, running = Boolean(test && test.state === 'running'), scan = c.on && c.firewall_ok && !c.here;
+    setText('camText', !c.on ? 'Put a second phone on a stand. It films every take by itself, and the video comes to the PC. Nothing goes online.' :
+      !c.firewall_ok ? 'Windows asks on the PC whether the camera phone may connect. Click Yes there.' :
+      scan ? 'Scan this with the phone that films. It must be in the same Wi-Fi. Safari warns once: tap Show Details, then visit this website.' :
+      [c.text, c.ready && c.picture, c.disk, c.note].filter(Boolean).join(' '));
+    $('camCode').hidden = !scan;
+    if (scan && !$('camCode').getAttribute('src')) $('camCode').src = '/api/camera/code.svg?' + Date.now();
+    if (!c.on) $('camCode').removeAttribute('src');
+    var lines = c.on && test && test.lines || [];
+    if ($('camLines').children.length !== lines.length || $('camLines').textContent !== lines.join('')) {
+      $('camLines').innerHTML = lines.map(function(line) { return '<li>' + escAttr(line) + '</li>'; }).join('');
+    }
+    $('camOn').hidden = c.on && c.firewall_ok;
+    setText('camOn', c.on ? 'Ask again on the PC' : 'Turn on the camera');
+    $('camTest').hidden = !c.on || !running && (!c.ready || Boolean(test && test.state === 'sending'));
+    setText('camTest', running ? 'Stop the test' : test ? 'Test again' : 'Test the camera');
+    $('camTest').dataset.go = running ? 'stop' : 'test';
+    $('camOff').hidden = !c.on;
+  }
+  openDialog('Camera phone',
+    '<img id="camCode" alt="Code for the camera phone" hidden><div id="camText" class="help" role="status">Looking for the camera…</div><ul id="camLines"></ul>' +
+    '<button type="button" id="camOn" class="cta primary" hidden></button>' +
+    '<button type="button" id="camTest" class="cta" hidden></button><button type="button" id="camOff" class="cta" hidden>Turn off the camera</button>',
+    function() {
+      $('camOn').onclick = function() { ask('on'); };
+      $('camOff').onclick = function() { ask('off'); };
+      $('camTest').onclick = function() { ask(this.dataset.go); };
+      look();
+    });
+}
+$('camera').onclick = openCameraDialog;
 
 function openSettingsDialog() {
   request('/api/health').catch(function() { return null; }).then(function(h) {

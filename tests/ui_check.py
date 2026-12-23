@@ -405,6 +405,60 @@ def panels(page):
         page.click(tool)
 
 
+def exact(page):
+    """The player picks bars on the chart, and Record takes only those and stops by itself."""
+    page.click("#tPart")
+    look(page, "part")
+    page.locator('[data-act="section"]').nth(1).click()  # A whole section with one tap.
+    page.wait_for_function("$('tPart').textContent.startsWith('RecordBars ')")
+    page.click("#tPart")
+    page.locator("#bar3").click()  # The last bar first works too. This song starts in bar 2.
+    page.locator("#bar2").click()
+    page.wait_for_function("$('tPart').textContent === 'RecordBars 4 to 5'")
+    assert page.locator(".bar.chosen").evaluate_all("cells => cells.map(c => c.id)") == ["bar2", "bar3"]
+    page.click("#options")
+    assert "bars 4 to 5" in page.inner_text("#takeHelp"), page.inner_text("#takeHelp")
+    page.select_option("#bars", "0")
+    page.click("#options")
+    part = page.evaluate("Song.part()")
+    tap(page, "#record")
+    title(page, "Recording")
+    title(page, "Your take", 30000)
+    info = page.evaluate("app.state.take_info")
+    assert (info["start"], info["end"]) == (part["start"], part["end"]), f"{part} became {info}"
+    tap(page, "#takeKeep")
+    idle(page)
+    page.click("#tPart")
+    page.click('[data-act="whole"]')
+    page.wait_for_function("$('tPart').textContent === 'RecordWhole song' && !document.querySelector('.bar.chosen')")
+
+
+def camera(page):
+    """The player's phone turns the camera on and shows its code. The answers are made up: the demo has no camera."""
+    window = {"on": False, "firewall_ok": True}
+
+    def answer(route):
+        if route.request.method == "POST":
+            window["on"] = route.request.post_data_json["do"] == "on"
+        route.fulfill(json={"ok": True, **window})
+    page.route("**/api/camera", answer)
+    page.route("**/api/camera/code.svg*", lambda route: route.fulfill(
+        content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"/>'))
+    song_tab(page)
+    page.click("#camera")
+    page.wait_for_selector("#camOn", state="visible")
+    look(page, "camera-off")
+    page.click("#camOn")
+    page.wait_for_selector("#camOff", state="visible")
+    look(page, "camera-on")
+    page.click("#camOff")
+    page.wait_for_selector("#camOn", state="visible")
+    page.evaluate("closeDialog()")
+    page.unroute("**/api/camera")
+    page.unroute("**/api/camera/code.svg*")
+    page.click("#options")
+
+
 def songs(browser, base):
     """The Songs tab: list, chart, what a player reads, the band's page and the news a phone must survive."""
     server.rig.perform({"type": "stop"})
@@ -478,6 +532,7 @@ def songs(browser, base):
     page.click("#play")
     page.wait_for_function("$('songState').textContent === 'Ready in Live'")
 
+    exact(page)
     page.evaluate("Song.link(false)")
     assert page.inner_text("#songState").startswith("Reconnecting")
     assert page.locator(".map .bar").count(), "A lost link erased the chart."
@@ -491,8 +546,10 @@ def songs(browser, base):
     old.wait_for_selector("#bandChart .map .bar")
     old.close()
 
-    # Pages that changed on the PC reload, but not while something is typed.
     page.click("#songBack")
+    camera(page)
+
+    # Pages that changed on the PC reload, but not while something is typed.
     page.focus("#songInput")
     assert page.evaluate("stale('new')") is False
     page.evaluate("document.activeElement.blur()")

@@ -646,6 +646,34 @@ class SecureTests(PageCase):
         self.assertEqual(self.phone("POST", "/api/piece?key=other&at=0", b"abc")[0], 410)
         self.assertEqual(self.phone("POST", "/api/camera", ["a"])[0], 400)
 
+    def test_the_players_phone_runs_the_camera_too(self):
+        self.addCleanup(server.camera_off)
+        self.assertEqual(self.answer("POST", "/api/camera", {"do": "on"})[0], 400)  # The demo has none.
+        no_demo = patch.object(server, "DEMO", False)
+        no_demo.start()
+        self.addCleanup(no_demo.stop)
+        self.assertEqual(self.answer("GET", "/api/camera"), (200, {"on": False}))
+        self.assertEqual(self.request("GET", "/api/camera/code.svg").status, 404)
+        asked = threading.Event()  # Only somebody at the PC can let the phone through its firewall.
+        with patch.object(server, "ensure_firewall_rule_elevated", lambda *a, **k: asked.set()), \
+                patch.object(server, "check_firewall_ok", lambda port: False):
+            self.assertEqual(self.answer("POST", "/api/camera", {"do": "on"}), (200, {"ok": True}))
+            self.assertTrue(asked.wait(5))
+            status, seen = self.answer("GET", "/api/camera")
+        self.assertEqual((status, seen["on"], seen["firewall_ok"], seen["text"]), (200, True, False, "Scan the code with the phone that will film."))
+        self.assertNotIn(str(self.data), json.dumps(seen))  # Folders of the PC are nobody's business.
+        with patch.object(server, "qr_svg", side_effect=lambda text: "<svg/>") as drawn:
+            self.assertEqual(self.request("GET", "/api/camera/code.svg").status, 200)
+        drawn.assert_called_once_with(f"https://127.0.0.1:{self.port}/pair/{self.rig.camera.code}")
+        for who in ("band", "stranger"):
+            for method, path, body in (("GET", "/api/camera", None), ("GET", "/api/camera/code.svg", None), ("POST", "/api/camera", {"do": "off"})):
+                self.assertEqual(self.request(method, path, body, who=who).status, 403, (who, path))
+        self.assertEqual(self.answer("POST", "/api/camera", {"do": "test"}),
+                         (200, {"ok": False, "error": "Scan the code with the camera phone first."}))
+        self.assertEqual(self.answer("POST", "/api/camera", {"do": "forget"})[0], 400)
+        self.assertEqual(self.answer("POST", "/api/camera", {"do": "off"}), (200, {"ok": True}))
+        self.assertIsNone(self.rig.camera)
+
     def test_the_window_offers_only_networks_that_are_fast_enough(self):
         self.turn_on()
         window = server.camera_window()
@@ -707,8 +735,9 @@ class SecureTests(PageCase):
 
     def test_the_player_picks_the_style_of_the_edit(self):
         camera_ = self.turn_on()
-        made = cover.Cover("k1", self.data / "Song.mp4", {})
-        camera_.covers.known["k1"], camera_.last = made, Mock(key="k1")
+        camera_.talk({"page": "a", "phone": "b", "hello": True, "state": "ready"})
+        key = camera_.roll("Song")
+        camera_.covers.known[key] = made = cover.Cover(key, self.data / "Song.mp4", {})
         with patch.object(camera_.covers, "_start"):
             for style, mix, now in (("downbeats", 3, ("downbeats", 3)), ("wild", 1, ("downbeats", 3)),
                                     ("normal", "1", ("downbeats", 3)), ("normal", 1000, ("downbeats", 3)), ("normal", 0, ("normal", 0))):

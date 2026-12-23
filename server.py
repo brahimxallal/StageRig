@@ -2268,6 +2268,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
             text = f"{base}/pair/{self.server.pairing[role]}"
             self._send_bytes(qr_svg(text).encode("utf-8"), "image/svg+xml; charset=utf-8")
             return
+        if path == "/api/camera":
+            self._send_json({name: value for name, value in camera_window().items() if name != "folder"})
+            return
+        if path == "/api/camera/code.svg":
+            # The address where this phone found the PC is the one that surely works in its Wi-Fi.
+            addresses, asked = home_addresses(), self.headers.get("Host", "").rpartition(":")[0]
+            if rig.camera and addresses:
+                here = asked if asked in addresses else addresses[0]
+                self._send_bytes(qr_svg(f"https://{here}:{camera_port()}/pair/{rig.camera.code}").encode("utf-8"),
+                                 "image/svg+xml; charset=utf-8")
+            else:
+                self._refuse("The camera is off.", 404)
+            return
         if path.startswith("/api/cover/"):
             self._send_cover(path[11:], "save" in parsed.query)
             return
@@ -2360,6 +2373,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except Exception as e:
                 obs.record_error("perform", e, action=body.get("type"))
                 self._send_json({"ok": False, "error": str(e)}, 400)
+            return
+
+        if path == "/api/camera":
+            do = body.get("do")
+            if DEMO:
+                self._refuse("The demo has no camera.", 400)
+            elif do == "on":
+                answer = camera_on()
+                if answer["ok"]:  # Windows may ask on the PC, and the phone doesn't wait for that.
+                    threading.Thread(target=ensure_firewall_rule_elevated, args=(camera_port(), True), name="firewall", daemon=True).start()
+                self._send_json(answer)
+            elif do == "off":
+                camera_off()
+                self._send_json({"ok": True})
+            elif do in ("test", "stop"):
+                self._send_json(self._test_camera(do == "test"))
+            else:
+                self._refuse("Unknown.", 400)
             return
 
         if path.startswith("/api/local/"):

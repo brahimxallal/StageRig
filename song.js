@@ -86,6 +86,7 @@ var Song = (function() {
 
   var root = null, band = false, linked = true, now = {seq:0, active:null, next:null, live:null, studio:null, work:null}, library = null;
   var chart = null, charts = {}, view = 'list', follow = true, editing = false, edit = null, panel = '', asked = null, askTimer = null;
+  var part = null, parting = false, firstBar = null;  // Only these beats of a song get recorded: {song, start, end, name}.
   var hits = null, ideas = [], typed = '', ideaTimer = null, places = null, pc = null, charts_only = false;
   var drawn = {}, want = 0, touched = 0, pressed = 0, said = '';
   var picked = '', naming = false, saving = 0, turned = -400, asking = false, news = null;  // Lists, see below.
@@ -155,7 +156,7 @@ var Song = (function() {
     if (chart === c && !open) return paint();
     chart = c; opening = false;
     if (root) jump = false;  // Else it opens as soon as the player comes back to the tab.
-    if (fresh) { follow = true; asked = null; editing = false; panel = ''; others = null; }
+    if (fresh) { follow = true; asked = null; editing = false; panel = ''; others = null; parting = false; if (part && part.song !== c.rendition) part = null; }
     if (open || fresh && view === 'chart') return go('chart');
     if (root) build();
   }
@@ -201,14 +202,17 @@ var Song = (function() {
     setText('songBpm', (Math.round(chart.bpm * 10) / 10) + ' BPM');
     setText('songKey', readKey(0));
     id('songFree').hidden = chart.lock !== false;
-    var html = editing ? '<p class="note hint">Tap a bar to change its chord. Dotted chords are uncertain.</p>' : '';
+    var html = editing ? '<p class="note hint">Tap a bar to change its chord. Dotted chords are uncertain.</p>' : parting ?
+      '<div class="note hint pick-part"><span>' + (firstBar === null ? 'Tap a part’s name, or the first and the last bar.' : 'From bar ' + barNumber(firstBar) + '. Now tap the last bar.') +
+      '</span><button data-act="whole">Whole song</button></div>' : '';
     var tag = band ? 'div' : 'button';
-    chart.sections.forEach(function(s) {
-      html += '<h3>' + esc(s[2]) + '</h3>';
+    chart.sections.forEach(function(s, n) {
+      html += '<h3>' + (parting ? '<button data-act="section" data-value="' + n + '"><span>' + esc(s[2]) + '</span><small>' + spanText(s[0], s[1]) + '</small></button>' : esc(s[2])) + '</h3>';
       drawn.lines.forEach(function(from, i) {
         if (from < s[0] - .01 || from >= s[1] - .01) return;
         var to = i + 1 < drawn.lines.length ? drawn.lines[i + 1] : chart.end;
-        html += '<' + tag + ' class="bar" data-beat="' + from + '" id="bar' + i + '"><small>' + barNumber(i) + '</small><span class="in">' +
+        var chosen = part && from >= part.start - .01 && from < part.end - .01;
+        html += '<' + tag + ' class="bar' + (chosen ? ' chosen' : '') + '" data-beat="' + from + '" id="bar' + i + '"><small>' + barNumber(i) + '</small><span class="in">' +
           chordsIn(from, to).map(chordHtml).join(' ') + '</span></' + tag + '>';
       });
     });
@@ -217,6 +221,25 @@ var Song = (function() {
     tools();
     fit();
     paint();
+  }
+  function plural(n, word) { return n + ' ' + word + (n === 1 ? '' : 's'); }
+  function spanText(from, to) {
+    var bars = drawn.lines.filter(function(line) { return line >= from - .01 && line < to - .01; }).length;
+    return plural(bars, 'bar') + ', ' + plural(Math.round((to - from) * 60 / chart.bpm), 'second');
+  }
+  function partText() {
+    var a = barNumber(barAt(part.start)), b = barNumber(barAt(part.end - .02));
+    return a === b ? 'bar ' + a : 'bars ' + a + ' to ' + b;
+  }
+  function choosePart(start, end) {
+    part = start <= drawn.lines[0] + .01 && end >= chart.end - .01 ? null : {song:chart.rendition, start:start, end:end};
+    parting = firstBar !== null;
+    build(); updateTake();
+  }
+  function pickPart(beat) {
+    var i = barAt(beat), a = firstBar === null ? i : Math.min(i, firstBar), b = firstBar === null ? drawn.lines.length : Math.max(i, firstBar) + 1;
+    firstBar = firstBar === null ? i : null;
+    choosePart(drawn.lines[a], b < drawn.lines.length ? drawn.lines[b] : chart.end);
   }
   // The widest chord of this song sets one size for all, so nothing moves when a chord changes.
   function fit() {
@@ -246,7 +269,7 @@ var Song = (function() {
       if (font > 13) font--; else if (cols > 1) { cols /= 2; font = 16; } else break;
     }
     map.style.fontSize = font + 'px';
-    map.className = 'map' + (cols === 2 ? ' two' : cols === 1 ? ' one' : '') + (editing ? ' editing' : '');
+    map.className = 'map' + (cols === 2 ? ' two' : cols === 1 ? ' one' : '') + (editing ? ' editing' : parting ? ' parting' : '');
     // No room for two rows of bars under the chord: the whole chart scrolls and the chord stays on top.
     page.classList.toggle('flow', (panel ? id('panel') : map).clientHeight < 110 && !side);
     drawn.probe = piece;
@@ -323,7 +346,7 @@ var Song = (function() {
       if (cell) { cell.classList.add('at'); cell.setAttribute('aria-current', 'true'); }
       drawn.bar = at;
       if (drawn.probe && Math.abs(id('mapProbe').offsetWidth / 100 - drawn.probe) > .02) { fit(); drawn.bar = at; }  // The phone's text size changed.
-      if (follow) center(cell);
+      if (follow && !parting) center(cell);
     }
   }
   function center(cell) {
@@ -356,7 +379,8 @@ var Song = (function() {
     var by = shift();
     var html = (follow ? '' : '<button id="tFollow" data-act="follow" class="call">Follow</button>') +
       '<button id="tShift" data-act="reading" aria-expanded="' + (panel === 'reading') + '"><small>My view</small>' + (panel === 'reading' ? 'Close' : 'In ' + readKey(by)) + '</button>';
-    if (!band) html += '<button id="tEdit" data-act="editing" aria-pressed="' + editing + '">' + (editing ? 'Done' : 'Edit chords') + '</button>' +
+    if (!band) html += '<button id="tPart" data-act="part" aria-pressed="' + parting + '">' + (parting ? 'Done' : '<small>Record</small>' + (part ? 'B' + partText().slice(1) : 'Whole song')) + '</button>' +
+      '<button id="tEdit" data-act="editing" aria-pressed="' + editing + '">' + (editing ? 'Done' : 'Edit chords') + '</button>' +
       '<button id="tSound" data-act="sound" aria-expanded="' + (panel === 'sound') + '">' + (panel === 'sound' ? 'Close' : 'More') + '</button>';
     put('tools', html);
     id('map').hidden = Boolean(panel);
@@ -529,7 +553,10 @@ var Song = (function() {
     reading: function() { open('reading'); },
     sound: function() { open('sound'); },
     keyPanel: function() { open('key'); },
-    editing: function() { editing = !editing; panel = ''; build(); },
+    editing: function() { editing = !editing; parting = false; panel = ''; build(); },
+    part: function() { parting = !parting; editing = false; firstBar = null; panel = ''; build(); updateTake(); },
+    section: function(v) { var s = chart.sections[v]; firstBar = null; choosePart(s[0], s[1]); },
+    whole: function() { part = firstBar = null; parting = false; build(); updateTake(); },
     instrument: function(v) { mine.instrument = Number(v); save(); },
     match: function() { mine.match = !mine.match; save(); },
     capo: function(v, b) {
@@ -963,6 +990,7 @@ var Song = (function() {
       var cell = e.target.closest('.bar');
       if (!cell || band || (e.detail && performance.now() - pressed > 500)) return;  // A long press never jumps.
       if (editing) return pickBar(Number(cell.dataset.beat));
+      if (parting) return pickPart(Number(cell.dataset.beat));
       tapBar(Number(cell.dataset.beat));
     };
     // Following stops only when the player himself scrolls.
@@ -1024,6 +1052,9 @@ var Song = (function() {
     // What Play starts, or what plays.
     title: function() { return viewing && view === 'chart' && chart && !plays() ? chart.title : now.active ? now.active.title : ''; },
     close: function() { if (panel) open(panel); },
+    // What Record takes of the song, if it is not all of it: for the PC, and in words.
+    part: function() { return part && (view === 'chart' || now.active && now.active.rendition === part.song) ? part : null; },
+    partText: function() { return partText() + ', ' + plural(Math.round((part.end - part.start) * 60 / chart.bpm), 'second'); },
     // The chart on the screen is not Live's song. Play then starts it, and Record opens it first.
     other: function() { return Boolean(viewing && view === 'chart'); },
     play: function() { var line = rowOf(viewing.rendition); play(line ? line.id : viewing.rendition); },

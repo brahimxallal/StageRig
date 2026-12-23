@@ -153,6 +153,43 @@ class Take(Clock):
         return number
 
 
+class PartTests(Take):
+    """Only a part of a prepared song, picked on its chart."""
+
+    def setUp(self):
+        super().setUp()
+        song = {"id": "v1", "song": "f.wav", "title": "Northbound", "start": 0.0, "end": 200.0}
+        self.rig.songs = Obj(live=Obj(span=lambda: song))
+
+    def test_it_records_from_its_first_bar_to_its_last_and_a_second_more_for_the_fade(self):
+        number = self.record(part={"song": "v1", "start": 64, "end": 96})
+        self.assertEqual(self.asked(), ("record", 64.0, 96.0, 98.0, 2.0, 2))  # 120 beats a minute.
+        self.assertEqual(self.p.snapshot()["take_info"], {"playing": False, "song": "Northbound", "start": 64.0, "end": 96.0})
+        for state in ("countIn", "recording", "playing", "review"):
+            self.stat(state, number, start=64.0, end=96.0)
+        self.tap("retake", bars=1)
+        self.assertEqual(self.asked(), ("redo", 1))  # Live knows the place still.
+        self.assertEqual((self.p.snapshot()["take_info"]["start"], self.p.snapshot()["take_info"]["end"]), (64, 96))
+
+    def test_the_end_of_the_song_may_ring_out(self):
+        self.record(part={"song": "v1", "start": 160.5, "end": 200})
+        self.assertEqual(self.asked(), ("record", 160.5, 200.0, -1.0, 2.0, 2))
+
+    def test_without_a_part_it_is_the_whole_song(self):
+        self.record(part=None)
+        self.assertEqual(self.asked(), ("record", 0.0, 200.0, -1.0, 2.0, 2))
+
+    def test_a_part_of_another_song_or_none_at_all_is_refused(self):
+        for part in ({"song": "v2", "start": 0, "end": 8}, {"song": "v1", "start": 8, "end": 8}, {"song": "v1", "start": -1, "end": 8},
+                     {"song": "v1", "start": 0, "end": 201}, {"song": "v1", "start": "0", "end": 8}, {"song": "v1", "start": True, "end": 8},
+                     {"song": "v1", "start": float("nan"), "end": 8}, {"song": "v1"}, [0, 8], "all"):
+            with self.subTest(part), self.assertRaisesRegex(ValueError, "Choose the part again"):
+                self.p.perform({"type": "recordTake", "bars": 2, "part": part})
+        self.rig.songs.live.span = lambda: None
+        with self.assertRaisesRegex(ValueError, "Choose the part again"):
+            self.p.perform({"type": "recordTake", "bars": 2, "part": {"song": "v1", "start": 0, "end": 8}})
+
+
 class TakeTests(Take):
     def test_one_tap_records_the_song_and_keep_ends_the_take(self):
         state = self.p.snapshot()
