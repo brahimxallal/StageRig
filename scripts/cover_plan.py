@@ -368,11 +368,18 @@ def even(times):
     def line(a, b):
         t, first, step = times[a:b], 0.0, 0.0
         if b - a >= 30:
-            gaps = np.diff(t)
-            k = np.r_[0, np.cumsum(np.maximum(1, np.round(gaps / np.median(gaps))))]
-            for _ in range(2):
-                step, first = np.polyfit(k, t, 1)
-                k = np.round((t - first) / step)
+            # Which pace do the first pictures share? Counting from one to the next would go wrong at the first big error.
+            some = t[:256] - t[0]
+            paces = np.median(np.diff(some)) * np.linspace(.88, 1.12, 2 * len(some))
+            shared = np.exp(2j * np.pi * some[:, None] / paces).sum(0)
+            best = np.argmax(np.abs(shared))
+            step, first, n = paces[best], t[0] + np.angle(shared[best]) / (2 * np.pi) * paces[best], len(some)
+            while True:  # The longer the line gets, the surer it is where the next pictures belong.
+                step, first = np.polyfit(np.round((t[:n] - first) / step), t[:n], 1)
+                if n == len(t):
+                    break
+                n = min(2 * n, len(t))
+            k = np.round((t - first) / step)
             if np.abs(t - first - k * step).max() > .4 * step or (np.diff(k) < 1).any():
                 first = step = 0.0
                 if b - a >= 60:

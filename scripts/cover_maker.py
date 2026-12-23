@@ -120,7 +120,7 @@ def preview(job):
     place = ["adelay=%d:all=1" % round(later * 1000)] if later > 0 else []
     # The film's own pace is in these times already, and so is what was cut off.
     pace = job["video_rate"] / job["sound_rate"]
-    when = "setts=ts='%s/TB'" % placed([(u * pace, f * pace, s * pace) for u, f, s in job["taken"]], 1, min(0, later), "TS*TB")
+    when = "setts=ts='%s/TB'" % placed([(u * pace, f * pace, s * pace) for u, f, s in job.get("taken") or cover_plan.even(())], 1, min(0, later), "TS*TB")
     # A player wants to read the table of all pictures first. With room for it in front, the video is written only once.
     table = 1_000_000 + 4000 * int(job["video_seconds"])
     run(["-v", "error", "-itsscale", "%.9f" % pace, "-i", job["video"],
