@@ -110,7 +110,20 @@ def main():
     p.add_argument("--demo", action="store_true", help="Try the stage controls without Ableton Live")
     p.add_argument("--background", action="store_true", help="Run silently without opening the pairing window")
     p.add_argument("--no-uac", action="store_true", help="Skip automatic first-run firewall UAC prompt")
+    # For Setup, when it brings StageRig up to date.
+    p.add_argument("--self-test", action="store_true", help=argparse.SUPPRESS)
+    p.add_argument("--install-bridge", action="store_true", help=argparse.SUPPRESS)
     args = p.parse_args()
+    if args.self_test or args.install_bridge:
+        try:
+            if args.self_test:
+                preload()
+                server.page_key()
+            else:
+                server.ensure_ableton_osc_installed()
+        except Exception as exc:  # Without a message on the screen, because nobody started this.
+            raise SystemExit(1) from exc
+        return
 
     port = args.port if args.port is not None else (8766 if args.demo else server.HTTP_PORT)
     if not 1 <= port <= 65535:

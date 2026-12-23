@@ -658,7 +658,7 @@ def pairing(page, base):
 def new_version(page, base):
     """The window on the PC tells about a newer StageRig, quietly, and can be told to stop looking."""
     assert page.locator("#versions").is_hidden(), "The demo speaks of new versions, and it never looks."
-    told = {"on": True, "release": "", "page": "", "file": "StageRig-Setup.exe"}
+    told = {"on": True, "release": "", "page": "", "file": "StageRig-Setup.exe", "state": ""}
     asked = []
 
     def network(route):
@@ -666,31 +666,53 @@ def new_version(page, base):
 
     def choose(route):
         asked.append(route.request.url.rsplit("/", 1)[-1])
-        told.update(on=asked[-1] == "versions-on", release="", page="")
+        if asked[-1] != "versions-now":
+            told.update(on=asked[-1] == "versions-on", release="", page="", state="")
         route.fulfill(json={"ok": True})
 
     page.route("**/api/network", network)
     page.route("**/api/local/versions-*", choose)
     page.goto(base + "/connect")
-    page.get_by_text("Looks for new versions once a day").wait_for()
+    page.get_by_text("Updates itself", exact=True).wait_for()
     assert page.locator("#newRow").is_hidden(), "It announces a version that isn't there."
     check(page, "versions-none", 964, 721)
-    told.update(release="2.0.0 beta 5", page="https://github.com/brahimxallal/StageRig/releases/tag/v2.0.0-beta.5")
+    told.update(release="2.0.0 beta 5", page="https://github.com/brahimxallal/StageRig/releases/tag/v2.0.0-beta.5",
+                state="ready")
     page.evaluate("refresh()")
     page.get_by_text("StageRig 2.0.0 beta 5 is out").wait_for()
     link = page.locator("#newPage")
     assert link.get_attribute("href") == told["page"] and link.get_attribute("rel") == "noopener noreferrer"
     assert link.bounding_box()["height"] >= 40
-    check(page, "version-new", 964, 721)
-    check(page, "version-new-narrow")
+    check(page, "version-ready", 964, 721)
+    check(page, "version-ready-narrow")
+    page.click("#newNow")
+    for state, title, words, linked in (
+            ("waiting", "is out", "when nothing is playing", True), ("installing", "is out", "comes back by itself", False),
+            ("failed", "is out", "could not install it", True), ("refused", "is out", "keeps working", False),
+            ("manual", "is out", "Download StageRig-Setup.exe", True), ("updated", "was updated", "as they were", True)):
+        told["state"] = state
+        page.evaluate("refresh()")
+        page.locator("#newHow", has_text=words).wait_for()
+        assert title in page.locator("#newName").inner_text() and page.locator("#newNow").is_hidden(), state
+        assert link.is_visible() == linked, state
+        check(page, "version-" + state, 964, 721)
     page.click("#versions summary")
     check(page, "versions-open", 964, 721)
     page.click("#versionsTurn")
-    page.get_by_text("Doesn’t look for new versions").wait_for()
+    page.get_by_text("Doesn’t update itself").wait_for()
     assert page.locator("#newRow").is_hidden(), "It still announces a version after it was turned off."
     page.click("#versionsTurn")
+    page.get_by_text("Updates itself", exact=True).wait_for()
+    assert asked == ["versions-now", "versions-off", "versions-on"], asked
+    told["file"] = "StageRig.exe"
+    page.evaluate("refresh()")
     page.get_by_text("Looks for new versions once a day").wait_for()
-    assert asked == ["versions-off", "versions-on"], asked
+    assert "replace this copy yourself" in page.locator("#versionsHow").inner_text()
+    # After an update this window still has the page of the version before.
+    page.route("**/api/health", lambda route: route.fulfill(json=dict(route.fetch().json(), release="9.9.9")))
+    page.evaluate("window.before = true")
+    page.evaluate("refresh()")
+    page.wait_for_function("!window.before")
     page.unroute_all()
 
 

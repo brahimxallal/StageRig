@@ -52,6 +52,21 @@ class LauncherTests(unittest.TestCase):
             firewall.assert_not_called()
 
 
+    def test_what_setup_asks_of_a_new_version_starts_no_server_and_shows_nothing(self):
+        for option, work in (("--self-test", "page_key"), ("--install-bridge", "ensure_ableton_osc_installed")):
+            with (
+                patch("sys.argv", ["StageRig.exe", option]),
+                patch.object(app, "matching_server", side_effect=AssertionError("It looked for a server.")),
+                patch.object(app.server, work) as done,
+            ):
+                app.main()
+                done.assert_called_once_with()
+                done.side_effect = OSError("damaged")
+                with self.assertRaises(SystemExit) as end:
+                    app.main()
+                self.assertEqual(end.exception.code, 1)
+
+
 class QuitTests(unittest.TestCase):
     def test_every_way_out_ends_the_studio_worker_first(self):
         order = []
