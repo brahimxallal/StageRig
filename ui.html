@@ -490,13 +490,32 @@
   .cue-strip { display:flex; min-width:0; align-items:center; justify-content:space-between; background:var(--surface-active); padding:0 12px; color:var(--ink-1); border:0; min-height:40px; cursor:pointer; gap:12px }
   .cue-strip span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
   .cue-strip span+span { color:var(--ink-2) }
-  .deck { display:grid; gap:12px; max-width:780px; margin:0 auto; width:100%; padding:24px; overflow-y:auto }
+  .deck { display:grid; align-content:start; gap:12px; max-width:780px; margin:0 auto; width:100%; padding:24px; overflow-y:auto }
   .deck h2 { font-size:24px; margin:0; letter-spacing:-.035em }
   .deck h3 { margin:0 }
   .deck .cta { font-size:16px }
   .deck .cta[aria-pressed=true] { background:var(--accent); border-color:var(--accent); color:var(--accent-ink) }
-  .deck .lead { min-height:60px }
+  .deck .lead { min-height:64px; font-size:20px }
+  .deck .field select { padding:0 4px }  /* "Start of song" must fit on a 320 px phone. */
   .record { background:var(--kill); color:var(--kill-ink); border-color:var(--kill) }
+  .transport { display:grid; grid-auto-flow:column; grid-auto-columns:minmax(0,1fr); gap:8px }
+  .deck .transport .cta { font-size:14px; padding:8px 4px }
+  /* Stays above the tabs' content while a take runs or waits, so it never covers a pad. */
+  .take-bar { display:flex; flex-wrap:wrap; flex-shrink:0; align-items:center; gap:8px 12px; padding:8px 12px 8px 8px; background:var(--surface); border-bottom:1px solid var(--hairline); border-left:4px solid var(--hairline-strong) }
+  .take-bar.rec { border-left-color:var(--kill) }
+  .take-info { display:flex; flex:1 1 160px; min-width:0; min-height:48px; align-items:center; gap:12px }
+  .take-count { font-size:40px; font-weight:600; line-height:1; color:var(--accent); min-width:44px; text-align:center }
+  .take-text { display:flex; flex-direction:column; min-width:0; flex:1 }
+  .take-head { display:flex; align-items:center; gap:8px; min-width:0; font-size:17px; font-weight:700; white-space:nowrap }
+  .take-head span { overflow:hidden; text-overflow:ellipsis }
+  #takeTitle { flex-shrink:0 }
+  .take-song { font-size:15px; font-weight:500; color:var(--ink-2); min-width:0 }
+  .take-dot { width:12px; height:12px; border-radius:50%; background:var(--kill); flex-shrink:0 }
+  .take-line { font-size:15px; color:var(--ink-2) }
+  .take-line.num { font-size:22px; font-weight:600; color:var(--ink-1); white-space:nowrap }
+  .take-actions { display:flex; gap:8px; margin-left:auto }
+  .take-actions .cta { min-height:48px; min-width:80px; font-size:16px }
+  .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
   .deck p,.field small,.help { color:var(--ink-2); margin:0; font-size:14px; text-wrap:pretty }
   .deck hr { border:0; border-bottom:1px solid var(--hairline); width:100% }
   .deck form { display:grid; gap:12px }
@@ -504,7 +523,6 @@
   .deck label.check { display:inline-flex; align-items:center; min-height:44px; cursor:pointer; gap:6px; padding-right:12px }
   .deck input[type=checkbox] { width:18px; height:18px; accent-color:var(--accent) }
   .deck summary { cursor:pointer; line-height:44px }
-  .deck #count { font:500 26px var(--font-mono); color:var(--accent) }
   @media (hover:hover) {
     .cta:not(:disabled):hover,.scene-btn:hover,.pane-action:hover,.cue-row button:hover { text-decoration:underline; text-underline-offset:3px }
     .pad[aria-pressed=false]:hover { background:var(--surface-active) }
@@ -537,6 +555,8 @@
     .rail-spacer { display:none }
     .tempo-btn,.rail-btn.kill { flex:1 1 auto }
     .pad-grid { grid-auto-rows:minmax(82px,1fr) }
+    .deck { gap:8px; padding:12px 16px }
+    .deck .lead { min-height:48px }
     .bus-bar { height:40px }
     .pad { padding:8px 10px; min-height:82px }
     .pad-name { font-size:19px; margin:4px 0 0 }
@@ -549,6 +569,11 @@
     .ch-strip .ch-db { grid-area:db; font-size:11px; text-align:center }
     .ch-strip .ch-actions { grid-area:acts }
     .ch-strip .params { grid-area:params }
+  }
+  @media(max-height:480px) {
+    /* One line, so that pads stay in sight below the take bar. */
+    .take-bar { padding-top:4px; padding-bottom:4px }
+    .take-text { flex-direction:row; flex-wrap:wrap; align-items:center; column-gap:12px }
   }
   @media(max-width:359px) {
     #bpmUnit { display:none }
@@ -589,6 +614,22 @@
 
   <div id="installBar" class="install-bar"><span>Install StageRig full-screen on this phone</span><span style="display:flex;gap:8px;"><button type="button" id="doInstallBtn">Install</button><button type="button" id="skipInstallBtn">Later</button></span></div>
   <div id="rigNotice" class="install-bar" role="alert"><span id="noticeText"></span><button type="button" id="noticeOk">OK</button></div>
+  <div id="takeBar" class="take-bar" hidden>
+    <div class="take-info">
+      <span id="takeCount" class="take-count num"></span>
+      <div class="take-text">
+        <div class="take-head"><i id="takeDot" class="take-dot" aria-hidden="true"></i><span id="takeTitle"></span><span id="takeSong" class="take-song"></span></div>
+        <span id="takeLine" class="take-line"></span>
+      </div>
+    </div>
+    <div class="take-actions">
+      <button id="takeListen" class="cta" type="button">Listen</button>
+      <button id="takeKeep" class="cta primary" type="button">Keep</button>
+      <button id="takeRedo" class="cta" type="button">Redo</button>
+      <button id="takeStop" class="cta record" type="button">Stop</button>
+    </div>
+  </div>
+  <span id="takeSay" class="sr" role="status"></span>
   <button id="cueStrip" class="cue-strip" hidden><span></span><span></span></button>
   <main id="workspace" class="workspace"></main>
 </div>
@@ -621,7 +662,12 @@ var app = {
   panel: null,  // The Mixer track whose parameters the player opened.
   activeSongId: null,
   activeSectionId: null,
-  dragging: false,
+  dragging: 0,  // Fingers that hold a slider.
+  redraw: false,
+  moves: {},  // What the player set on a slider and Live has not confirmed yet.
+  takeBusy: false,
+  takeShown: 'idle',  // What the take buttons mean, and since when.
+  takeSince: 0,
   sseOk: false,
   sseObj: null,
   pollFallback: null,
@@ -721,6 +767,7 @@ function renderRail() {
   $('tabStudio').setAttribute('aria-pressed', String(app.tab === 'studio'));
   showStep($('keyValue'), 'key', app.state.transpose, 'Key');
   updateCues();
+  updateTake();
 }
 
 // One tap on a value asks, a second one resets it. A single stray tap never changes the key mid-song.
@@ -928,40 +975,105 @@ function renderPerform(ws) {
   } else ws.appendChild(stripRow);
 }
 
-function bindSlider(el, min, max, current, onVisual, onSend, vertical) {
-  var lastTs = 0, active = null, caught = false, prior;
-  var span = max - min;
+function findTrack(index) {
+  var tracks = app.state.tracks || [];
+  for (var i = 0; i < tracks.length; i++) if (tracks[i].index === index) return tracks[i];
+}
+// Draws what changed in Live without redrawing the page, so a level never costs a tap.
+function updateLevels() {
+  if (app.levelFrame) return;
+  app.levelFrame = requestAnimationFrame(function() {
+    app.levelFrame = 0;
+    var sliders = $('workspace').querySelectorAll('[role=slider]');
+    for (var i = 0; i < sliders.length; i++) sliders[i].sync();
+  });
+}
+
+// One open request per control, so that a later move never overtakes an earlier one.
+function sendMove(move) {
+  if (move.busy || move.timer || move.value === move.sent) return;
+  var wait = move.lastTs + 40 - Date.now();
+  if (wait > 0) {
+    move.timer = setTimeout(function() { move.timer = 0; sendMove(move); }, wait);
+    return;
+  }
+  move.busy = true;
+  move.sent = move.value;
+  move.lastTs = Date.now();
+  perform(move.intent(move.sent)).then(function() {
+    move.busy = false;
+    sendMove(move);
+    updateLevels();
+  });
+}
+
+function bindSlider(el, key, min, max, read, draw, intent, vertical) {
+  var active = null, caught = false, prior, shown, span = max - min;
   el.setAttribute('aria-orientation',vertical ? 'vertical' : 'horizontal');
   el.setAttribute('aria-valuemin',min);
   el.setAttribute('aria-valuemax',max);
-  el.setAttribute('aria-valuenow',current);
-  function apply(value, final) {
-    current = Math.min(max, Math.max(min,value));
-    el.setAttribute('aria-valuenow',current.toFixed(3));
-    onVisual(current);
-    if (final || Date.now() - lastTs > 40) { lastTs = Date.now(); onSend(current); }
+  function show(value) {
+    if (value === shown) return;
+    shown = value;
+    el.setAttribute('aria-valuenow',value.toFixed(3));
+    draw(value);
+  }
+  // The player's value stays until Live confirms it, or half a second after the finger left.
+  el.sync = function() {
+    var move = app.moves[key], live = read();
+    if (live === undefined) return;
+    if (move && !move.held) {
+      var idle = !move.busy && !move.timer;
+      if (Date.now() >= move.until || idle && Math.abs(live - move.value) <= span * .005) {
+        if (idle) delete app.moves[key];
+        move = null;
+      }
+    }
+    show(move ? move.value : live);
+  };
+  function apply(value) {
+    var move = app.moves[key] || (app.moves[key] = {sent: null, lastTs: 0, busy: false, timer: 0});
+    move.intent = intent;
+    move.value = Math.min(max, Math.max(min, value));
+    move.until = Date.now() + 500;
+    show(move.value);
+    sendMove(move);
+  }
+  function settle() {
+    var move = app.moves[key];
+    move.held = false;
+    move.until = Date.now() + 500;
+    updateLevels();
+    setTimeout(updateLevels, 520);
   }
   el.onkeydown = function(e) {
     var step = span/100;
     if (['ArrowUp','ArrowRight','ArrowLeft','ArrowDown','Home','End'].indexOf(e.key)<0) return;
     e.preventDefault();
-    apply(e.key === 'Home' ? min : e.key === 'End' ? max : current + (/Up|Right/.test(e.key) ? step : -step), true);
+    el.sync();
+    apply(e.key === 'Home' ? min : e.key === 'End' ? max : shown + (/Up|Right/.test(e.key) ? step : -step));
+    settle();
   };
   function move(e) {
     if (active !== e.pointerId) return;
     var r = el.getBoundingClientRect();
     var ratio = vertical ? 1 - (e.clientY-r.top-12)/Math.max(1,r.height-24) : (e.clientX-r.left)/Math.max(1,r.width);
     var value = min + ratio * span;
-    if (!caught && (Math.abs(value - current) <= span * .04 || (value-current)*(prior-current) <= 0)) caught = true;
+    if (!caught) {
+      el.sync();
+      if (Math.abs(value - shown) <= span * .04 || (value-shown)*(prior-shown) <= 0) caught = true;
+    }
     prior = value;
-    if (caught) apply(value,false);
+    if (!caught) return;
+    apply(value);
+    app.moves[key].held = true;
   }
   el.onpointerdown = function(e) {
-    if (app.dragging || e.button !== 0) return;
+    if (active !== null || e.button !== 0) return;
     active = e.pointerId;
     caught = false;
     prior = NaN;
-    app.dragging = true;
+    app.dragging++;
     el.setPointerCapture(active);
     move(e);
   };
@@ -969,12 +1081,13 @@ function bindSlider(el, min, max, current, onVisual, onSend, vertical) {
   el.onpointerup = el.onpointercancel = el.onlostpointercapture = function(e) {
     if (e.pointerId !== active) return;
     active = null;
-    app.dragging = false;
-    if (caught) onSend(current);
+    app.dragging--;
+    if (caught) settle();
     else if (e.type === 'pointerup') notify('Slide across the current value to take control.');
+    if (!app.dragging && app.redraw) render();
   };
+  el.sync();
 }
-function bindVerticalSlider(el,current,visual,send) { bindSlider(el,0,1,current,visual,send,true); }
 
 function renderMixer(ws) {
   var tracks = app.state.tracks || [];
@@ -1021,7 +1134,6 @@ function renderMixer(ws) {
             top.className = 'h-bar-top';
             var valSpan = document.createElement('span');
             valSpan.className = 'num';
-            valSpan.textContent = Math.round((t[key] || 0) * 100);
             top.innerHTML = '<span>' + escAttr(label) + '</span>';
             top.appendChild(valSpan);
 
@@ -1029,14 +1141,14 @@ function renderMixer(ws) {
             trk.className = 'h-bar-track';
             var fill = document.createElement('div');
             fill.className = 'h-bar-fill';
-            fill.style.width = ((t[key] || 0) * 100) + '%';
             trk.appendChild(fill);
             hb.appendChild(top);
             hb.appendChild(trk);
 
-            bindSlider(hb, 0, 1, t[key] || 0,
-              function(v) { fill.style.width = (v * 100) + '%'; valSpan.textContent = Math.round(v * 100); t[key] = v; },
-              function(v) { perform({ type: 'setParam', track: t.index, param: key, value: v }); }
+            bindSlider(hb, t.index + ' ' + key, 0, 1,
+              function() { var now = findTrack(t.index); return now && (now[key] || 0); },
+              function(v) { fill.style.width = (v * 100) + '%'; valSpan.textContent = Math.round(v * 100); },
+              function(v) { return { type: 'setParam', track: t.index, param: key, value: v }; }
             );
             sends.appendChild(hb);
           })(sendDefs[si][0], sendDefs[si][1]);
@@ -1057,10 +1169,8 @@ function renderMixer(ws) {
       var vfill = document.createElement('div');
       vfill.className = 'v-fill';
       vfill.style.background = t.color;
-      vfill.style.height = (t.volume * 100) + '%';
       var vcap = document.createElement('div');
       vcap.className = 'v-cap';
-      vcap.style.bottom = (t.volume * 100) + '%';
       vtrk.appendChild(unity);
       vtrk.appendChild(vfill);
       vtrk.appendChild(vcap);
@@ -1068,16 +1178,16 @@ function renderMixer(ws) {
 
       var dbEl = document.createElement('span');
       dbEl.className = 'ch-db num';
-      dbEl.textContent = volToDb(t.volume);
 
-      bindVerticalSlider(vf, t.volume,
+      bindSlider(vf, t.index + ' volume', 0, 1,
+        function() { var now = findTrack(t.index); return now && now.volume; },
         function(v) {
           vfill.style.height = (v * 100) + '%';
           vcap.style.bottom = (v * 100) + '%';
           dbEl.textContent = volToDb(v);
-          t.volume = v;
         },
-        function(v) { perform({ type: 'setParam', track: t.index, param: 'volume', value: v }); }
+        function(v) { return { type: 'setParam', track: t.index, param: 'volume', value: v }; },
+        true
       );
       ch.appendChild(vf);
       ch.appendChild(dbEl);
@@ -1165,7 +1275,6 @@ function renderMixer(ws) {
         cell.setAttribute('role', 'slider');
         cell.setAttribute('tabindex', '0');
         cell.setAttribute('aria-label', m.name);
-        var pct = Math.max(0, Math.min(100, ((m.value - m.min) / Math.max(0.0001, m.max - m.min)) * 100));
         var row = document.createElement('div');
         row.className = 'macro-row';
         var nm = document.createElement('span');
@@ -1173,7 +1282,6 @@ function renderMixer(ws) {
         nm.textContent = m.name;
         var vl = document.createElement('span');
         vl.className = 'num';
-        vl.textContent = m.max > 1.5 ? Math.round(m.value) : Math.round(pct) + '%';
         row.appendChild(nm);
         row.appendChild(vl);
 
@@ -1181,19 +1289,22 @@ function renderMixer(ws) {
         trk.className = 'macro-track';
         var fill = document.createElement('div');
         fill.className = 'macro-fill';
-        fill.style.width = pct + '%';
         trk.appendChild(fill);
         cell.appendChild(row);
         cell.appendChild(trk);
 
-        bindSlider(cell, m.min, m.max, m.value,
+        bindSlider(cell, foundFocus.index + ' ' + m.device + ' ' + m.param, m.min, m.max,
+          function() {
+            var now = findTrack(foundFocus.index);
+            var found = now && now.macros.filter(function(x) { return x.device === m.device && x.param === m.param; })[0];
+            return found && found.value;
+          },
           function(v) {
-            var p = ((v - m.min) / Math.max(0.0001, m.max - m.min)) * 100;
+            var p = Math.max(0, Math.min(100, ((v - m.min) / Math.max(0.0001, m.max - m.min)) * 100));
             fill.style.width = p + '%';
             vl.textContent = m.max > 1.5 ? Math.round(v) : Math.round(p) + '%';
-            m.value = v;
           },
-          function(v) { perform({ type: 'setDeviceParam', track: foundFocus.index, device: m.device, param: m.param, value: v }); }
+          function(v) { return { type: 'setDeviceParam', track: foundFocus.index, device: m.device, param: m.param, value: v }; }
         );
         mg.appendChild(cell);
       })(macros[mi]);
@@ -1703,19 +1814,164 @@ function connectPedal() {
 }
 
 
+/* === Recording === */
+// "Record from" and the count-in are the player's habits, so this phone remembers them.
+var takePrefs = {from: 'start', bars: 2, clapper: false};
+try { Object.assign(takePrefs, JSON.parse(localStorage.getItem('stagerig_take'))); } catch (e) {}
+function setTakePref(key, value) {
+  takePrefs[key] = value;
+  try { localStorage.setItem('stagerig_take', JSON.stringify(takePrefs)); } catch (e) {}
+  updateTake();
+}
+
+function takePhase() {
+  var s = app.state, take = s.take || 'idle';
+  if (take === 'review' && s.take_info && s.take_info.playing) return 'playing';
+  return take === 'idle' && s.recording ? 'recording' : take;
+}
+function canClap() {
+  return Boolean(app.state.demo || app.state.can_import) && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+function takeCommand(type) {
+  var onTake = /Take$|^retake$/.test(type);
+  // The second tap of a double tap must not hit what the button has become.
+  if (app.takeBusy || onTake && Date.now() - app.takeSince < 400) return;
+  var intent = {type: type};
+  // The PC ignores a tap that was made on an older picture of the take.
+  if (onTake) intent.step = app.state.take_step;
+  if (type === 'recordTake' || type === 'retake') {
+    intent.bars = takePrefs.bars;
+    intent.clapper = app.flash = takePrefs.clapper && canClap();
+    if (type === 'recordTake') intent.from = takePrefs.from;
+  }
+  haptic(16);
+  app.takeBusy = true;
+  updateTake();
+  perform(intent).then(function(result) {
+    if (!result) app.flash = false;
+    app.takeBusy = false;
+    updateTake();
+  });
+}
+
+function barOf(beat) { return Math.floor(beat / (app.state.beats_per_bar || 4) + 1e-6) + 1; }
+function lastBar(end) { return Math.ceil(end / (app.state.beats_per_bar || 4) - 1e-6); }
+
+// What a tap on Record will do, in one line.
+function planText() {
+  var s = app.state, plan = s.plan, playhead = takePrefs.from === 'playhead';
+  if (app.linkDown) return 'Phone offline. Check the Wi-Fi.';
+  if (!s.connected) return 'Open Ableton Live to record.';
+  if (!s.can_record) return 'Close and reopen Ableton Live once, then record. StageRig was updated.';
+  if (s.is_playing) return 'Stop playback, then tap Record.';
+  if (!plan) return 'Records from the ' + (playhead ? 'playhead' : 'start of the song') + '. Tap Stop when you finish.';
+  var first = barOf(playhead ? s.song_time : plan.start), song = plan.song ? plan.song + ', ' : '';
+  var ends = plan.end !== null && lastBar(plan.end) >= first;
+  var bars = ends ? 'bars ' + first + ' to ' + lastBar(plan.end) : 'from bar ' + first;
+  var text = song ? song + bars : bars.charAt(0).toUpperCase() + bars.slice(1);
+  if (!ends) return text + '. No end found, so tap Stop when you finish.';
+  return text + (plan.sure ? '. Stops by itself.' : '. Stops after your last note.');
+}
+
+function setText(id, text) { if ($(id).textContent !== text) $(id).textContent = text; }
+
+function updateTakeBar() {
+  var s = app.state, info = s.take_info || {}, phase = takePhase(), lost = app.linkDown || !s.connected;
+  if (phase === 'countIn' && !lost) {
+    // The PC says how long is left, and the phone counts from there.
+    if (s.count_in !== app.countSeen) { app.countSeen = s.count_in; app.countEnd = Date.now() + (s.count_in || 0) * 1000; }
+    if (!app.countTimer) app.countTimer = setInterval(updateTakeBar, 100);
+  } else {
+    clearInterval(app.countTimer);
+    app.countTimer = app.countSeen = 0;
+  }
+  // Playing back and waiting have the same buttons, apart from Listen.
+  var shown = phase === 'playing' ? 'review' : phase === 'idle' || !lost ? phase : 'lost';
+  if (shown !== app.takeShown) { app.takeShown = shown; app.takeSince = Date.now(); }
+  $('takeBar').hidden = phase === 'idle';
+  var title = '', song = info.song || '', line = '', count = '', number = false, say = '';
+  if (phase !== 'idle' && lost) {
+    title = app.linkDown ? 'Phone offline' : 'Live is not answering';
+    song = '';
+    line = phase === 'review' ? 'Your take is waiting in Live.' :
+      phase === 'playing' ? 'Playback goes on in Live by itself.' : 'Recording goes on in Live by itself.';
+    say = title + '. ' + line;
+  } else if (phase === 'countIn') {
+    var left = Math.ceil((app.countEnd - Date.now()) / 1000 * (s.tempo || 120) / 60 - 0.05);
+    count = left > 0 ? String(left) : '';
+    title = say = 'Counting in';
+    song = '';
+    line = left > 0 ? (left === 1 ? 'beat left' : 'beats left') : 'Starting';
+  } else if (phase === 'recording') {
+    title = say = 'Recording';
+    if (typeof info.start === 'number') {
+      var bar = Math.max(1, barOf(s.song_time) - barOf(info.start) + 1);
+      var total = typeof info.end === 'number' ? lastBar(info.end) - barOf(info.start) + 1 : 0;
+      line = 'Bar ' + (total ? Math.min(bar, total) + ' of ' + total : bar);
+      number = true;
+    }
+  } else if (phase === 'playing') {
+    title = say = 'Your take';
+    line = 'Playing back';
+  } else if (phase === 'review') {
+    title = say = 'Keep this take?';
+  }
+  $('takeBar').classList.toggle('rec', phase === 'countIn' || phase === 'recording');
+  $('takeDot').hidden = phase !== 'recording' || lost;
+  $('takeCount').hidden = !count;
+  setText('takeCount', count);
+  setText('takeTitle', title);
+  setText('takeSong', song);
+  setText('takeLine', line);
+  $('takeLine').className = 'take-line' + (number ? ' num' : '');
+  setText('takeSay', say);
+  var waiting = phase === 'playing' || phase === 'review';
+  // Listen keeps its place while the take plays, so Keep and Redo don't move under a finger.
+  $('takeListen').hidden = !waiting || lost;
+  $('takeListen').style.visibility = phase === 'playing' ? 'hidden' : '';
+  $('takeKeep').hidden = $('takeRedo').hidden = !waiting || lost;
+  $('takeStop').hidden = waiting || lost;
+  setText('takeStop', phase === 'countIn' ? 'Cancel' : 'Stop');
+  ['takeListen', 'takeKeep', 'takeRedo', 'takeStop'].forEach(function(id) { $(id).disabled = app.takeBusy; });
+}
+
+function updateTake() {
+  updateTakeBar();
+  if (!$('deck')) return;
+  var s = app.state, phase = takePhase(), idle = phase === 'idle', busy = app.takeBusy;
+  var rolling = phase === 'countIn' || phase === 'recording';
+  // While a take runs, its bar has the controls.
+  $('record').hidden = $('takeHelp').hidden = $('play').hidden = $('toStart').hidden = !idle;
+  $('record').disabled = busy || !s.connected || !s.can_record || s.is_playing;
+  setText('takeHelp', planText());
+  setText('play', s.is_playing ? 'Stop' : 'Play');
+  $('play').disabled = $('toStart').disabled = busy || !s.connected;
+  $('metro').disabled = !s.connected;
+  $('metro').setAttribute('aria-pressed', String(!!s.metronome));
+  $('from').value = takePrefs.from;
+  $('from').disabled = !idle;
+  $('bars').value = takePrefs.bars;
+  $('bars').disabled = rolling;
+  $('clapLabel').hidden = !canClap();
+  $('clapper').checked = takePrefs.clapper;
+  $('clapper').disabled = rolling;
+  $('importWav').disabled=!s.can_import || s.is_playing || s.importing;
+  setText('importWav', s.importing ? 'Adding…' : 'Add to Live');
+  setText('drag', s.can_import ? 'Adds a new audio track and sets Live’s tempo.' : 'Drag the WAV from Music/StageRig to bar 1 in Live.');
+}
+
 function renderStudio(ws) {
-  if ($('deck')) { updateTake(); return; }
   var deck=document.createElement('section');
   deck.className='deck';
   deck.id='deck';
   deck.innerHTML=
-    '<div class="pref-row"><h2>Arrangement</h2><span id="count" role="status"></span></div>' +
+    '<h2>Arrangement</h2>' +
+    '<button id="record" class="cta lead record">Record</button>' +
     '<p id="takeHelp"></p>' +
-    '<div class="btn-row"><button id="play" class="cta lead">Play</button><button id="record" class="cta lead record">Record</button></div>' +
-    '<div class="btn-row"><button id="toStart" class="cta">Back to start</button><button id="metro" class="cta" aria-pressed="false">Metronome</button></div>' +
-    '<div class="btn-row"><div class="field"><label for="from">Record from</label><select id="from"><option selected value="start">Start of song</option><option value="playhead">Playhead</option></select></div>' +
-    '<div class="field"><label for="bars">Count-in</label><select id="bars"><option value="0">Off</option><option value="1">1 bar</option><option selected value="2">2 bars</option><option value="4">4 bars</option></select></div></div>' +
+    '<div class="btn-row"><div class="field"><label for="from">Record from</label><select id="from"><option value="start">Start of song</option><option value="playhead">Playhead</option></select></div>' +
+    '<div class="field"><label for="bars">Count-in</label><select id="bars"><option value="0">Off</option><option value="1">1 bar</option><option value="2">2 bars</option><option value="4">4 bars</option></select></div></div>' +
     '<label id="clapLabel" class="check"><input type="checkbox" id="clapper">Flash screen and add a muted sync click on Keep</label>' +
+    '<div class="transport"><button id="play" class="cta">Play</button><button id="toStart" class="cta">Back to start</button><button id="metro" class="cta" aria-pressed="false">Metronome</button></div>' +
     '<hr><h2>Cover Studio</h2>' +
     '<p id="coverStatus" role="status">Checking add-on…</p>' +
     '<button id="enable" class="cta primary" hidden>Enable Cover Studio</button>' +
@@ -1735,22 +1991,13 @@ function renderStudio(ws) {
     '<button id="cancel" class="cta" hidden>Cancel</button>' +
     '<div id="output" hidden><p class="num" id="timing"></p><div class="btn-row"><a class="cta" href="/api/cover.wav" download>Save WAV</a><button class="cta primary" id="importWav">Add to Live</button></div><p id="drag"></p><div id="suggestions" class="quick-parts"></div></div>';
   ws.appendChild(deck);
-  var takeAction = function(type) {
-    app.flash = $('clapper').checked && !$('clapLabel').hidden;
-    perform({type:type, bars:Number($('bars').value), clapper:app.flash, from:$('from').value}).then(function(result){if (!result) app.flash=false;});
-  };
-  $('play').onclick=function(){
-    perform({type:app.state.take==='review' ? 'keepTake' : app.state.is_playing ? 'stop' : 'play'});
-  };
-  $('record').onclick=function(){
-    if (app.state.take==='review') takeAction('retake');
-    else if (app.state.take==='countIn' || app.state.recording || app.state.take==='recording') perform({type:'stopTake'});
-    else takeAction('recordTake');
-  };
-  $('from').value=app.recordFrom||'start';
-  $('from').onchange=function(){app.recordFrom=this.value;};
-  $('toStart').onclick=function(){perform({type:'toStart'});};
+  $('record').onclick=function(){takeCommand('recordTake');};
+  $('play').onclick=function(){takeCommand(app.state.is_playing ? 'stop' : 'play');};
+  $('toStart').onclick=function(){takeCommand('toStart');};
   $('metro').onclick=function(){perform({type:'metronome', on:!app.state.metronome});};
+  $('from').onchange=function(){setTakePref('from', this.value);};
+  $('bars').onchange=function(){setTakePref('bars', Number(this.value));};
+  $('clapper').onchange=function(){setTakePref('clapper', this.checked);};
   updateTake();
   $('enable').onclick=function(){studioCommand({action:'studio_enable'});};
   $('importWav').onclick=function(){studioCommand({action:'studio_import'});};
@@ -1767,28 +2014,6 @@ function renderStudio(ws) {
       bpm:$('bpm').value ? Number($('bpm').value) : null,downbeat:$('beat').value ? Number($('beat').value) : null});
   };
   studioStatus();
-}
-function updateTake() {
-  if (!$('deck')) return;
-  var s=app.state, review=s.take==='review', count=s.take==='countIn', recording=s.take==='recording'||s.recording;
-  $('count').textContent=count ? (s.count_in || 'Ready') : recording ? 'Recording' : review ? 'Review' : '';
-  $('play').textContent=review ? 'Keep take' : s.is_playing ? 'Stop' : 'Play';
-  $('record').textContent=count ? 'Cancel count-in' : recording ? 'Stop take' : review ? 'Retake' : 'Record';
-  $('bars').disabled=count || recording;
-  $('from').disabled=count || recording || review;
-  $('toStart').disabled=!s.connected || count || recording;
-  $('metro').disabled=!s.connected;
-  $('metro').setAttribute('aria-pressed', String(!!s.metronome));
-  $('play').disabled=!s.connected || count || recording;
-  $('record').disabled=!s.connected || (s.is_playing && !recording && !count);
-  $('clapLabel').hidden=!(s.demo || s.can_import) || matchMedia('(prefers-reduced-motion: reduce)').matches;
-  $('clapper').disabled=count || recording;
-  $('takeHelp').textContent=!s.connected ? 'Connect Live before recording.' : review ?
-    'Keep take goes back to where it started, so Play lets you hear it. Retake records from there again, using Live’s overdub settings.' :
-    s.demo ? 'Demo only. No audio will be recorded.' : 'Record the tracks armed in Live. Live’s own count-in may extend the wait.';
-  $('importWav').disabled=!s.can_import || s.is_playing || s.importing;
-  $('importWav').textContent=s.importing ? 'Adding…' : 'Add to Live';
-  $('drag').textContent=s.can_import ? 'Adds a new audio track and sets Live’s tempo.' : 'Drag the WAV from Music/StageRig to bar 1 in Live.';
 }
 function studioCommand(body) {
   $('prepare').disabled=$('enable').disabled=true;
@@ -1895,9 +2120,10 @@ function openSettingsDialog() {
 
 function render() {
   renderRail();
-  if (app.dragging) return;
+  app.redraw = app.dragging > 0;
+  if (app.redraw) return;
   var ws = document.getElementById('workspace');
-  if (app.tab === 'studio' && $('deck')) return updateTake();
+  if (app.tab === 'studio' && $('deck')) return;  // Keeps what is typed; renderRail updated it.
   var old = ws.querySelectorAll('.buses,.channels,.macro-grid,.cue-list,.scene-strip,.song-list,.part-grid');
   var offsets = Array.prototype.map.call(old,function(n){return [n.scrollLeft,n.scrollTop];});
   var focused = Array.prototype.indexOf.call(ws.querySelectorAll('button,[tabindex]'),document.activeElement);
@@ -1918,6 +2144,10 @@ function render() {
 }
 
 $('tabStudio').onclick=function(){app.tab='studio';render();};
+$('takeStop').onclick=function(){takeCommand('stopTake');};
+$('takeKeep').onclick=function(){takeCommand('keepTake');};
+$('takeRedo').onclick=function(){takeCommand('retake');};
+$('takeListen').onclick=function(){takeCommand('replayTake');};
 $('cueStrip').onclick=function(){
   var now=cueState().now;
   if(now) openNotes(now);
