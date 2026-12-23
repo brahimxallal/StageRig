@@ -44,6 +44,7 @@ MAX_INDEX = 20_000_000
 MAX_CHART = 2_000_000
 MAX_LISTS = 50
 MAX_ITEMS = 200
+MAX_UNDO = 20
 MAX_SEARCHES = 500
 MAX_WANTS = 8
 CACHE_LIMIT = 4_000_000_000
@@ -52,6 +53,7 @@ CHANGED = "This song changed. Tap the chord again."
 NEWER = "Your songs were saved by a newer StageRig. Update StageRig to change them."
 IN_USE = "StageRig is already running on this PC."
 REBUILT = "The song list was damaged and has been rebuilt. Setlists are missing."
+OUTDATED = "The setlist changed meanwhile. Check it before you undo."
 
 
 class Bad(ValueError):
@@ -844,6 +846,15 @@ def _empty():
     }
 
 
+def _first_list(data):
+    """There is always a setlist to put songs in. Returns its ID."""
+    lid = "l_" + secrets.token_hex(4)
+    data["setlists"][lid] = {"name": "Tonight", "items": []}
+    data["lists"].append(lid)
+    data["current"] = lid
+    return lid
+
+
 class Library:
     """One writer at a time holds self.files; self.lock guards the dictionaries for microseconds only.
 
@@ -863,6 +874,8 @@ class Library:
         self.new = False  # This is the first start: nobody has a setlist yet.
         self.trouble = ""
         self.changes = 0  # counts changes since the start, for the pages
+        self.undos = []  # (number, setlist, sentence, step back), the newest last. Gone when StageRig closes
+        self._undone = 0
         self._held = None
         self._dirty = 0.0
         self._index = None
@@ -884,6 +897,8 @@ class Library:
                 self.read_only, self.trouble = True, IN_USE
             data, rebuilt, damaged = self._load()
             docs = self._load_edits()
+            if not data["lists"]:
+                _first_list(data)
             with self.lock:
                 self.data, self.corrections = data, docs
                 self.opened = True
@@ -918,11 +933,7 @@ class Library:
         if found or any((self.root / "charts").glob("*.json")):
             return self._rebuild(), True, True
         self.new = True
-        data = _empty()
-        tonight = "l_" + secrets.token_hex(4)
-        data["setlists"][tonight] = {"name": "Tonight", "items": []}
-        data["lists"], data["current"] = [tonight], tonight
-        return data, False, False
+        return _empty(), False, False
 
     def _backup(self):
         path, copy_ = self.root / "library.json", self.root / "library.json.bak"
@@ -1764,6 +1775,64 @@ class Library:
             self._changed()
             return out
 
+    def _undoable(self, setlist, text, back):
+        """Inside a change: how the player takes it back. A step back changes only what this change did,
+        so a song that was prepared in the meantime stays prepared."""
+        self._undone += 1
+        self.undos = self.undos[1 - MAX_UNDO:] + [(self._undone, setlist, text, back)]
+
+    def _title(self, row):
+        version = self.data["versions"].get(row["version"])
+        return self.data["recordings"][version["recording"]]["title"] if version else row["title"]
+
+    def undo_line(self):
+        """What Undo would take back. Nothing while the newest change belongs to a setlist that isn't open."""
+        with self.lock:
+            if not self.undos:
+                return None
+            number, setlist, text, _ = self.undos[-1]
+            gone = setlist not in self.data["setlists"]
+            return {"no": number, "text": text, "deleted": gone} if gone or setlist == self.data["current"] else None
+
+    def list_undo(self, number):
+        def change():
+            if not self.undos or self.undos[-1][0] != number:
+                raise ValueError(OUTDATED)  # Another phone was faster.
+            self.undos.pop()[3]()
+
+        self._edit_lists(change)
+
+    def list_do(self, op, setlist, body):
+        """A tap on the setlist pages. The demo uses it too."""
+        name, item = body.get("name"), body.get("item")
+        if op == "open":
+            self.list_open(setlist)
+        elif op == "new":
+            self.list_new(name)
+        elif op == "name":
+            self.list_name(setlist, name)
+        elif op == "delete":
+            self.list_delete(setlist)
+        elif op == "add":
+            row = {"title": body.get("text") or name or "", "artist": body.get("artist") or ""}
+            # A title that is saved already means the saved song, so its row is ready at once.
+            version = item if isinstance(item, str) and self.about(item) else \
+                self.match(("%(title)s %(artist)s" % row).strip())["version"]
+            about = self.about(version)
+            if about:
+                row = {"title": about["title"], "artist": about["artist"], "recording": about["recording"], "version": version}
+            self.list_add(setlist, row)
+        elif op == "move":
+            if type(body.get("to")) is not int:
+                raise ValueError("Move the song again.")
+            self.list_move(setlist, item, body["to"])
+        elif op == "remove":
+            self.list_remove(setlist, item)
+        elif op == "undo":
+            self.list_undo(body.get("no"))
+        else:
+            raise ValueError("Unknown action.")
+
     def list_new(self, name, items=()):
         def change():
             title = clean_text(name, 60)
@@ -1784,9 +1853,13 @@ class Library:
 
     def list_name(self, setlist, name):
         def change():
-            if not clean_text(name, 60):
+            entry, new = self._list(setlist), clean_text(name, 60)
+            old = entry["name"]
+            if not new:
                 raise ValueError("Give the setlist a name.")
-            self._list(setlist)["name"] = clean_text(name, 60)
+            if new != old:
+                entry["name"] = new
+                self._undoable(setlist, "Renamed %s to %s." % (old, new), lambda: entry.update(name=old))
 
         self._edit_lists(change)
 
@@ -1797,6 +1870,7 @@ class Library:
                 raise ValueError("A setlist holds %d songs." % MAX_ITEMS)
             new = self._new_item(item)
             rows.insert(len(rows) if at is None else max(0, int(at)), new)
+            self._undoable(setlist, "Added %s." % self._title(new), lambda: self._take_row(setlist, new["id"]))
             return new["id"]
 
         return self._edit_lists(change)
@@ -1807,18 +1881,31 @@ class Library:
                 return n
         raise ValueError("That song is not in this setlist.")
 
+    def _take_row(self, setlist, item):
+        """Takes a row out. Returns the rows that are left, the row and its place."""
+        rows = self._list(setlist)["items"]
+        n = self._row(rows, item)
+        return rows, rows.pop(n), n
+
     def list_move(self, setlist, item, to):
+        def put(place):
+            rows, row, before = self._take_row(setlist, item)
+            place = max(0, min(int(place), len(rows)))
+            rows.insert(place, row)
+            return row, before, place
+
         def change():
-            rows = self._list(setlist)["items"]
-            row = rows.pop(self._row(rows, item))
-            rows.insert(max(0, min(int(to), len(rows))), row)
+            row, before, place = put(to)
+            if place != before:
+                self._undoable(setlist, "Moved to %02d: %s." % (place + 1, self._title(row)), lambda: put(before))
 
         self._edit_lists(change)
 
     def list_remove(self, setlist, item):
         def change():
-            rows = self._list(setlist)["items"]
-            del rows[self._row(rows, item)]
+            _, row, n = self._take_row(setlist, item)
+            self._undoable(setlist, "Took out %s." % self._title(row),
+                           lambda: self._list(setlist)["items"].insert(n, row))
 
         self._edit_lists(change)
 
@@ -1833,13 +1920,26 @@ class Library:
 
     def list_delete(self, setlist):
         def change():
-            self._list(setlist)
-            del self.data["setlists"][setlist]
-            self.data["lists"].remove(setlist)
-            if self.data["current"] == setlist:
-                self.data["current"] = (self.data["lists"] + [""])[0]
-            if self.data["job"] and self.data["job"]["setlist"] == setlist:
-                self.data["job"] = None
+            entry, data = self._list(setlist), self.data
+            n, was_open = data["lists"].index(setlist), data["current"] == setlist
+            del data["setlists"][setlist]
+            data["lists"].remove(setlist)
+            spare = "" if data["lists"] else _first_list(data)
+            if was_open:
+                data["current"] = data["lists"][0]
+            if data["job"] and data["job"]["setlist"] == setlist:
+                data["job"] = None
+
+            def back():
+                if spare in data["setlists"] and not data["setlists"][spare]["items"]:
+                    del data["setlists"][spare]
+                    data["lists"].remove(spare)
+                data["setlists"][setlist] = entry
+                data["lists"].insert(n, setlist)
+                if was_open or data["current"] not in data["setlists"]:
+                    data["current"] = setlist
+
+            self._undoable(setlist, "Deleted %s." % entry["name"], back)
 
         self._edit_lists(change)
 

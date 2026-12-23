@@ -315,6 +315,7 @@ class Songs:
     def home(self, local=False):
         self._open()
         self._look()
+        rev = self.rev  # Read first: a change during the rest gets a later number, and the page asks again.
         setlist = self.library.current()
         items = self.library.items(setlist)
         rows = self._rows(items=items)
@@ -323,10 +324,11 @@ class Songs:
         with self.lock:
             found = list(self._found)
         return {
-            "rev": self.rev, "local": bool(local), "advance": self.library.setting("advance"),
+            "rev": rev, "local": bool(local), "advance": self.library.setting("advance"),
             "set": {"id": setlist, "name": self.library.name_of(setlist), "offline": len(rows) - len(missing),
                     "total": len(rows), "missing": missing, "work": self._set_work(setlist), "songs": rows},
-            "sets": self.library.lists(), "recent": self._rows(self.library.recent(10, {i["version"] for i in items})),
+            "sets": self.library.lists(), "undo": self.library.undo_line(),
+            "recent": self._rows(self.library.recent(10, {i["version"] for i in items})),
             "rig_songs": sum(lib.fold(name) not in names for name in self._rig_songs()),
             "found": found, "trouble": self.library.trouble,
         }
@@ -445,6 +447,7 @@ class Songs:
             for name in names[:lib.MAX_ITEMS]:
                 with suppress(ValueError):
                     self.library.list_add(setlist, {"title": name})
+            self.library.undos.clear()  # The player did none of this.
         with self.rig.lock:
             if self.rig.connected:
                 self.live.sync()  # Live's song may be known now.
@@ -930,34 +933,11 @@ class Songs:
                 self.run = None
 
     def _do_set(self, body):
-        op, setlist, item, name = (body.get(k) for k in ("op", "set", "item", "name"))
-        store = self.library
-        setlist = setlist or store.current()
+        op, store = body.get("op"), self.library
+        before = store.current()
+        setlist = body.get("set") or before
         self._clear()
-        if op == "open":
-            store.list_open(setlist)
-        elif op == "new":
-            store.list_new(name)
-        elif op == "name":
-            store.list_name(setlist, name)
-        elif op == "delete":
-            store.list_delete(setlist)
-            with self.lock:
-                if self.run and self.run.setlist == setlist:
-                    self._drop_run()
-        elif op == "add":
-            row = {"title": body.get("text") or name or "", "artist": body.get("artist") or ""}
-            about = store.about(item) if isinstance(item, str) else None
-            if about:
-                row = {"title": about["title"], "artist": about["artist"], "recording": about["recording"], "version": item}
-            store.list_add(setlist, row)
-        elif op == "move":
-            if type(body.get("to")) is not int:
-                raise ValueError("Move the song again.")
-            store.list_move(setlist, item, body["to"])
-        elif op == "remove":
-            store.list_remove(setlist, item)
-        elif op == "rig":
+        if op == "rig":
             there = {lib.fold(i["title"]) for i in store.items(setlist)}
             for title in self._rig_songs():
                 if lib.fold(title) not in there:
@@ -966,7 +946,12 @@ class Songs:
         elif op == "advance":
             store.setting("advance", body.get("on") is True)
         else:
-            raise ValueError("Unknown action.")
+            store.list_do(op, setlist, body)
+        with self.lock:
+            if op == "delete" and self.run and self.run.setlist == setlist:
+                self._drop_run()
+            if store.current() != before:
+                self._looked = None  # Nobody has looked at the files of this setlist yet.
         return self._home()
 
     def _drop_run(self):

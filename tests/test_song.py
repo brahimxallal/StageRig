@@ -361,6 +361,7 @@ class SetlistTests(Case):
         home = w.songs.home(local=True)
         self.assertEqual([s["title"] for s in home["set"]["songs"]], ["Alpha", "Beta"])
         self.assertEqual((home["local"], home["advance"], home["set"]["name"], home["rig_songs"]), (True, False, "Tonight", 0))
+        self.assertIsNone(home["undo"])  # The player did none of this.
         w.songs.do({"do": "set", "op": "remove", "item": home["set"]["songs"][0]["id"]})
         self.assertEqual(w.songs.home()["rig_songs"], 1)
         self.assertEqual(w.songs.do({"do": "set", "op": "rig"})["home"]["set"]["total"], 2)
@@ -377,6 +378,51 @@ class SetlistTests(Case):
         self.assertEqual(w.tap("set", op="delete")["home"]["set"]["name"], "Tonight")
         with self.assertRaises(ValueError):
             w.tap("set", op="burn")
+
+    def test_changing_a_setlist_does_nothing_in_live(self):
+        w = self.world()
+        version = w.save("Alpha")[0]
+        # A title that is saved already is ready at once. Another one waits for Prepare.
+        rows = self.fill(w, "alpha", "Beta", "Gamma")["songs"]
+        self.assertEqual([(r["title"], r["state"]) for r in rows], [("Alpha", "offline"), ("Beta", "missing"), ("Gamma", "missing")])
+        self.assertEqual(w.library.items(w.library.current())[0]["version"], version)
+        w.live.sent.clear()
+        made = len(w.prepared())
+        first = w.songs.home()["set"]["id"]
+        w.tap("set", op="move", item=rows[2]["id"], to=0)
+        w.tap("set", op="remove", item=rows[1]["id"])
+        w.tap("set", op="new", name="Friday")
+        w.tap("set", op="open", set=first)
+        home = w.tap("set", op="delete", set=first)["home"]
+        self.assertEqual((home["set"]["name"], home["undo"]["text"]), ("Friday", "Deleted Tonight."))
+        home = w.tap("set", op="undo", no=home["undo"]["no"])["home"]
+        self.assertEqual([s["title"] for s in home["set"]["songs"]], ["Gamma", "Alpha"])
+        w.settle()
+        self.assertEqual((w.active, w.next, w.live.loads, w.live.sent, len(w.prepared()) - made), (None, None, [], [], 0))
+
+    def test_an_answer_never_claims_to_be_newer_than_it_is(self):
+        w = self.world()
+        rows = self.fill(w, "Alpha", "Beta")["songs"]
+        lists = w.library.lists
+
+        def other_phone():  # Takes a song out while this answer is being put together.
+            w.library.lists = lists
+            w.library.list_remove(w.library.current(), rows[0]["id"])
+            return lists()
+
+        w.library.lists = other_phone
+        home = w.songs.home()
+        self.assertEqual(home["set"]["total"], 2)
+        self.assertLess(home["rev"], w.songs.rev)
+
+    def test_a_song_may_leave_the_list_while_it_is_prepared(self):
+        w = self.world(step=0.05)
+        rows = self.fill(w, "Alpha", "Beta")["songs"]
+        w.tap("prepare")
+        w.until(lambda: w.prepared())
+        w.tap("set", op="remove", item=rows[0]["id"])
+        self.assertEqual(self.end(w)["text"], "All 1 songs work offline.")
+        self.assertEqual(w.errors, [])
 
     def test_a_list_is_prepared_and_names_what_is_missing(self):
         w = self.world(error={"yt:beta0000000": "refused"})

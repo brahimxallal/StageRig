@@ -376,7 +376,8 @@ class LibraryTests(Case):
         self.assertEqual(library.trouble, lib.REBUILT)
         self.assertEqual(library.version(vid)["title"], "Northbound")
         self.assertEqual(library.chart(vid)["chords"][0][5], 2)
-        self.assertEqual(library.lists(), [])
+        self.assertEqual([(e["name"], e["total"]) for e in library.lists()], [("Tonight", 0)])
+        library.list_add(library.current(), {"title": "Northbound"})  # There is a setlist to begin again with.
 
     def test_one_bad_entry_does_not_block_the_others(self):
         vid = self.add()
@@ -412,6 +413,62 @@ class LibraryTests(Case):
                       lambda: library.list_new("x", [{"title": "y"}] * 201)):
             with self.assertRaises(ValueError):
                 wrong()
+
+    def test_every_change_of_a_setlist_can_be_taken_back(self):
+        library = self.library
+        lid = library.current()
+        rows = [library.list_add(lid, {"title": title}) for title in ("Alpha", "Beta", "Gamma")]
+        start = library.items(lid), library.name_of(lid)
+        steps = (("move", {"item": rows[2], "to": 0}, "Moved to 01: Gamma."), ("remove", {"item": rows[1]}, "Took out Beta."),
+                 ("add", {"text": "Delta"}, "Added Delta."), ("name", {"name": "Friday"}, "Renamed Tonight to Friday."),
+                 ("delete", {}, "Deleted Friday."))
+        for op, body, text in steps:
+            library.list_do(op, lid, body)
+            self.assertEqual(library.undo_line()["text"], text)
+        for _, _, text in reversed(steps):
+            self.assertEqual(library.undo_line()["text"], text)
+            library.list_undo(library.undo_line()["no"])
+        self.assertEqual((library.items(lid), library.name_of(lid)), start)
+        self.assertEqual((library.current(), len(library.lists())), (lid, 1))
+        self.assertEqual(self.reopen().items(lid), start[0])
+
+    def test_undo_changes_nothing_else(self):
+        vid = self.add()
+        library = self.library
+        lid = library.current()
+        rows = [library.list_add(lid, {"title": title}) for title in ("Northbound", "Beta", "Gamma")]
+        library.list_move(lid, rows[0], 2)
+        library.set_row(lid, rows[0], library.about(vid)["recording"], vid)  # Prepared in the meantime.
+        library.list_undo(library.undo_line()["no"])
+        self.assertEqual([i["version"] for i in library.items(lid)], [vid, "", ""])
+        # Another phone changed something after this one was drawn: its change stays.
+        library.list_remove(lid, rows[1])
+        seen = library.undo_line()["no"]
+        library.list_remove(lid, rows[2])
+        with self.assertRaisesRegex(ValueError, "Check it before you undo"):
+            library.list_undo(seen)
+        self.assertEqual(len(library.items(lid)), 1)
+        # A step in a setlist that isn't open is not offered, because nobody would see it happen.
+        other = library.list_new("Sunday")
+        self.assertIsNone(library.undo_line())
+        library.list_open(lid)
+        self.assertEqual(library.undo_line()["text"], "Took out Gamma.")
+        library.list_move(lid, rows[0], 0)  # It is there already.
+        self.assertEqual(library.undo_line()["text"], "Took out Gamma.")
+        for n in range(lib.MAX_UNDO + 5):
+            library.list_name(other, "Sunday %d" % n)
+        self.assertEqual(len(library.undos), lib.MAX_UNDO)
+
+    def test_there_is_always_a_setlist(self):
+        library = self.library
+        lid = library.current()
+        library.list_add(lid, {"title": "Alpha"})
+        library.list_delete(lid)
+        spare = library.current()
+        self.assertEqual([(e["id"], e["total"]) for e in library.lists()], [(spare, 0)])
+        library.list_undo(library.undo_line()["no"])
+        self.assertEqual([(e["id"], e["total"]) for e in library.lists()], [(lid, 1)])
+        self.assertEqual(library.current(), lid)
 
     def test_remove_keeps_what_the_player_made(self):
         vid = self.add()

@@ -1,12 +1,14 @@
 """Invented songs for --demo: the public methods of song.Songs, so the pages can be tried and checked without Studio.
 
-Nothing is read, downloaded or written. A title starting with "fail" fails, one that is not on the list goes through
+Nothing is read, downloaded or written. The setlists are the real ones, in memory only. A title starting with "fail" fails, one that is not on the list goes through
 the steps of a new song, "Open Water" is new too, and "Borrowed Time" asks before it loads.
 """
 import re
 import threading
 import time
 import zlib
+
+from library import Library, fold
 
 FLAT = "C Db D Eb E F Gb G Ab A Bb B".split()
 SHARP = "C C# D D# E F F# G G# A A# B".split()
@@ -38,6 +40,16 @@ def keyname(tonic, mode):
     return names[tonic % 12] + ("m" if mode == "minor" else "")
 
 
+class Shelf(Library):
+    """The setlists of the library, without a disk."""
+
+    def open(self):
+        return True
+
+    def _write(self):
+        pass
+
+
 class DemoSongs:
     def __init__(self, rig):
         self.rig, self.live = rig, self
@@ -51,6 +63,10 @@ class DemoSongs:
         self.online_on, self.advance, self.studio_state = True, False, "ready"
         self.work, self.count, self.timers = None, 0, []
         self.taps = {}  # The answers to taps that were already taken.
+        self.library = Shelf("", "")
+        tonight = self.library.list_new("Tonight", [dict(title=s[0], artist=s[1]) for s in SONGS])
+        for n, item in enumerate(self.library.data["setlists"][tonight]["items"]):
+            item["id"] = f"i_{n}"
 
     # --- What Songs offers beside the pages ---
     def receive(self, address, args):
@@ -99,9 +115,22 @@ class DemoSongs:
         title, artist = self._name(i)
         state = "offline" if self.state.get(i) is None else "missing"
         saved = state == "offline"
-        return dict(id=f"i_{i}", title=title, artist=artist, key=keyname(*self._key(i)) if saved else "",
+        return dict(id=self._rendition(i) if saved else f"i_{i}", title=title, artist=artist, key=keyname(*self._key(i)) if saved else "",
                     bpm=self._bpm(i) if saved else None, seconds=200 + 7 * i, state=state,
                     live=saved and i < 3, fix="" if saved else "prepare", why="")
+
+    def _number(self, title):
+        """Which song a setlist row means, or None for a title that isn't on the list above."""
+        return next((i for i, song in enumerate(SONGS) if fold(song[0]) == fold(title)), None)
+
+    def _rows(self):
+        out = []
+        for item in self.library.items(self.library.current()):
+            i = self._number(item["title"])
+            row = dict(title=item["title"], artist=item["artist"], key="", bpm=None, seconds=None, state="missing",
+                       live=False, fix="prepare", why="") if i is None else self.row(i)
+            out.append(dict(row, id=item["id"]))
+        return out
 
     def now(self, role="control"):
         with self.lock:
@@ -115,20 +144,24 @@ class DemoSongs:
 
     def _following(self):
         """Without a request, the song after Active in the setlist is Next."""
-        i = self.active and int(self.active["rendition"][-6:], 16) + 1
-        if not i or i >= len(SONGS) or self.state.get(i) is not None:
+        titles = [r["title"] for r in self._rows()]
+        n = titles.index(self.active["title"]) + 1 if self.active and self.active["title"] in titles else len(titles)
+        i = self._number(titles[n]) if n < len(titles) else None
+        if i is None or self.state.get(i) is not None:
             return None
-        return self._request(i, id="", item=f"i_{i}", phase="prepared", source="setlist",
+        return self._request(i, id="", item=self._rows()[n]["id"], phase="prepared", source="setlist",
                              button="" if self.rig.is_playing else "Load")
 
     def home(self, local=False):
         with self.lock:
-            rows = [self.row(i) for i in range(len(SONGS))]
+            rows, lists = self._rows(), self.library
             missing = [r["title"] for r in rows if r["state"] != "offline"]
+            recent = [self.row(i) for i in (6, 3)]
             return dict(rev=self.rev, local=local, advance=self.advance, rig_songs=0, found=[], trouble="",
-                        set=dict(id="l_1", name="Tonight", offline=len(rows) - len(missing), total=len(rows),
-                                 missing=missing, work=self.work, songs=rows),
-                        sets=[dict(id="l_1", name="Tonight", total=len(rows))], recent=[self.row(i) for i in (6, 3)])
+                        set=dict(id=lists.current(), name=lists.name_of(lists.current()), offline=len(rows) - len(missing),
+                                 total=len(rows), missing=missing, work=self.work, songs=rows),
+                        sets=lists.lists(), undo=lists.undo_line(),
+                        recent=[r for r in recent if r["title"] not in [row["title"] for row in rows]])
 
     def find(self, text):
         words = re.findall(r"\w+", str(text).casefold())
@@ -191,8 +224,9 @@ class DemoSongs:
 
     def places(self):
         with self.lock:
-            missing = [dict(title=r["title"], why="not prepared") for r in self.home()["set"]["songs"] if r["state"] != "offline"]
-        return dict(total=len(SONGS), ready=len(SONGS) - len(missing), size=640, small=2, missing=missing,
+            rows = self._rows()
+        missing = [dict(title=r["title"], why="not prepared") for r in rows if r["state"] != "offline"]
+        return dict(total=len(rows), ready=len(rows) - len(missing), size=640, small=2, missing=missing,
                     drives=[dict(id="d_1", name="USB drive E, GIG", free=14200), dict(id="d_2", name="USB drive F, OLD", free=310),
                             dict(id="d_3", name="This PC, Documents", free=88000)],
                     found=[dict(id="f_1", name="Tonight", offline=18, total=18, where="USB drive E")])
@@ -235,6 +269,10 @@ class DemoSongs:
 
     def _song_of(self, body):
         name = str(body.get("item") or body.get("rendition") or "")
+        for row in self._rows():
+            if row["id"] == name:
+                body["text"] = row["title"]
+                return self._number(row["title"])
         try:
             i = int(name[-6:], 16) if name.startswith("r_") else int(name[2:])
             SONGS[i]
@@ -257,8 +295,8 @@ class DemoSongs:
         return out
 
     def _do_load(self, body):
-        text = str(body.get("text", "")).strip()
         i = self._song_of(body)
+        text = str(body.get("text", "")).strip()
         self.count += 1
         number = f"q_{self.count}"
         if i is None:  # A title that is not on the list is found "online" as the second song.
@@ -442,19 +480,30 @@ class DemoSongs:
         return self._reply()
 
     def _do_set(self, body):
-        if body.get("op") != "advance":
-            raise ValueError("The demo setlist can't be changed.")
-        self.advance = bool(body.get("on"))
-        return dict(home=self.home())
+        self.work = None
+        if body.get("op") == "advance":
+            self.advance = bool(body.get("on"))
+        else:
+            self.library.list_do(body.get("op"), body.get("set") or self.library.current(), body)
+        self._tell()  # The next song may be another one now.
+        return self._news()
 
-    def _working(self, kind, text):
-        self.work = dict(kind=kind, state="done", done=17, total=18, title="", percent=None, text=text, offer="")
+    def _news(self):
         self.rev += 1
         self.changed("library")
         return dict(home=self.home())
 
+    def _working(self, kind, text):
+        rows = self._rows()
+        self.work = dict(kind=kind, state="done", done=sum(r["state"] == "offline" for r in rows), total=len(rows), title="",
+                         percent=None, text=text, offer="")
+        return self._news()
+
     def _do_prepare(self, body):
-        return self._working("prepare", "17 of 18 songs work offline. Not ready: After Hours.")
+        rows = self._rows()
+        missing = [r["title"] for r in rows if r["state"] != "offline"]
+        return self._working("prepare", "%d of %d songs work offline. Not ready: %s." % (
+            len(rows) - len(missing), len(rows), ", ".join(missing)))
 
     def _do_stage(self, body):
         return self._working("prepare", "The saved songs are in Live.")
