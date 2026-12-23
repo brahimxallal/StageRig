@@ -77,7 +77,7 @@ class Ask:
         self.choices, self.explicit = [], False
         self.work = ""                          # "", "make", "check" or "copy": what is left to do
         self.wait = ""                          # "full": goes on when Live stands still
-        self.phase, self.percent, self.said, self.offer, self.rev = "finding", None, "", "", None
+        self.phase, self.percent, self.said, self.offer, self.rev = "finding", None, "", "", ""
         self.mark = None                        # Live as it was at the tap
         self.__dict__.update(more)
 
@@ -154,7 +154,7 @@ class Songs:
         self._seen = None
         self._played = ""                       # the setlist row that was loaded last
         self._hold = None                       # a better chart that waits for its moment, see _improve
-        self._said, self._said_no = "", 0
+        self._said, self._said_no, self._in_live = "", 0, []
 
     @property
     def rev(self):
@@ -219,14 +219,16 @@ class Songs:
         if not song:
             return None
         ask = self.ask if self.ask and self.ask.id == song["request"] else Ask(song["title"])
-        version, waiting = song["id"] or ask.version, song["state"] == "preparing"
-        line = self._line(version, id=song["request"], item=ask.item, phase=ask.phase if waiting else song["state"],
+        version, waiting, phase = song["id"] or ask.version, song["state"] == "preparing", ask.phase
+        if ask.work in ("make", "check") and phase not in ("failed", "choose", "tools") and not self._may(ask.wait):
+            phase = "paused"
+        line = self._line(version, id=song["request"], item=ask.item, phase=phase if waiting else song["state"],
                           text=ask.said if waiting else song["message"], button=song["button"], code=song["code"],
                           can_cancel=song["state"] != "loading", offer=ask.offer, text_no=self._said_no,
                           percent=ask.percent if waiting else None, choices=ask.choices)
         if not version:
             line.update(title=ask.title, artist=ask.artist, seconds=ask.seconds)
-        line["rev"] = line["rev"] or ask.rev
+        line["rev"] = line["rev"] or ask.rev or None
         if song["code"] == "file" and self._can():
             line["offer"] = "retry"
         if song["code"] == "playing" and self._current(live):
@@ -553,6 +555,7 @@ class Songs:
                 raise ValueError("Type a title or a link.")
             ask = Ask(" ".join(text.split()), wish)
             self._match(ask, wish)
+            return ask
         if wish and ask.version:
             ask.version = self._saved(ask.source, wish)
         return ask
@@ -606,7 +609,7 @@ class Songs:
         if ask.version:
             state = self.library.fresh(ask.version)
             page = self._page(ask.version)
-            ask.rev = page and page["rev"]
+            ask.rev = page["rev"] if page else ""
             if state == "offline" and page:
                 ask.work = ""
                 return ""
@@ -640,8 +643,9 @@ class Songs:
 
     def _load(self, ask, resume=False):
         """A new request, which replaces Next. A saved song is on its way to Live when this returns."""
-        code = "failed" if self.library.read_only else ""
-        code = self._resolve(ask) or code * (ask.work == "make")
+        code = self._resolve(ask)
+        if ask.work == "make" and self.library.read_only:
+            code = "failed"
         page = self._page(ask.version) if ask.rev and ask.work == "" else None
         with self.rig.lock:
             self._request(ask, code, resume)
@@ -649,16 +653,25 @@ class Songs:
         if page:
             reply["chart"] = page
             self._used(ask.version)
+            if ask.item and all(i["version"] != ask.version for i in self.library.items(ask.setlist) if i["id"] == ask.item):
+                self._errand(lambda: self._keep_row(ask, ask.version))
         return reply
+
+    def _keep_row(self, ask, version):
+        """The setlist row that the player started from now means exactly this mix."""
+        with suppress(ValueError):  # The row may be gone by now.
+            self.library.set_row(ask.setlist, ask.item, self.library.about(version)["recording"], version)
+            self._tell("library", "now")
 
     def _request(self, ask, code="", resume=False):
         """rig.lock is held. The moment of the tap counts: LiveSongs decides now whether the song may load by itself."""
-        following = self._following(self.live.state())
+        live = self.live.state()
+        following = None if live["next"] or ask.work else self._following(live)
         with self.lock:
             if self.closed:
                 raise ValueError("StageRig is closing.")
-            stop = bool(ask.item and not self.ask and following and following["id"] == ask.item
-                        and not ask.work and self._over() and not self._taking())
+            # The button of the following row says "Stop and load" when the playing song is over.
+            stop = bool(following and following["id"] == ask.item and self._over() and not self._taking())
             self._count += 1
             ask.id = "q_%d" % self._count
             if not resume:
@@ -684,7 +697,7 @@ class Songs:
             self.live.expire()  # Live was used since the tap, so the player says when.
         if code:
             self._fail(ask, code)
-        self._tell("now", "library")
+        self._tell(*["now", "library"][:1 + (working and bool(ask.item))])
         if working:
             self._wake()
 
@@ -821,9 +834,10 @@ class Songs:
         wish = lib.want(dict(wish, **changes))
         ask = Ask(about["title"], wish, artist=about["artist"], source=about["source"], seconds=about["seconds"],
                   version=self._saved(about["source"], wish))
-        with self.lock:
-            if self._played:  # The setlist row follows only when the player loads it from there.
-                ask.choices = []
+        setlist = self.library.current()
+        rows = [i["id"] for i in self.library.items(setlist) if i["version"] == version]
+        if rows:
+            ask.item, ask.setlist = self._played if self._played in rows else rows[0], setlist
         return self._load(ask)
 
     def _raw(self, version):
@@ -857,7 +871,7 @@ class Songs:
 
     def _do_edit(self, body):
         return self._correct(body, lambda version, rev: self.library.edit(
-            version, str(rev), body.get("beat"), body.get("root"), body.get("bass"), body.get("quality")))
+            version, str(rev), body.get("beat"), body.get("root"), body.get("bass"), str(body.get("quality"))))
 
     def _do_undo(self, body):
         if type(body.get("beat")) not in (int, float):
@@ -1000,7 +1014,11 @@ class Songs:
                 self.live.ready(ask.id, version)
 
     def _carried(self):
-        """The copy thread has news. Also called once a second while a request waits for it."""
+        """The copy thread has news."""
+        self._look_after_copy()
+        self._tell("library", "now")
+
+    def _look_after_copy(self):
         coming, work = self.carrier.coming(), self.carrier.work or {}
         with self.rig.lock:
             with self.lock:
@@ -1009,7 +1027,6 @@ class Songs:
                     ask.percent = work.get("percent")
             if ask and ask.version not in coming:
                 self._fail(ask, "gone")
-        self._tell("library", "now")
 
     # --- This PC ---
 
@@ -1136,7 +1153,9 @@ class Songs:
         elif address == "/live/song/get/current_song_time" and args and (not self._pos or now - self._pos[2] > 0.5):
             self._move(float(args[-1]), float(getattr(self.rig, "tempo", 120.0) or 120.0), now)
         ours = self.live.receive(address, args)
-        if ours and not self.library.opened and not self._errands and '"active":{' in str(args[-1:]).replace(" ", ""):
+        if ours and self._born is not None and not self.library.opened and isinstance(args[-1], str) \
+                and '"active":{' in args[-1].replace(" ", ""):
+            self._born = None
             self._errand(self._begin)  # Live has a StageRig song, so its chart is wanted.
         self._watch()
         return ours
@@ -1191,8 +1210,10 @@ class Songs:
 
     def _live_changed(self):
         """LiveSongs has a new state. It calls this with rig.lock held."""
-        song = self.live.state()["next"]
+        live = self.live.state()
+        song = live["next"]
         with self.lock:
+            moved, self._in_live = live["inLive"] != self._in_live, live["inLive"]
             if self.ask and self.ask.id and (not song or song["request"] != self.ask.id) and not self.ask.work:
                 if not song:
                     self._played = self.ask.item
@@ -1201,7 +1222,7 @@ class Songs:
             if said and said != self._said:
                 self._said_no += 1  # The page shows the same sentence again when it was said again.
             self._said = said
-        self._tell("now", "library")
+        self._tell(*["now", "library"][:1 + moved])
 
     def poll(self):
         """Once a second, rig.lock held."""
@@ -1226,7 +1247,7 @@ class Songs:
             self._born = None
             self._errand(self._begin)
         elif copying:
-            self._errand(self._carried)
+            self._errand(self._look_after_copy)
         elif due:
             self._wake()
 
@@ -1254,6 +1275,7 @@ class Songs:
             about = self.library.about(row["version"])
             self._request(Ask(row["title"], title=about["title"], artist=about["artist"], source=about["source"],
                               version=row["version"], item=row["id"]))
+            self._errand(lambda: self.library.used(row["version"]))
 
     def _set_pace(self, now):
         """How much of the PC the songs thread may use. Live comes first."""
@@ -1378,7 +1400,7 @@ class Songs:
         rows = self.library.items(run.setlist)
         for row in rows:
             if row["id"] not in run.tried and self._state(row["version"]) not in ("offline", "working"):
-                return Job("row", self._read_row(row["id"], setlist=run.setlist))
+                return Job("row", Ask((row["title"] + " " + row["artist"]).strip(), title=row["title"], item=row["id"]))
         for row in rows:
             entry = self._entry(row["version"])
             if entry and self.library.state(row["version"]) == "offline" \
@@ -1435,7 +1457,7 @@ class Songs:
     def _serves(self, job):
         """The player's request that waits for this job, if there still is one. songs.lock is held."""
         ask = self.ask
-        return ask if ask and ask.work and ask.key in job.keys and not job.stop.is_set() else None
+        return ask if ask and ask.work and ask.phase != "failed" and ask.key in job.keys and not job.stop.is_set() else None
 
     def _progress(self, job, phase, percent=None):
         """From the process, many times a second. The phones hear of a new phase at once, of percent 4 times a second."""
@@ -1507,7 +1529,7 @@ class Songs:
             elif code == "choose":
                 run.choose.add(job.ask.item)
                 said = "Choose a version."
-            if code in ("offline", "space", "enable", "none", "old", "broken", "online") or run.crashes >= 3:
+            if code in ("offline", "space", "enable", "none", "old", "broken") or run.crashes >= 3:
                 run.state, run.text, run.offer, run.ended = "failed", said, offer, now  # The next one would fail too.
             else:
                 run.tried[job.ask.item] = said
@@ -1558,8 +1580,11 @@ class Songs:
             self._make(job)
 
     def _job_row(self, job):
-        code = self._resolve(job.ask)
-        job.keys.add(job.ask.key)
+        ask = self._read_row(job.ask.item, setlist=self.run.setlist if self.run else None)
+        code = self._resolve(ask)
+        with self.lock:
+            job.ask = ask
+            job.keys.add(ask.key)
         if code:
             raise Trouble(code)
         with self.lock:
@@ -1575,6 +1600,7 @@ class Songs:
         with self.lock:
             if self.run:
                 self.run.offline, self.run.crashes, self.run.wait = None, 0, ""
+                self.run.tried[ask.item] = ""
 
     def _job_verify(self, job):
         with low_priority():
@@ -1737,8 +1763,7 @@ class Songs:
             asks = [job.ask] + [a for a in [self._serves(job)] if a and a is not job.ask]
         for ask in asks:
             if ask.item and ask.setlist:
-                with suppress(ValueError):  # The row may be gone by now.
-                    self.library.set_row(ask.setlist, ask.item, about["recording"], version)
+                self._keep_row(ask, version)
             if "://" not in ask.text and (ask.explicit or not ask.item):
                 self.library.learn(ask.text, about["recording"], version, ask.explicit, self._recordings(ask))
         page = self._page(version)
