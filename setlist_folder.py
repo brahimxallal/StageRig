@@ -532,7 +532,9 @@ class Carrier:
                 except OSError:
                     there = False
                 needed += 0 if there else f["size"]
-            lib.require_space(folder, needed + 20_000_000)
+            if lib.free_space(folder) < needed + 20_000_000:
+                megabytes = -(-(needed + 20_000_000) // 50_000_000) * 50
+                raise ValueError("Free at least %d MB on the drive, then tap Take setlist." % megabytes)
             for name, (n, f) in files.items():
                 title = body["songs"][n]["title"]
                 self._set(done=n, title=title)
@@ -679,7 +681,7 @@ class Carrier:
         except Full:
             self._set(state="failed", text="The PC is full. Free space, then tap Open setlist.", offer="space")
         except ValueError as e:
-            self._set(state="failed", text=str(e), offer="space")
+            self._set(state="failed", text=str(e), offer="space" if str(e).startswith("Free ") else "retry")
         finally:
             with self.lock:
                 self._todo = []

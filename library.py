@@ -869,6 +869,8 @@ class Library:
 
     # --- Opening and saving ---
     def open(self):
+        if self.opened:  # Without waiting for a writer.
+            return True
         with self.files:
             if self.opened:
                 return True
@@ -888,7 +890,7 @@ class Library:
                 self._index = None
             if rebuilt:
                 self.trouble = REBUILT
-            if (rebuilt or damaged) and not self.read_only:
+            if (rebuilt or damaged or self.new) and not self.read_only:
                 self._write()
             return True
 
@@ -1112,7 +1114,7 @@ class Library:
     # --- Memory only, safe with rig.lock held ---
     def _state(self, vid):
         v = self.data["versions"].get(vid)
-        if v is None:
+        if v is None or not v["wav"]["sha256"]:  # Never heard here: charts only, or a rebuilt list.
             return "missing"
         if v["damaged"]:
             return "damaged"
@@ -1309,6 +1311,8 @@ class Library:
                 return "missing"
             wav = dict(v["wav"])
             charts = [n for n in v["charts"].values() if n]
+        if not wav["sha256"]:
+            return "missing"
         look = None
         try:
             info = os.stat(self.output / wav["name"])
@@ -1933,8 +1937,6 @@ class Library:
                     self.data["recordings"][rid] = check_recording(dict(record, added=int(self.clock())))
                 self.data["versions"][vid] = entry
                 self.looks.pop(vid, None)
-                if not wav_name and not (old and entry["wav"] == old["wav"]):
-                    self.looks[vid] = "missing"
             self._changed()
 
     def list_from(self, origin, made, name, rows):

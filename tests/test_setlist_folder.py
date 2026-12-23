@@ -176,7 +176,10 @@ class TakeTests(FolderCase):
         opened, _ = self.opened(second)
         self.assertIn("charts are here", opened.work["text"])
         self.assertIsNone(second.version(self.vids[0]))
+        second.close()
+        second = self.other()
         self.assertEqual(second.state(self.vids[0]), "missing")
+        self.assertIsNone(second.version(self.vids[0]))
         self.assertTrue(second.chart(self.vids[0]))
 
     def test_nothing_ready_and_another_list_with_the_name(self):
@@ -215,8 +218,8 @@ class TakeTests(FolderCase):
         self.assertEqual(self.take()["state"], "done")
 
     def test_full_drive(self):
-        with mock.patch.object(sf.lib, "require_space", side_effect=ValueError("Free at least 50 MB")):
-            self.assertEqual(self.take()["state"], "failed")
+        with mock.patch.object(sf.lib, "free_space", return_value=0):
+            self.assertIn("MB on the drive", self.take()["text"])
         self.assertFalse((self.folder / "setlist.json").exists())
 
 
