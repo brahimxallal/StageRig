@@ -7,9 +7,11 @@ import json
 import os
 import socket
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
+from unittest.mock import patch
 
 from playwright.sync_api import sync_playwright
 
@@ -417,9 +419,9 @@ def songs(browser, base):
     page.wait_for_selector(".map .bar")
     page.wait_for_function("$('songState').textContent === 'Tap Play to start it'")
     assert server.rig.songs.active["title"] != "Harbour Lights (Live at the Old Mill, the Long Version)"
-    assert page.inner_text("#play") == "Play this song"
+    assert page.inner_text("#playWhat").startswith("Harbour Lights")  # Play says what it starts.
     page.click("#play")
-    page.wait_for_function("$('songState').textContent === 'Playing' && $('play').textContent === 'Stop'")
+    page.wait_for_function("$('songState').textContent === 'Playing' && $('playText').textContent === 'Stop'")
     page.click("#play")
     page.wait_for_function("$('songState').textContent === 'Ready in Live'")
     look(page, "chart")
@@ -499,9 +501,10 @@ def typed(page):
     page.wait_for_function("parseInt($('workPercent').textContent, 10) >= 40")
     assert page.evaluate("row => row.isConnected", row), "Every percent drew the list again."
     page.click("#tabPerform")
-    assert page.evaluate("getComputedStyle($('tabSong'), '::before').width") != "auto"  # Seen from every tab.
-    assert page.evaluate("$('tabSong').classList.contains('busy')")
+    page.wait_for_function("/^Songs \\d+%$/.test($('tabSong').textContent)")  # Seen from every tab, and so is the end.
+    page.wait_for_function("$('tabSong').textContent === 'Songs ready'")
     page.click("#tabSong")
+    assert page.inner_text("#tabSong") == "Songs"
     page.wait_for_selector(".map .bar", timeout=8000)  # Live stands still, so it is there at once, with its chords.
     page.wait_for_function("$('songState').textContent === 'Ready in Live' && !$('tabSong').classList.contains('busy')")
     assert page.inner_text("#songTitle") == "Mirrors Justin Timberlake"
@@ -509,6 +512,11 @@ def typed(page):
     # While a song plays, the next one comes without touching it. Its Play switches over.
     page.click("#play")
     page.wait_for_function("$('songState').textContent === 'Playing'")
+    page.click("#songBack")
+    page.locator(".row", has_text="Sundial").locator(".pick").click()  # Reading another chart keeps Stop where it is.
+    page.wait_for_function("$('songState').textContent === 'Mirrors Justin Timberlake is playing'")
+    assert page.inner_text("#playText") == "Stop" and page.inner_text("#songStart") == "Play this"
+    look(page, "chart-other")
     page.click("#songBack")
     page.fill("#songInput", "another one")
     page.click("#songLoad")
@@ -536,6 +544,80 @@ def typed(page):
     page.click("#songMenu")
     look(page, "songs-menu")
     page.click('[data-act="back"]')
+
+
+def whole(browser, base):
+    """The page with the real library, queue and loading. Only YouTube, the audio work and Live are stand-ins."""
+    sys.path.insert(1, str(Path(__file__).resolve().parent))
+    import library
+    import studio
+    from test_requests import Live
+    from test_worker import ready_studio
+    rig, live, demo = server.rig, Live(), server.rig.songs
+    found = [dict(id=c * 11, title=t, channel=a, duration=s) for c, t, a, s in (
+        ("a", "Fan cover of Mirrors", "Somebody", 300), ("b", "Mirrors (Official Video)", "Justin Timberlake", 484))]
+    sent, over = rig.send_osc, threading.Event()
+    with tempfile.TemporaryDirectory() as folder, patch.object(studio, "WINDOWS", True), \
+            patch.object(studio, "STEM", None):
+        root = Path(folder)
+        tools = ready_studio(root / "app", seconds=8, step=0.15, entries={"mirors justin timberlak": found})
+        rig.perform({"type": "stop"})
+        rig.send_osc = live.send  # Before Songs, which keeps it.
+        songs = server.Songs(rig, library.Library(root / "app" / "library", root / "Music"), tools)
+        songs.carrier.drives = lambda: []
+        errors = []
+
+        def turn():
+            """Live answers, as it would over the network."""
+            count = 0
+            while not over.wait(0.03):
+                count += 1
+                with rig.lock:
+                    for address, args in live.answer():
+                        if address == "/live/song/get/is_playing":
+                            rig.is_playing = bool(args[0])
+                        songs.receive(address, args)
+                    if count % 10 == 0:
+                        songs.poll()
+                rig._changed.set()
+
+        rig.use_songs(songs)
+        songs.log = lambda error, **more: errors.append(repr(error))
+        songs.library.open()
+        thread = threading.Thread(target=turn, daemon=True)
+        thread.start()
+        page = browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True)
+        page.set_default_timeout(15000)
+        try:
+            page.goto(base + "/")
+            page.click("#tabSong")
+            page.locator("#lists .note", has_text="Type a song on top").wait_for()
+            page.fill("#songInput", "mirors justin timberlak")
+            page.keyboard.press("Enter")
+            page.wait_for_function("$('workText') && $('workText').textContent === 'Downloading'")
+            page.wait_for_function("$('songState') && $('songState').textContent === 'Ready in Live'")
+            assert page.inner_text("#songTitle") == "Mirrors", page.inner_text("#songTitle")
+            assert live.active["bpm"] == 120 and live.active["meter"] == [4, 4] and not live.playing
+            live.playing, live.plays = True, live.plays + 1  # The player taps Play in Live itself.
+            page.wait_for_function("$('songState').textContent === 'Playing'")
+            page.click("#songBack")
+            page.fill("#songInput", "second song")
+            page.click("#songLoad")
+            row = page.locator("#lists .row", has_text="Second Song")
+            row.locator(".do", has_text="Play").wait_for()
+            page.wait_for_function("!document.querySelector('#lists').textContent.includes('Adding')")
+            assert live.playing and live.active["title"] == "Mirrors" and len(live.files) == 2, "A new song disturbed Live."
+            row.locator(".do").click()
+            page.wait_for_function("$('songTitle').textContent === 'Second Song' && $('songState').textContent === 'Playing'")
+            assert live.playing and live.active["title"] == "Second Song"
+            assert not errors, errors
+        finally:
+            page.close()
+            over.set()
+            thread.join()
+            rig.send_osc, rig.is_playing = sent, False
+            rig.use_songs(demo)
+            songs.close()
 
 
 def setlists(browser, base):
@@ -1059,6 +1141,7 @@ def main():
         new_version(page, base)
         stream(browser)
         songs(browser, base)
+        whole(browser, base)
         setlists(browser, base)
         assert not errors, errors
         browser.close()

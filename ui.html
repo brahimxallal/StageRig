@@ -542,11 +542,14 @@
   .dock > .record:disabled { background:var(--surface); color:var(--ink-2) }
   /* Beside the chart: the next song, Play and Record. */
   .on-chart .dock .next:not([hidden]) { display:flex; flex:1 1 100% }
-  .dock #record small { display:block; font-size:12px; font-weight:500; line-height:1.2 }
+  .dock small { display:block; font-size:12px; font-weight:500; line-height:1.2 }
+  /* The title never makes the button wider. */
+  .dock #play small { width:0; min-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--ink-2) }
   .dock #record small[hidden] { display:none }
   .dock #options { flex:.6 1 auto; font-weight:600; color:var(--ink-2) }
   /* A song that downloads shows on its tab, wherever the player is. */
   .rail-btn.busy { position:relative }
+  .rail-btn.failed { color:var(--ink-1); border-top:3px solid var(--kill) }
   .rail-btn.busy::before { content:""; position:absolute; left:0; top:0; height:3px; width:var(--work,0); background:var(--accent); transition:width .3s linear }
   .big-text .take-head { flex-wrap:wrap; white-space:normal }
   .big-text .take-info { flex-basis:100% }
@@ -668,7 +671,7 @@
     <label id="clapLabel" class="check"><input type="checkbox" id="clapper">Flash screen and add a muted sync click on Keep</label>
     <button id="toStart" class="cta" type="button">Back to start</button><button id="metro" class="cta" type="button" aria-pressed="false">Metronome</button>
   </div>
-  <div id="dock" class="dock" role="group" aria-label="Transport" hidden><div id="nextLine" class="next" hidden></div><button id="options" type="button" aria-expanded="false">Options</button><button id="play" type="button">Play</button><button id="record" class="record" type="button">Record<small id="recordFilm" hidden>with the camera</small></button></div>
+  <div id="dock" class="dock" role="group" aria-label="Transport" hidden><div id="nextLine" class="next" hidden></div><button id="options" type="button" aria-expanded="false">Options</button><button id="play" type="button"><span id="playText">Play</span><small id="playWhat"></small></button><button id="record" class="record" type="button">Record<small id="recordFilm" hidden>with the camera</small></button></div>
   <div id="takeBar" class="take-bar" hidden>
     <div class="take-info">
       <span id="takeCount" class="take-count num"></span>
@@ -2138,7 +2141,7 @@ function updateTake() {
   Cover.update(phase, song);
   updateTakeBar();
   // While a take runs, its bar has the controls.
-  $('dock').hidden = !song || !idle;
+  $('dock').hidden = !(song || app.tab === 'setlist') || !idle;
   // What Record will do: with its options, or when something is in its way.
   var camera = takePrefs.film && s.camera, worry = camera && camera.text && s.can_record ? camera.text : '';
   $('planLine').hidden = $('dock').hidden || !(app.recordOpen || worry || !chart && (app.linkDown || !s.connected || !s.can_record));
@@ -2147,7 +2150,8 @@ function updateTake() {
   var off = app.takeBusy || !s.connected || app.linkDown, other = chart && Song.other();
   $('record').disabled = off || !s.can_record || playing;
   setText('takeHelp', worry && !app.recordOpen ? worry : planText());
-  setText('play', other ? 'Play this song' : playing ? 'Stop' : 'Play');
+  setText('playText', playing ? 'Stop' : 'Play');
+  setText('playWhat', Song.title() || 'Live set');
   $('play').disabled = $('toStart').disabled = $('metro').disabled = off;
   $('metro').setAttribute('aria-pressed', String(Boolean(s.metronome)));
   $('options').setAttribute('aria-expanded', String(Boolean(app.recordOpen)));
@@ -2160,13 +2164,13 @@ function updateTake() {
   $('film').checked = takePrefs.film;
 }
 
-$('options').onclick = function() { app.recordOpen = !app.recordOpen; updateTake(); };
+$('options').onclick = function() { app.recordOpen = !app.recordOpen; if (app.recordOpen && app.tab === 'song') Song.close(); updateTake(); };
 $('record').onclick = function() {
   function go() { takeCommand('recordTake'); }
   if (Song.onChart() && Song.other()) Song.openThen(go); else go();
 };
 $('play').onclick = function() {
-  if (Song.onChart() && Song.other()) Song.play(); else takeCommand(Clock.playing() ? 'stop' : 'play');
+  if (app.tab === 'song' && Song.onChart() && Song.other() && !Clock.playing()) Song.play(); else takeCommand(Clock.playing() ? 'stop' : 'play');
 };
 $('toStart').onclick = function() { takeCommand('toStart'); };
 $('metro').onclick = function() { perform({type:'metronome', on:!app.state.metronome}); };
