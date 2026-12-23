@@ -42,8 +42,8 @@
 .row .pick .nr { grid-row:1/3; align-self:center; color:var(--ink-2); font-weight:500; white-space:nowrap; min-width:28px }
 .row .do { flex:none; min-width:76px; border-left:var(--edge); color:var(--accent); text-align:center; overflow-wrap:normal }
 .row .percent { flex:none; align-self:center; min-width:76px; text-align:center; font-weight:600; font-size:15px }
-.row .work { position:absolute; left:0; right:0; bottom:-1px; height:3px }
-.row .work::before { content:""; display:block; height:100%; width:var(--work,0); background:var(--accent); transition:width .3s linear }
+.row .work { --work:0%; position:absolute; left:0; right:0; bottom:-1px; height:3px }
+.row .work::before { content:""; display:block; height:100%; width:var(--work); background:var(--accent); transition:width .3s linear }
 .row.bad .pick { border-left:4px solid var(--kill); padding-left:8px }
 .drawer { background:var(--surface); border-bottom:var(--edge) }
 .drawer .row:last-of-type { border-bottom:var(--edge) }

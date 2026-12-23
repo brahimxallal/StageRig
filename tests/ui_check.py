@@ -72,8 +72,8 @@ def stage(page, base):
     page.get_by_text("Test layer", exact=True).wait_for()
     steps(page)
 
-    # Setlist: jump, add chords, reorder.
-    page.click("#tabSetlist")
+    # The sections of the set: jump, add chords, reorder.
+    sections(page)
     page.locator(".jump").nth(2).click()
     page.wait_for_function("app.state.song_time === 48")
     page.wait_for_function("document.querySelectorAll('.cue-row')[2].classList.contains('current')")  # Drawn a little later.
@@ -138,7 +138,7 @@ BAR = """() => { const bar = $('takeBar').getBoundingClientRect(), bad = [];
 
 
 def bar_everywhere(page, name):
-    for tab in ("#tabPerform", "#tabMix", "#tabSetlist", "#tabSong"):
+    for tab in ("#tabPerform", "#tabMix", "#tabSong"):
         page.click(tab)
         for width, height in SIZES:
             check(page, f"{name}-{tab[4:].lower()}-{width}x{height}", width, height)
@@ -164,12 +164,25 @@ def tap(page, selector):
 
 
 def song_tab(page):
-    """The list of the Song tab with the recording options open."""
+    """The list of the Songs tab with the recording options open."""
     page.click("#tabSong")
     if page.locator("#songBack").is_visible():
         page.click("#songBack")
     if page.locator("#recPanel").is_hidden():
-        page.click("#planLine")
+        page.click("#options")
+
+
+def menu(page, name):
+    """One line of the small menu. Its rows take no taps for the first moment."""
+    page.click("#songMenu")
+    page.wait_for_timeout(450)
+    page.locator("#lists .row", has_text=name).first.click()
+
+
+def sections(page):
+    page.click("#tabSong")
+    page.wait_for_selector(".row")
+    menu(page, "Sections of this Live set")
 
 
 def takes(page):
@@ -374,13 +387,13 @@ def look(page, name):
 
 
 def songs(browser, base):
-    """The Song tab: list, chart, what a player reads, the band's page and the news a phone must survive."""
+    """The Songs tab: list, chart, what a player reads, the band's page and the news a phone must survive."""
     server.rig.perform({"type": "stop"})
     page = browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True)
     page.set_default_timeout(5000)
     page.goto(base + "/")
     page.wait_for_selector(".pad")
-    assert page.locator(".rail .tab").all_inner_texts() == ["Stage", "Mixer", "Setlist", "Song"]
+    assert page.locator(".rail .tab").all_inner_texts() == ["Stage", "Mixer", "Songs"]
     rows = json.loads((Path(__file__).parent / "chord_names.json").read_text(encoding="utf-8"))
     wrong = page.evaluate(NAMES, rows)
     assert not wrong, f"{len(wrong)} chord names differ from chords.py, for example {wrong[:3]}"
@@ -398,8 +411,17 @@ def songs(browser, base):
     assert page.evaluate("[document.activeElement.id, $('songInput').value]") == ["songInput", "north"]
     page.fill("#songInput", "")
 
-    page.click('.pick[data-value="i_6"]')  # A long title and long chord names.
+    typed(page)
+
+    page.click('.pick[data-value="i_6"]')  # A long title and long chord names. Reading a chart changes nothing in Live.
     page.wait_for_selector(".map .bar")
+    page.wait_for_function("$('songState').textContent === 'Tap Play to start it'")
+    assert server.rig.songs.active["title"] != "Harbour Lights (Live at the Old Mill, the Long Version)"
+    assert page.inner_text("#play") == "Play this song"
+    page.click("#play")
+    page.wait_for_function("$('songState').textContent === 'Playing' && $('play').textContent === 'Stop'")
+    page.click("#play")
+    page.wait_for_function("$('songState').textContent === 'Ready in Live'")
     look(page, "chart")
     cut = """Array.from(document.querySelectorAll('#nowChord, #nextChord, .map .bar .in'))
         .filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth).map(e => e.textContent)"""
@@ -409,6 +431,7 @@ def songs(browser, base):
     band.set_default_timeout(5000)
     band.goto(base + "/band")
     band.wait_for_selector("#bandChart .map .bar")
+    assert band.locator(".map").get_attribute("class") == "map", "The band's chart measured itself while it was hidden."
 
     # The keyboards' transpose moves what the player reads, never what the band reads.
     concert = page.locator("#bar1 .in").inner_text()
@@ -418,7 +441,7 @@ def songs(browser, base):
     for _ in range(2):
         server.rig.perform({"type": "transpose", "step": 1})
     page.wait_for_function("app.state.transpose === 2")
-    page.wait_for_function("$('tShift').textContent.includes('Play in Bb')")
+    page.wait_for_function("$('tShift').textContent.includes('In Bb')")
     assert page.locator("#bar1 .in").inner_text() != concert
     assert band.locator("#bar1 .in").inner_text() == concert, "The band reads the keyboards' transpose."
     for _ in range(2):
@@ -462,8 +485,61 @@ def songs(browser, base):
     page.close()
 
 
+def typed(page):
+    """A song that is only typed: it downloads by itself, shows how far it is, joins the set and plays on a tap."""
+    songs = server.rig.songs
+    page.fill("#songInput", "mirrors justin timberlake")
+    page.keyboard.press("Enter")
+    first = page.locator("#lists .row").first
+    page.wait_for_selector("#workText")
+    assert "mirrors justin timberlake" in first.inner_text() and page.input_value("#songInput") == ""
+    page.wait_for_function("$('workText').textContent === 'Downloading' && parseInt($('workPercent').textContent, 10) >= 8")
+    row = page.evaluate_handle("document.querySelector('#lists .row')")
+    look(page, "work")
+    page.wait_for_function("parseInt($('workPercent').textContent, 10) >= 40")
+    assert page.evaluate("row => row.isConnected", row), "Every percent drew the list again."
+    page.click("#tabPerform")
+    assert page.evaluate("getComputedStyle($('tabSong'), '::before').width") != "auto"  # Seen from every tab.
+    assert page.evaluate("$('tabSong').classList.contains('busy')")
+    page.click("#tabSong")
+    page.wait_for_selector(".map .bar", timeout=8000)  # Live stands still, so it is there at once, with its chords.
+    page.wait_for_function("$('songState').textContent === 'Ready in Live' && !$('tabSong').classList.contains('busy')")
+    assert page.inner_text("#songTitle") == "Mirrors Justin Timberlake"
+
+    # While a song plays, the next one comes without touching it. Its Play switches over.
+    page.click("#play")
+    page.wait_for_function("$('songState').textContent === 'Playing'")
+    page.click("#songBack")
+    page.fill("#songInput", "another one")
+    page.click("#songLoad")
+    page.wait_for_function("document.querySelector('#lists .row').textContent.includes('Another One')", timeout=8000)
+    page.wait_for_function("!document.querySelector('#lists .row').textContent.includes('Adding')")
+    assert songs.active["title"] == "Mirrors Justin Timberlake" and server.rig.is_playing, "A new song stopped the music."
+    assert page.locator("#songForm").is_visible(), "The page jumped away from the list."
+    first.locator(".do").click()
+    page.wait_for_function("$('songTitle').textContent === 'Another One' && $('songState').textContent === 'Playing'")
+    page.click("#play")
+    page.wait_for_function("$('songState').textContent === 'Ready in Live'")
+    page.click("#songBack")
+
+    # A download that fails says why, and other recordings are one tap away.
+    page.fill("#songInput", "fail to load")
+    page.keyboard.press("Enter")
+    page.locator(".row.bad", has_text="Choose another version").wait_for()
+    first.locator(".do").click()
+    page.wait_for_selector(".drawer .row")
+    look(page, "others")
+    page.click('.drawer [data-act="out"]')
+    page.locator(".line", has_text="Took out").wait_for()
+    assert "fail to load" not in page.inner_text("#lists .row")
+    look(page, "songs-list")
+    page.click("#songMenu")
+    look(page, "songs-menu")
+    page.click('[data-act="back"]')
+
+
 def setlists(browser, base):
-    """Setlists from the phone: every change, every slip that was thought of, a bad link and a second phone."""
+    """Lists from the phone: every change, every slip that was thought of, a bad link and a second phone."""
     songs = server.rig.songs
     songs.close()
     songs = server.rig.songs = server.DemoSongs(server.rig)
@@ -493,7 +569,7 @@ def setlists(browser, base):
         for p in pages:  # Recent songs may follow below.
             p.wait_for_function("""wanted => { const got = Array.from(document.querySelectorAll('#lists .row .pick b'), b => b.textContent);
                 return wanted.every((title, i) => got[i] === title); }""", arg=rows)
-        assert (songs.active, songs.next, server.rig.is_playing) == calm, "Editing a setlist changed something in Live."
+        assert (songs.active, songs.next, server.rig.is_playing) == calm, "Editing a list changed something in Live."
 
     def turn(selector):
         """To another sheet. Its rows take no taps for the first moment."""
@@ -509,12 +585,21 @@ def setlists(browser, base):
             assert not cut, f"{name} at {width}: {cut} are cut off"
         page.set_viewport_size({"width": 390, "height": 844})
 
+    def edit():
+        menu(page, "Edit the list")
+        page.wait_for_selector(".guide")
+        page.wait_for_timeout(450)
+
+    def lists():
+        menu(page, "Lists")
+        page.wait_for_selector(".guide")
+        page.wait_for_timeout(450)
+
     start = titles(page)
     assert len(start) == 18
-    # A double tap on Edit opens and closes the sheet. One on a song picks it and lets go of it again.
-    page.dblclick('[data-act="editSet"]')
-    assert page.locator("#songLoad").inner_text() == "Load"
-    turn('[data-act="editSet"]')
+    # A double tap on a song picks it and lets go of it again.
+    edit()
+    assert page.locator("#songForm").is_hidden()
     show("set-edit")
     page.dblclick('.pick[data-value="i_4"]')
     page.locator(".guide", has_text="Tap a song to move it").wait_for()
@@ -541,11 +626,11 @@ def setlists(browser, base):
 
     # The answer to a tap gets lost: the phone asks again, and the PC does it once.
     page.route("**/api/songs", lambda route: (route.fetch(), route.abort()), times=1)
-    page.fill("#songInput", "My own tune")
-    page.keyboard.press("Enter")
-    both("Added My own tune.")
-    assert titles(page).count("My own tune") == 1
-    # While a slow PC hasn't answered, further taps wait and what is typed stays.
+    page.click('.pick[data-value="i_3"]')
+    page.click('[data-act="outSong"]')
+    both("Took out Paper Lanterns.")
+    assert len(titles(page)) == 16
+    # While a slow PC hasn't answered, further taps wait.
     held = []
     page.route("**/api/songs", lambda route: held.append(route), times=1)
     page.click('.pick[data-value="i_0"]')
@@ -553,66 +638,64 @@ def setlists(browser, base):
     page.locator(".guide", has_text="Saving…").wait_for()
     count = len(tapped)
     page.click('[data-act="outSong"]')
-    page.fill("#songInput", "mari")
-    page.keyboard.press("Enter")
-    assert len(tapped) == count and page.input_value("#songInput") == "mari"
+    assert len(tapped) == count
     held[0].continue_()
-    page.locator(".row", has_text="Marigold").wait_for()
     page.wait_for_function("document.querySelector('.guide').textContent.includes('Moved to 04: Northbound.')")
-    show("set-add")
-    page.click('.row:has-text("Marigold") .fix')
-    both("Added Marigold.")
-    assert page.evaluate("[document.activeElement.id, $('songInput').value]") == ["songInput", ""]
 
     # The other phone loses an answer, and still ends up with the same setlist.
     other.route("**/api/songs", lambda route: route.abort(), times=1)
     page.click('.pick[data-value="i_6"]')
     page.click('[data-act="outSong"]')
     both("Took out Harbour Lights")
-    # It loads a song: that must not pull the sheet away here, where a tap would then jump in the song.
-    other.click('.pick[data-value="i_7"]')
+    # It plays a song: that must not pull the sheet away here, where a tap would then jump in the song.
+    other.locator(".row", has_text="Sundial").locator(".do").click()
     other.wait_for_selector(".map .bar")
-    page.wait_for_function("document.getElementById('nextLine').textContent.includes('Sundial')")
+    page.wait_for_function("app.state.is_playing && Clock.playing()")
     assert page.locator(".guide").is_visible()
+    server.rig.perform({"type": "stop"})
     songs.do({"do": "close"})
-    other.wait_for_selector(".head.set")
+    other.wait_for_selector("#songForm:not([hidden])")
 
     # Rename, make one, fill it and go back, with double taps where a song row appears next.
     page.click('[data-act="nameSet"]')
-    assert page.input_value("#songInput") == "Tonight"
+    assert page.input_value("#songInput") == "My songs"
     show("set-name")
     page.fill("#songInput", "Saturday")
     page.click("#songLoad")
-    both("Renamed Tonight to Saturday.")
+    both("Renamed My songs to Saturday.")
     turn('[data-act="editSet"]')
-    turn('[data-act="sets"]')
+    lists()
     page.fill("#songInput", "Friday")
     page.keyboard.press("Enter")
-    page.locator(".guide", has_text="Type a title to add a song.").wait_for()
-    assert page.evaluate("document.activeElement.id") == "songInput", "The keyboard closed before the first title."
+    page.locator("#lists .note", has_text="Type a song on top").wait_for()
     show("set-new")
-    page.keyboard.type("Sundial")
+    page.fill("#songInput", "Sundial")
     page.keyboard.press("Enter")
-    both("Added Sundial.")
-    turn('[data-act="editSet"]')
-    turn('[data-act="sets"]')
+    page.wait_for_selector(".map .bar", timeout=8000)  # A saved song: at once in Live, with its chart.
+    other.wait_for_selector(".map .bar")  # On the other phone too.
+    for p in pages:
+        p.click("#songBack")
+    page.wait_for_function("document.querySelectorAll('#lists .row').length === 1")
+    calm = (songs.active, songs.next, server.rig.is_playing)
+    lists()
     show("set-all")
     assert not page.locator('[data-act="undoSet"]').count(), "Undo is offered where nobody sees what it does."
     page.locator(".row", has_text="Saturday").dblclick()
-    page.wait_for_selector(".head.set")
+    page.locator("#lists .head", has_text="Saturday").wait_for()
     page.evaluate("document.querySelector('#lists .row .pick').click()")  # The second tap, just as the songs appear.
-    other.locator(".head.set", has_text="Saturday").wait_for()
+    other.locator("#lists .head", has_text="Saturday").wait_for()
     page.wait_for_timeout(300)
-    assert not any(t["do"] != "set" for t in tapped), "A double tap on a setlist loaded a song."
+    assert not any(t["do"] not in ("set", "grab") for t in tapped), "A double tap on a list played a song."
 
     # Deleting is one tap at the end of the sheet, and one tap brings everything back.
     kept = titles(page)
-    turn('[data-act="editSet"]')
+    edit()
     page.click('[data-act="deleteSet"]')
     page.locator(".guide", has_text="Deleted Saturday.").wait_for()
-    other.locator(".head.set", has_text="Friday").wait_for()
+    other.locator("#lists .row", has_text="Sundial").wait_for()
     page.click('[data-act="undoSet"]')
     page.locator(".row.on", has_text="Saturday").wait_for()
+    turn('#lists [data-act="menu"]')
     turn('[data-act="back"]')
     assert titles(page) == kept
     band = browser.new_page()
