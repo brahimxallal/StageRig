@@ -2,7 +2,7 @@ name: Third Hand Verification
 
 on:
   push:
-    branches: [main, "stagerig-*", "wip/base-*", "wip/song-*"]
+    branches: [main, "stagerig-*", "wip/base-*", "wip/song-*", "codex/songs-in-live-*"]
   pull_request:
     branches: [main]
 
