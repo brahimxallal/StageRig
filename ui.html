@@ -486,6 +486,7 @@
   .bus-col { min-height:min-content }
   .bus-bar { height:44px; color:var(--ink-1); padding:0 4px 0 12px; gap:8px }
   .bus-title { font-size:15px; min-width:0; flex:1 }
+  .bus-octave { padding:0 8px; font-size:13px; font-weight:600; color:var(--accent); white-space:nowrap }
   button.bus-title { border:0; padding:0; background:transparent; color:var(--accent); text-align:left; min-height:44px; cursor:pointer }
   .pad-grid { grid-template-columns:repeat(auto-fit,minmax(min(156px,100%),1fr)); grid-auto-rows:minmax(116px,1fr); flex:1 0 auto }
   .pad-grid.four { grid-template-columns:repeat(2,minmax(0,1fr)) }
@@ -1031,6 +1032,12 @@ function renderPerform(ws) {
       title.textContent = bus.label;
       if (app.editMode) title.onclick = function() { openBusDialog(bus); };
       bar.appendChild(title);
+      if (bus.octave) {  // Set in Sound settings, and in sight while it is moved.
+        var moved = document.createElement('span');
+        moved.className = 'bus-octave num';
+        moved.textContent = 'Octave ' + signed(bus.octave).replace('-', '−');
+        bar.appendChild(moved);
+      }
       col.appendChild(bar);
 
       var pgrid = document.createElement('div');

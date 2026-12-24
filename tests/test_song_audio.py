@@ -853,7 +853,12 @@ class Parts(unittest.TestCase):
             self.assertEqual(made[2:], [False])  # The next song may take the fast way again.
 
     def test_free_memory_is_known_here(self):
-        self.assertGreater(studio_audio.free_memory(), 50)
+        left = studio_audio.free_memory()
+        if sys.platform == "darwin":  # Not known there. The separator starts the fast way, and small if that fails.
+            self.assertIsNone(left)
+            self.assertFalse(studio_audio.small_memory(studio_audio.SEPARATOR, False))
+        else:
+            self.assertGreater(left, 50)
 
     def test_only_one_copy_of_a_network_is_loaded(self):
         networks = Networks()

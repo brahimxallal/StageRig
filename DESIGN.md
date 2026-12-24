@@ -24,7 +24,7 @@ zero decorative gradients, and zero all-caps micro-label spam.
   or `role="slider"` semantics, visible `:focus-visible` ring, and `prefers-reduced-motion` support.
 ## First use
 - A screen shows what the player needs now. The rest is behind one button per screen, named after what is inside: Sound settings, More controls, Song settings, Record settings.
-- What is on never hides. A moved key shows in the top row, Layer and Queue on Sound settings, a chosen part on Practice, and a solo in its channel.
+- What is on never hides. A moved key shows in the top row, a moved octave beside its keyboard, Layer and Queue on Sound settings, a chosen part on Practice, and a solo in its channel.
 - Channels start with name, fader, level and Mute. More controls adds sends, Arm, Solo and Parameters, for the Mixer and Levels together, and the phone remembers it.
 - The timeline and Levels take turns. On a phone Levels takes the place of the bars.
 - Everyday words: On, not Armed. Save these sounds, not Snapshot. A hint shows once and goes after the first tap.

@@ -542,6 +542,7 @@ def steps(page):
     page.wait_for_selector('.pad[data-index="5"][aria-pressed=true]')
     assert page.evaluate("[app.state.transpose, app.state.buses[1].octave]") == [2, 1]
     check(page, "shifted")
+    assert page.locator(".bus-octave").all_inner_texts() == ["Octave +1"], "A moved octave doesn't show on Stage."
     closed(page, "#stageMore", "#keyUp")
     page.click("#tabMix")
     assert page.inner_text("#keyChip") == "Key +2", "A moved key doesn't show on the other tabs."
