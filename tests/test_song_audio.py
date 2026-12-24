@@ -430,12 +430,13 @@ class Protocol(unittest.TestCase):
         self.assertEqual((set(found[0]), set(found[1])), (keys | {"song"}, keys))
         self.assertEqual((found[0]["title"], found[0]["channel"], found[0]["song"]), ("Open Water", "Ida, Holm", True))
 
-    def song(self, times, sound="stems", **wish):
+    def song(self, times, sound="stems", beat=True, **wish):
         """Ask for a song whose recording is in the cache already. Returns (message, answer, recording)."""
         data = drums(times, 4)
         np.save(self.folder / "source.npy", data)
         (self.folder / "source.json").write_text(json.dumps({"title": "Bühne", "channel": "Band"}), encoding="utf-8")
-        np.save(self.folder / "beat-3.npy", network(data, times, 4))
+        if beat:
+            np.save(self.folder / "beat-3.npy", network(data, times, 4))
         if sound == "stems":
             stems = np.zeros((6, len(data), 2), "<i2")
             stems[1] = data // 2
@@ -463,6 +464,32 @@ class Protocol(unittest.TestCase):
             self.assertEqual(file.getnframes(), ok["wav"]["frames"])
             self.assertFalse(any(file.readframes(2 * RATE - 2)))
         self.assertEqual((self.folder / "song.part").stat().st_size, 44 + 4 * ok["wav"]["frames"])
+
+    def test_the_notes_are_heard_while_the_beat_is(self):
+        times = beat_times(64, 120)
+        began, real_listen, heard = threading.Event(), song_audio.listen, network(drums(times, 4), times, 4)
+        order = []
+
+        def listening(*args, **more):
+            began.set()
+            return real_listen(*args, **more)
+
+        def hearing(*args, **more):
+            order.append(began.wait(5 if pace == "full" else 0.3))
+            return heard
+
+        charts = []
+        for pace in ("full", "gentle"):
+            began.clear()
+            for old in self.folder.glob("*-*.npy"):
+                old.unlink()
+            self.out.seek(0)
+            self.out.truncate()
+            self.worker.pace = pace
+            with patch("song_audio.listen", listening), patch("song_audio.hear", hearing):
+                charts.append(self.song(times, "mix", beat=False)[0]["ok"]["chart"])
+        self.assertEqual(order, [True, False])  # While Live plays, one thing after the other.
+        self.assertEqual(charts[0], charts[1])
 
     def test_muting_changes_the_music_but_not_the_chart(self):
         times = beat_times(64, 120)
@@ -587,6 +614,13 @@ class Harmony(unittest.TestCase):
         # If most of what sounds is foreign to the best chord, nobody can tell the chord.
         spans = song_audio._spans(beats, path, score, bass, beats[:-1] % 4, np.zeros(16, bool), np.full(16, 0.3), (0, 1))
         self.assertEqual(spans, [[0.0, 8.0, -2, -2, "maj", 0.0]])
+
+    def test_no_strength_is_too_small_to_calculate_fast(self):
+        """A processor takes many times longer for numbers below 1e-38, and the steps drive weak notes there."""
+        chord, bass = tones([self.C, self.F, None, self.G])
+        notes = listen(chord + bass)
+        self.assertFalse(((notes > 0) & (notes < 1e-30)).any())
+        self.assertGreater(notes[:, :-1].max(), 0.1)
 
     def test_sections(self):
         quiet, loud = tones([self.C] * 16)[1], tones([self.G] * 16)[0]

@@ -168,7 +168,8 @@ def explained(beat, pulses):
 
 def loudness(part):
     """The louder of both channels, so music on one side only is heard too."""
-    return np.abs(part.astype("f")).max(axis=1)
+    level = np.abs(part.astype("f"))
+    return np.maximum(level[:, 0], level[:, 1])  # The same as max(axis=1), several times faster for two channels.
 
 
 def attacks(data, time, reach=0.055, width=RATE // 200):
@@ -775,6 +776,8 @@ def listen(data, tuning=0.0, step=lambda: None):
         found = np.maximum(sound / together.sum(1), 1e-6)
         for _ in range(40):  # Multiplicative steps keep every strength above zero.
             found *= sound / np.maximum(found @ together, 1e-9)
+            # Weak notes sink below what the processor calculates at its normal speed. They count for nothing.
+            found[found < 1e-20] = 0
         out[a : a + 512, :NOTES] = found.reshape(len(found), -1, NOTES).sum(1)
     out[:, NOTES] = level
     return out
