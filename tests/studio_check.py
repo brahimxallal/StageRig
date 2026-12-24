@@ -4,7 +4,6 @@ Windows x64 only. Downloads about 300 MB into a temporary folder. Nothing is fet
 The quick part, without the model, is tests/portability_check.py.
 """
 
-import hashlib
 import os
 from pathlib import Path
 import subprocess
@@ -43,27 +42,9 @@ def main():
     print("Separation check passed.")
 
 
-# The same network with its attention computed in pieces, and with half the window.
-OTHERS = "https://huggingface.co/Andremi/audioweb-models/resolve/main/"
-
-
 def compare(addon):
-    """What other builds of the network need. A failure here says nothing about the app."""
-    import urllib.request
-
-    files = []
-    for name in ("demucs_htdemucs_6s_s39_fp16w_ca.onnx", "demucs_htdemucs_6s_s78_fp16w_ca.onnx"):
-        try:
-            with urllib.request.urlopen(urllib.request.Request(OTHERS + name, headers={"User-Agent": "Mozilla/5.0"}), timeout=60) as answer:
-                data = answer.read()
-        except OSError as error:
-            print(name, error)
-            continue
-        (addon.tools / name).write_bytes(data)
-        files.append(str(addon.tools / name))
-        print(name, len(data), hashlib.sha256(data).hexdigest(), flush=True)
-    settings = "plain", "order", "basic", "extended", "unoptimized", "unpacked", "one-thread"
-    for what in ("reference", *files, *settings):
+    """What the network needs with other settings. A failure here says nothing about the app."""
+    for what in ("reference", "all-on", "folding", "folding+nchwc", "folding+cse", "folding+matmul", "nchwc", "none"):
         try:
             subprocess.run([addon.tools / "python.exe", "-X", "utf8", ROOT / "tests" / "model_check.py", what],
                            env=studio_device.child_env(addon.base / "scratch"), timeout=300)

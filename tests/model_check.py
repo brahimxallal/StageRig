@@ -1,11 +1,12 @@
-"""Measure separation networks on Windows, to choose one that a PC without a graphics card can run.
+"""Measure what the separation network needs with other settings of ONNX Runtime.
 
-Runs in the add-on's own Python, one network or setting per process: model_check.py <setting | file.onnx>
+Runs in the add-on's own Python, one setting per process: model_check.py reference, then <setting>
 """
 
 import json
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -18,71 +19,66 @@ from studio_audio import SEPARATOR  # noqa: E402
 KEPT = Path(tempfile.gettempdir()) / "stagerig-model-check.npy"
 
 
-def where(name):
-    """One part with other settings, and which steps of the network ran while the memory was highest."""
-    import os
-    import tempfile
-    import threading
+# The optimizations of ONNX Runtime that are left out, by name.
+WITHOUT = {
+    "all-on": [],
+    "folding": ["ConstantFolding"],
+    "folding+nchwc": ["ConstantFolding", "NchwcTransformer"],
+    "folding+cse": ["ConstantFolding", "CommonSubexpressionElimination"],
+    "folding+matmul": ["ConstantFolding", "MatMulScaleFusion", "MatmulTransposeFusion"],
+    "nchwc": ["NchwcTransformer"],
+    "none": None,
+}
 
+
+def where(name):
+    """Three parts with some optimizations left out, and which steps ran while the memory was highest."""
     import onnxruntime as ort
 
     options = ort.SessionOptions()
-    options.intra_op_num_threads, options.inter_op_num_threads = 1 if name == "one-thread" else 2, 1
+    options.intra_op_num_threads, options.inter_op_num_threads = 2, 1
     options.enable_mem_pattern = options.enable_cpu_mem_arena = False
-    if name == "order":
-        options.execution_order = ort.ExecutionOrder.MEMORY_EFFICIENT
-    elif name == "basic":
-        options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
-    elif name == "extended":
-        options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_EXTENDED
-    elif name == "unoptimized":
+    if WITHOUT[name] is None:
         options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
-    elif name == "unpacked":
-        options.add_session_config_entry("session.disable_prepacking", "1")
-    folder = tempfile.mkdtemp()
-    options.enable_profiling, options.profile_file_prefix = name == "plain", os.path.join(folder, "run")
-    seen, over = [], threading.Event()
+    options.enable_profiling = True
+    options.profile_file_prefix = str(Path(tempfile.mkdtemp()) / "run")
+    seen, over, block = [], threading.Event(), sound()
 
     def look():
         while not over.wait(.005):
-            seen.append((time.time_ns() // 1000, used_memory()[1]))
+            seen.append((time.perf_counter(), used_memory()[1]))
 
-    session = ort.InferenceSession(str(studio_audio.TOOLS / SEPARATOR), options, providers=["CPUExecutionProvider"])
-    loaded, begun = used_memory(), time.time()
-    if name == "plain":
-        print("inputs", [(i.name, i.shape, i.type) for i in session.get_inputs()],
-              "outputs", [(i.name, i.shape, i.type) for i in session.get_outputs()], "onnxruntime", ort.__version__)
-        zero = session.get_profiling_start_time_ns() // 1000
-        threading.Thread(target=look, daemon=True).start()
-    session.run(["stems"], {"mix": np.zeros((1, 2, studio_audio.SIZE), "f") + .01})
+    threading.Thread(target=look, daemon=True).start()
+    marks = [time.perf_counter()]
+    session = ort.InferenceSession(str(studio_audio.TOOLS / SEPARATOR), options, providers=["CPUExecutionProvider"],
+                                   disabled_optimizers=WITHOUT[name] or None)
+    marks.append(time.perf_counter())
+    for _ in range(3):
+        got = session.run(["stems"], {"mix": block})[0][0]
+        marks.append(time.perf_counter())
     over.set()
-    print("%-12s after loading: highest %d MB, now %d MB. After one part: highest %d MB, now %d MB, %.1f s" % (
-        name, *loaded, *used_memory(), time.time() - begun), flush=True)
-    if name != "plain":
-        return
+    tops = [max([m for t, m in seen if a <= t < b] or [0]) for a, b in zip(marks, marks[1:])]
+    print("without %-15s highest while loading %d MB, in each part %s MB, now %d MB. Seconds: loading %.1f, parts %s. Difference %.1e" % (
+        name, tops[0], tops[1:], used_memory()[1], marks[1] - marks[0], [round(b - a, 1) for a, b in zip(marks[1:], marks[2:])],
+        np.abs(got - np.load(KEPT)).max()), flush=True)
     with open(session.end_profiling(), encoding="utf-8") as f:
-        steps = [e for e in json.load(f) if e.get("cat") == "Node" and e["name"].endswith("_kernel_time")]
-    print("clock", zero, steps[0]["ts"], seen[0])
-
-    def size(e, key):
-        return int(e["args"].get(key) or 0) // 1_000_000
-
-    print("largest results:")
-    for e in sorted(steps, key=lambda e: -size(e, "output_size"))[:30]:
-        print("  %5d MB %s %s %s -> %s" % (size(e, "output_size"), e["args"].get("op_name"), e["name"][:90],
-              json.dumps(e["args"].get("input_type_shape"))[:160], json.dumps(e["args"].get("output_type_shape"))[:90]))
-    first = steps[0]["ts"]
-    print("memory over time (ms, MB, step):")
+        events = json.load(f)
+    begun = [e["ts"] for e in events if e["name"] == "model_run"][-1]
+    steps = [e for e in events if e.get("cat") == "Node" and e["name"].endswith("_kernel_time") and e["ts"] >= begun]
+    kinds = {}
+    for e in steps:
+        kinds[e["args"].get("op_name")] = kinds.get(e["args"].get("op_name"), 0) + e["dur"]
+    print("  ms:", ", ".join("%s %d" % (k, v // 1000) for k, v in sorted(kinds.items(), key=lambda kv: -kv[1])[:12]))
+    if name not in ("all-on", "folding"):
+        return
     last = 0
     for at, now in seen:
-        if abs(now - last) < 150:
+        if at < marks[-2] or abs(now - last) < 250:
             continue
-        last = now
-        for start in (zero, 0):
-            on = next((e for e in steps if e["ts"] <= at - start < e["ts"] + e["dur"]), None)
-            if on:
-                break
-        print("  %6d %5d %s %s" % ((at - zero - first) // 1000, now, on and on["args"].get("op_name"), on and on["name"][:80]))
+        last, clock = now, begun + (at - marks[-2]) * 1e6
+        on = next((e for e in steps if e["ts"] <= clock < e["ts"] + e["dur"]), None)
+        print("  %6.2f s %5d MB %s" % (at - marks[-2], now, on and [on["args"].get("op_name"), on["name"][:90], json.dumps(
+            on["args"].get("input_type_shape"))[:150], json.dumps(on["args"].get("output_type_shape"))[:90]]))
 
 
 def sound():
@@ -101,46 +97,9 @@ def reference():
     np.save(KEPT, session.run(["stems"], {"mix": sound()})[0][0])
 
 
-def candidate(path):
-    """Memory and time of another network, and how close its instruments are to those of the one in use."""
-    import onnxruntime as ort
-
-    for arena in (False, True):
-        options = ort.SessionOptions()
-        options.intra_op_num_threads = 2
-        options.enable_mem_pattern, options.enable_cpu_mem_arena = False, arena
-        session = ort.InferenceSession(str(path), options, providers=["CPUExecutionProvider"])
-        loaded = used_memory()
-        ins, outs = session.get_inputs(), session.get_outputs()
-        length = next((n for n in ins[0].shape if isinstance(n, int) and n > 1000), studio_audio.SIZE)
-        whole = sound()
-        start = (whole.shape[2] - length) // 2
-        block = whole[:, :, start : start + length]
-        marks = [time.time()]
-        for _ in range(3):
-            got = session.run(None, {ins[0].name: block})
-            marks.append(time.time())
-        print("%s, arena %s: %s -> %s" % (path.name, arena, [(i.name, i.shape, i.type) for i in ins], [(o.name, o.shape) for o in outs]))
-        print("  after loading: highest %d MB, now %d MB. After 3 parts: highest %d MB, now %d MB, seconds %s" % (
-            *loaded, *used_memory(), [round(b - a, 1) for a, b in zip(marks, marks[1:])]), flush=True)
-        del session
-    was = np.load(KEPT)
-    for out, about in zip(got, outs):
-        if out.ndim != 4 or out.shape[1] != 6 or out.shape[-1] != length:
-            continue
-        cut = slice(length // 8, -length // 8)
-        a, b = was[:, :, start : start + length][:, :, cut], out[0][:, :, cut]
-        for n in range(6):
-            fits = [10 * np.log10((a[n] ** 2).sum() / max(((a[n] - b[m]) ** 2).sum(), 1e-12) + 1e-12) for m in range(6)]
-            level = 10 * np.log10((a[n] ** 2).mean() + 1e-12)
-            print("  %s instrument %d (level %.0f dB): difference %s dB" % (about.name, n, level, [round(float(f), 1) for f in fits]))
-
-
 if __name__ == "__main__":
     what = sys.argv[-1]
     if what == "reference":
         reference()
-    elif what.endswith(".onnx"):
-        candidate(Path(what))
     else:
         where(what)
