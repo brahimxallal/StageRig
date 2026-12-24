@@ -253,7 +253,7 @@
   .ch-strip {
     display: grid; justify-items: center; align-items: center; grid-template-columns: minmax(0,1fr);
     grid-template-areas: "name" "bus" "sends" "fader" "db" "acts" "params";
-    grid-template-rows: auto auto var(--send-height,88px) minmax(100px,1fr) auto 44px 44px;
+    grid-template-rows: auto auto var(--send-height,92px) minmax(100px,1fr) auto minmax(44px,auto) minmax(44px,auto);
     min-width: 104px; flex: 1; max-width: 152px; padding: var(--sp-3) var(--sp-2); gap: var(--sp-2);
     background: var(--canvas); position: relative;
   }
@@ -317,7 +317,8 @@
   }
   .v-cap::after { content: ""; position: absolute; left: 6px; right: 6px; top: 50%; height: 2px; margin-top: -1px; background: var(--ink-1); }
   .ch-db { font-size: 12px; font-weight: 600; color: var(--ink-2); }
-  .ch-actions { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: var(--sp-1); width: 100%; }
+  .ch-actions { display: flex; flex-wrap: wrap; gap: var(--sp-1); width: 100%; }  /* Large text wraps. */
+  .ch-actions .ch-btn { flex: 1 1 0; min-width: min-content; height: auto; padding: 0 2px; }
   .ch-btn {
     height: 32px; border: 1px solid var(--hairline); background: var(--surface);
     color: var(--ink-2); font-size: 11px; font-weight: 700; cursor: pointer;
@@ -655,12 +656,13 @@
     .pad { padding:8px 10px; min-height:82px }
     .pad-name { font-size:19px; margin:4px 0 0 }
     /* A short screen has no height for a tall fader, so its buttons move beside it. */
-    .ch-strip { display:grid; grid-template-columns:minmax(60px,max-content) minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) 44px 44px; grid-template-areas:"name name" "fader sends" "fader acts" "db params"; flex:1 0 auto; min-width:212px; max-width:260px; min-height:0; align-items:center; padding:8px }
+    .ch-strip { display:grid; grid-template-columns:minmax(60px,max-content) minmax(max-content,1fr); grid-template-rows:auto minmax(0,1fr) minmax(44px,auto) minmax(44px,auto); grid-template-areas:"name name" "fader sends" "fader acts" "db params"; flex:0 0 auto; min-width:212px; max-width:none; min-height:0; align-items:center; padding:8px }
     .ch-strip .ch-bus { display:none }
     .ch-strip .send-pair { align-self:end }
     .ch-strip .v-fader { padding:10px 0 }
     .ch-strip .ch-db { font-size:11px; text-align:center; white-space:nowrap }
     .h-bar-top .num { white-space:nowrap }
+    .ch-strip .ch-name { width:0; min-width:100% }  /* A long name never widens the channel. */
     .ch-strip[data-role=backing] .ch-name::before { content:"Backing / "; color:var(--accent) }
   }
   @media(max-height:480px) {
