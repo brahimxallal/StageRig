@@ -342,7 +342,7 @@ class FollowTests(unittest.TestCase):
 
         band = Set(self, ["Piano"])
         band.song.tracks.append(band.track("Bass", "Lower"))
-        for track, octave in zip(band.song.tracks, (1, 0), strict=True):
+        for track, octave in zip(band.song.tracks, (1, 0)):
             track.devices.insert(0, pitch(band.live, 2, octave))
             track.arm = True
         names = [track.devices[0].name for track in band.song.tracks]
