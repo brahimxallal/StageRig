@@ -204,7 +204,9 @@ jobs:
           Remove-Item -Recurse -Force $app
       - name: An installed Third Hand updates itself
         run: |
-          python -u tests/update_check.py --iscc $env:ISCC
+          gh release download v2.1.0 -R $env:GITHUB_REPOSITORY -p ThirdHand-Setup.exe -D released
+          if ($LASTEXITCODE) { throw 'Could not download version 2.1.' }
+          python -u tests/update_check.py --iscc $env:ISCC --released released\ThirdHand-Setup.exe
           if ($LASTEXITCODE) { throw 'Third Hand did not update itself as it should.' }
       - name: Portable Third Hand on a USB stick that is pulled out
         run: |

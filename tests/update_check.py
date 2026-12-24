@@ -3,6 +3,9 @@
 Run it after scripts/build-exe.ps1, on a PC without a Third Hand of your own: it installs, updates and uninstalls the
 real thing. The older copy is built from the same source with three changes: its version, the stand-in's address, and
 five seconds of quiet instead of five minutes. What it updates to is dist/ThirdHand-Setup.exe as people get it.
+
+With --released it also starts from the Setup that people have now, exactly as GitHub sends it: once with the new Setup
+run by hand while the old version is open, and once with the old version updating itself.
 """
 
 import argparse
@@ -128,11 +131,11 @@ def install(setup):
     assert code == 0, f"{setup} returned {code}"
 
 
-def start():
+def start(asked=0):
     """Third Hand as it is a day after its window was first open, without a memory of earlier updates."""
     LOG.unlink(missing_ok=True)
     STATE.parent.mkdir(exist_ok=True)
-    STATE.write_text(json.dumps({"on": True, "asked": 0, "latest": None, "tried": None}))
+    STATE.write_text(json.dumps({"on": True, "asked": asked, "latest": None, "tried": None}))
     process = subprocess.Popen([str(APP / "ThirdHand.exe"), "--background", "--no-uac"])
     wait(lambda: bool(release()), True, 60)
     return process
@@ -164,14 +167,14 @@ def older_setup(folder, iscc):
     return copy / "dist" / "ThirdHand-Setup.exe"
 
 
-def broken_setup(folder, iscc, name):
-    """A Setup of the right version whose ThirdHand.exe does not start as one."""
-    copy = folder / "broken"
+def other_setup(folder, iscc, name, exe):
+    """A Setup that calls itself name and brings this program."""
+    copy = folder / name.replace(" ", "-")
     for part in ("dist", "scripts"):
         (copy / part).mkdir(parents=True)
     for file in ("scripts/ThirdHand.iss", "stagerig.ico", "LICENSE", "THIRD-PARTY-NOTICES.txt"):
         shutil.copy(ROOT / file, copy / file)
-    shutil.copy(Path(os.environ["SystemRoot"], "System32", "taskkill.exe"), copy / "dist" / "ThirdHand.exe")
+    shutil.copy(exe, copy / "dist" / "ThirdHand.exe")
     subprocess.run([iscc, "/Qp", "/DAppVersion=" + name.split()[0], "/DAppRelease=" + name,
                     str(copy / "scripts" / "ThirdHand.iss")], check=True)
     return (copy / "dist" / "ThirdHand-Setup.exe").read_bytes()
@@ -248,6 +251,74 @@ def check(older, newer, broken, new):
     print("Updating passed.")
 
 
+def uninstall():
+    ask("local/shutdown", {})
+    if (APP / "unins000.exe").exists():
+        subprocess.run([str(APP / "unins000.exe"), *SILENT], timeout=120)
+        wait((APP / "ThirdHand.exe").exists, False, 60)
+
+
+def work():
+    """What somebody made with the older version, and would miss."""
+    return {"rig": [song["name"] for song in ask("state").get("songs") or []],
+            "lists": sorted(one["name"] for one in ask("songs").get("sets") or []),
+            "phones": digest(APP / "runtime" / "pairing.json")}
+
+
+def check_released(released, folder, iscc, new):
+    """From the version that people have now, with everything they made in it."""
+    print("The new Setup is run by hand over the released version while that is open", flush=True)
+    uninstall()
+    install(released)
+    process = start(time.time())  # The real one asks GitHub itself, and not today.
+    was = release()
+    assert was and was != new, f"The released version is {was!r}."
+    ask("perform", {"type": "configure", "songs": [{"name": "FromBefore"}]})
+    ask("songs", {"do": "set", "op": "new", "name": "Saturday"})
+    wait(lambda: "Saturday" in work()["lists"] and work()["rig"] == ["FromBefore"], True, 20)
+    kept = work()
+    script = Path(ask("health")["osc_install"]["path"])
+    assert (script / "stagerig_bridge.py").is_file(), "The released version did not install its script for Live."
+
+    def new_script():
+        ours = [path for path in ROOT.glob("stagerig_*.py") if path.name != "stagerig_app.py"]
+        return all((script / path.name).is_file() and digest(script / path.name) == digest(path) for path in ours)
+
+    assert not new_script(), "Both versions have the same script for Live, so this check proves nothing."
+    install(ROOT / "dist" / "ThirdHand-Setup.exe")
+    process.wait(30)
+    process = start(time.time())
+    assert release() == new, f"After Setup the version is {release()!r}."
+    wait(work, kept, 30)
+    assert new_script(), "Live still has the script of the older version."
+    end(process)
+    print(f"  {was} became {new} and kept {kept['rig']} and {kept['lists']}", flush=True)
+
+    print("The released version updates itself", flush=True)
+    uninstall()
+    install(released)
+    # Only a final version is for everyone. This is the same program in a Setup that calls itself one.
+    number = new.split()[0]
+    final = other_setup(folder, iscc, number, ROOT / "dist" / "ThirdHand.exe")
+    process = start(time.time())
+    assert release() == was
+    end(process)
+    WAITING.mkdir(parents=True, exist_ok=True)
+    (WAITING / "ThirdHand-Setup.exe").write_bytes(final)
+    STATE.write_text(json.dumps({"on": True, "asked": time.time(), "tried": None, "latest": {
+        "tag": "v" + number, "size": len(final), "sha": hashlib.sha256(final).hexdigest()}}))
+    process = subprocess.Popen([str(APP / "ThirdHand.exe"), "--background", "--no-uac"])
+    wait(state, "ready", 180)
+    wait(lambda: dict(work(), phones=""), dict(kept, phones=""), 30)  # Uninstalling only takes the phones' keys.
+    kept = work()
+    wait(lambda: ask("local/versions-now", {}).get("ok"), True, 120)
+    wait(release, new, 180)
+    process.wait(30)
+    wait(work, kept, 30)
+    assert new_script(), "Live still has the script of the older version."
+    print("Updating from the released version passed.")
+
+
 def tell(path, lines):
     print(f"--- {path}")
     if path.is_file():
@@ -258,6 +329,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--iscc", required=True, help="ISCC.exe of Inno Setup 7")
     parser.add_argument("--older", type=Path, help="An older Setup that was built for this check before")
+    parser.add_argument("--released", type=Path, help="The Setup that people have now, from the releases on GitHub")
     args = parser.parse_args()
     if sys.platform != "win32" or (APP / "ThirdHand.exe").exists():
         raise SystemExit("Run this on Windows without an installed Third Hand.")
@@ -269,7 +341,11 @@ def main():
         folder = Path(folder).resolve()
         older = args.older or older_setup(folder, args.iscc)
         try:
-            check(older, (ROOT / "dist" / "ThirdHand-Setup.exe").read_bytes(), broken_setup(folder, args.iscc, new), new)
+            newer = (ROOT / "dist" / "ThirdHand-Setup.exe").read_bytes()
+            taskkill = Path(os.environ["SystemRoot"], "System32", "taskkill.exe")  # It does not start as Third Hand.
+            check(older, newer, other_setup(folder, args.iscc, new, taskkill), new)
+            if args.released:
+                check_released(args.released, folder, args.iscc, new)
         except BaseException:
             print("--- Answers:", release(), state(), "--- Requests:", GitHub.seen)
             tell(STATE, 5)
@@ -277,9 +353,7 @@ def main():
             tell(APP / "runtime" / "events.jsonl", 40)
             raise
         finally:
-            ask("local/shutdown", {})
-            if (APP / "unins000.exe").exists():
-                subprocess.run([str(APP / "unins000.exe"), *SILENT], timeout=120)
+            uninstall()
 
 
 if __name__ == "__main__":
