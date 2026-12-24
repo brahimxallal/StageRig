@@ -310,6 +310,16 @@ class Decisions(unittest.TestCase):
         self.pc.poll()
         self.assertEqual(self.pc.active_id(), "one")
 
+    def test_an_order_names_every_song_that_must_stay(self):
+        names = ["00000000000%d" % n for n in (1, 2, 3)]
+        self.read(songs=[[name, "ready"] for name in names])
+        self.pc.listed = lambda: ["two"]
+        self.choose("one", go="play")
+        self.assertEqual((self.last()["keep"], self.last()["tidy"]), ([names[1]], True))
+        self.read(done=[[self.sent[-1][1], "", ""]], more=1)          # not every song of the set is named
+        self.choose("three", "b", go="play")
+        self.assertFalse(self.last()["tidy"])
+
     def test_prepare_skips_loaded_versions_and_goes_on_while_live_plays(self):
         self.read(songs=[["000000000001", "ready"]])
         self.pc.perform("prepareInLive", dict(ids=["one", "two", "three"]))
@@ -343,7 +353,7 @@ class Decisions(unittest.TestCase):
     @unittest.skipUnless(hasattr(song.Songs, "now"), "Needs the song coordinator")
     def test_play_with_the_song_coordinator(self):
         self.library.current = lambda: None
-        self.library.items = lambda key: []
+        self.library.items = lambda key: [dict(id="row", version="three"), dict(id="new", version="")]
         self.library.about = self.library.version
         self.library.opened = True
         self.library.setting = lambda name: False
@@ -352,6 +362,7 @@ class Decisions(unittest.TestCase):
                               performance=SimpleNamespace(recording=False, take="idle", perform=self.sent.append))
         studio = SimpleNamespace(base=Path(), state=lambda: "off", size=lambda: 0, stems=lambda: False)
         self.pc = songs = song.Songs(rig, library=self.library, studio=studio, clock=lambda: self.now)
+        self.assertEqual(songs.live.listed(), ["three"])                  # the open list, as it is now
         with rig.lock:
             self.read(active=self.active(), plays=1, free=False)
             songs._ends["one"] = 50
