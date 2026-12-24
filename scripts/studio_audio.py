@@ -24,6 +24,7 @@ SEPARATOR = "htdemucs_6s_fp16weights.onnx"
 TOOLS = Path(sys.executable).parent
 SIZE = 343980  # Fixed input of the separation network.
 OVERLAP = SIZE // 4
+FAST = 6000  # MB that must be free for the fast way to load that network.
 
 
 class Trouble(Exception):
@@ -41,7 +42,37 @@ def _no_memory(error):
         w in words for w in ("failed to allocate", "bad allocation", "bad_alloc", "out of memory", "not enough memory"))
 
 
-def session_for(name, gpu, threads=2):
+def free_memory():
+    """MB that are left on this PC, or None where that is not known. This Python can't use studio_device.py."""
+    if sys.platform == "win32":
+        import ctypes
+
+        class Status(ctypes.Structure):
+            _fields_ = [("size", ctypes.c_uint32), ("load", ctypes.c_uint32)] + [
+                (name, ctypes.c_uint64) for name in ("total", "free", "pages", "free_pages", "room", "free_room", "more")]
+
+        now = Status(size=ctypes.sizeof(Status))
+        if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(now)):
+            return min(now.free, now.free_pages) >> 20
+        return None
+    try:
+        with open("/proc/meminfo", encoding="utf-8") as f:
+            return next(int(line.split()[1]) // 1024 for line in f if line.startswith("MemAvailable"))
+    except (OSError, StopIteration):
+        return None
+
+
+def small_memory(name, gpu):
+    """Whether the separator has to load without ONNX Runtime's optimizations.
+
+    They need 4.7 GB for a moment while it loads and 2.6 GB in every part. Without them it is 1 GB. The sound is the
+    same, but each part takes about 1.7 times as long. Measured on Windows by tests/song_check.py --cost.
+    """
+    left = free_memory()
+    return name == SEPARATOR and not gpu and left is not None and left < FAST
+
+
+def session_for(name, gpu, threads=2, small=False):
     import onnxruntime as ort
 
     options = ort.SessionOptions()
@@ -52,6 +83,8 @@ def session_for(name, gpu, threads=2):
     # holds less between two parts, and each part takes as long.
     options.enable_cpu_mem_arena = name != SEPARATOR
     options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    if small:
+        options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
     providers = ["DmlExecutionProvider"] * gpu + ["CPUExecutionProvider"]
     session = ort.InferenceSession(str(TOOLS / name), options, providers=providers)
     session.disable_fallback()
@@ -79,8 +112,14 @@ class Networks:
             if key not in self._loaded:
                 for other in [k for k in self._loaded if k[0] == name]:
                     del self._loaded[other]  # Two copies of the separator would not fit.
+                small = small_memory(name, gpu)
                 try:
-                    self._loaded[key] = session_for(*key)
+                    try:
+                        self._loaded[key] = session_for(*key, small)
+                    except Exception as error:
+                        if small or gpu or name != SEPARATOR or not _no_memory(error):
+                            raise
+                        self._loaded[key] = session_for(*key, True)  # Something else took the memory meanwhile.
                 except Exception as error:
                     raise Trouble(_why(error, gpu)) from None
             return self._loaded[key], gpu

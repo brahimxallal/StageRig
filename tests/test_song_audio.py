@@ -792,6 +792,43 @@ class Parts(unittest.TestCase):
                 studio_audio.session_for(name, False)
         self.assertEqual(made, {"logmel.onnx": True, "htdemucs_6s_fp16weights.onnx": False})
 
+    def test_the_separator_loads_the_small_way_when_little_memory_is_free(self):
+        """The fast way needs 4.7 GB for a moment, which an 8 GB PC with Live open does not have."""
+        built = []
+
+        def build(name, gpu, threads, small):
+            built.append((name, gpu, small))
+            return object()
+
+        with patch("studio_audio.session_for", build):
+            for left, provider, name in ((2500, "cpu", studio_audio.SEPARATOR), (9000, "cpu", studio_audio.SEPARATOR),
+                                         (None, "cpu", studio_audio.SEPARATOR), (2500, "dml", studio_audio.SEPARATOR),
+                                         (2500, "cpu", "logmel.onnx")):
+                with patch("studio_audio.free_memory", lambda: left):
+                    Networks(provider).load(name)
+        self.assertEqual([small for _, _, small in built], [True, False, False, False, False])
+
+    def test_the_separator_tries_the_small_way_after_the_fast_one_found_no_memory(self):
+        tried = []
+
+        def build(name, gpu, threads, small):
+            tried.append(small)
+            if not small:
+                raise RuntimeError(error)
+            return "small"
+
+        with patch("studio_audio.session_for", build), patch("studio_audio.free_memory", lambda: 9000):
+            error = "bad allocation"
+            self.assertEqual(Networks().load(studio_audio.SEPARATOR), ("small", False))
+            self.assertEqual(tried, [False, True])
+            error = "the file is damaged"
+            with self.assertRaises(Trouble) as caught:
+                Networks().load(studio_audio.SEPARATOR)
+            self.assertEqual((caught.exception.code, len(tried)), ("failed", 3))
+
+    def test_free_memory_is_known_here(self):
+        self.assertGreater(studio_audio.free_memory(), 50)
+
     def test_only_one_copy_of_a_network_is_loaded(self):
         networks = Networks()
         with patch("studio_audio.session_for", lambda *key: object()):

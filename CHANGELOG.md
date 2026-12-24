@@ -1,5 +1,26 @@
 # Changelog
 
+## Not released yet
+
+### New
+- **Takes** under Options lists every take of the song. Play or watch one again, change its edit, give it a name, or
+  delete it and undo that. The videos stay with their takes.
+- Levels in the song chart has the same channels and controls as the Mixer, with every send and Live's own dB values.
+- Record works while a part loops. Stop is on every tab while something plays.
+- One line says what stands in the way of the next take, and how far its video is.
+
+### Changed
+- You choose a part only on the timeline: tap, drag, a section name, or one bar more or less.
+- Main in the Mixer locks again after 10 seconds without a touch.
+- Third Hand removes its own track of the song before, once the new one is on. A track you changed stays.
+
+### Fixed
+- Muting drums or vocals works on a PC with little free memory. It needs about 1 GB instead of 4.7 GB then and takes
+  longer. What is done is kept if it stops.
+- After Redo only one take is heard, also if the new one is shorter, on another instrument or empty.
+- A cancelled Redo brings the earlier video back, and a late upload never replaces a newer one.
+- The dB values below 0 dB were wrong.
+
 ## v2.1.0
 
 StageRig is now called Third Hand. The app does the same as 2.0.

@@ -3,7 +3,7 @@
 --seed    also put the song into the cache as abcdefghijk, so it can be prepared without the internet
 --stems   also separate it with the real network and read the chords from the parts
 --cost    only print what a separation with the real network needs: memory and seconds per part, on the processor
-          (--arena: with ONNX Runtime's memory arena, to compare)
+          (--small: as on a PC with little free memory)
 """
 
 import re
@@ -114,8 +114,8 @@ def cost(seconds=30):
     """Run in a process of its own, so that the highest memory is the separation's."""
     import tempfile
 
-    if "--arena" in sys.argv:
-        studio_audio.SEPARATOR = ""  # No name is the separator's then.
+    small = "--small" in sys.argv
+    studio_audio.free_memory = lambda: 0 if small else studio_audio.FAST
     data = np.tile(fixture()[0], (1 + seconds // 62, 1))[: RATE * seconds]
     before, marks = used_memory()[1], []
 
@@ -126,10 +126,11 @@ def cost(seconds=30):
         separate(data, Path(folder) / "stems.npy", Networks("cpu", 2)(SEPARATOR), step)
     step(100)
     took = [b[0] - a[0] for a, b in zip(marks, marks[1:])]
-    print("memory arena on," if "--arena" in sys.argv else "memory arena off,", end=" ")
+    print("little memory free," if small else "enough memory free,", end=" ")
     print("separation on the processor, 2 threads: before %d MB, highest %d MB, between parts %s MB" % (
         before, used_memory()[0], [m for _, m in marks[1:]]))
     print("seconds per part of 7.8 s (the first one loads the network): %s" % [round(t, 1) for t in took])
+    assert not small or used_memory()[0] < 1400, "The separation needs too much for a small PC."
 
 
 if __name__ == "__main__":
