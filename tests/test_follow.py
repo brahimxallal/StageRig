@@ -399,8 +399,11 @@ class TakeTests(unittest.TestCase):
         self.tap(live, "keepTake")
         self.until(live, "idle")
         live.run(1)
-        takes = [clip for track in live.song.tracks for clip in track.arrangement_clips]
-        self.assertEqual(len(takes), 2)  # Redo kept the first one.
+        takes = [clip for track in live.song.tracks for clip in track.arrangement_clips
+                 if not track.mute and not clip.muted]
+        self.assertEqual(len(takes), 1)  # Only the second one is heard, and Redo kept the first one.
+        kept = [clip for track in live.song.tracks if track.name == "Third Hand kept" for clip in track.arrangement_clips]
+        self.assertAlmostEqual(kept[0].end_time, 8, delta=1)
         self.assertAlmostEqual(live.song.position, 0, places=3)
         self.assertTidy(live)
 
