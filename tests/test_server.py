@@ -383,7 +383,7 @@ class MixerPageTests(unittest.TestCase):
         return self.page.evaluate("""s => Array.from(document.querySelectorAll(s), row => [
             Array.from(row.querySelectorAll('[role=slider]'), el => el.getAttribute('aria-valuetext')),
             Array.from(row.querySelectorAll('[aria-pressed]:not(.params)'), el => el.textContent + el.getAttribute('aria-pressed'))
-              .filter(t => !t.startsWith('Arm')).sort()])""", strip)
+              .sort()])""", strip)
 
     def test_both_mixers_show_the_same(self):
         server.rig.perform({"type": "setParam", "track": 1, "param": "volume", "value": .55})
@@ -398,7 +398,7 @@ class MixerPageTests(unittest.TestCase):
         self.assertEqual(len(small), len(full))
         for one, other in zip(small, full):
             self.assertEqual(sorted(one[0]), sorted(other[0]))
-            self.assertEqual(one[1], other[1])  # Mute and Solo
+            self.assertEqual(one[1], other[1])  # Arm, Mute and Solo
         self.assertIn("-12.0 dB", small[1][0])
         self.assertIn("Solotrue", small[1][1])
         # Another phone changes a switch while Levels is open.
@@ -421,7 +421,7 @@ class MixerPageTests(unittest.TestCase):
         self.hold("#quickLevels .gain >> nth=0")
         self.page.evaluate("window.held = document.querySelector('#quickLevels .gain')")
         # The chart is drawn again, and a track gets a new name. Neither may take the fader away.
-        self.page.evaluate("document.querySelector('[data-act=part]').click()")
+        self.page.evaluate("document.querySelector('[data-act=section]').click()")
         self.addCleanup(server.rig.raw_tracks[3].__setitem__, "raw_name", server.rig.raw_tracks[3]["raw_name"])
         server.rig.raw_tracks[3]["raw_name"] = "Renamed"
         server.rig.raw_tracks[2]["mute"] = True

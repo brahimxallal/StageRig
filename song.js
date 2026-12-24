@@ -396,7 +396,7 @@ var Song = (function() {
     if (!quick || app.dragging && box.dataset.rows) return;  // Never a new row under a finger.
     var rows = mixerTracks();
     var key = JSON.stringify([Boolean(app.state.scale), app.state.send_names, rows.map(function(t) {
-      return [chId(t), t.name, t.role, Object.keys(t).filter(function(k) { return CONTROLS.test(k); })];
+      return [chId(t), t.name, t.role, t.color, Boolean(t.pad), Object.keys(t).filter(function(k) { return CONTROLS.test(k); })];
     })]);
     if (box.dataset.rows === key) return;
     box.dataset.rows = key;
@@ -405,11 +405,12 @@ var Song = (function() {
       var row = document.createElement('div'), label = t.role === 'backing' ? 'Backing / ' + t.name : t.name;
       row.className = 'lv';
       row.dataset.role = t.role || 'instrument';
+      if (t.color) row.style.setProperty('--tone', t.color);
       box.appendChild(row);
       function gain(param, name, parent) {
         var el = document.createElement('div');
-        el.className = 'gain';
-        el.innerHTML = '<span>' + esc(name) + '</span><b></b><i></i>';
+        el.className = param === 'volume' ? 'gain volume' : 'gain';
+        el.innerHTML = '<span>' + esc(name) + '</span><b class="num"></b><i><i></i></i>';
         parent.appendChild(el);
         levelSlider(el, t, param, function(v, text) {
           el.style.setProperty('--gain',100*v + '%');
@@ -423,6 +424,7 @@ var Song = (function() {
       var acts = document.createElement('div');
       acts.className = 'lv-acts';
       if (t.role === 'main' && fader) acts.appendChild(mainLock(fader));
+      if (t.pad) acts.appendChild(armButton(t));
       if (t.solo !== undefined) acts.appendChild(channelButton(t, 'solo', 'Solo', 'arm-on'));
       if (t.mute !== undefined) acts.appendChild(channelButton(t, 'mute', 'Mute', 'mute-on'));
       row.appendChild(acts);

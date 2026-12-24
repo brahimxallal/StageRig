@@ -263,6 +263,79 @@ class TakesTests(StageCase):
         stage.run(.2)
         self.assertEqual(stage.answers[stage.number], "Play the song of this take first.")
 
+    def kept(self, stage, *args, **more):
+        number = stage.play(*args, **more)
+        stage.take("keep", 0, 0)
+        stage.run(.5)
+        return number
+
+    def test_an_empty_recording_in_a_trimmed_clip_leaves_no_hole(self):
+        stage = self.stage()
+        stage.live.clip(stage.keys, 0.0, 64.0, "mine", notes=[(i + .5, .5, 50) for i in range(64)])
+        self.kept(stage, 2, 72, start=0.0)
+        before = stage.heard()
+        stage.live.played = []
+        stage.record(32.0)
+        stage.until("recording").run(3)
+        stage.take("stop")
+        stage.until("idle").run(.5)
+        self.assertEqual(stage.heard(), before)
+
+    def test_an_empty_redo_of_a_part_brings_back_the_longer_take_around_it(self):
+        stage = self.stage()
+        self.kept(stage, 16)
+        stage.play(1, 72, start=8.0)
+        before = stage.heard()
+        stage.play(4, 0, redo=True)
+        self.assertEqual(stage.heard(), before)
+        self.assertIn("is back", stage.states[-1][-1])
+
+    def test_a_take_with_a_part_recorded_over_it_is_still_silenced_and_deleted_whole(self):
+        stage = self.stage()
+        self.kept(stage, 8)
+        self.kept(stage, 1, 72, start=4.0)
+        self.kept(stage, 1, 84, start=0.0)
+        self.assertEqual({p for c in stage.heard()["Keys"] for p in c[2]}, {72, 84})
+        stage = self.stage()
+        first = self.kept(stage, 8)
+        self.kept(stage, 1, 72, start=8.0)
+        before = stage.heard()
+        stage.take("delete", first)
+        stage.run(.5)
+        self.assertEqual({p for c in stage.heard()["Keys"] for p in c[2]}, {72})
+        stage.take("undelete", first)
+        stage.run(.5)
+        self.assertEqual(stage.heard(), before)
+
+    def test_undo_of_a_deleted_take_stays_silent_when_an_older_one_was_opened_meanwhile(self):
+        for other in (False, True):
+            stage = self.stage()
+            synth = stage.live.track("Synth")
+            first = stage.play(4)
+            if other:
+                stage.keys.arm, synth.arm = False, True
+            second = stage.play(3, 72, redo=True)
+            stage.take("delete", second)
+            stage.run(.5)
+            stage.take("open", first)
+            stage.until("playing").until("review", 60)
+            stage.run(.1)
+            stage.take("undelete", second)
+            stage.run(.5)
+            self.assertEqual({p for clips in stage.heard().values() for c in clips for p in c[2]}, {60})
+            self.assertEqual([t["id"] for t in stage.takes if t["on"]], [first])
+
+    def test_a_copy_of_a_recorded_track_does_not_confuse_the_takes(self):
+        stage = self.stage()
+        self.kept(stage, 8)
+        copy = stage.live.track("Keys")
+        copy.data, copy.mute = dict(stage.keys.data), True
+        for clip in stage.keys.arrangement_clips:
+            copy.arrangement_clips.append(clip.copy(copy, clip.start_time, clip.end_time))
+        stage.play(3, 72)
+        self.assertEqual({p for c in stage.heard()["Keys"] for p in c[2]}, {72})
+        self.assertEqual([t["name"] for t in stage.takes if t["on"]], ["Take 2"])
+
     def test_any_single_failure_while_a_take_comes_back_loses_no_music(self):
         def story(stage):
             first = stage.play(2, 60)

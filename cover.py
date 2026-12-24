@@ -5,6 +5,7 @@ picture was taken, and here we work out when each place in Live's sound file was
 """
 
 from contextlib import suppress
+import hashlib
 import json
 import math
 import os
@@ -195,6 +196,11 @@ class Cover:
             "style": style, "mix": self.mix, "plan": self.plan(style),
             "preview": str(folder / f"{self.key}.preview.mp4"), "part": str(self.video.with_name(self.key + ".cover")),
             "careful": self.tries > 1, "out": str(self.out)}
+
+
+def cover_key(video):
+    """The key of a video that is only a file by now, always the same one."""
+    return hashlib.sha256(video.stem.encode("utf-8")).hexdigest()[:16]
 
 
 class Covers:
@@ -441,7 +447,7 @@ class Covers:
                 facts, video = json.loads(about.read_text("utf-8")), about.with_suffix(".mp4")
                 if "cover" not in facts and facts["sound"]["file"] and video.exists() \
                         and time.time() - video.stat().st_mtime < 7 * 86400:
-                    self.add(video.stem, video, facts, first=False)
+                    self.add(cover_key(video), video, facts, first=False)
 
     # --- What people see ---
 

@@ -12,15 +12,15 @@ import zlib
 try:
     from .stagerig_songs import clip_mark, main_clips, music_folder, show_takes
     from .stagerig_sound import SOUNDS, Sound, arm_only, armed_tracks
-    from .stagerig_takes import Book, close as _close, same_content
+    from .stagerig_takes import KEPT, Book, close as _close, same_content
 except ImportError:
     from stagerig_songs import clip_mark, main_clips, music_folder, show_takes
     from stagerig_sound import SOUNDS, Sound, arm_only, armed_tracks
-    from stagerig_takes import Book, close as _close, same_content
+    from stagerig_takes import KEPT, Book, close as _close, same_content
 
 
 # Tracks we make ourselves, and their names in sets of version 2.0 and older.
-SYNC, KEPT = "Third Hand sync", ("Third Hand kept", "StageRig kept")
+SYNC = "Third Hand sync"
 OURS = (SYNC, "StageRig sync", *KEPT, *SOUNDS)
 SONG_TAKES = "stagerig_song_takes"
 TAKE, UNHEARD, SONG = 1, 2, 4                     # Flags of a clip
@@ -84,6 +84,7 @@ class Tape:
         self.filmed = False
         self.first = None    # The take that this one redoes.
         self.over = []       # The takes that this one replaces, and what is heard of them: (id, samples)
+        self.lost = False    # Something that is heard could not be copied, so an empty recording can't bring it back.
         self.saved = []      # Copies of what lies in the way: (track, copy, start)
 
 
@@ -728,13 +729,17 @@ class Take:
                 if clip.end_time <= tape.start + NEAR or 0 <= tape.limit <= clip.start_time + NEAR:
                     continue
                 # A previous take's name/start is not proof that its MIDI still exists.
-                copy = next((other for other in copies if other.start_time <= clip.start_time + NEAR
-                             and other.end_time >= clip.end_time - NEAR and same_content(other, clip)), None)
+                # Only a copy of the same length can be put back alone. For a silent rest a longer one will do.
+                copy = next((other for other in copies if same_content(other, clip) and (
+                    _close(other.start_time, clip.start_time) and _close(other.end_time, clip.end_time)
+                    or clip.muted and other.start_time <= clip.start_time + NEAR
+                    and other.end_time >= clip.end_time - NEAR)), None)
                 if copy is None:
                     try:
                         copy = self._copy(song, track, clip)
                     except Exception:
                         if lane and self._in_a_lane(track, clip):
+                            tape.lost = tape.lost or not clip.muted
                             continue
                         raise ValueError("Couldn't keep a copy of the old clip on %s. Nothing was %s."
                                          % (track.name, "recorded" if lane else "changed"))
@@ -797,7 +802,7 @@ class Take:
         yield
         for track, copy, muted in saved:
             yield from self._lay(track, copy, muted)
-        return all(self._lies(track, copy) for track, copy, _ in saved)
+        return not self.tape.lost and all(self._lies(track, copy) for track, copy, _ in saved)
 
     @staticmethod
     def _lies(track, copy):
@@ -875,21 +880,27 @@ class Take:
             self._end_playback(self._halt())
             self._show("idle")
         off = []
+        # Another take of this place may be the one that is heard by now. Then this one comes back silent.
+        other = not gone and any(t["group"] == take["group"] and t["id"] != take["id"] and not t.get("out")
+                                 and not t.get("gone") for t in takes)
         for clip in take["clips"]:
             try:
-                found = self.book.match(main_clips(self.book.track(clip)), clip)
+                track = self.book.track(clip)
             except ValueError:
                 continue
-            place = [clip[1], clip[2], clip[4]]
-            if found is not None and gone and not found.muted:
-                found.muted = True
-                off.append(place)
-            elif found is not None and not gone and place in take.get("gone", ()):
-                found.muted = False
+            for found in self.book.pieces(track, clip) if gone else main_clips(track):
+                place = [clip[1], found.start_time, clip_mark(found)]
+                if gone and not found.muted:
+                    found.muted = True
+                    off.append(place)
+                elif not gone and not other and place in take.get("gone", ()):
+                    found.muted = False
         if gone:
             take["gone"] = take.get("gone") or off or [0]
         else:
             take.pop("gone", None)
+            if other:
+                take["out"] = 1
         self.book.write(takes)
 
     def _takes_asked(self, song, args):

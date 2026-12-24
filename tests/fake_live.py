@@ -167,7 +167,7 @@ class Lane(Thing):
 
 
 class Parameter(Thing):
-    READ, WRITE = ("name", "original_name", "value", "min", "max", "is_enabled"), ("value",)
+    READ, WRITE = ("name", "original_name", "value", "min", "max", "is_enabled", "automation_state"), ("value",)
     CALL, WATCH = ("str_for_value",), ("name", "value")
 
     def str_for_value(self, value):
@@ -184,6 +184,7 @@ class Parameter(Thing):
         super().__init__(live)
         self.name = self.original_name = name
         self.value, self.min, self.max, self.is_enabled = value, low, high, True
+        self.automation_state = 0  # 0 none, 1 plays, 2 overridden
 
     def put(self, name, value):
         assert self.min <= value <= self.max, (self.name, value)  # Live raises here.

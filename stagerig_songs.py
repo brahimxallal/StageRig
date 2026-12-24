@@ -30,6 +30,7 @@ READ = 5.0                 # seconds until the notes are read again, because Und
 SETTLE = 1.0               # seconds Live gets to do what it was told
 TICK = 0.15                # seconds between two positions
 PACKET = 7600              # bytes, Live's socket takes 8 KB
+NORMAL = 0.4                # the gain of a clip that nobody has changed: 0 dB
 KEEP = 300                 # names that one request can protect: a full list and what was put into the set
 OLD = 50                   # removed songs that stay known, so Live's Undo brings them back as ours
 BROKEN = "Close and reopen Ableton Live once. Third Hand was updated."
@@ -870,13 +871,20 @@ class Songs:
                 or note["follows"] or track.solo or track.can_be_armed and track.arm
                 or getattr(track, "group_track", None) is not None):
             return False
+        mixer = track.mixer_device
+        if any(getattr(knob, "automation_state", 0) for knob in (mixer.volume, getattr(mixer, "panning", None), *mixer.sends)):
+            return False
         now = [_output(track), _mix(track), track.color, track.current_monitoring_state]
         if "set" in note:
             same = now == note["set"]
         else:                                          # added before this was written down: Live's own values
             volume, pan, sends = now[1]
             same = volume == 0.85 and not pan and not any(sends)
-        return same and ("sound" not in note or _sound(self._clip(track, note)) == note["sound"])
+        clip = self._clip(track, note)
+        if "sound" in note:
+            return same and _sound(clip) == note["sound"]
+        return same and abs(getattr(clip, "gain", NORMAL) - NORMAL) < .001 and not (
+            getattr(clip, "pitch_coarse", 0) or getattr(clip, "pitch_fine", 0))
 
     def _tidy(self, order):
         """The new song is on. The one before it, and those of requests that were overtaken, leave the set. The switch

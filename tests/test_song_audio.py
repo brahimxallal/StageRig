@@ -826,6 +826,32 @@ class Parts(unittest.TestCase):
                 Networks().load(studio_audio.SEPARATOR)
             self.assertEqual((caught.exception.code, len(tried)), ("failed", 3))
 
+    def test_a_part_that_finds_no_memory_is_made_again_the_small_way(self):
+        made = []
+
+        class Session:
+            def __init__(self, small):
+                self.small = small
+
+            def run(self, *_):
+                if not self.small:
+                    raise RuntimeError("bad allocation")
+                return ["done"]
+
+        def build(name, gpu, threads, small):
+            made.append(small)
+            return Session(small)
+
+        ort = type("ort", (), {"RunOptions": type("o", (), {"terminate": False})})
+        with patch.dict(sys.modules, onnxruntime=ort), patch("studio_audio.session_for", build), \
+                patch("studio_audio.free_memory", lambda: 9000):
+            networks = Networks()
+            self.assertEqual(networks(studio_audio.SEPARATOR).run(None, {}), ["done"])
+            self.assertEqual(made, [False, True])
+            networks.forget()
+            networks.load(studio_audio.SEPARATOR)
+            self.assertEqual(made[2:], [False])  # The next song may take the fast way again.
+
     def test_free_memory_is_known_here(self):
         self.assertGreater(studio_audio.free_memory(), 50)
 

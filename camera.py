@@ -7,7 +7,6 @@ starts a thread or writes a file.
 
 import datetime
 import errno
-import hashlib
 import ipaddress
 import json
 import math
@@ -496,6 +495,11 @@ class Camera:
                 film.state = "sending"
             else:
                 self._drop(film)
+        film = self.ended.get(key)
+        if film and not keep:  # It ended before its Redo was cancelled, so the video of the take before counts again.
+            self.replaced.discard(film.instead)
+            if self.last is film:
+                self.last = film.before
         self._news()
 
     def _drop(self, film):
@@ -568,7 +572,7 @@ class Camera:
             if about and (film is None or film.path and film.key not in self.covers.known):
                 facts, video = json.loads(about.read_text("utf-8")), about.with_suffix(".mp4")
                 if film is None:
-                    film = Film(hashlib.sha256(about.stem.encode("utf-8")).hexdigest()[:16], video, facts.get("title", ""))
+                    film = Film(cover.cover_key(video), video, facts.get("title", ""))
                     film.state, film.path, film.take = "done", video, take
                     film.size, film.seconds, film.facts = video.stat().st_size, facts["seconds"], facts
                     film.sound = "here" if (facts.get("sound") or {}).get("file") else ""
@@ -585,19 +589,22 @@ class Camera:
         about = self.shelf.get(take)
         if any(f.take == take for f in [*self.films.values(), *(f for f in list(self.ended.values()) if f.sound == "wait")]):
             return False  # Still on its way.
-        if about is None or (about.parent.name == AWAY) == away:
+        if about is None:
             return True
-        keys = [key for key, made in list(self.covers.known.items()) if made.video.with_suffix(".json") == about]
+        # A move that was held up has left files on both sides.
+        here, target = (self.videos, self.videos / AWAY) if away else (self.videos / AWAY, self.videos)
+        note = here / about.name
+        files = [file for file in (note.with_suffix(".mp4"), note.with_name(about.stem + " cover.mp4"),
+                                   *(note.with_suffix(end) for end in cover.SOUNDS), note) if file.exists()]
+        if not files:
+            return True
+        keys = [key for key, made in list(self.covers.known.items()) if made.video.with_suffix(".json") == note]
         if away and any(not self.covers.forget(key) for key in keys):
             return False
-        target = self.videos / AWAY if away else self.videos
         try:
             target.mkdir(exist_ok=True)
-            names = [about.with_suffix(".mp4"), about.with_name(about.stem + " cover.mp4"),
-                     *(about.with_suffix(end) for end in cover.SOUNDS), about]
-            for file in names:  # The note goes last, so a move that was held up goes on where it stopped.
-                if file.exists():
-                    file.replace(target / file.name)
+            for file in files:  # The note goes last.
+                file.replace(target / file.name)
         except OSError as e:
             self.log("camera-away", error=type(e).__name__)
             return False  # Windows doesn't move a video that a phone is still watching.

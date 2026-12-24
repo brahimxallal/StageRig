@@ -103,6 +103,7 @@ class Networks:
     def __init__(self, provider="cpu", threads=2):
         self.gpu, self.threads = provider == "dml", threads
         self.gentle = False  # Live is playing: one thread, and the graphics card belongs to Live.
+        self.small = False   # The fast way to separate ran out of memory in the middle.
         self._loaded, self._lock, self._run = {}, threading.Lock(), None
 
     def load(self, name):
@@ -112,7 +113,7 @@ class Networks:
             if key not in self._loaded:
                 for other in [k for k in self._loaded if k[0] == name]:
                     del self._loaded[other]  # Two copies of the separator would not fit.
-                small = small_memory(name, gpu)
+                small = self.small and name == SEPARATOR and not gpu or small_memory(name, gpu)
                 try:
                     try:
                         self._loaded[key] = session_for(*key, small)
@@ -137,6 +138,7 @@ class Networks:
     def forget(self):
         """Give the memory back. The separation needs most of it."""
         with self._lock:
+            self.small = False
             self._loaded.clear()
 
 
@@ -154,7 +156,11 @@ class _Network:
             try:
                 return session.run(outputs, feed, options)
             except Exception as error:
-                if not options.terminate:
+                if self.name == SEPARATOR and not gpu and not self.networks.small and _no_memory(error):
+                    session = None
+                    self.networks.forget()
+                    self.networks.small = True  # The same part once more, the way that needs little.
+                elif not options.terminate:
                     raise Trouble(_why(error, gpu)) from None
             finally:
                 self.networks._run = None
@@ -177,7 +183,7 @@ def separate(data, path, network, step=lambda percent: None):
         with np.load(done, allow_pickle=False) as note:
             if np.array_equal(note["mark"], mark) and part.stat().st_size == len(head) + 24 * length:
                 begin, tail = int(note["next"]), note["tail"]
-    except (OSError, ValueError, KeyError, zipfile.BadZipFile):
+    except (OSError, EOFError, ValueError, KeyError, zipfile.BadZipFile):
         pass
     fade = np.linspace(0, 1, OVERLAP, dtype="f")
     try:

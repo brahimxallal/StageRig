@@ -637,7 +637,8 @@ class LiveSongs:
                                   code, "This version of Live can't add recordings by itself."))
         ids = list(dict.fromkeys(ids))
         songs = [self.library.version(i) for i in ids]
-        self._keep = [song["file"][9:21] for song in songs if song]
+        new = [song["file"][9:21] for song in songs if song]
+        self._keep = (new + [name for name in self._keep if name not in new])[:KEEP]  # An earlier list stays ready too.
         self._run = {"ids": ids, "at": 0, "missed": 0, "running": True, "message": "", "all": True}
         self._go_on()
 

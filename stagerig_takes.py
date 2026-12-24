@@ -14,6 +14,7 @@ except ImportError:
     from stagerig_songs import clip_mark, main_clips
 
 
+KEPT = "Third Hand kept", "StageRig kept"  # Muted tracks with the copies of what was replaced
 BOOK = "stagerig_book"     # The takes, saved with the set
 TOKEN = "stagerig_track"   # Saved with a track that was recorded on, so that it is found again under another name
 MOST = 200                 # Takes that the set remembers
@@ -115,12 +116,24 @@ class Book:
         """Finds the track again when it was renamed or moved. Without one the name has to do."""
         try:
             token = track.get_data(TOKEN, "")
-            if not token or sum(t.get_data(TOKEN, "") == token for t in self._song().tracks) > 1:
-                token = "%012x" % random.getrandbits(48)  # A copied track brings the token of the first one.
+            same = [t for t in self._song().tracks if t.get_data(TOKEN, "") == token] if token else []
+            if len(same) > 1:  # A copied track brings the token of the first one, whose takes keep it.
+                clip = next((c for take in reversed(self.read()) for c in take["clips"] if c[0] == token), None)
+                if self.owner(same, clip) != track:
+                    token = ""
+            if not token:
+                token = "%012x" % random.getrandbits(48)
                 track.set_data(TOKEN, token)
             return token
         except Exception:
             return ""
+
+    def owner(self, tracks, clip):
+        """Which of a track and its copies has the take. Live puts a copy behind the track it was made from."""
+        if clip:
+            tracks = [t for t in tracks if self.match(main_clips(t), clip)] or tracks
+            tracks = [t for t in tracks if t.name == clip[1]] or tracks
+        return tracks[0]
 
     def track(self, clip):
         token, name = clip[0], clip[1]
@@ -128,7 +141,9 @@ class Book:
         found = []
         if token:
             found = [t for t in tracks if hasattr(t, "get_data") and t.get_data(TOKEN, "") == token]
-        found = found or [t for t in tracks if t.name == name]
+        if found:
+            return self.owner(found, clip)
+        found = [t for t in tracks if t.name == name]
         if len(found) != 1:
             raise ValueError("The track %s of this take isn't in Live any more." % name)
         return found[0]
@@ -141,6 +156,17 @@ class Book:
                 return other
         return None
 
+    def pieces(self, track, clip):
+        """The clip of a take, or what later recordings over a part of it have left. The kept copy tells what is its own."""
+        whole = self.match(main_clips(track), clip)
+        if whole is not None:
+            return [whole]
+        for kept in self._song().tracks:
+            copy = self.match(kept.arrangement_clips, clip) if kept.name in KEPT else None
+            if copy is not None:
+                return list(Sample(track, copy).left([]))
+        return []
+
     def heard(self, take):
         """What of a take lies on the main lane and is on."""
         samples = []
@@ -149,9 +175,7 @@ class Book:
                 track = self.track(clip)
             except ValueError:
                 continue
-            found = self.match(main_clips(track), clip)
-            if found is not None and not found.muted:
-                samples.append(Sample(track, found))
+            samples += [Sample(track, found) for found in self.pieces(track, clip) if not found.muted]
         return samples
 
     def replaced(self, tape, tracks, first):

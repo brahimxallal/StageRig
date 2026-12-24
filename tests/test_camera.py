@@ -414,6 +414,39 @@ class ShelfTests(Phone):
         self.assertTrue(self.camera.put_away(7, True))
         self.assertFalse(self.camera.has_video(7) and self.camera.shelf[7].parent.name != camera.AWAY)
 
+    def test_undo_brings_back_every_file_of_a_move_that_stopped_halfway(self):
+        self.make(self.take(7))
+        before, real = self.videos(), Path.replace
+
+        def locked(path, target):
+            if path.name.endswith("cover.mp4"):
+                raise PermissionError
+            return real(path, target)
+
+        with patch.object(Path, "replace", locked):
+            self.assertFalse(self.camera.put_away(7, True))
+        self.assertTrue(self.camera.put_away(7, False))
+        (self.folder / "videos" / camera.AWAY).rmdir()
+        self.assertEqual(self.videos(), before)
+
+    def test_after_a_restart_one_video_is_made_once(self):
+        self.take(7)
+        with patch.object(cover.Covers, "_start", lambda covers: None):
+            self.camera = self.start()
+            self.assertEqual(len(self.camera.covers.line), 1)
+            key = self.camera.show_take(7)
+            self.assertEqual([made.key for made in self.camera.covers.line], [key])
+
+    def test_a_cancelled_redo_whose_film_had_ended_brings_the_first_video_back(self):
+        first = self.take(7)
+        self.make(first)
+        second = self.film(instead=first)
+        self.camera.piece(second, 0, b"film", 3.5)
+        self.say(page="two", hello=True)  # The camera page was loaded again.
+        self.camera.cut(second, False)
+        self.assertEqual(self.camera.last.key, first)
+        self.assertIn(first, [video["key"] for video in self.camera.finished()["videos"]])
+
 
 class TroubleTests(Phone):
     def test_nothing_is_said_about_a_camera_nobody_uses(self):

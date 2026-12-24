@@ -277,14 +277,22 @@
   /* Levels in the song chart: the same channels and controls, one below the other. */
   #quickLevels { max-height:34vh }
   @media(max-height:480px) and (min-width:520px) { #quickLevels { max-height:46vh } }
-  /* The chart has its own button styles. A switch that is on must still look on. */
+  /* The chart has its own button styles. In Levels they look as in the Mixer. */
+  #quickLevels .ch-btn { padding:0 8px; border:1px solid var(--hairline); color:var(--ink-2); font-size:11px; font-weight:700; text-align:center; outline-width:0 }
+  #quickLevels .ch-btn:focus-visible { outline-width:3px }
   #quickLevels .ch-btn.mute-on { background:var(--accent); border-color:var(--accent); color:var(--accent-ink) }
   #quickLevels .ch-btn.arm-on { background:var(--kill); border-color:var(--kill); color:var(--kill-ink) }
-  .lv { display:grid; grid-template-columns:minmax(0,1fr) auto; align-content:start; gap:4px; min-width:0 }
+  .lv { display:grid; grid-template-columns:minmax(0,1fr) auto; align-content:start; gap:4px; min-width:0; padding-left:4px; border-left:4px solid var(--tone,var(--hairline)) }
+  @media(max-width:370px) { .lv { grid-template-columns:minmax(0,1fr) } }
   .lv .gain[aria-disabled=true] { opacity:.55 }
+  /* The volume is a fader in the colour of its track, with the cap of the Mixer lying on its side. */
+  .gain.volume i i { background:var(--tone,var(--accent)) }
+  .gain.volume i i::before, .gain.volume i i::after { content:""; position:absolute }
+  .gain.volume i i::before { right:-6px; top:-5px; width:10px; height:12px; border:1px solid var(--hairline-strong); background:var(--surface-active) }
+  .gain.volume i i::after { right:-1px; top:-2px; width:2px; height:8px; background:var(--ink-1) }
   .lv .lv-none { align-self:center; padding:0 10px; font-size:13px }
   .lv .lv-acts { display:flex; gap:4px }
-  .lv .lv-acts .ch-btn { min-width:52px; height:auto }
+  .lv .lv-acts .ch-btn { flex:1 0 auto; min-width:44px; height:auto }
   .lv .main-lock { min-width:104px }
   .lv .lv-sends { grid-column:1 / -1; display:grid; grid-template-columns:repeat(auto-fit,minmax(104px,1fr)); gap:4px }
   .ch-strip[data-role=backing] .ch-bus { color:var(--accent); font-weight:700 }
@@ -294,7 +302,7 @@
 
   .send-pair { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--sp-1); width: 100%; }
   .h-bar {
-    display: flex; flex-direction: column; gap: var(--sp-1);
+    display: flex; flex-direction: column; justify-content: center; gap: var(--sp-1);
     padding: var(--sp-1) var(--sp-2); background: var(--surface);
     border: 1px solid var(--hairline); touch-action: none; cursor: ew-resize;
   }
@@ -1155,6 +1163,26 @@ function levelSlider(el, t, param, draw, vertical) {
     function(v) { if (t.role === 'main') keepMainOpen(); return levelIntent(t, param, v); },
     vertical);
 }
+function armButton(t) {
+  var id = chId(t), button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'ch-btn';
+  button.textContent = 'Arm';
+  button.setAttribute('data-live', '');
+  button.sync = function() {
+    var now = findTrack(id);
+    if (!now) return;
+    button.classList.toggle('arm-on', Boolean(now.arm));
+    button.setAttribute('aria-pressed', String(Boolean(now.arm)));
+  };
+  bindTap(button, function() {
+    haptic(10);
+    var now = findTrack(id);
+    if (now) perform({ type: 'selectPatch', track: now.index, expectedName: now.raw_name, exclusive: !app.layerMode });
+  });
+  button.sync();
+  return button;
+}
 // Mute or Solo. It shows what Live has and changes that, also if another phone just did.
 function channelButton(t, param, label, on) {
   var id = chId(t), button = document.createElement('button');
@@ -1411,24 +1439,7 @@ function renderMixer(ws) {
 
       var acts = document.createElement('div');
       acts.className = 'ch-actions';
-      if (t.pad) {
-        var bArm = document.createElement('button');
-        bArm.type = 'button';
-        bArm.className = 'ch-btn' + (t.arm ? ' arm-on' : '');
-        bArm.textContent = 'Arm';
-        bArm.setAttribute('data-live', '');
-        bArm.sync = function() {
-          var now = findTrack(chId(t));
-          if (now) { bArm.classList.toggle('arm-on', Boolean(now.arm)); bArm.setAttribute('aria-pressed', String(Boolean(now.arm))); }
-        };
-        bArm.sync();
-        bindTap(bArm, function() {
-          haptic(10);
-          var now = findTrack(chId(t));
-          if (now) perform({ type: 'selectPatch', track: now.index, expectedName: now.raw_name, exclusive: !app.layerMode });
-        });
-        acts.appendChild(bArm);
-      }
+      if (t.pad) acts.appendChild(armButton(t));
       if (t.solo !== undefined) acts.appendChild(channelButton(t, 'solo', 'Solo', 'arm-on'));
       if (t.mute !== undefined) acts.appendChild(channelButton(t, 'mute', 'Mute', 'mute-on'));
       if (acts.childNodes.length) ch.appendChild(acts);

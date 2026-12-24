@@ -727,6 +727,35 @@ class Both(unittest.TestCase):
         self.before = self.player()
         self.settle()
 
+    def test_a_song_with_automation_of_the_player_stays(self):
+        self.load(1)
+        one = self.track_of(1)
+        one.mixer_device.volume.automation_state = 1
+        self.load(2)
+        self.assertIn(one, self.song.tracks)
+
+    def test_a_changed_song_from_an_older_version_stays(self):
+        for what, value, stays in (("pitch_coarse", 2, True), ("gain", .9, True), ("gain", .4, False)):
+            with self.subTest(what=what, value=value):
+                self.doCleanups()
+                self.setUp()
+                self.load(1)
+                one = self.track_of(1)
+                note = json.loads(one.data[KEY])
+                del note["set"], note["sound"]
+                one.data[KEY] = json.dumps(note)
+                setattr(one.arrangement_clips[0], what, value)
+                self.step(600)
+                self.load(2)
+                self.assertEqual(one in self.song.tracks, stays)
+
+    def test_a_second_prepared_list_keeps_the_first(self):
+        for ids in (["1", "2"], ["3"]):
+            self.pc.perform("prepareInLive", {"ids": ids})
+            self.settle()
+        self.load(4)
+        self.assertEqual(sorted(self.songs()), ["1", "2", "3", "4"])
+
     def app(self):
         pc = LiveSongs(lambda *a: self.wire.append(a), self, lambda: None, lambda: self.stage.now)
         pc.listed = lambda: list(self.listed)
@@ -1065,8 +1094,9 @@ class Both(unittest.TestCase):
             n = dice.randint(1, 4)
             note = "turn %d %s %d" % (turn, what, n)
             if what == "preload" and not self.pc.state()["joining"]:
-                preload = dice.sample(["1", "2", "3", "4"], 2)
-                self.pc.perform("prepareInLive", dict(ids=preload))
+                chosen = dice.sample(["1", "2", "3", "4"], 2)
+                preload += chosen  # An earlier list stays ready too.
+                self.pc.perform("prepareInLive", dict(ids=chosen))
             elif what == "list":
                 self.listed = dice.sample(["1", "2", "3", "4"], dice.randint(0, 2))
             elif what == "stop":
