@@ -277,13 +277,22 @@
   /* Levels in the song chart: the same channels and controls, one below the other. */
   #quickLevels { max-height:34vh }
   @media(max-height:480px) and (min-width:520px) { #quickLevels { max-height:46vh } }
+  /* On a phone Levels takes the place of the bars, and the chord stays above the thumb. */
+  @media(min-height:481px) and (max-width:519px) {
+    .chart.levels:not(.open) .map { display:none }
+    .chart.levels:not(.open) { grid-template-rows:auto minmax(0,1fr) auto auto auto }
+    .chart.levels .over,.chart.levels .passage { min-height:0; display:flex; flex-direction:column }
+    .chart.levels .passage { flex:1 }
+    .chart.levels #quickLevels { flex:1; min-height:0; max-height:none; align-content:start }
+    .chart.levels .beats { flex-shrink:0 }
+  }
   /* The chart has its own button styles. In Levels they look as in the Mixer. */
   #quickLevels .ch-btn { padding:0 8px; border:1px solid var(--hairline); color:var(--ink-2); font-size:11px; font-weight:700; text-align:center; outline-width:0 }
   #quickLevels .ch-btn:focus-visible { outline-width:3px }
   #quickLevels .ch-btn.mute-on { background:var(--accent); border-color:var(--accent); color:var(--accent-ink) }
   #quickLevels .ch-btn.arm-on { background:var(--kill); border-color:var(--kill); color:var(--kill-ink) }
   .lv { display:grid; grid-template-columns:minmax(0,1fr) auto; align-content:start; gap:4px; min-width:0; padding-left:4px; border-left:4px solid var(--tone,var(--hairline)) }
-  @media(max-width:370px) { .lv { grid-template-columns:minmax(0,1fr) } }
+  @media(max-width:370px) { .lv.full { grid-template-columns:minmax(0,1fr) } }
   .lv .gain[aria-disabled=true] { opacity:.55 }
   /* The volume is a fader in the colour of its track, with the cap of the Mixer lying on its side. */
   .gain.volume i i { background:var(--tone,var(--accent)) }
@@ -471,7 +480,6 @@
   .stepper .value { min-width:52px; font-size:15px; font-weight:700; font-variant-numeric:tabular-nums; line-height:1.1 }
   .stepper .value small { display:block; font-size:11px; font-weight:500; color:var(--ink-2) }
   .stepper .value.on { color:var(--accent) }
-  .rail .stepper { border-right:1px solid var(--hairline) }
   .rail-btn svg { width:18px; height:18px }
   .shell,.workspace,.bus-col,.buses,.pad-grid,.pad-head,.pad,.part-pane,.song-pane,.channels,.macros-pane,.ch-strip { min-width:0 }
   .buses,.buses.cols-2,.buses.cols-3 { overflow:auto; grid-auto-rows:minmax(min-content,1fr) }
@@ -501,14 +509,32 @@
   .strip-row #queueBtn[aria-pressed=true] { background:var(--accent); color:var(--accent-ink) }
   .mode-btn { flex-shrink:0; border:0; border-right:1px solid var(--hairline); background:transparent; color:var(--ink-2); min-width:56px; padding:0 12px; font-size:13px; font-weight:600; cursor:pointer }
   .mode-btn.layer-on { background:var(--layer); color:var(--layer-ink) }
+  .mode-btn small { display:block; font-size:11px; color:var(--accent) }
+  .mode-btn[aria-expanded=true] { color:var(--ink-1); background:var(--surface-active) }
+  #keyChip { color:var(--accent); white-space:nowrap }
+  .plan-line.tip { color:var(--ink-1); font-size:15px }
+  .stage-panel { flex-shrink:0; max-height:50%; overflow-y:auto; overscroll-behavior:contain; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr)); gap:0 24px; padding:4px 12px; background:var(--surface); border-top:1px solid var(--hairline) }
+  .stage-panel .pref-row { min-height:52px; font-size:14px }
+  .stage-panel .pref-row span { min-width:0; overflow-wrap:anywhere }
+  .stage-panel .pref-row small { display:block; font-size:12px; color:var(--ink-2) }
+  .stage-panel .cta { min-width:64px; min-height:44px; flex-shrink:0 }
+  /* A few settings stay in sight. The rare ones open below. */
+  .rare summary { min-height:44px; display:flex; align-items:center; font-size:14px; font-weight:600; color:var(--ink-2); cursor:pointer }
+  .rare summary::before { content:"+"; width:20px; font-size:18px }
+  .rare[open] summary::before { content:"−" }
+  .rare > * + * { margin-top:12px }
+  /* The mixer with one button for the rest: below the channels, or beside them on a sideways phone. */
+  .mixer-page { flex:1; min-height:0; display:flex; flex-direction:column }
+  .mixer-page .more-controls { min-height:48px; border-right:0; border-top:1px solid var(--hairline); background:var(--surface); color:var(--ink-1) }
+  .channels.simple .ch-strip { grid-template-areas:"name" "bus" "fader" "db" "acts"; grid-template-rows:auto auto minmax(100px,1fr) auto minmax(44px,auto); min-width:92px; max-width:152px; min-height:max(100%,280px) }
   .workspace>.scene-strip { flex:none }
   .scene-del,.part-del,.q-btn,.ch-btn,.pane-action,.h-bar { min-width:44px; min-height:44px }
   .pane-head { height:auto; min-height:48px; gap:8px; padding:4px 12px }
   .takes .field input,.dialog-head .pane-action { min-height:44px }
   .pane-title { overflow-wrap:anywhere; min-width:0; flex:1 }
   .pane-action { flex-shrink:0 }
-  .ch-strip { min-width:160px; max-width:176px; min-height:412px }
-  .channels { overflow:auto }
+  .ch-strip { min-width:160px; max-width:176px; min-height:max(100%,412px) }
+  .channels { overflow:auto; align-items:flex-start }  /* Large text makes a strip taller, so its rows never overlap. */
   .h-bar { padding:6px }
   .part-name { padding-right:32px; overflow-wrap:anywhere }
   .part-summary,.dialog-title,.song-title,.diag { overflow-wrap:anywhere }
@@ -638,7 +664,6 @@
     .rail-spacer { order:1; flex:0 0 100%; height:0; border:0 }  /* Starts the second row. */
     .tempo-btn,.rail-btn.kill { flex:1 1 0; min-width:-webkit-min-content; min-width:min-content; padding:0 4px }  /* Large text wraps the row. */
     .rail .tab { order:2; flex:1 0 25%; min-width:0; border-top:1px solid var(--hairline) }
-    .rail .stepper .value { min-width:48px }
     .rail-btn svg { width:20px;height:20px }
     .pad { padding:12px }
     .pad-grid { grid-template-columns:repeat(2,minmax(0,1fr)); grid-auto-rows:minmax(112px,1fr) }
@@ -665,6 +690,11 @@
     .pad-name { font-size:19px; margin:4px 0 0 }
     /* A short screen has no height for a tall fader, so its buttons move beside it. */
     .ch-strip { display:grid; grid-template-columns:minmax(60px,max-content) minmax(max-content,1fr); grid-template-rows:auto minmax(0,1fr) minmax(44px,auto) minmax(44px,auto); grid-template-areas:"name name" "fader sends" "fader acts" "db params"; flex:0 0 auto; min-width:212px; max-width:none; min-height:0; align-items:center; padding:8px }
+    .channels.simple .ch-strip { grid-template-columns:minmax(0,1fr); grid-template-areas:"name" "fader" "db" "acts"; grid-template-rows:auto minmax(0,1fr) auto minmax(44px,auto); min-width:92px; max-width:152px; min-height:0; gap:4px; flex:1 }
+    .channels { align-items:stretch }
+    .mixer-page { flex-direction:row }
+    .mixer-layout { min-width:0 }
+    .mixer-page .more-controls { width:min-content; min-width:76px; padding:0 8px; border-top:0; border-left:1px solid var(--hairline) }
     .ch-strip .ch-bus { display:none }
     .ch-strip .send-pair { align-self:end }
     .ch-strip .v-fader { padding:10px 0 }
@@ -678,10 +708,11 @@
     .take-bar { padding-top:4px; padding-bottom:4px }
     .take-text { flex-direction:row; flex-wrap:wrap; align-items:center; column-gap:12px }
   }
+  @media(max-height:480px) { .plan-line.tip { min-height:32px; padding-block:0; font-size:13px } }
+  @media(max-height:360px) { .plan-line.tip { display:none } }
   @media(max-width:359px) {
     .dock > button { font-size:13px }
     #bpmUnit { display:none }
-    .rail .stepper .value { min-width:40px }
   }
 </style>
 <link rel="stylesheet" href="/song.css">
@@ -699,14 +730,7 @@
     <button id="tabMix" class="rail-btn tab" type="button" aria-pressed="false">Mixer</button>
     <button id="tabSong" class="rail-btn tab" type="button" aria-pressed="false">Songs</button>
     <div class="rail-spacer" aria-hidden="true"></div>
-    <div class="stepper" role="group" aria-label="Transpose all keyboards">
-      <button id="keyDown" type="button" aria-label="Transpose down one semitone">−</button>
-      <button id="keyValue" class="value" type="button"></button>
-      <button id="keyUp" type="button" aria-label="Transpose up one semitone">+</button>
-    </div>
-    <button id="fsBtn" class="rail-btn" type="button" aria-label="Full screen" aria-pressed="false">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
-    </button>
+    <button id="keyChip" class="rail-btn" type="button" hidden></button>
     <button id="cfgBtn" class="rail-btn" type="button" aria-label="Settings">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
     </button>
@@ -750,7 +774,7 @@
     <label id="clapLabel" class="check"><input type="checkbox" id="clapper">Flash screen and add a muted sync click on Keep</label>
     <button id="takesOpen" class="cta" type="button" hidden>Takes</button><button id="camera" class="cta" type="button">Camera phone</button><button id="toStart" class="cta" type="button">Back to start</button><button id="metro" class="cta" type="button" aria-pressed="false">Metronome</button>
   </div>
-  <div id="dock" class="dock" role="group" aria-label="Transport" hidden><div id="nextLine" class="next" hidden></div><button id="options" type="button" aria-expanded="false">Options</button><button id="play" type="button"><span id="playText">Play</span><small id="playWhat"></small></button><button id="record" class="record" type="button">Record<small id="recordWhat" hidden></small></button></div>
+  <div id="dock" class="dock" role="group" aria-label="Transport" hidden><div id="nextLine" class="next" hidden></div><button id="options" type="button" aria-expanded="false">Record settings</button><button id="play" type="button"><span id="playText">Play</span><small id="playWhat"></small></button><button id="record" class="record" type="button">Record<small id="recordWhat" hidden></small></button></div>
   <div id="takeBar" class="take-bar" hidden>
     <div class="take-info">
       <span id="takeCount" class="take-count num"></span>
@@ -795,6 +819,9 @@ var app = {
   layerMode: false,
   editMode: false,
   queueMode: false,
+  stageOpen: false,
+  full: false,  // The mixers show every control of a channel.
+  met: {},
   queued: null,
   locatorMode: true,
   panel: null,  // The Mixer track whose parameters the player opened.
@@ -812,6 +839,11 @@ var app = {
   lastEventMs: 0,
   toastTimer: null
 };
+
+try {
+  app.full = localStorage.getItem('stagerig_full') === '1';
+  Object.assign(app.met, JSON.parse(localStorage.getItem('stagerig_met')));
+} catch (e) {}
 
 function uiPref(key, fallback) {
   if (app.state && app.state.ui && typeof app.state.ui[key] !== 'undefined') {
@@ -913,7 +945,10 @@ function renderRail() {
   document.getElementById('tabPerform').setAttribute('aria-pressed', String(app.tab === 'perform'));
   document.getElementById('tabMix').setAttribute('aria-pressed', String(app.tab === 'mix'));
   $('tabSong').setAttribute('aria-pressed', String(app.tab === 'song' || app.tab === 'setlist'));
-  showStep($('keyValue'), 'key', app.state.transpose, 'Key');
+  // The key is set on Stage. While it is moved, every tab says so.
+  var key = app.state.transpose;
+  $('keyChip').hidden = !key;
+  setText('keyChip', key ? 'Key ' + signed(key).replace('-', '−') : '');
   updateCues();
   updateTake();
 }
@@ -996,18 +1031,6 @@ function renderPerform(ws) {
       title.textContent = bus.label;
       if (app.editMode) title.onclick = function() { openBusDialog(bus); };
       bar.appendChild(title);
-      if (!bus.drums) {
-        var oct = document.createElement('div'), id = 'oct ' + bus.id;
-        oct.className = 'stepper';
-        oct.setAttribute('role', 'group');
-        oct.setAttribute('aria-label', 'Octave for ' + bus.label);
-        oct.innerHTML = '<button type="button" aria-label="Octave down">−</button><button type="button"></button><button type="button" aria-label="Octave up">+</button>';
-        showStep(oct.children[1], id, bus.octave, 'Octave');
-        oct.children[0].onclick = function() { haptic(10); perform({ type: 'octave', bus: bus.id, step: -1 }); };
-        oct.children[1].onclick = function() { askReset(id, bus.octave, { type: 'octave', bus: bus.id }); };
-        oct.children[2].onclick = function() { haptic(10); perform({ type: 'octave', bus: bus.id, step: 1 }); };
-        bar.appendChild(oct);
-      }
       col.appendChild(bar);
 
       var pgrid = document.createElement('div');
@@ -1025,7 +1048,7 @@ function renderPerform(ws) {
           var queued = app.queued && app.queued.track === t.index;
           if (queued) pad.classList.add('queued');
 
-          var flag = app.editMode ? 'Edit' : queued ? 'Queued' : t.mute ? 'Muted' : t.arm ? 'Armed' : '';
+          var flag = app.editMode ? 'Edit' : queued ? 'Queued' : t.mute ? 'Muted' : t.arm ? 'On' : '';
 
           pad.innerHTML =
             '<span class="pad-bar" aria-hidden="true"></span>' +
@@ -1037,6 +1060,7 @@ function renderPerform(ws) {
           bindTap(pad, function() {
             haptic(12);
             if (app.editMode) return openTrackDialog(t);
+            met('stage');
             trigger({type:'selectPatch', track:t.index, expectedName:t.raw_name, exclusive:!app.layerMode}, t.name);
           });
           pgrid.appendChild(pad);
@@ -1049,22 +1073,21 @@ function renderPerform(ws) {
   }
   ws.appendChild(grid);
 
+  // The first time, one line says what the pads do. It is gone after the first tap.
+  if (!app.met.stage && !app.editMode && !app.stageOpen) {
+    var tip = document.createElement('div');
+    tip.className = 'plan-line tip';
+    tip.textContent = 'Tap a sound to play it on your keyboard.';
+    ws.appendChild(tip);
+  }
+  if (app.stageOpen && !app.queued) ws.appendChild(stagePanel(buses));
+
   var stripRow = document.createElement('div');
   stripRow.className = 'strip-row';
-  stripRow.innerHTML = '<button id="layerBtn" class="mode-btn' + (app.layerMode ? ' layer-on' : '') + '" type="button" aria-pressed="' + app.layerMode + '">Layer</button>' +
-    '<button id="queueBtn" class="mode-btn" type="button" aria-pressed="' + app.queueMode + '">Queue</button>';
-  stripRow.children[0].onclick = function() {
-    haptic(12);
-    app.layerMode = !app.layerMode;
-    render();
-    notify(app.layerMode ? 'Pads now add sounds together' : 'One sound per keyboard');
-  };
-  stripRow.children[1].onclick = function() {
-    app.queueMode = !app.queueMode;
-    app.queued = null;
-    if (app.queueMode) { app.editMode = false; notify('Choose a patch, then tap Go.'); }
-    render();
-  };
+  var on = [app.layerMode && 'Layer on', app.queueMode && 'Queue on'].filter(Boolean).join(', ');
+  stripRow.innerHTML = '<button id="stageMore" class="mode-btn" type="button" aria-expanded="' + Boolean(app.stageOpen) + '">' +
+    (app.stageOpen ? 'Close' : 'Sound settings') + (on ? '<small>' + on + '</small>' : '') + '</button>';
+  stripRow.children[0].onclick = function() { haptic(8); app.stageOpen = !app.stageOpen; render(); };
   var strip = document.createElement('div');
   strip.className = 'scene-strip';
   stripRow.appendChild(strip);
@@ -1081,7 +1104,7 @@ function renderPerform(ws) {
   var addBtn = document.createElement('button');
   addBtn.type = 'button';
   addBtn.className = 'scene-btn add';
-  addBtn.textContent = '+ Snapshot';
+  addBtn.textContent = '+ Save these sounds';
   addBtn.onclick = function() { openSaveSceneDialog(); };
   addWrap.appendChild(addBtn);
   strip.appendChild(addWrap);
@@ -1105,7 +1128,7 @@ function renderPerform(ws) {
       del.setAttribute('aria-label', 'Remove ' + c.name);
       del.textContent = '×';
       del.onclick = function() {
-        if (!confirm('Delete this snapshot?')) return;
+        if (!confirm('Delete these saved sounds?')) return;
         perform({ type: 'configure', combos: combos.filter(function(x) { return x.id !== c.id; }) });
       };
       item.appendChild(trig);
@@ -1121,6 +1144,97 @@ function renderPerform(ws) {
     pending.querySelector('#go').onclick = fireQueued;
     ws.appendChild(pending);
   } else ws.appendChild(stripRow);
+}
+
+// Under the pads, one tap away: the key, the octave of each keyboard, layers and the queue.
+function stagePanel(buses) {
+  var box = document.createElement('section');
+  box.className = 'stage-panel';
+  box.setAttribute('aria-label', 'Sound settings');
+  function row(title, help, control) {
+    var line = document.createElement('div');
+    line.className = 'pref-row';
+    line.innerHTML = '<span>' + escAttr(title) + (help ? '<small>' + help + '</small>' : '') + '</span>';
+    line.appendChild(control);
+    box.appendChild(line);
+  }
+  function stepper(id, value, label, name, intent) {
+    var el = document.createElement('div');
+    el.className = 'stepper';
+    el.setAttribute('role', 'group');
+    el.setAttribute('aria-label', name);
+    el.innerHTML = '<button type="button" aria-label="' + label + ' down">−</button><button type="button"></button><button type="button" aria-label="' + label + ' up">+</button>';
+    showStep(el.children[1], id, value, label);
+    el.children[0].onclick = function() { haptic(10); perform(Object.assign({ step: -1 }, intent)); };
+    el.children[1].onclick = function() { askReset(id, value, intent); };
+    el.children[2].onclick = function() { haptic(10); perform(Object.assign({ step: 1 }, intent)); };
+    return el;
+  }
+  function toggle(id, on, name, act) {
+    var el = document.createElement('button');
+    el.type = 'button';
+    el.id = id;
+    el.className = 'cta' + (on ? ' primary' : '');
+    el.setAttribute('aria-pressed', String(on));
+    el.setAttribute('aria-label', name);
+    el.textContent = on ? 'On' : 'Off';
+    el.onclick = act;
+    return el;
+  }
+  var key = stepper('key', app.state.transpose, 'Key', 'Transpose all keyboards', { type: 'transpose' });
+  ['keyDown', 'keyValue', 'keyUp'].forEach(function(id, i) { key.children[i].id = id; });
+  row('All keyboards', '', key);
+  buses.forEach(function(bus) {
+    if (!bus.drums) row(bus.label, '', stepper('oct ' + bus.id, bus.octave, 'Octave', 'Octave for ' + bus.label, { type: 'octave', bus: bus.id }));
+  });
+  row('Layer', 'Play several sounds together', toggle('layerBtn', app.layerMode, 'Layer', function() {
+    haptic(12);
+    app.layerMode = !app.layerMode;
+    render();
+    notify(app.layerMode ? 'Pads now add sounds together' : 'One sound per keyboard');
+  }));
+  row('Queue', 'Choose the next sound, then tap Go', toggle('queueBtn', app.queueMode, 'Queue', function() {
+    app.queueMode = !app.queueMode;
+    app.queued = null;
+    if (app.queueMode) { app.editMode = false; notify('Choose a sound, then tap Go.'); }
+    render();
+  }));
+  return box;
+}
+
+// Hints for the first time, each shown until the player has done it once.
+function met(what) {
+  if (app.met[what]) return;
+  app.met[what] = true;
+  var tip = document.querySelector('.tip');
+  if (tip) tip.parentNode.removeChild(tip);
+  try { localStorage.setItem('stagerig_met', JSON.stringify(app.met)); } catch (e) {}
+}
+
+// Name, fader and Mute are always there. The rest of a channel shows after one tap, in both mixers.
+function moreControls() {
+  var button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'mode-btn more-controls';
+  button.setAttribute('aria-expanded', String(app.full));
+  button.textContent = app.full ? 'Fewer controls' : 'More controls';
+  button.onclick = function() {
+    haptic(8);
+    app.full = !app.full;
+    if (!app.full) app.panel = null;
+    try { localStorage.setItem('stagerig_full', app.full ? '1' : ''); } catch (e) {}
+    if (app.tab === 'mix') render(); else Song.levels();
+    var again = document.querySelector('.more-controls');
+    if (again) again.focus({preventScroll:true});
+  };
+  return button;
+}
+// A solo silences other channels, so it always shows while it is on.
+function soloButton(t) {
+  var button = channelButton(t, 'solo', 'Solo', 'arm-on'), sync = button.sync;
+  button.sync = function() { sync(); button.hidden = !app.full && button.getAttribute('aria-pressed') !== 'true'; };
+  button.sync();
+  return button;
 }
 
 // Both mixers, the Mixer tab and Levels in the song chart, are built from the functions below.
@@ -1364,7 +1478,7 @@ function renderMixer(ws) {
   var layout = document.createElement('div');
   layout.className = 'mixer-layout' + (foundFocus ? ' open' : '');
   var channels = document.createElement('div');
-  channels.className = 'channels';
+  channels.className = 'channels' + (app.full ? '' : ' simple');
 
   for (var ti = 0; ti < tracks.length; ti++) {
     (function(t) {
@@ -1377,7 +1491,7 @@ function renderMixer(ws) {
         '<span class="ch-name">' + escAttr(t.name) + '</span>' +
         '<span class="ch-bus">' + escAttr(t.bus) + '</span>';
 
-      var sendDefs = sendKeys(t);
+      var sendDefs = app.full ? sendKeys(t) : [];
       if (sendDefs.length) {
         var sends = document.createElement('div');
         sends.className = 'send-pair';
@@ -1439,8 +1553,8 @@ function renderMixer(ws) {
 
       var acts = document.createElement('div');
       acts.className = 'ch-actions';
-      if (t.pad) acts.appendChild(armButton(t));
-      if (t.solo !== undefined) acts.appendChild(channelButton(t, 'solo', 'Solo', 'arm-on'));
+      if (t.pad && app.full) acts.appendChild(armButton(t));
+      if (t.solo !== undefined) acts.appendChild(soloButton(t));
       if (t.mute !== undefined) acts.appendChild(channelButton(t, 'mute', 'Mute', 'mute-on'));
       if (acts.childNodes.length) ch.appendChild(acts);
 
@@ -1459,12 +1573,16 @@ function renderMixer(ws) {
         }
         render();
       });
-      if (t.pad) ch.appendChild(bMac);
+      if (t.pad && app.full) ch.appendChild(bMac);
       channels.appendChild(ch);
     })(tracks[ti]);
   }
   layout.appendChild(channels);
-  ws.appendChild(layout);
+  var page = document.createElement('div');
+  page.className = 'mixer-page';
+  page.appendChild(layout);
+  page.appendChild(moreControls());
+  ws.appendChild(page);
   if (!foundFocus) return;
 
   var mp = document.createElement('section');
@@ -1751,7 +1869,7 @@ function closeDialog() {
 
 function openSaveSceneDialog() {
   var armed = (app.state.tracks || []).filter(function(t) { return t.arm; });
-  if (!armed.length) return notify('Arm at least one instrument first.');
+  if (!armed.length) return notify('Tap a sound on Stage first.');
   var suggested = armed.map(function(t) { return t.name; }).join(' + ') || 'Main rig';
   openDialog('Save rig snapshot',
     '<div class="field"><label for="scName">Snapshot name</label><input id="scName" value="' + escAttr(suggested) + '" /></div>' +
@@ -1815,7 +1933,7 @@ function openCapturePartDialog(song) {
       el.querySelector('#pSave').onclick = function() {
         var name = el.querySelector('#pName').value.trim();
         if (!name) return;
-        if (!armed.length) return notify('Arm an instrument first.');
+        if (!armed.length) return notify('Tap a sound on Stage first.');
         var levels = captureLevels(armed);
         var sec = {
           id: 'sec_' + Date.now(),
@@ -2118,7 +2236,7 @@ function problem() {
   if (!s.connected) return 'Open Ableton Live to record.';
   if (s.storage_error) return s.storage_error;
   if (!s.can_record) return 'Close and reopen Ableton Live once, then record. Third Hand was updated.';
-  if (s.tracks.length && !s.tracks.concat(s.mix_tracks || []).some(function(t) { return t.arm; })) return 'No instrument is armed. Tap one on Stage to record.';
+  if (s.tracks.length && !s.tracks.concat(s.mix_tracks || []).some(function(t) { return t.arm; })) return 'No sound is on. Tap one on Stage to record.';
   return camera && camera.text || '';
 }
 
@@ -2550,7 +2668,7 @@ function updateTake() {
   $('play').disabled = off;
   $('metro').setAttribute('aria-pressed', String(Boolean(s.metronome)));
   $('options').setAttribute('aria-expanded', String(Boolean(app.recordOpen)));
-  setText('options', app.recordOpen ? 'Close' : 'Options');
+  setText('options', app.recordOpen ? 'Close' : 'Record settings');
   $('from').value = takePrefs.from;
   $('bars').value = takePrefs.bars;
   $('clapLabel').hidden = !canClap();
@@ -2637,30 +2755,35 @@ function openCameraDialog() {
 $('camera').onclick = openCameraDialog;
 
 function openSettingsDialog() {
-  request('/api/health').catch(function() { return null; }).then(function(h) {
+  request('/api/health', {}, 1500).catch(function() { return null; }).then(function(h) {
     var cur = uiPref('theme', 'dark') === 'light' ? 'light' : 'dark';
     var tx = (h && h.metrics) ? h.metrics.osc_tx : 0;
     var rx = (h && h.metrics) ? h.metrics.osc_rx : 0;
     var liveErr = (h && h.last_live_error) ? ('<br/>Live error: ' + escAttr(h.last_live_error.message)) : '';
     openDialog('Settings',
-      '<div class="field"><label>Lighting mode</label><div class="btn-row">' +
-        '<button type="button" class="cta ' + (cur === 'dark' ? 'primary' : '') + '" id="thDark">Dark console</button>' +
-        '<button type="button" class="cta ' + (cur === 'light' ? 'primary' : '') + '" id="thLight">Daylight aluminum</button>' +
+      '<div class="field"><label>Colours</label><div class="btn-row">' +
+        '<button type="button" class="cta ' + (cur === 'dark' ? 'primary' : '') + '" id="thDark">Dark</button>' +
+        '<button type="button" class="cta ' + (cur === 'light' ? 'primary' : '') + '" id="thLight">Light</button>' +
       '</div></div>' +
-      '<div class="pref-row"><span>Haptic feedback</span><button type="button" id="tHap" class="cta">' + (uiPref('haptics', true) ? 'On' : 'Off') + '</button></div>' +
+      '<div class="pref-row"><span>Full screen</span><button type="button" id="fsBtn" class="cta" aria-label="Full screen"></button></div>' +
+      '<div class="pref-row"><span>Vibrate on tap</span><button type="button" id="tHap" class="cta">' + (uiPref('haptics', true) ? 'On' : 'Off') + '</button></div>' +
       '<div class="pref-row"><span>Keep screen awake</span><button type="button" id="tWake" class="cta">' + (uiPref('wakeLock', true) ? 'On' : 'Off') + '</button></div>' +
-      '<div class="pref-row"><span>Swap bus columns</span><button type="button" id="tSwap" class="cta">Swap</button></div>' +
-      '<div class="btn-row"><button class="cta" id="rename">' + (app.editMode ? 'Finish editing' : 'Edit stage pads') + '</button><button class="cta" id="syncNow">Sync Live</button></div>' +
+      '<button class="cta" id="rename">' + (app.editMode ? 'Finish renaming' : 'Rename sounds and keyboards') + '</button>' +
+      (localPC ? '<a class="cta" href="/connect">Pair phones and band</a>' : '') +
+      '<details class="rare"><summary>More settings</summary>' +
+      '<div class="pref-row"><span>Order of the keyboards</span><button type="button" id="tSwap" class="cta">Turn around</button></div>' +
+      '<div class="pref-row"><span>Something in Live is missing here</span><button class="cta" id="syncNow">Sync Live</button></div>' +
       '<div class="btn-row"><button class="cta" id="saveRig">Export rig</button><button class="cta" id="loadRig">Import rig</button><input type="file" id="rigFile" accept=".json" hidden></div>' +
       '<button class="cta" id="pedal">MIDI pedal</button>' +
-      '<p class="help">Fire a queued patch with Space or a pedal on CC 66. Use the PC browser for MIDI.</p>' +
-      (localPC ? '<a class="cta" href="/connect">Pair phones and band</a>' : '') +
+      '<p class="help">Play a queued sound with Space or a pedal on CC 66. Use the PC browser for MIDI.</p>' +
       '<div class="diag num">' +
         'Link: ' + (app.sseOk ? 'Live stream (SSE)' : 'Fallback polling') + '<br/>' +
         'Ableton OSC: ' + (h ? h.status : 'unknown') + ' (' + (h ? h.buses : 0) + ' buses, ' + (h ? h.tracks : 0) + ' tracks)<br/>' +
         'Packets: ' + tx + ' sent / ' + rx + ' received' + liveErr +
-      '</div>',
+      '</div></details>',
       function(el) {
+        $('fsBtn').onclick = toggleFull;
+        showFull();
         $('rename').onclick = function(){ closeDialog(); setEdit(!app.editMode); };
         $('syncNow').onclick = function(){ closeDialog(); perform({ type: 'sync' }); notify('Syncing Ableton Live'); };
         $('saveRig').onclick=exportRig;
@@ -2720,14 +2843,12 @@ $('cueStrip').onclick=function(){
   if(now) openNotes(now);
   else { app.tab = 'setlist'; render(); }
 };
-$('keyDown').onclick = function() { haptic(10); perform({ type: 'transpose', step: -1 }); };
-$('keyUp').onclick = function() { haptic(10); perform({ type: 'transpose', step: 1 }); };
-$('keyValue').onclick = function() { askReset('key', app.state.transpose, { type: 'transpose' }); };
+$('keyChip').onclick = function() { haptic(8); app.tab = 'perform'; app.stageOpen = true; render(); };
 document.addEventListener('keydown',function(e){
   if ($('backdrop').classList.contains('open')) {
     if(e.key==='Escape') closeDialog();
     if(e.key==='Tab'){
-      var controls=$('dialog').querySelectorAll('button:not(:disabled),input:not([hidden]),textarea,select,a');
+      var controls=Array.prototype.filter.call($('dialog').querySelectorAll('button:not(:disabled),input:not([hidden]),textarea,select,a,summary'),function(e){return e.offsetParent;});
       var first=controls[0],last=controls[controls.length-1];
       if (e.shiftKey && document.activeElement===first) { e.preventDefault(); last.focus(); }
       if (!e.shiftKey && document.activeElement===last) { e.preventDefault(); first.focus(); }
@@ -2744,15 +2865,19 @@ bindTap(document.getElementById('tempoBtn'), function() { haptic(10); perform({ 
 document.getElementById('cfgBtn').onclick = function() { haptic(10); openSettingsDialog(); };
 bindTap(document.getElementById('panicBtn'), function() { haptic(35); app.queued=null; app.queueMode=false; perform({type:'panic'}).then(function(ok){if(ok) notify('Playback stopped. MIDI tracks disarmed.');}); });
 function isFull() { return Boolean(document.fullscreenElement || document.webkitFullscreenElement); }
-function showFull() { $('fsBtn').setAttribute('aria-pressed', String(isFull())); }
+function showFull() {
+  if (!$('fsBtn')) return;  // It is in the settings.
+  $('fsBtn').setAttribute('aria-pressed', String(isFull()));
+  setText('fsBtn', isFull() ? 'On' : 'Off');
+}
 document.addEventListener('fullscreenchange', showFull);
 document.addEventListener('webkitfullscreenchange', showFull);
-$('fsBtn').onclick = function() {
+function toggleFull() {
   var el = document.documentElement;
   var go = isFull() ? document.exitFullscreen || document.webkitExitFullscreen : el.requestFullscreen || el.webkitRequestFullscreen;
   if (!go) return notify('On iPhone, use Share, then Add to Home Screen.');
   go.call(isFull() ? document : el);
-};
+}
 
 /* === iOS SAFARI + OLD PHONE RESILIENT STREAMING === */
 function applyIncomingState(next) {

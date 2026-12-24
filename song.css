@@ -91,6 +91,9 @@
 .edge.to { left:var(--to); transform:translateX(-13px) }
 .edge::before { content:""; width:14px; height:100%; background:var(--accent) }
 .edge::after { content:""; position:absolute; width:2px; height:15px; background:var(--accent-ink) }
+.passage.closed > :not(.quick-levels) { display:none }
+.quick-levels .more-controls { grid-column:1 / -1; min-height:44px; border:var(--edge); text-align:center }
+.tools button[aria-expanded=true] { background:var(--surface-active) }
 /* The handle that the bar buttons move. */
 .passage .edge.last::before { outline:2px solid var(--ink-1) }
 .edge:focus-visible::before,.gain:focus-visible { outline:2px solid var(--ink-1); outline-offset:1px }

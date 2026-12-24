@@ -3,13 +3,17 @@
 ## Not released yet
 
 ### New
-- **Takes** under Options lists every take of the song. Play or watch one again, change its edit, give it a name, or
+- **Takes** under Record settings lists every take of the song. Play or watch one again, change its edit, give it a name, or
   delete it and undo that. The videos stay with their takes.
 - Levels in the song chart has the same channels and controls as the Mixer, with every send and Live's own dB values.
 - Record works while a part loops. Stop is on every tab while something plays.
 - One line says what stands in the way of the next take, and how far its video is.
 
 ### Changed
+- Every screen is calmer. Stage shows your sounds, the Mixer a fader and Mute per channel, and a song its chords, Play
+  and Record. The rest is one tap away under Sound settings, More controls, Practice a part, Song settings and Record
+  settings. What is on always shows.
+- The key moved from the top bar to Sound settings. The top bar shows it while it is moved. Full screen is in Settings.
 - You choose a part only on the timeline: tap, drag, a section name, or one bar more or less.
 - Main in the Mixer locks again after 10 seconds without a touch.
 - Third Hand removes its own track of the song before, once the new one is on. A track you changed stays.
@@ -17,6 +21,8 @@
 ### Fixed
 - Muting drums or vocals works on a PC with little free memory. It needs about 1 GB instead of 4.7 GB then and takes
   longer. What is done is kept if it stops.
+- Levels looks like the Mixer: the same colours, fader and buttons.
+- Takes that were split, copied or renamed in Live keep their place, and so do their videos.
 - After Redo only one take is heard, also if the new one is shorter, on another instrument or empty.
 - A cancelled Redo brings the earlier video back, and a late upload never replaces a newer one.
 - The dB values below 0 dB were wrong.

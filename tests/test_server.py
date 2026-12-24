@@ -374,15 +374,17 @@ class MixerPageTests(unittest.TestCase):
         """A song chart with Levels open."""
         self.page.click("#tabSong")
         self.page.wait_for_selector("#songInput")
-        self.page.evaluate("if (!document.querySelector('#passage [data-act=levels]')) "
+        self.page.evaluate("if (!document.querySelector('#tLevels')) "
                            "document.querySelector('.row .pick').click()")
-        self.page.click('#passage [data-act="levels"]')
+        self.page.wait_for_selector("#tLevels")
+        if self.page.get_attribute("#tLevels", "aria-expanded") != "true":
+            self.page.click("#tLevels")
         self.page.wait_for_selector("#quickLevels .gain")
 
     def shown(self, strip):
         return self.page.evaluate("""s => Array.from(document.querySelectorAll(s), row => [
             Array.from(row.querySelectorAll('[role=slider]'), el => el.getAttribute('aria-valuetext')),
-            Array.from(row.querySelectorAll('[aria-pressed]:not(.params)'), el => el.textContent + el.getAttribute('aria-pressed'))
+            Array.from(row.querySelectorAll('[aria-pressed]:not(.params)'), el => el.hidden ? '' : el.textContent + el.getAttribute('aria-pressed'))
               .sort()])""", strip)
 
     def test_both_mixers_show_the_same(self):
@@ -392,7 +394,21 @@ class MixerPageTests(unittest.TestCase):
         self.page.wait_for_function("app.state.tracks[1].solo")
         self.page.click("#tabMix")
         self.page.wait_for_selector(".ch-strip")
+        # Few controls or all of them: one choice counts for both.
+        for every in (False, True):
+            if every:
+                self.page.click("#tabMix")
+                self.page.click(".more-controls")
+            self.same(every)
+        self.page.evaluate("localStorage.removeItem('stagerig_full')")
+        # Another phone changes a switch while Levels is open.
+        server.rig.perform({"type": "setParam", "track": 1, "param": "mute", "value": True})
+        self.addCleanup(server.rig.perform, {"type": "setParam", "track": 1, "param": "mute", "value": False})
+        self.page.wait_for_selector(".lv:nth-child(2) [aria-pressed=true]:has-text('Mute')", timeout=3000)
+
+    def same(self, every):
         full = self.shown(".ch-strip")
+        self.assertEqual(len(full[1][0]) > 1, every)
         self.levels()
         small = self.shown(".lv")
         self.assertEqual(len(small), len(full))
@@ -400,11 +416,7 @@ class MixerPageTests(unittest.TestCase):
             self.assertEqual(sorted(one[0]), sorted(other[0]))
             self.assertEqual(one[1], other[1])  # Arm, Mute and Solo
         self.assertIn("-12.0 dB", small[1][0])
-        self.assertIn("Solotrue", small[1][1])
-        # Another phone changes a switch while Levels is open.
-        server.rig.perform({"type": "setParam", "track": 1, "param": "mute", "value": True})
-        self.addCleanup(server.rig.perform, {"type": "setParam", "track": 1, "param": "mute", "value": False})
-        self.page.wait_for_selector(".lv:nth-child(2) [aria-pressed=true]:has-text('Mute')", timeout=3000)
+        self.assertIn("Solotrue", small[1][1])  # A solo always shows.
 
     def hold(self, selector):
         """A finger goes down on a slider and moves a little past its current value."""
