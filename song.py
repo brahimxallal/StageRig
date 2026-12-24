@@ -52,7 +52,7 @@ WHY = {
     "beat": ("No beat found. Choose another version.", ""),
     "audio": ("This recording can't be read. Choose another version.", ""),
     "space": ("Free at least %d MB on the PC, then tap Try again.", "space"),
-    "memory": ("The PC is short of memory. Close other programs, then tap Try again.", "retry"),
+    "memory": ("The PC is short of memory. Close other programs, then tap Try again. What is done is kept.", "retry"),
     "twice": ("This song stopped the download tools twice. Choose another version, or tap Try again.", "retry"),
     "gone": ("The recording is missing on this PC.", "retry"),
     "changed": ("The recording was changed on this PC.", "retry"),
@@ -63,7 +63,7 @@ STUDIO_WHY = {
     "offline": "No internet on the PC. Try again when it is back.",
     "slow": "The download stopped. Try again, it goes on where it stopped.",
     "space": "Free at least %d MB on the PC, then try again.",
-    "memory": "The PC is short of memory. Close other programs, then try again.",
+    "memory": "The PC is short of memory. Close other programs, then try again. What is done is kept.",
     "damaged": "A download was damaged. Try again.",
     "start": "The download tools don't start on this PC. Restart the PC, then try again.",
 }

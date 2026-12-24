@@ -156,12 +156,16 @@ def memory():
 
 
 def memory_tight(was):
-    """True while the PC is short of memory. The way back needs more room, so it doesn't flicker."""
+    """True while the PC is short of memory. The way back needs more room, so it doesn't flicker.
+
+    A high share in use counts only when little is left: at 90 percent a PC with 32 GB still has 3 GB, and the
+    separation would fit.
+    """
     now = memory()
     if now is None:
         return False
     used, left = now
-    return used >= 85 or left < 1000 if was else used >= 90 or left < 700
+    return left < 1000 or used >= 85 and left < 2000 if was else left < 700 or used >= 90 and left < 1500
 
 
 @contextmanager
