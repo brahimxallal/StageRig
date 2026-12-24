@@ -29,6 +29,8 @@ button,a,select { display:inline-flex; align-items:center; justify-content:cente
 button:hover,a:hover,summary:hover { text-decoration:underline; text-underline-offset:4px }
 button:active { transform:scale(.98) }
 button:focus-visible,a:focus-visible,summary:focus-visible,select:focus-visible { outline:3px solid #4ba3fb; outline-offset:2px }
+.pair button:focus-visible,.pair summary:focus-visible,.pair select:focus-visible { outline-color:#141517 }  /* Blue is too faint on the light side. */
+@media (prefers-reduced-motion:reduce) { button:active { transform:none } }
 .primary { background:#f5b700; color:#111214; border-color:#f5b700 }
 .roles { display:flex }
 .roles button { flex:1; border-color:#908f89 }

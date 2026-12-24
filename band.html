@@ -37,7 +37,7 @@ button:focus-visible { outline:3px solid currentColor; outline-offset:-4px }
 <body>
 <div id="bandChart" hidden></div>
 <div id="cues">
-  <header><span>Third Hand band view</span><span id="time"></span><button id="toggle" type="button" aria-pressed="true">Beat on</button></header>
+  <header><span>Third Hand band view</span><span id="time"></span><button id="toggle" type="button">Beat on</button></header>
   <div id="dots" aria-hidden="true"></div>
   <main><p id="status" role="status">Connecting…</p><h1 id="now">Waiting for Live</h1><div id="notes"></div></main>
   <footer><span>Up next</span><strong id="next">–</strong></footer>
@@ -67,7 +67,6 @@ el('toggle').hidden = matchMedia('(prefers-reduced-motion: reduce)').matches;
 el('toggle').onclick = function() {
   pulse = !pulse;
   this.textContent = pulse ? 'Beat on' : 'Beat off';
-  this.setAttribute('aria-pressed', String(pulse));
 };
 // Plain http pages may only keep the screen on after a tap.
 keepAwake(true);

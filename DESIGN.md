@@ -20,11 +20,14 @@ zero decorative gradients, and zero all-caps micro-label spam.
 
 ## Spatial Rhythm & Ergonomics
 - Strict 4px spacing scale (`4, 8, 12, 16, 20, 24`).
-- Full-bleed viewport (`100dvh`) split by 1px hairlines. Every interactive target >= 40px, real `<button>`
+- Full-bleed viewport (`100dvh`) split by 1px hairlines. Every interactive target >= 44px, real `<button>`
   or `role="slider"` semantics, visible `:focus-visible` ring, and `prefers-reduced-motion` support.
 ## Song pages
 - Three tabs: Stage, Mixer, Songs. What isn't needed for playing is in the menu beside the song field. `song.css` uses the tokens of the page that loads it and brings no colours of its own.
 - The current chord keeps one size and one place for the whole song, set by its widest chord. State changes never move it.
 - One row at the bottom: Options, Play and Record. The next song joins it only when there is something to tap.
+- While anything plays, counts in or records, Stop is on every tab. Panic is always in the top row.
+- The timeline is the one way to choose a part. The chart page keeps My view and More, and the rest is under More.
+- One status line names the one thing to fix. It is hidden while all is well.
 - One line per song and one button: Play, Stop, Get or Try again. While a song downloads, its line shows the step, the percent and a thin bar, and only those change.
 - The band page reads the song only: its own instrument and capo, never the keyboards' transpose.
