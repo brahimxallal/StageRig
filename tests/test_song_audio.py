@@ -24,6 +24,7 @@ sys.path[:0] = [str(ROOT / "scripts"), str(ROOT)]
 NUMPY = importlib.util.find_spec("numpy")
 if NUMPY:
     import numpy as np
+    import studio_audio
     import studio_daemon
     import song_audio
     from song_audio import FPS, RATE, decide, frames_of, harmony, hear, listen, measure, render, tuning_of
@@ -672,6 +673,98 @@ class Parts(unittest.TestCase):
             self.assertLessEqual(abs(Mix(stems, ("drums", "bass", "other", "vocals", "guitar", "keys"))[:] - data).max(), 4)
             self.assertEqual([p.name for p in Path(folder).iterdir()], ["stems.npy"])
         self.assertEqual(steps[0], 0)
+
+    def test_an_interrupted_separation_goes_on_from_the_finished_parts(self):
+        class Network:
+            def __init__(self, fail_at=0):
+                self.runs, self.fail_at = 0, fail_at
+
+            def run(self, _, feed):
+                self.runs += 1
+                if self.runs == self.fail_at:
+                    raise Trouble("memory")
+                mix = feed["mix"]
+                return [mix[:, None] * np.linspace(0.05, 0.3, 6, dtype="f")[None, :, None, None]]
+
+        data = np.random.default_rng(5).integers(-20000, 20000, (1_100_000, 2)).astype("<i2")
+        with tempfile.TemporaryDirectory() as folder:
+            whole = Network()
+            separate(data, Path(folder) / "whole.npy", whole)
+            path = Path(folder) / "stems.npy"
+            with self.assertRaises(Trouble):
+                separate(data, path, Network(fail_at=3))
+            self.assertFalse(path.exists())
+            again, steps = Network(), []
+            separate(data, path, again, steps.append)
+            self.assertEqual(again.runs, whole.runs - 2)
+            self.assertGreater(steps[0], 0)  # The bar starts where the work stopped.
+            self.assertTrue(np.array_equal(np.load(path), np.load(Path(folder) / "whole.npy")))
+            self.assertEqual(sorted(p.name for p in Path(folder).iterdir()), ["stems.npy", "whole.npy"])
+            # What is left of another recording is not used.
+            path.unlink()
+            with self.assertRaises(Trouble):
+                separate(data, path, Network(fail_at=3))
+            fresh = Network()
+            separate(data[:900_000], path, fresh)
+            self.assertEqual(np.load(path).shape, (6, 900_000, 2))
+            self.assertEqual(fresh.runs, 4)
+
+    def test_a_new_recording_drops_the_parts_of_the_old_one(self):
+        worker = studio_daemon.Worker(io.StringIO())
+        with tempfile.TemporaryDirectory() as folder:
+            for name in ("stems.npy.part", "stems.npy.done", "beat-3.npy"):
+                (Path(folder) / name).write_bytes(b"old")
+            with self.assertRaises(Trouble):  # Not an address it knows, so nothing is fetched.
+                worker.recording(None, "file:x", Path(folder), None)
+            self.assertEqual(list(Path(folder).iterdir()), [])
+
+    def test_no_memory_is_called_no_memory(self):
+        self.assertEqual(studio_daemon.reason(MemoryError()), "memory")
+
+        class Options:
+            terminate = False
+
+        class Session:
+            def run(self, *_):
+                raise RuntimeError("Failed to allocate memory for requested buffer of size 123456")
+
+        def build(*key):
+            raise RuntimeError("bad allocation")
+
+        with patch.dict(sys.modules, onnxruntime=type("ort", (), {"RunOptions": Options})):
+            for make in (lambda *key: Session(), build):
+                with patch("studio_audio.session_for", make), self.assertRaises(Trouble) as caught:
+                    Networks("cpu")("x").run(None, {})
+                self.assertEqual(caught.exception.code, "memory")
+
+    def test_the_separator_gets_no_memory_arena(self):
+        """The arena keeps what a run needed, also while the separation waits for Live."""
+        made = {}
+
+        class Options:
+            enable_cpu_mem_arena = True
+
+        class Session:
+            def __init__(self, path, options, providers):
+                made[Path(path).name] = options.enable_cpu_mem_arena
+
+            def disable_fallback(self):
+                pass
+
+        ort = type("ort", (), {"SessionOptions": Options, "InferenceSession": Session,
+                               "ExecutionMode": type("m", (), {"ORT_SEQUENTIAL": 0})})
+        with patch.dict(sys.modules, onnxruntime=ort):
+            for name in ("logmel.onnx", "htdemucs_6s_fp16weights.onnx"):
+                studio_audio.session_for(name, False)
+        self.assertEqual(made, {"logmel.onnx": True, "htdemucs_6s_fp16weights.onnx": False})
+
+    def test_only_one_copy_of_a_network_is_loaded(self):
+        networks = Networks()
+        with patch("studio_audio.session_for", lambda *key: object()):
+            networks.load("x")
+            networks.gentle = True
+            networks.load("x")
+        self.assertEqual(list(networks._loaded), [("x", False, 1)])
 
     def test_a_stopped_network_starts_again(self):
         class Options:

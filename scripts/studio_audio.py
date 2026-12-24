@@ -4,11 +4,13 @@ python studio_audio.py probe    does DirectML start on this graphics card
 python studio_audio.py check    is everything there that a song needs
 """
 
+import io
 import os
 from pathlib import Path
 import subprocess
 import sys
 import threading
+import zipfile
 
 # The embedded Python knows neither folder. They come last, so nothing in them can hide a real package.
 sys.path += [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent)]
@@ -32,6 +34,13 @@ class Trouble(Exception):
         self.code = code
 
 
+def _no_memory(error):
+    """ONNX Runtime has no error of its own for this, only words."""
+    words = str(error).lower()
+    return isinstance(error, MemoryError) or any(
+        w in words for w in ("failed to allocate", "bad allocation", "bad_alloc", "out of memory", "not enough memory"))
+
+
 def session_for(name, gpu, threads=2):
     import onnxruntime as ort
 
@@ -39,6 +48,9 @@ def session_for(name, gpu, threads=2):
     options.intra_op_num_threads = threads
     options.inter_op_num_threads = 1
     options.enable_mem_pattern = False
+    # The arena keeps everything a run needed, also while the separation waits for Live. Without it the separator
+    # holds less between two parts, and each part takes as long.
+    options.enable_cpu_mem_arena = name != SEPARATOR
     options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
     providers = ["DmlExecutionProvider"] * gpu + ["CPUExecutionProvider"]
     session = ort.InferenceSession(str(TOOLS / name), options, providers=providers)
@@ -46,6 +58,10 @@ def session_for(name, gpu, threads=2):
     if gpu and session.get_providers()[0] != "DmlExecutionProvider":
         raise RuntimeError("DirectML unavailable")
     return session
+
+
+def _why(error, gpu):
+    return "gpu" if gpu else "memory" if _no_memory(error) else "failed"
 
 
 class Networks:
@@ -61,10 +77,12 @@ class Networks:
         key = name, gpu, 1 if self.gentle else self.threads
         with self._lock:
             if key not in self._loaded:
+                for other in [k for k in self._loaded if k[0] == name]:
+                    del self._loaded[other]  # Two copies of the separator would not fit.
                 try:
                     self._loaded[key] = session_for(*key)
-                except Exception:
-                    raise Trouble("gpu" if gpu else "failed") from None
+                except Exception as error:
+                    raise Trouble(_why(error, gpu)) from None
             return self._loaded[key], gpu
 
     def __call__(self, name, wait=lambda: None):
@@ -96,38 +114,66 @@ class _Network:
             session, gpu = self.networks.load(self.name)
             try:
                 return session.run(outputs, feed, options)
-            except Exception:
+            except Exception as error:
                 if not options.terminate:
-                    raise Trouble("gpu" if gpu else "failed") from None
+                    raise Trouble(_why(error, gpu)) from None
             finally:
                 self.networks._run = None
 
 
 def separate(data, path, network, step=lambda percent: None):
-    """Write the six instruments of a recording to `path` as (6, samples, 2). Memory doesn't grow with the song."""
-    part = path.with_name(path.name + ".part")
+    """Write the six instruments of a recording to `path` as (6, samples, 2). Memory doesn't grow with the song.
+
+    The file is written, not mapped, so what is finished doesn't stay in this process's memory. A separation that
+    was ended goes on with the first part that is missing.
+    """
+    part, done = path.with_name(path.name + ".part"), path.with_name(path.name + ".done")
+    length, stride = len(data), SIZE - OVERLAP
+    head = io.BytesIO()
+    np.lib.format.write_array_header_1_0(head, {"descr": "<i2", "fortran_order": False, "shape": (6, length, 2)})
+    head = head.getvalue()
+    mark = np.array([length, int(np.abs(data[::1000].astype(np.int32)).sum())])
+    begin, tail = 0, None
     try:
-        stems = np.lib.format.open_memmap(part, mode="w+", dtype="<i2", shape=(6, len(data), 2))
-        fade = np.linspace(0, 1, OVERLAP, dtype="f")
-        tail = None
-        for start in range(0, len(data), SIZE - OVERLAP):
-            step(100 * start / len(data))
-            frames = data[start : start + SIZE]
-            block = np.zeros((1, 2, SIZE), "f")
-            block[0, :, : len(frames)] = frames.T / 32768
-            sound = network.run(["stems"], {"mix": block})[0][0]
-            if tail is not None:
-                sound[:, :, :OVERLAP] = sound[:, :, :OVERLAP] * fade + tail * (1 - fade)
-            end = min(start + SIZE, len(data))
-            stems[:, start:end] = _short(sound[:, :, : end - start] * 32767).transpose(0, 2, 1)
-            if end == len(data):
-                break
-            tail = sound[:, :, SIZE - OVERLAP :].copy()
-        stems.flush()
-        del stems  # Windows can't rename a file that is still mapped.
-        part.replace(path)
+        with np.load(done, allow_pickle=False) as note:
+            if np.array_equal(note["mark"], mark) and part.stat().st_size == len(head) + 24 * length:
+                begin, tail = int(note["next"]), note["tail"]
+    except (OSError, ValueError, KeyError, zipfile.BadZipFile):
+        pass
+    fade = np.linspace(0, 1, OVERLAP, dtype="f")
+    try:
+        with open(part, "r+b" if begin else "wb") as file:
+            if not begin:
+                done.unlink(missing_ok=True)
+                file.write(head)
+                file.truncate(len(head) + 24 * length)
+            for start in range(begin, length, stride):
+                step(100 * start / length)
+                frames = data[start : start + SIZE]
+                block = np.zeros((1, 2, SIZE), "f")
+                block[0, :, : len(frames)] = frames.T / 32768
+                sound = network.run(["stems"], {"mix": block})[0][0]
+                if tail is not None:
+                    sound[:, :, :OVERLAP] = sound[:, :, :OVERLAP] * fade + tail * (1 - fade)
+                end = min(start + SIZE, length)
+                for row in range(6):
+                    file.seek(len(head) + 4 * (row * length + start))
+                    file.write(_short(sound[row, :, : end - start] * 32767).T.tobytes())
+                if end == length:
+                    break
+                tail = sound[:, :, SIZE - OVERLAP :].copy()
+                file.flush()  # The note must not be ahead of the sound.
+                with open(done.with_name(done.name + ".new"), "wb") as note:
+                    np.savez(note, mark=mark, next=start + stride, tail=tail)
+                os.replace(note.name, done)
+    except OSError:  # A full disk. What is there would only keep it full.
+        for left in (part, done):
+            left.unlink(missing_ok=True)
+        raise
     finally:
-        part.unlink(missing_ok=True)
+        done.with_name(done.name + ".new").unlink(missing_ok=True)
+    part.replace(path)
+    done.unlink(missing_ok=True)
 
 
 def _short(x):

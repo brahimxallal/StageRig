@@ -107,6 +107,8 @@ def reason(error):
     for e in seen:
         if isinstance(e, Trouble):
             return e.code
+    if any(isinstance(e, MemoryError) for e in seen):
+        return "memory"
     if any(isinstance(e, OSError) and e.errno == errno.ENOSPC for e in seen):
         return "space"
     if any("not a bot" in str(e) for e in seen):  # The site refuses this PC for now, not this recording.
@@ -283,7 +285,7 @@ class Worker:
         except (OSError, ValueError, KeyError, TypeError):
             pass
         data = None  # Windows can't replace a file that is still mapped.
-        for old in folder.glob("*.npy"):  # Parts of another recording.
+        for old in [*folder.glob("*.npy"), *folder.glob("stems.npy.*")]:  # Parts of another recording.
             old.unlink()
         if not re.fullmatch(r"yt:[\w-]{11}", source):
             raise Trouble("failed")
