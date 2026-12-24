@@ -353,6 +353,15 @@ class FollowTests(unittest.TestCase):
         live.live.run(1)
         self.assertLess(live.live.reads, 1500)
 
+    def test_a_big_set_with_every_return_still_fits_its_packets(self):
+        returns = ["%s-Return %d" % (chr(65 + n), n) for n in range(12)]
+        live = self.set(*["Synthesizer number %d" % n for n in range(60)], returns=returns)
+        live.run(2)  # sendto() checks that every packet stays below 8 KB.
+        rows = self.channels(live)
+        self.assertEqual(len(rows), 60 + 12 + 1)
+        self.assertIn("send_l", rows["Synthesizer number 59"])
+        self.assertTrue(live.rig.picture.complete)
+
     def test_a_long_random_walk(self):
         """The set changes, phones tap, packets get lost. In the end both sides agree, and every tap hit its target."""
         for seed in range(12):

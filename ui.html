@@ -260,6 +260,7 @@
   /* Keep the same dB scale across channels, including strips without sends or buttons. */
   .channels:not(:has(.send-pair)) { --send-height:0px }
   .channels:has(.send-pair):not(:has(.h-bar:nth-child(2))) { --send-height:40px }
+  .channels:has(.h-bar:nth-child(3)) { --send-height:128px }
   .ch-strip .ch-name { grid-area:name }
   .ch-strip .ch-bus { grid-area:bus }
   .ch-strip .send-pair { grid-area:sends }
@@ -274,7 +275,11 @@
   .ch-strip .send-pair { max-height:100%; overflow-y:auto; overscroll-behavior:contain }
   .send-pair:has(.h-bar:nth-child(3)) .h-bar { touch-action:pan-y }
   /* Levels in the song chart: the same channels and controls, one below the other. */
-  #quickLevels { max-height:min(46vh,340px) }
+  #quickLevels { max-height:34vh }
+  @media(max-height:480px) and (min-width:520px) { #quickLevels { max-height:46vh } }
+  /* The chart has its own button styles. A switch that is on must still look on. */
+  #quickLevels .ch-btn.mute-on { background:var(--accent); border-color:var(--accent); color:var(--accent-ink) }
+  #quickLevels .ch-btn.arm-on { background:var(--kill); border-color:var(--kill); color:var(--kill-ink) }
   .lv { display:grid; grid-template-columns:minmax(0,1fr) auto; align-content:start; gap:4px; min-width:0 }
   .lv .gain[aria-disabled=true] { opacity:.55 }
   .lv .lv-none { align-self:center; padding:0 10px; font-size:13px }
@@ -312,7 +317,7 @@
   }
   .v-cap::after { content: ""; position: absolute; left: 6px; right: 6px; top: 50%; height: 2px; margin-top: -1px; background: var(--ink-1); }
   .ch-db { font-size: 12px; font-weight: 600; color: var(--ink-2); }
-  .ch-actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-1); width: 100%; }
+  .ch-actions { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: var(--sp-1); width: 100%; }
   .ch-btn {
     height: 32px; border: 1px solid var(--hairline); background: var(--surface);
     color: var(--ink-2); font-size: 11px; font-weight: 700; cursor: pointer;
@@ -492,7 +497,7 @@
   .pane-head { height:auto; min-height:48px; gap:8px; padding:4px 12px }
   .pane-title { overflow-wrap:anywhere; min-width:0; flex:1 }
   .pane-action { flex-shrink:0 }
-  .ch-strip { min-width:136px; min-height:412px }
+  .ch-strip { min-width:144px; min-height:412px }
   .channels { overflow:auto }
   .h-bar { padding:6px }
   .part-name { padding-right:32px; overflow-wrap:anywhere }
@@ -634,11 +639,13 @@
     .pad { padding:8px 10px; min-height:82px }
     .pad-name { font-size:19px; margin:4px 0 0 }
     /* A short screen has no height for a tall fader, so its buttons move beside it. */
-    .ch-strip { display:grid; grid-template-columns:52px minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) 40px 40px; grid-template-areas:"name name" "fader sends" "fader acts" "db params"; min-width:168px; max-width:260px; min-height:0; align-items:center; padding:8px }
+    .ch-strip { display:grid; grid-template-columns:60px minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) 40px 40px; grid-template-areas:"name name" "fader sends" "fader acts" "db params"; min-width:212px; max-width:260px; min-height:0; align-items:center; padding:8px }
     .ch-strip .ch-bus { display:none }
     .ch-strip .send-pair { align-self:end }
     .ch-strip .v-fader { padding:10px 0 }
-    .ch-strip .ch-db { font-size:11px; text-align:center }
+    .ch-strip .ch-db { font-size:11px; text-align:center; white-space:nowrap }
+    .h-bar-top .num { white-space:nowrap }
+    .ch-strip[data-role=backing] .ch-name::before { content:"Backing / "; color:var(--accent) }
   }
   @media(max-height:480px) {
     /* One line, so that pads stay in sight above the take bar. */
@@ -836,8 +843,8 @@ function levelText(param, v) {
     }
     return (low + (high - low) * Math.max(0, at - i)).toFixed(1).replace(/^-(?=0\.0$)/, '') + ' dB';
   }
+  if (!volume) return Math.round(v * 100) + ' %';
   if (v <= 0) return '-inf dB';
-  if (!volume) return String(Math.round(v * 100));
   // Without the table only the straight part of Live's fader is known: 0.85 is 0 dB and 1 is 6 dB.
   return v < 0.4 ? 'Below -18 dB' : (40 * v - 34).toFixed(1) + ' dB';
 }
@@ -1093,11 +1100,13 @@ function renderPerform(ws) {
 var CONTROLS = /^(volume|mute|solo|send_.)$/;
 // A track keeps its identity when it moves or gets a new name. Its index belongs to whatever sits there now.
 function chId(t) { return t.identity || t.index; }
-function mixerTracks() {
+// With an id only that channel is put together, because every slider asks for its own after each change.
+function mixerTracks(id) {
   var instruments = app.state.tracks || [], rows = app.state.mix_tracks;
-  if (!rows) return instruments.map(function(t) { return Object.assign({pad:true}, t); });
+  var wanted = function(t) { return id === undefined || chId(t) === id; };
+  if (!rows) return instruments.filter(wanted).map(function(t) { return Object.assign({pad:true}, t); });
   var labels = {audio:'Audio', backing:'Backing', group:'Group', main:'Main output', return:'Return'};
-  return rows.map(function(row) {
+  return rows.filter(wanted).map(function(row) {
     var pad = instruments.find(function(t) { return t.index === row.index; }), own = {};
     // A pad has every field. Of the controls, only those of the mixer channel exist in Live.
     Object.keys(pad || {}).forEach(function(k) { if (!CONTROLS.test(k)) own[k] = pad[k]; });
@@ -1105,10 +1114,7 @@ function mixerTracks() {
       bus:pad ? pad.bus : labels[row.role] || 'Instrument', pad:!!pad});
   });
 }
-function findTrack(id) {
-  var tracks = mixerTracks();
-  for (var i = 0; i < tracks.length; i++) if (chId(tracks[i]) === id) return tracks[i];
-}
+function findTrack(id) { return mixerTracks(id)[0]; }
 function levelIntent(t, param, value) {
   var now = findTrack(chId(t)) || t;  // It may have moved since the slider was drawn.
   return {type:'setParam', track:now.index, identity:t.identity, param:param, value:value};
@@ -1399,7 +1405,8 @@ function renderMixer(ws) {
           if (now) perform({ type: 'selectPatch', track: now.index, expectedName: now.raw_name, exclusive: !app.layerMode });
         });
         acts.appendChild(bArm);
-      } else if (t.solo !== undefined) acts.appendChild(channelButton(t, 'solo', 'Solo', 'arm-on'));
+      }
+      if (t.solo !== undefined) acts.appendChild(channelButton(t, 'solo', 'Solo', 'arm-on'));
       if (t.mute !== undefined) acts.appendChild(channelButton(t, 'mute', 'Mute', 'mute-on'));
       if (acts.childNodes.length) ch.appendChild(acts);
 

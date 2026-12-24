@@ -326,7 +326,7 @@ class PageLogicTests(unittest.TestCase):
         self.assertEqual(out[.4025][0], "-17.9 dB")  # Between two entries of the table.
         self.assertEqual([out[v][1] for v in (0, .2, .55, .7, .85, 1)],
                          ["-inf dB", "Below -18 dB", "-12.0 dB", "-6.0 dB", "0.0 dB", "6.0 dB"])
-        self.assertEqual(out[.55][2], "55")
+        self.assertEqual(out[.55][2], "55 %")
 
 
 def browser():
@@ -398,6 +398,7 @@ class MixerPageTests(unittest.TestCase):
         self.assertEqual(len(small), len(full))
         for one, other in zip(small, full):
             self.assertEqual(sorted(one[0]), sorted(other[0]))
+            self.assertEqual(one[1], other[1])  # Mute and Solo
         self.assertIn("-12.0 dB", small[1][0])
         self.assertIn("Solotrue", small[1][1])
         # Another phone changes a switch while Levels is open.
