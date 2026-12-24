@@ -99,7 +99,7 @@ def used_memory():
 
     class Counters(ctypes.Structure):
         _fields_ = [("size", ctypes.c_uint32), ("faults", ctypes.c_uint32)] + [
-            (name, ctypes.c_size_t) for name in ("peak", "now", "a", "b", "c", "d", "file", "peak_file", "own")]
+            (name, ctypes.c_size_t) for name in ("peak", "now", "a", "b", "c", "d", "file", "peak_file")]
 
     value = Counters(size=ctypes.sizeof(Counters))
     kernel = ctypes.windll.kernel32
