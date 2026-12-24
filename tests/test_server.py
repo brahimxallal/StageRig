@@ -3,11 +3,15 @@
 import http.client
 import json
 import os
+import random
 import re
 import select
+import shutil
 import socket
+import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -245,6 +249,202 @@ class SendTests(unittest.TestCase):
                 rig.send_sock.sendto.side_effect = [ConnectionResetError()] * failures + [None]
                 rig.send_osc("/live/test")
                 self.assertEqual(rig.send_sock.sendto.call_count, attempts)
+
+
+def page_function(name):
+    """The source of one function of ui.html, to run it alone."""
+    source = (ROOT / "ui.html").read_text(encoding="utf-8")
+    return re.search(r"^function %s\(.*?^\}$" % name, source, re.M | re.S).group(0)
+
+
+def random_state(dice):
+    """The parts of a state that patches treat in their own way: tracks, mixer channels and the rest."""
+    def rows(indices, fields):
+        return [dict({k: dice.choice((0, .5, 1, "a", True)) for k in fields if dice.random() < .97}, index=i)
+                for i in indices]
+    pads = dice.sample(range(5), dice.choice((0, 3, 3, 5)))
+    channels = dice.sample(range(-3, 5), dice.choice((0, 4, 4, 6)))
+    return {"run": "r", "version": dice.randrange(9), "connected": dice.random() < .9, "tempo": dice.choice((120, 121)),
+            "tracks": rows(sorted(pads), ("volume", "mute", "name")),
+            "mix_tracks": rows(channels, ("volume", "solo", "send_c", "identity"))}
+
+
+@unittest.skipUnless(shutil.which("node"), "needs Node.js")
+class PageLogicTests(unittest.TestCase):
+    def run_js(self, code, value):
+        done = subprocess.run(["node", "-e", code], input=json.dumps(value), capture_output=True,
+                              text=True, encoding="utf-8", check=True)
+        return json.loads(done.stdout)
+
+    def test_the_page_applies_patches_as_the_server_makes_them(self):
+        dice = random.Random(3)
+        state, steps = random_state(dice), []
+        for _ in range(400):
+            new = json.loads(json.dumps(state))
+            if dice.random() < .2:
+                new = random_state(dice)
+            else:
+                for row in dice.sample(new["tracks"] + new["mix_tracks"], min(2, len(new["tracks"]))):
+                    for key in row:
+                        if key != "index" and dice.random() < .6:
+                            row[key] = dice.choice((0, .25, .75, "b", False))
+                new["tempo"] = dice.choice((120, 121))
+            changed, tracks = server.state_patch(state, new)
+            new["version"] = state["version"] + 1
+            steps.append((state, {"run": "r", "base": state["version"], "version": new["version"],
+                                  "set": changed, "tracks": tracks}, new))
+            state = new
+        code = """var app = {}, out;
+            function resync() { throw new Error('resync'); }
+            function applyIncomingState(next) { out = next; }
+            %s
+            var steps = JSON.parse(require('fs').readFileSync(0));
+            console.log(JSON.stringify(steps.map(function(s) { app.state = s[0]; applyPatch(s[1]); return out; })));
+        """ % page_function("applyPatch")
+        for number, (got, (_, patched, want)) in enumerate(zip(self.run_js(code, steps), steps)):
+            self.assertEqual(got, want, (number, patched))
+
+    def test_a_fader_reads_like_the_one_in_live(self):
+        """With Live's table, and without it: the old path only knows the straight part of the fader."""
+        def live(v):
+            return None if v <= 0 else round(40 * v - 34 if v >= .4 else -18 - 150 * (.4 - v), 1)
+        table = [live(n / 100) for n in range(101)]
+        code = """var app = {state:{}};
+            %s
+            var input = JSON.parse(require('fs').readFileSync(0));
+            console.log(JSON.stringify(input[1].map(function(v) {
+              app.state = {scale: {volume: input[0], send: input[0]}};
+              var exact = levelText('volume', v);
+              app.state = {};
+              return [exact, levelText('volume', v), levelText('send_a', v)];
+            })));
+        """ % page_function("levelText")
+        values = [0, .005, .2, .4, .4025, .55, .7, .85, .8501, 1]
+        out = dict(zip(values, self.run_js(code, [table, values])))
+        self.assertEqual([out[v][0] for v in (0, .2, .55, .7, .85, .8501, 1)],
+                         ["-inf dB", "-48.0 dB", "-12.0 dB", "-6.0 dB", "0.0 dB", "0.0 dB", "6.0 dB"])
+        self.assertEqual(out[.4025][0], "-17.9 dB")  # Between two entries of the table.
+        self.assertEqual([out[v][1] for v in (0, .2, .55, .7, .85, 1)],
+                         ["-inf dB", "Below -18 dB", "-12.0 dB", "-6.0 dB", "0.0 dB", "6.0 dB"])
+        self.assertEqual(out[.55][2], "55 %")
+
+
+def browser():
+    """The browser of tests/ui_check.py, where this machine has it."""
+    try:
+        import playwright.sync_api  # noqa: F401
+    except ImportError:
+        return None
+    path = os.environ.get("STAGERIG_BROWSER", "")
+    return path if os.path.isfile(path) else None
+
+
+@unittest.skipUnless(browser(), "needs Playwright and STAGERIG_BROWSER")
+class MixerPageTests(unittest.TestCase):
+    """The Mixer tab and Levels in the song chart, in a real page on the demo."""
+
+    @classmethod
+    def setUpClass(cls):
+        from playwright.sync_api import sync_playwright
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = probe.getsockname()[1]
+        cls.demo = patch.object(server, "DEMO", True)  # No MIDI or OSC ports, and no rig file.
+        cls.demo.start()
+        cls.addClassCleanup(cls.demo.stop)
+        threading.Thread(target=server.run_server, args=(port,), daemon=True).start()
+        for _ in range(100):
+            if server.http_srv:
+                break
+            time.sleep(.05)
+        cls.addClassCleanup(server.http_srv.shutdown)
+        playwright = sync_playwright().start()
+        cls.addClassCleanup(playwright.stop)
+        chromium = playwright.chromium.launch(executable_path=browser())
+        cls.addClassCleanup(chromium.close)
+        cls.page = chromium.new_page(viewport={"width": 390, "height": 844})
+        cls.base = f"http://127.0.0.1:{port}/"
+
+    def setUp(self):
+        self.page.goto(self.base)
+        self.page.wait_for_selector(".pad")
+        self.page.wait_for_function("app.sseOk")
+
+    def levels(self):
+        """A song chart with Levels open."""
+        self.page.click("#tabSong")
+        self.page.wait_for_selector("#songInput")
+        self.page.evaluate("if (!document.querySelector('#passage [data-act=levels]')) "
+                           "document.querySelector('.row .pick').click()")
+        self.page.click('#passage [data-act="levels"]')
+        self.page.wait_for_selector("#quickLevels .gain")
+
+    def shown(self, strip):
+        return self.page.evaluate("""s => Array.from(document.querySelectorAll(s), row => [
+            Array.from(row.querySelectorAll('[role=slider]'), el => el.getAttribute('aria-valuetext')),
+            Array.from(row.querySelectorAll('[aria-pressed]:not(.params)'), el => el.textContent + el.getAttribute('aria-pressed'))
+              .filter(t => !t.startsWith('Arm')).sort()])""", strip)
+
+    def test_both_mixers_show_the_same(self):
+        server.rig.perform({"type": "setParam", "track": 1, "param": "volume", "value": .55})
+        server.rig.perform({"type": "setParam", "track": 1, "param": "solo", "value": True})
+        self.addCleanup(server.rig.perform, {"type": "setParam", "track": 1, "param": "solo", "value": False})
+        self.page.wait_for_function("app.state.tracks[1].solo")
+        self.page.click("#tabMix")
+        self.page.wait_for_selector(".ch-strip")
+        full = self.shown(".ch-strip")
+        self.levels()
+        small = self.shown(".lv")
+        self.assertEqual(len(small), len(full))
+        for one, other in zip(small, full):
+            self.assertEqual(sorted(one[0]), sorted(other[0]))
+            self.assertEqual(one[1], other[1])  # Mute and Solo
+        self.assertIn("-12.0 dB", small[1][0])
+        self.assertIn("Solotrue", small[1][1])
+        # Another phone changes a switch while Levels is open.
+        server.rig.perform({"type": "setParam", "track": 1, "param": "mute", "value": True})
+        self.addCleanup(server.rig.perform, {"type": "setParam", "track": 1, "param": "mute", "value": False})
+        self.page.wait_for_selector(".lv:nth-child(2) [aria-pressed=true]:has-text('Mute')", timeout=3000)
+
+    def hold(self, selector):
+        """A finger goes down on a slider and moves a little past its current value."""
+        self.page.locator(selector).scroll_into_view_if_needed()
+        box = self.page.locator(selector).bounding_box()
+        value = float(self.page.locator(selector).get_attribute("aria-valuenow"))
+        x, y = box["x"] + box["width"] * value, box["y"] + box["height"] / 2
+        self.page.mouse.move(x, y)
+        self.page.mouse.down()
+        self.page.mouse.move(x - box["width"] * .1, y)
+
+    def test_a_held_fader_survives_news_about_the_song_and_the_set(self):
+        self.levels()
+        self.hold("#quickLevels .gain >> nth=0")
+        self.page.evaluate("window.held = document.querySelector('#quickLevels .gain')")
+        # The chart is drawn again, and a track gets a new name. Neither may take the fader away.
+        self.page.evaluate("document.querySelector('[data-act=part]').click()")
+        self.addCleanup(server.rig.raw_tracks[3].__setitem__, "raw_name", server.rig.raw_tracks[3]["raw_name"])
+        server.rig.raw_tracks[3]["raw_name"] = "Renamed"
+        server.rig.raw_tracks[2]["mute"] = True
+        self.addCleanup(server.rig.raw_tracks[2].__setitem__, "mute", False)
+        server.rig._broadcast_now()
+        self.page.wait_for_function("app.state.tracks[2].mute")
+        self.page.wait_for_timeout(100)
+        self.assertTrue(self.page.evaluate("held.isConnected"))
+        self.page.wait_for_selector(".lv:nth-child(3) [aria-pressed=true]", timeout=2000)  # Others still follow.
+        self.page.mouse.up()
+        self.page.wait_for_function("app.dragging === 0", timeout=3000)
+        self.page.wait_for_selector(".lv span:text('Renamed')", timeout=3000)
+
+    def test_main_opens_with_its_button_and_locks_again(self):
+        self.page.evaluate("""app.state.mix_tracks = [{index:-1, identity:'m', role:'main', name:'Main', color:'#888',
+            volume:.85}]; app.tab = 'mix'; render()""")
+        fader = self.page.locator("[data-role=main] .v-fader")
+        self.assertEqual(fader.get_attribute("aria-disabled"), "true")
+        self.page.click(".main-lock")
+        self.page.evaluate("render()")  # News from another phone redraws the page.
+        self.assertEqual(fader.get_attribute("aria-disabled"), "false")
+        self.page.evaluate("app.mainUntil = Date.now() - 1; updateLevels()")  # Nobody touched it for a while.
+        self.page.wait_for_selector("[data-role=main] .v-fader[aria-disabled=true]", timeout=2000)
 
 
 class SourceTests(unittest.TestCase):

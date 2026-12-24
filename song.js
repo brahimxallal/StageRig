@@ -307,14 +307,17 @@ var Song = (function() {
     var wave = '<svg viewBox="0 0 384 46" preserveAspectRatio="none" aria-hidden="true"><path d="' + path +
       '" stroke="currentColor" stroke-width="' + (data && data.length ? 1.4 : 16) + '"/></svg>';
     var prev = id('sectionStrip'), scroll = prev ? prev.scrollLeft : 0;
-    box.innerHTML = '<div class="range-actions"><button data-act="part" class="range-title" id="rangeText"></button>' +
+    // Levels stays in place: a fader that leaves the page lets go of the finger without a word.
+    var levels = id('quickLevels') || Object.assign(document.createElement('div'), {id:'quickLevels', className:'quick-levels', hidden:true});
+    Array.prototype.slice.call(box.childNodes).forEach(function(n) { if (n !== levels) box.removeChild(n); });
+    if (levels.parentNode !== box) box.appendChild(levels);
+    levels.insertAdjacentHTML('beforebegin', '<div class="range-actions"><button data-act="part" class="range-title" id="rangeText"></button>' +
       '<button data-act="repeat" id="repeat" aria-label="Loop selected bars">Loop</button>' +
       '<button data-act="levels" aria-expanded="' + quick + '">Levels</button></div>' +
       '<div class="rail-wave" id="railWave">' + wave + marks + '<div class="picked-wave">' + wave + '</div>' +
       '<div class="edge from" tabindex="0" role="slider" aria-label="First bar"></div>' +
       '<div class="edge to" tabindex="0" role="slider" aria-label="Last bar"></div><i id="songNeedle"></i></div>' +
-      '<div class="sections" id="sectionStrip">' + choice('All',!part,'data-act="whole"') + sections + '</div>' +
-      '<div id="quickLevels" class="quick-levels" hidden></div>';
+      '<div class="sections" id="sectionStrip">' + choice('All',!part,'data-act="whole"') + sections + '</div>');
     id('sectionStrip').scrollLeft = scroll;
     var current = id('sectionStrip').querySelector('[aria-pressed=true]');
     if (current && part) {
@@ -376,31 +379,50 @@ var Song = (function() {
     show();
     showLevels();
   }
+  // The same channels and controls as the Mixer tab, built from the same functions.
   function showLevels() {
     var box = id('quickLevels');
     if (!box) return;
     box.hidden = !quick;
-    if (!quick) return;
-    var rows = mixerTracks().filter(function(t) { return t.role !== 'main' && t.role !== 'return'; });
-    var key = JSON.stringify(rows.map(function(t) { return [t.name,t.index,t.identity,t.role]; }));
+    if (!quick || app.dragging && box.dataset.rows) return;  // Never a new row under a finger.
+    var rows = mixerTracks();
+    var key = JSON.stringify([Boolean(app.state.scale), app.state.send_names, rows.map(function(t) {
+      return [chId(t), t.name, t.role, Object.keys(t).filter(function(k) { return CONTROLS.test(k); })];
+    })]);
     if (box.dataset.rows === key) return;
     box.dataset.rows = key;
     box.innerHTML = rows.length ? '' : '<span>No Live tracks available</span>';
     rows.forEach(function(t) {
-      var el = document.createElement('div');
-      el.tabIndex = 0;
-      el.className = 'gain';
-      el.setAttribute('role','slider');
-      el.setAttribute('aria-label',t.name + ' volume');
-      el.innerHTML = '<span>' + esc(t.role === 'backing' ? 'Backing / ' + t.name : t.name) + '</span><b></b><i></i>';
-      box.appendChild(el);
-      bindSlider(el, t.index + ' volume', 0, 1, function() {
-        var row = findTrack(t.index); return row && row.volume;
-      }, function(v) {
-        el.style.setProperty('--gain',100*v + '%');
-        el.querySelector('b').textContent = volToDb(v);
-        el.setAttribute('aria-valuetext',volToDb(v));
-      },function(v) { return levelIntent(t,'volume',v); });
+      var row = document.createElement('div'), label = t.role === 'backing' ? 'Backing / ' + t.name : t.name;
+      row.className = 'lv';
+      row.dataset.role = t.role || 'instrument';
+      box.appendChild(row);
+      function gain(param, name, parent) {
+        var el = document.createElement('div');
+        el.className = 'gain';
+        el.innerHTML = '<span>' + esc(name) + '</span><b></b><i></i>';
+        parent.appendChild(el);
+        levelSlider(el, t, param, function(v, text) {
+          el.style.setProperty('--gain',100*v + '%');
+          el.querySelector('b').textContent = text;
+        });
+        return el;
+      }
+      var fader = null;
+      if (t.volume !== undefined) fader = gain('volume', label, row);
+      else row.insertAdjacentHTML('beforeend', '<span class="lv-none">' + esc(label) + '</span>');
+      var acts = document.createElement('div');
+      acts.className = 'lv-acts';
+      if (t.role === 'main' && fader) acts.appendChild(mainLock(fader));
+      if (t.mute !== undefined) acts.appendChild(channelButton(t, 'mute', 'Mute', 'mute-on'));
+      if (t.solo !== undefined) acts.appendChild(channelButton(t, 'solo', 'Solo', 'arm-on'));
+      row.appendChild(acts);
+      var keys = sendKeys(t);
+      if (!keys.length) return;
+      var sends = document.createElement('div');
+      sends.className = 'lv-sends';
+      row.appendChild(sends);
+      keys.forEach(function(k) { gain(k, sendName(k), sends); });
     });
   }
   function preview(repeat) {

@@ -17,6 +17,8 @@ GAP = 0.03      # The shortest time between two values of one control.
 VALUES = 250    # The most values in one step.
 PART = 7800     # The most text in one part of the picture. Packets stay below 8 KB.
 QUIET = 5       # Seconds without a question from Third Hand until it counts as closed.
+SENDS = 12      # Live has no more returns than this.
+SCALE = 100     # Steps of a fader for which Live is asked what it would show.
 
 OWN = "Third Hand Pitch", "StageRig Pitch"  # The same names as in stagerig_bridge.py.
 GONE = "The Live set just changed. Try again."
@@ -59,6 +61,15 @@ class Control:
             setattr(self.thing, self.attribute, value if self.attribute == "value" else bool(value))
 
 
+def _decibels(parameter):
+    """Live's own dB texts along a mixer control as numbers, None for -inf. Only Live knows its fader curve."""
+    table = []
+    for step in range(SCALE + 1):
+        db = float(parameter.str_for_value(step / SCALE).split()[0].replace(",", "."))
+        table.append(db if db > -1000 else None)
+    return table
+
+
 class Row:
     """One track: what we know about it, and where we listen."""
 
@@ -88,6 +99,7 @@ class Follow:
         self.moved = {}         # Controls whose value Third Hand doesn't know yet, the longest waiting first.
         self.shape = None       # The picture Third Hand has, without values.
         self.returns = ()
+        self.scale = {}         # "volume" and "send": the dB texts of Live's faders.
         self.ears, self.return_ears = [], []
         self.work = None        # The picture that is being made.
         self.wanted = False     # Third Hand asked for the whole picture.
@@ -258,24 +270,35 @@ class Follow:
                 self._drop(row)
         self.rows = rows
 
-        shape = (names, [(row.group, row.facts) for row in rows])
+        for name, key in (("volume", "volume"), ("send", "send0")):
+            number = next((row.facts["c"][key] for row in rows if key in row.facts["c"]), None)
+            if name not in self.scale and number is not None:
+                try:
+                    self.scale[name] = _decibels(self.controls[number].thing)
+                except Exception:
+                    pass  # The phones then work it out themselves, and only where they are sure.
+                yield False
+
+        shape = (names, sorted(self.scale), [(row.group, row.facts) for row in rows])
         if shape == self.shape and not self.wanted:
             return
         self.wanted = False
-        parts, room = [[]], PART - len(json.dumps(names)) - 100
+        head = len(json.dumps(names)) + len(json.dumps(self.scale)) + 100
+        parts, room = [[]], PART - head
         for place, row in enumerate(rows):
             size = len(json.dumps([row.facts, row.group])) + 14 * len(row.controls) + 20  # With room for the values.
             if size > room and parts[-1]:
                 parts.append([])
-                room = PART - len(json.dumps(names)) - 100
+                room = PART - len(json.dumps(names)) - 100  # Only the first part has the scale.
             # Return/Main controls must never be mistaken for normal track indices.
             parts[-1].append((place if place < len(regular) else len(regular) - place - 1, row))
             room -= size
         self.key += 1
         for number, part in enumerate(parts, 1):
             # Values are read now, so that a later packet never has an older one.
+            extra = {"scale": self.scale} if number == 1 else {}
             self._post("/stagerig/set", key=self.key, part=number, parts=len(parts), returns=names,
-                       tracks=[self._describe(place, row) for place, row in part])
+                       tracks=[self._describe(place, row) for place, row in part], **extra)
             yield True
         self.shape = shape
 
@@ -290,11 +313,12 @@ class Follow:
         row = Row(track)
         row.changed = lambda: self._changed(row)
         self.rows.append(row)
-        self._hear(row.ears, track, "name", row.changed)
+        for what in ("name", "color"):
+            self._hear(row.ears, track, what, row.changed)
         if hasattr(track.mixer_device, "sends"):
             self._hear(row.ears, track.mixer_device, "sends", row.changed)
         if getattr(track, "has_midi_input", False):
-            for what in ("color", "devices", "input_routing_type", "input_routing_channel"):
+            for what in ("devices", "input_routing_type", "input_routing_channel"):
                 self._hear(row.ears, track, what, row.changed)
         return row
 
@@ -317,13 +341,15 @@ class Follow:
             numbers["arm"] = self._control(row, used, track, "arm")
         self._deafen(row.device_ears)
         mixer = track.mixer_device
-        if role != "private":
+        # A MIDI track without an instrument makes no sound, and Live shows no fader for it.
+        audible = getattr(track, "has_audio_output", True)
+        if role != "private" and audible:
             numbers["volume"] = self._control(row, used, mixer.volume)
         if role not in ("main", "private", "backing"):
             numbers["mute"] = self._control(row, used, track, "mute")
             numbers["solo"] = self._control(row, used, track, "solo")
-            if role != "return":
-                for place, send in enumerate(tuple(mixer.sends)[:2]):
+            if role != "return" and audible:
+                for place, send in enumerate(tuple(mixer.sends)[:SENDS]):
                     numbers["send%d" % place] = self._control(row, used, send)
         if midi:
             facts["in"] = [_text(track.input_routing_type.display_name), _text(track.input_routing_channel.display_name)]

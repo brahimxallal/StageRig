@@ -260,6 +260,7 @@
   /* Keep the same dB scale across channels, including strips without sends or buttons. */
   .channels:not(:has(.send-pair)) { --send-height:0px }
   .channels:has(.send-pair):not(:has(.h-bar:nth-child(2))) { --send-height:40px }
+  .channels:has(.h-bar:nth-child(3)) { --send-height:128px }
   .ch-strip .ch-name { grid-area:name }
   .ch-strip .ch-bus { grid-area:bus }
   .ch-strip .send-pair { grid-area:sends }
@@ -270,6 +271,22 @@
   .ch-strip[data-role=main] { background:var(--surface) }
   .ch-strip .main-lock { grid-area:acts; width:100%; min-height:40px }
   .ch-strip .v-fader[aria-disabled=true] { opacity:.55 }
+  .ch-strip .v-none { grid-area:fader; align-self:center; font-size:11px; color:var(--ink-2) }
+  .ch-strip .send-pair { max-height:100%; overflow-y:auto; overscroll-behavior:contain }
+  .send-pair:has(.h-bar:nth-child(3)) .h-bar { touch-action:pan-y }
+  /* Levels in the song chart: the same channels and controls, one below the other. */
+  #quickLevels { max-height:34vh }
+  @media(max-height:480px) and (min-width:520px) { #quickLevels { max-height:46vh } }
+  /* The chart has its own button styles. A switch that is on must still look on. */
+  #quickLevels .ch-btn.mute-on { background:var(--accent); border-color:var(--accent); color:var(--accent-ink) }
+  #quickLevels .ch-btn.arm-on { background:var(--kill); border-color:var(--kill); color:var(--kill-ink) }
+  .lv { display:grid; grid-template-columns:minmax(0,1fr) auto; align-content:start; gap:4px; min-width:0 }
+  .lv .gain[aria-disabled=true] { opacity:.55 }
+  .lv .lv-none { align-self:center; padding:0 10px; font-size:13px }
+  .lv .lv-acts { display:flex; gap:4px }
+  .lv .lv-acts .ch-btn { min-width:52px; height:auto }
+  .lv .main-lock { min-width:104px }
+  .lv .lv-sends { grid-column:1 / -1; display:grid; grid-template-columns:repeat(auto-fit,minmax(104px,1fr)); gap:4px }
   .ch-strip[data-role=backing] .ch-bus { color:var(--accent); font-weight:700 }
   .ch-color { position: absolute; top: 0; left: 0; right: 0; height: 4px; }
   .ch-name { flex-shrink: 0; font-size: 13px; font-weight: 700; text-align: center; width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: var(--sp-1); }
@@ -300,7 +317,7 @@
   }
   .v-cap::after { content: ""; position: absolute; left: 6px; right: 6px; top: 50%; height: 2px; margin-top: -1px; background: var(--ink-1); }
   .ch-db { font-size: 12px; font-weight: 600; color: var(--ink-2); }
-  .ch-actions { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-1); width: 100%; }
+  .ch-actions { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: var(--sp-1); width: 100%; }
   .ch-btn {
     height: 32px; border: 1px solid var(--hairline); background: var(--surface);
     color: var(--ink-2); font-size: 11px; font-weight: 700; cursor: pointer;
@@ -480,7 +497,7 @@
   .pane-head { height:auto; min-height:48px; gap:8px; padding:4px 12px }
   .pane-title { overflow-wrap:anywhere; min-width:0; flex:1 }
   .pane-action { flex-shrink:0 }
-  .ch-strip { min-width:136px; min-height:412px }
+  .ch-strip { min-width:144px; min-height:412px }
   .channels { overflow:auto }
   .h-bar { padding:6px }
   .part-name { padding-right:32px; overflow-wrap:anywhere }
@@ -632,11 +649,13 @@
     .pad { padding:8px 10px; min-height:82px }
     .pad-name { font-size:19px; margin:4px 0 0 }
     /* A short screen has no height for a tall fader, so its buttons move beside it. */
-    .ch-strip { display:grid; grid-template-columns:52px minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) 40px 40px; grid-template-areas:"name name" "fader sends" "fader acts" "db params"; min-width:168px; max-width:260px; min-height:0; align-items:center; padding:8px }
+    .ch-strip { display:grid; grid-template-columns:60px minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) 40px 40px; grid-template-areas:"name name" "fader sends" "fader acts" "db params"; min-width:212px; max-width:260px; min-height:0; align-items:center; padding:8px }
     .ch-strip .ch-bus { display:none }
     .ch-strip .send-pair { align-self:end }
     .ch-strip .v-fader { padding:10px 0 }
-    .ch-strip .ch-db { font-size:11px; text-align:center }
+    .ch-strip .ch-db { font-size:11px; text-align:center; white-space:nowrap }
+    .h-bar-top .num { white-space:nowrap }
+    .ch-strip[data-role=backing] .ch-name::before { content:"Backing / "; color:var(--accent) }
   }
   @media(max-height:480px) {
     /* One line, so that pads stay in sight above the take bar. */
@@ -823,11 +842,21 @@ function applyTheme(theme) {
   if (meta) meta.content = valid === 'light' ? '#E6E4DE' : '#111214';
 }
 
-function volToDb(v) {
-  if (v <= 0.001) return '-inf dB';
-  var db = v >= 0.85 ? ((v - 0.85) / 0.15) * 6.0 : 20 * (Math.log(v / 0.85) / Math.LN10) * 1.45;
-  var clamped = Math.max(-60, Math.min(6, db));
-  return (clamped >= 0 ? '+' : '') + clamped.toFixed(1) + ' dB';
+// What Live would show for a fader position, from the table its script sends. The position is Live's own value.
+function levelText(param, v) {
+  var volume = param === 'volume', table = app.state.scale && app.state.scale[volume ? 'volume' : 'send'];
+  if (table) {
+    var at = v * (table.length - 1), i = Math.floor(at + 1e-6), low = table[i], high = table[Math.min(i + 1, table.length - 1)];
+    if (low === null) {
+      if (high === null || at - i < 1e-3) return '-inf dB';
+      low = high;
+    }
+    return (low + (high - low) * Math.max(0, at - i)).toFixed(1).replace(/^-(?=0\.0$)/, '') + ' dB';
+  }
+  if (!volume) return Math.round(v * 100) + ' %';
+  if (v <= 0) return '-inf dB';
+  // Without the table only the straight part of Live's fader is known: 0.85 is 0 dB and 1 is 6 dB.
+  return v < 0.4 ? 'Below -18 dB' : (40 * v - 34).toFixed(1) + ' dB';
 }
 
 function escAttr(s) {
@@ -1077,29 +1106,104 @@ function renderPerform(ws) {
   } else ws.appendChild(stripRow);
 }
 
-function mixerTracks() {
+// Both mixers, the Mixer tab and Levels in the song chart, are built from the functions below.
+var CONTROLS = /^(volume|mute|solo|send_.)$/;
+// A track keeps its identity when it moves or gets a new name. Its index belongs to whatever sits there now.
+function chId(t) { return t.identity || t.index; }
+// With an id only that channel is put together, because every slider asks for its own after each change.
+function mixerTracks(id) {
   var instruments = app.state.tracks || [], rows = app.state.mix_tracks;
-  if (!rows) return instruments;
+  var wanted = function(t) { return id === undefined || chId(t) === id; };
+  if (!rows) return instruments.filter(wanted).map(function(t) { return Object.assign({pad:true}, t); });
   var labels = {audio:'Audio', backing:'Backing', group:'Group', main:'Main output', return:'Return'};
-  return rows.map(function(row) {
-    var pad = instruments.find(function(t) { return t.index === row.index; });
-    return Object.assign({}, pad || {}, row, {raw_name:row.name, name:pad ? pad.name : row.name,
+  return rows.filter(wanted).map(function(row) {
+    var pad = instruments.find(function(t) { return t.index === row.index; }), own = {};
+    // A pad has every field. Of the controls, only those of the mixer channel exist in Live.
+    Object.keys(pad || {}).forEach(function(k) { if (!CONTROLS.test(k)) own[k] = pad[k]; });
+    return Object.assign(own, row, {raw_name:row.name, name:pad ? pad.name : row.name, color:pad ? pad.color : row.color,
       bus:pad ? pad.bus : labels[row.role] || 'Instrument', pad:!!pad});
   });
 }
+function findTrack(id) { return mixerTracks(id)[0]; }
 function levelIntent(t, param, value) {
-  return {type:'setParam', track:t.index, identity:t.identity, param:param, value:value};
+  var now = findTrack(chId(t)) || t;  // It may have moved since the slider was drawn.
+  return {type:'setParam', track:now.index, identity:t.identity, param:param, value:value};
 }
-function findTrack(index) {
-  var tracks = mixerTracks();
-  for (var i = 0; i < tracks.length; i++) if (tracks[i].index === index) return tracks[i];
+function sendKeys(t) {
+  return Object.keys(t).filter(function(k) { return k.indexOf('send_') === 0; }).sort();
 }
+function sendName(key) {
+  return (app.state.send_names || [])[key.charCodeAt(5) - 97] || key.charAt(5).toUpperCase();
+}
+function levelSlider(el, t, param, draw, vertical) {
+  var id = chId(t);
+  el.setAttribute('role','slider');
+  el.setAttribute('tabindex','0');
+  el.setAttribute('aria-label', t.name + (param === 'volume' ? ' volume' : ' send ' + sendName(param)));
+  bindSlider(el, id + ' ' + param, 0, 1,
+    function() { var now = findTrack(id); return now && now[param]; },
+    function(v) { var text = levelText(param, v); el.setAttribute('aria-valuetext', text); draw(v, text); },
+    function(v) { if (t.role === 'main') keepMainOpen(); return levelIntent(t, param, v); },
+    vertical);
+}
+// Mute or Solo. It shows what Live has and changes that, also if another phone just did.
+function channelButton(t, param, label, on) {
+  var id = chId(t), button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'ch-btn';
+  button.textContent = label;
+  button.setAttribute('data-live', '');
+  button.sync = function() {
+    var now = findTrack(id);
+    if (!now) return;
+    button.classList.toggle(on, Boolean(now[param]));
+    button.setAttribute('aria-pressed', String(Boolean(now[param])));
+  };
+  bindTap(button, function() {
+    var now = findTrack(id);
+    if (now) { haptic(10); perform(levelIntent(t, param, !now[param])); }
+  });
+  button.sync();
+  return button;
+}
+
+// Main changes what everybody hears. It opens with its own button and locks again when it is left alone.
+var MAIN_OPEN = 10000;
+function mainOpen() { return Date.now() < (app.mainUntil || 0); }
+function keepMainOpen() {
+  app.mainUntil = Date.now() + MAIN_OPEN;
+  clearTimeout(app.mainTimer);
+  app.mainTimer = setTimeout(updateLevels, MAIN_OPEN + 50);
+}
+function mainLock(fader) {
+  var lock = document.createElement('button');
+  lock.type = 'button';
+  lock.className = 'ch-btn main-lock';
+  lock.setAttribute('data-live', '');
+  lock.sync = function() {
+    var open = mainOpen();
+    if (!open && app.dragging && !fader.inert && lock.textContent) return;  // Never under a finger.
+    fader.inert = !open;
+    fader.style.pointerEvents = open ? '' : 'none';
+    fader.setAttribute('aria-disabled', String(!open));
+    lock.textContent = open ? 'Lock Main' : 'Unlock Main';
+  };
+  lock.onclick = function() {
+    haptic(10);
+    if (mainOpen()) app.mainUntil = 0;
+    else keepMainOpen();
+    lock.sync();
+  };
+  lock.sync();
+  return lock;
+}
+
 // Draws what changed in Live without redrawing the page, so a level never costs a tap.
 function updateLevels() {
   if (app.levelFrame) return;
   app.levelFrame = requestAnimationFrame(function() {
     app.levelFrame = 0;
-    var sliders = $('workspace').querySelectorAll('[role=slider]');
+    var sliders = $('workspace').querySelectorAll('[role=slider],[data-live]');
     for (var i = 0; i < sliders.length; i++) if (sliders[i].sync) sliders[i].sync();
   });
 }
@@ -1165,12 +1269,13 @@ function bindSlider(el, key, min, max, read, draw, intent, vertical) {
     var step = span/100;
     if (['ArrowUp','ArrowRight','ArrowLeft','ArrowDown','Home','End'].indexOf(e.key)<0) return;
     e.preventDefault();
+    if (read() === undefined || el.getAttribute('aria-disabled') === 'true') return;
     el.sync();
     apply(e.key === 'Home' ? min : e.key === 'End' ? max : shown + (/Up|Right/.test(e.key) ? step : -step));
     settle();
   };
   function move(e) {
-    if (active !== e.pointerId) return;
+    if (active !== e.pointerId || read() === undefined) return;  // Its track may be gone.
     var r = el.getBoundingClientRect();
     var ratio = vertical ? 1 - (e.clientY-r.top-12)/Math.max(1,r.height-24) : (e.clientX-r.left)/Math.max(1,r.width);
     var value = min + ratio * span;
@@ -1184,7 +1289,7 @@ function bindSlider(el, key, min, max, read, draw, intent, vertical) {
     app.moves[key].held = true;
   }
   el.onpointerdown = function(e) {
-    if (active !== null || e.button !== 0) return;
+    if (active !== null || e.button !== 0 || el.getAttribute('aria-disabled') === 'true') return;
     active = e.pointerId;
     caught = false;
     prior = NaN;
@@ -1216,14 +1321,13 @@ function renderMixer(ws) {
   }
 
   // Only the Parameters button opens the panel. Another Live set closes it.
-  var foundFocus = app.panel && tracks.filter(function(t) { return t.index === app.panel.index && t.raw_name === app.panel.name; })[0];
+  var foundFocus = app.panel && tracks.filter(function(t) { return chId(t) === app.panel.id; })[0];
   if (!foundFocus) app.panel = null;
 
   var layout = document.createElement('div');
   layout.className = 'mixer-layout' + (foundFocus ? ' open' : '');
   var channels = document.createElement('div');
   channels.className = 'channels';
-  var sendSlots = app.state.send_slots || { 0: true, 1: true };
 
   for (var ti = 0; ti < tracks.length; ti++) {
     (function(t) {
@@ -1236,53 +1340,34 @@ function renderMixer(ws) {
         '<span class="ch-name">' + escAttr(t.name) + '</span>' +
         '<span class="ch-bus">' + escAttr(t.bus) + '</span>';
 
-      var sendDefs = [], sendNames = app.state.send_names || [];
-      if (sendSlots[0] !== false && sendSlots['0'] !== false) sendDefs.push([sendNames[0] || 'A', 'send_a']);
-      if (sendSlots[1] !== false && sendSlots['1'] !== false) sendDefs.push([sendNames[1] || 'B', 'send_b']);
-
-      sendDefs = sendDefs.filter(function(d) { return t[d[1]] !== undefined; });
+      var sendDefs = sendKeys(t);
       if (sendDefs.length) {
         var sends = document.createElement('div');
         sends.className = 'send-pair';
-        for (var si = 0; si < sendDefs.length; si++) {
-          (function(label, key) {
-            var hb = document.createElement('div');
-            hb.className = 'h-bar';
-            hb.setAttribute('role', 'slider');
-            hb.setAttribute('tabindex', '0');
-            hb.setAttribute('aria-label', t.name + ' send ' + label);
-
-            var top = document.createElement('div');
-            top.className = 'h-bar-top';
-            var valSpan = document.createElement('span');
-            valSpan.className = 'num';
-            top.innerHTML = '<span>' + escAttr(label) + '</span>';
-            top.appendChild(valSpan);
-
-            var trk = document.createElement('div');
-            trk.className = 'h-bar-track';
-            var fill = document.createElement('div');
-            fill.className = 'h-bar-fill';
-            trk.appendChild(fill);
-            hb.appendChild(top);
-            hb.appendChild(trk);
-
-            bindSlider(hb, t.index + ' ' + key, 0, 1,
-              function() { var now = findTrack(t.index); return now && (now[key] || 0); },
-              function(v) { fill.style.width = (v * 100) + '%'; valSpan.textContent = Math.round(v * 100); },
-              function(v) { return levelIntent(t, key, v); }
-            );
-            sends.appendChild(hb);
-          })(sendDefs[si][0], sendDefs[si][1]);
-        }
+        sendDefs.forEach(function(key) {
+          var hb = document.createElement('div');
+          hb.className = 'h-bar';
+          var top = document.createElement('div');
+          top.className = 'h-bar-top';
+          var valSpan = document.createElement('span');
+          valSpan.className = 'num';
+          top.innerHTML = '<span>' + escAttr(sendName(key)) + '</span>';
+          top.appendChild(valSpan);
+          var trk = document.createElement('div');
+          trk.className = 'h-bar-track';
+          var fill = document.createElement('div');
+          fill.className = 'h-bar-fill';
+          trk.appendChild(fill);
+          hb.appendChild(top);
+          hb.appendChild(trk);
+          levelSlider(hb, t, key, function(v, text) { fill.style.width = (v * 100) + '%'; valSpan.textContent = text; });
+          sends.appendChild(hb);
+        });
         ch.appendChild(sends);
       }
 
       var vf = document.createElement('div');
       vf.className = 'v-fader';
-      vf.setAttribute('role', 'slider');
-      vf.setAttribute('tabindex', '0');
-      vf.setAttribute('aria-label', t.name + ' volume');
 
       var vtrk = document.createElement('div');
       vtrk.className = 'v-track';
@@ -1301,60 +1386,39 @@ function renderMixer(ws) {
       var dbEl = document.createElement('span');
       dbEl.className = 'ch-db num';
 
-      bindSlider(vf, t.index + ' volume', 0, 1,
-        function() { var now = findTrack(t.index); return now && now.volume; },
-        function(v) {
+      if (t.volume === undefined) {  // A MIDI track without an instrument has no fader in Live.
+        vf.className = 'v-none';
+        vf.textContent = 'No sound';
+      } else {
+        levelSlider(vf, t, 'volume', function(v, text) {
           vfill.style.height = (v * 100) + '%';
           vcap.style.bottom = (v * 100) + '%';
-          dbEl.textContent = volToDb(v);
-        },
-        function(v) { return levelIntent(t, 'volume', v); },
-        true
-      );
-      if (t.role === 'main') {
-        var lock = document.createElement('button');
-        lock.type = 'button';
-        lock.className = 'ch-btn main-lock';
-        function protect(locked) {
-          vf.inert = locked;
-          vf.style.pointerEvents = locked ? 'none' : '';
-          vf.setAttribute('aria-disabled', String(locked));
-          lock.textContent = locked ? 'Unlock Main' : 'Lock Main';
-        }
-        protect(true);
-        lock.onclick = function() { protect(vf.getAttribute('aria-disabled') !== 'true'); };
-        ch.appendChild(lock);
+          dbEl.textContent = text;
+        }, true);
+        if (t.role === 'main') ch.appendChild(mainLock(vf));
       }
       ch.appendChild(vf);
       ch.appendChild(dbEl);
 
       var acts = document.createElement('div');
       acts.className = 'ch-actions';
-      var bArm = document.createElement('button');
-      bArm.type = 'button';
-      bArm.className = 'ch-btn' + (t.arm ? ' arm-on' : '');
-      bArm.textContent = 'Arm';
-      bindTap(bArm, function() { haptic(10); perform({ type: 'selectPatch', track: t.index, exclusive: !app.layerMode }); });
-
-      var bMute = document.createElement('button');
-      bMute.type = 'button';
-      bMute.className = 'ch-btn' + (t.mute ? ' mute-on' : '');
-      bMute.textContent = 'Mute';
-      bindTap(bMute, function() { haptic(10); perform(levelIntent(t, 'mute', !t.mute)); });
-      if (t.role !== 'main' && t.role !== 'backing') {
-        if (t.pad !== false) acts.appendChild(bArm);
-        else {
-          var solo = document.createElement('button');
-          solo.type = 'button';
-          solo.className = 'ch-btn' + (t.solo ? ' arm-on' : '');
-          solo.textContent = 'Solo';
-          solo.setAttribute('aria-pressed',String(t.solo));
-          bindTap(solo, function() { perform(levelIntent(t, 'solo', !t.solo)); });
-          acts.appendChild(solo);
-        }
-        acts.appendChild(bMute);
-        ch.appendChild(acts);
+      if (t.pad) {
+        var bArm = document.createElement('button');
+        bArm.type = 'button';
+        bArm.className = 'ch-btn' + (t.arm ? ' arm-on' : '');
+        bArm.textContent = 'Arm';
+        bArm.setAttribute('data-live', '');
+        bArm.sync = function() { var now = findTrack(chId(t)); if (now) bArm.classList.toggle('arm-on', Boolean(now.arm)); };
+        bindTap(bArm, function() {
+          haptic(10);
+          var now = findTrack(chId(t));
+          if (now) perform({ type: 'selectPatch', track: now.index, expectedName: now.raw_name, exclusive: !app.layerMode });
+        });
+        acts.appendChild(bArm);
       }
+      if (t.solo !== undefined) acts.appendChild(channelButton(t, 'solo', 'Solo', 'arm-on'));
+      if (t.mute !== undefined) acts.appendChild(channelButton(t, 'mute', 'Mute', 'mute-on'));
+      if (acts.childNodes.length) ch.appendChild(acts);
 
       var bMac = document.createElement('button');
       bMac.type = 'button';
@@ -1365,13 +1429,13 @@ function renderMixer(ws) {
       bindTap(bMac, function() {
         haptic(10);
         if (t === foundFocus) { app.panel = null; return render(); }
-        app.panel = { index: t.index, name: t.raw_name };
+        app.panel = { id: chId(t) };
         if (t.primary_device !== null && typeof t.primary_device !== 'undefined') {
           perform({ type: 'fetchMacros', track: t.index, device: t.primary_device });
         }
         render();
       });
-      if (t.pad !== false) ch.appendChild(bMac);
+      if (t.pad) ch.appendChild(bMac);
       channels.appendChild(ch);
     })(tracks[ti]);
   }
@@ -1422,6 +1486,7 @@ function renderMixer(ws) {
         cell.setAttribute('role', 'slider');
         cell.setAttribute('tabindex', '0');
         cell.setAttribute('aria-label', m.name);
+        var id = chId(foundFocus);
         var row = document.createElement('div');
         row.className = 'macro-row';
         var nm = document.createElement('span');
@@ -1440,9 +1505,9 @@ function renderMixer(ws) {
         cell.appendChild(row);
         cell.appendChild(trk);
 
-        bindSlider(cell, foundFocus.index + ' ' + m.device + ' ' + m.param, m.min, m.max,
+        bindSlider(cell, id + ' ' + m.device + ' ' + m.param, m.min, m.max,
           function() {
-            var now = findTrack(foundFocus.index);
+            var now = findTrack(id);
             var found = now && now.macros.filter(function(x) { return x.device === m.device && x.param === m.param; })[0];
             return found && found.value;
           },
@@ -1451,7 +1516,10 @@ function renderMixer(ws) {
             fill.style.width = p + '%';
             vl.textContent = m.max > 1.5 ? Math.round(v) : Math.round(p) + '%';
           },
-          function(v) { return { type: 'setDeviceParam', track: foundFocus.index, device: m.device, param: m.param, value: v }; }
+          function(v) {
+            var now = findTrack(id) || foundFocus;
+            return { type: 'setDeviceParam', track: now.index, identity: foundFocus.identity, device: m.device, param: m.param, value: v };
+          }
         );
         mg.appendChild(cell);
       })(macros[mi]);
@@ -2543,6 +2611,7 @@ function render() {
   app.redraw = app.dragging > 0;
   if (app.redraw) return;
   var ws = document.getElementById('workspace');
+  if (app.renderedTab !== app.tab) app.mainUntil = 0;  // Main is locked again on the next visit.
   if (app.tab === 'song' && $('songForm')) { Song.levels(); updateLevels(); return updateTake(); }  // Keeps what is typed.
   var old = ws.querySelectorAll('.buses,.channels,.macro-grid,.cue-list,.scene-strip,.song-list,.part-grid');
   var offsets = Array.prototype.map.call(old,function(n){return [n.scrollLeft,n.scrollTop];});
@@ -2660,21 +2729,27 @@ function draw() {
     app.stale = false;
     var tracks = app.state.tracks || [];
     var mix = app.state.mix_tracks || [];
+    var isLevel = function(k) { return k === 'volume' || k.indexOf('send_') === 0; };
     var levels = JSON.stringify(tracks.concat(mix).map(function(t) {
-      return [t.volume, t.send_a, t.send_b, (t.macros || []).map(function(m) { return m.value; })];
+      return [Object.keys(t).filter(isLevel).map(function(k) { return t[k]; }),
+        (t.macros || []).map(function(m) { return m.value; })];
     }));
+    var flat = function(t) {
+      var copy = Object.assign({}, t);
+      Object.keys(copy).filter(isLevel).forEach(function(k) { copy[k] = 0; });
+      return copy;
+    };
     // Everything except the position, which changes all the time, and the levels.
     var layout = JSON.stringify(Object.assign({}, app.state, {
       song_time: 0, count_in: 0, tempo: 0, is_playing: 0, run: 0, version: 0, clap_id: 0,
-      mix_tracks: mix.map(function(t) { return Object.assign({}, t, {volume:0, send_a:0, send_b:0}); }),
+      mix_tracks: mix.map(flat),
       tracks: tracks.map(function(t) {
-        return Object.assign({}, t, {volume: 0, send_a: 0, send_b: 0,
-          macros: (t.macros || []).map(function(m) { return Object.assign({}, m, {value: 0}); })});
+        return Object.assign(flat(t), {macros: (t.macros || []).map(function(m) { return Object.assign({}, m, {value: 0}); })});
       })
     }));
     if (layout !== app.viewSignature) {
-      // A new screen must never replace a pad, input or slider under the finger.
-      if (app.dragging) app.redraw = true;
+      // A new screen must never replace a pad, input or slider under the finger. The other controls still follow.
+      if (app.dragging) { app.redraw = true; updateLevels(); }
       else {
         app.viewSignature = layout;
         app.levelSignature = levels;
@@ -2762,6 +2837,7 @@ $('noticeOk').onclick = function() { app.noticeRead = app.state.recovered; showN
 function linkLost() {
   app.linkDown = true;
   app.sseOk = false;
+  app.mainUntil = 0;
   app.state.connected = false;
   app.queued = null;
   app.viewSignature = null;
