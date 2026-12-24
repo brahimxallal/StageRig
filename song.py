@@ -7,6 +7,9 @@ nothing here waits, reads the disk or talks to a process, because a tap on a pad
 
 from collections import OrderedDict, deque
 from contextlib import suppress
+from functools import lru_cache
+import math
+import wave
 import json
 import os
 from pathlib import Path
@@ -30,7 +33,8 @@ TAPS = ("grab", "play", "others", "load", "cancel", "retry", "full_mix", "activa
         "stop_work")
 PC_TAPS = ("online", "repair", "stop", "recheck_gpu", "free_space", "reveal", "remove")
 # Where each step of a new song ends on its one bar, from 0 to 100. The steps before it end where it begins.
-BAR = {"finding": (0, 8), "downloading": (8, 40), "separating": (40, 60), "beat": (40, 85), "bars": (85, 100)}
+BAR = {"finding": (0, 8), "downloading": (8, 40), "separating": (40, 60), "decoding": (40, 43),
+       "beat": (43, 80), "bars": (80, 85), "rendering": (85, 90), "chords": (90, 96), "sections": (96, 99)}
 
 # Why a song can't be prepared: what the player reads, and the second way that the page offers.
 WHY = {
@@ -64,6 +68,23 @@ STUDIO_WHY = {
     "start": "The download tools don't start on this PC. Restart the PC, then try again.",
 }
 GETTING = "Getting the download tools"
+
+
+@lru_cache(maxsize=32)
+def waveform(path, mtime_ns):
+    """Sample a fixed amount of an exported WAV, independent of chart analysis and song length."""
+    with wave.open(str(path), "rb") as audio:
+        frames = audio.getnframes()
+        if audio.getsampwidth() != 2 or audio.getnchannels() != 2 or frames < 512:
+            return []
+        width = min(frames // 512, 1024)
+        peaks = []
+        for i in range(512):
+            audio.setpos(i * frames // 512)
+            samples = memoryview(audio.readframes(width)).cast("h")
+            peaks.append(max(max(samples, default=0), -min(samples, default=0)))
+        scale = max(1, max(peaks))
+        return [round(255 * math.sqrt(v / scale)) for v in peaks]
 
 
 class Ask:
@@ -104,6 +125,7 @@ class Job:
         self.kind, self.ask, self.stop = kind, ask, threading.Event()
         self.keys = {ask.key} if ask else set()
         self.phase, self.percent, self.falls, self.told = "", None, 0, 0.0
+        self.phase_start, self.elapsed = None, {}
         self.__dict__.update(more)
 
 
@@ -399,7 +421,17 @@ class Songs:
         made = self._entry(version).get("made") or {}
         with self.lock:
             self._ends[version] = page["end"]
-        return dict(page, mute=list(made.get("mute", [])), factor=made.get("factor", 1.0))
+        last, timing = getattr(self, "_last_timing", (None, None))
+        return dict(page, mute=list(made.get("mute", [])), factor=made.get("factor", 1.0),
+                    **({"timing": timing} if last == version else {}))
+
+    def envelope(self, rendition):
+        # Runs on the HTTP request thread, never under rig.lock or on a tap.
+        path = self.file(rendition, "wav")
+        if path:
+            with suppress(OSError, EOFError, wave.Error, ValueError, TypeError):
+                return waveform(path, path.stat().st_mtime_ns)
+        return []
 
     def file(self, rendition, kind):
         self._open()
@@ -1531,6 +1563,10 @@ class Songs:
         """From the process, many times a second. The phones hear of a new phase at once, of percent 4 times a second."""
         with self.lock:
             now, fresh = self.clock(), phase != job.phase
+            if fresh:
+                if job.phase_start is not None:
+                    job.elapsed[job.phase] = job.elapsed.get(job.phase, 0) + now - job.phase_start
+                job.phase_start = now
             job.phase, job.percent = phase, percent
             ask = self._serves(job)
             if ask:
@@ -1779,6 +1815,7 @@ class Songs:
         part = self.library.temp()
         try:
             answer = self._call(job, "prepare", source=ask.source, want=ask.wish, known=known, folder=str(folder), out=str(part))
+            self._progress(job, "saving")
             answer["recording"]["source"] = ask.source
             version = self.library.add(answer, part, ask.wish, ask.text if ask.typed and "://" not in ask.text else "",
                                        name=ask.name or (None if "://" in ask.text else (ask.title, ask.artist)))
@@ -1795,6 +1832,7 @@ class Songs:
             for one in (ask, self.ask):
                 if one and one.key in job.keys:
                     one.note = "This song has no steady tempo. The chart follows the recording."
+        self._last_timing = (version, {k: round(v, 1) for k, v in job.elapsed.items()})
         self._made += 1
         self._done(job, version)
         if self.studio.unsettled:

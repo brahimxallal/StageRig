@@ -127,10 +127,47 @@ def _strongest(rows, level, downs):
     return float(downs[np.argmax(best)])
 
 
-def _studied(rows, downs, level, start, end):
+def phrase_landing(notes, start, end):
+    """A brief change of articulation and contour can be quieter than the backing."""
+    attacks = []
+    for at, pitch, velocity, duration in sorted(notes):
+        if attacks and at - attacks[-1][0] <= TOGETHER:
+            continue  # A simultaneous chord is one attack.
+        attacks.append((at, pitch, velocity, duration))
+    if len(attacks) < 8:
+        return None
+    a = np.asarray(attacks, float)
+    t = a[:, 0]
+    gaps = np.diff(t)
+    # Compare each six-attack figure with the preceding four seconds.
+    best, landing = 0., None
+    for i in np.flatnonzero((t >= start) & (t <= end)):
+        if i < 7 or t[i] - t[i - 5] > 1.3:
+            continue
+        before = max(0, int(np.searchsorted(t, t[i - 5] - 4)))
+        if before >= i - 6:
+            continue
+        prior = np.median(gaps[before:i - 5])
+        speed = prior / max(.04, (t[i] - t[i - 5]) / 5)
+        if speed < 1.5:
+            continue
+        figure = a[i - 5:i + 1]
+        if len(set(figure[:, 1])) < 4:
+            continue
+        rest = i == len(gaps) or gaps[i] > prior * .8
+        held = a[i, 3] > 1.6 * np.median(figure[:-1, 3])
+        if not (rest or held):
+            continue
+        score = min(speed, 4) + .4 * held + .3 * rest + (a[i, 2] - np.mean(figure[:, 2])) / 127
+        if score > best:
+            best, landing = score, float(t[i])
+    return landing
+
+
+def _studied(rows, downs, level, start, end, notes=()):
     soon = downs[(downs >= start + 1) & (downs <= start + 3.5)]
-    notes = rows[(rows[:, 0] >= start + 1) & (rows[:, 0] <= start + 3)]
-    first = soon[0] if len(soon) else notes[np.argmax(notes[:, 1]), 0] if len(notes) else start + 2.5
+    opening = rows[(rows[:, 0] >= start + 1) & (rows[:, 0] <= start + 3)]
+    first = soon[0] if len(soon) else opening[np.argmax(opening[:, 1]), 0] if len(opening) else start + 2.5
     if first + 2 > end:  # Too short for more than one slow move.
         return [(end - BACK, 1 + OPENING / 2), (end, 1)]
     out, step, marks = [(first, 1 + OPENING)], 1, []
@@ -143,6 +180,12 @@ def _studied(rows, downs, level, start, end):
     if len(some):
         top = _strongest(rows, level, some)
         marks = sorted([m for m in marks if abs(m - top) >= REST - BACK] + [top])
+    # Keep the strongest downbeat. Replace only a routine move near a distinct run.
+    landing = phrase_landing(notes, first + REST, end - 3)
+    if landing is not None and (top is None or abs(landing - top) >= REST + BACK):
+        marks = sorted([m for m in marks if abs(m - landing) >= REST + BACK] + [landing])
+    else:
+        landing = None
     calm, loud = np.percentile(level, [20, 95])
     begin = first
     for mark in [*marks, end]:
@@ -152,7 +195,9 @@ def _studied(rows, downs, level, start, end):
         # From close up it gets slowly wide again. Otherwise it comes slowly closer, the more the louder the phrase is.
         louder = np.clip((level[int(begin / HOP):int(mark / HOP)].mean() - calm) / max(loud - calm, 1), 0, 1)
         deep = 0 if begin in (first, top) else min(.05 + .07 * louder, .015 * long)
-        if mark == top:
+        if mark == landing:
+            out += [(mark - GO, 1 + min(deep, .06)), (mark, 1.14), (mark + BACK, 1)]
+        elif mark == top:
             out += [(mark - GO, 1 + deep), (mark, 1 + CLOSEST)]
         elif deep:
             out += [(mark - BACK, 1 + deep), (mark, 1)]
@@ -237,7 +282,7 @@ def plans(sound, rate, notes=(), bars=(), range_=None):
         light = 0 if style == "studied" else min(.5, max(.2, first - start))
         ways = [[]]
         if style == "studied":
-            ways = [_studied(rows, downs, level, start, end)]
+            ways = [_studied(rows, downs, level, start, end, notes)]
         elif style == "downbeats":  # Two mixes that move at the same places are only one.
             some = [_by_chance(downs, start, end - fade, np.random.default_rng(seed)) for seed in range(8 * MIXES)]
             ways = list({tuple(second for second, _ in way): way for way in some[::-1]}.values())[::-1][:MIXES]

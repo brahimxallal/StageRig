@@ -83,6 +83,7 @@ class Follow:
         self.count = 0          # Packets sent so far. Third Hand sees from it when one got lost.
         self.key = 0            # Pictures sent so far.
         self.rows = []          # In the order of the set.
+        self.role = lambda track: ""
         self.controls = {}      # Number: Control
         self.moved = {}         # Controls whose value Third Hand doesn't know yet, the longest waiting first.
         self.shape = None       # The picture Third Hand has, without values.
@@ -129,7 +130,7 @@ class Follow:
 
     def _status(self, song, args):
         self.asked = time.perf_counter()
-        return (1, self.instance, self.count, self.listening, self.runs, self.longest)
+        return (1, self.instance, self.count, self.listening, self.runs, self.longest, 1)
 
     def _ask(self, song, args):
         self.wanted = True
@@ -233,16 +234,22 @@ class Follow:
         names = [_text(track.name) for track in returns]
 
         rows, near = [], 0
-        for track in tuple(song.tracks):
+        main = getattr(song, "master_track", None)
+        if main is not None and not hasattr(main.mixer_device, "volume"):
+            main = None  # Some bridges provide tempo only. Keep the regular channels.
+        regular = tuple(song.tracks)
+        tracks = regular + returns + ((main,) if main is not None else ())
+        for index, track in enumerate(tracks):
+            role = self.role(track) if index < len(regular) else "main" if track == main else "return"
             # Our row is mostly the one after the row we found last.
             row = next((r for r in self.rows[near:] + self.rows[:near] if r.track == track), None)
             if row is None:
                 row = self._add(track)
             else:
                 near = self.rows.index(row) + 1
-            if whole or row.stale:
-                self._read(row)
-            group = track.group_track
+            if whole or row.stale or row.facts.get("role") != role:
+                self._read(row, role)
+            group = getattr(track, "group_track", None)
             row.group = "" if group == None else _text(group.name)  # noqa: E711  Deleted groups equal None too.
             rows.append(row)
             yield False
@@ -261,7 +268,8 @@ class Follow:
             if size > room and parts[-1]:
                 parts.append([])
                 room = PART - len(json.dumps(names)) - 100
-            parts[-1].append((place, row))
+            # Return/Main controls must never be mistaken for normal track indices.
+            parts[-1].append((place if place < len(regular) else len(regular) - place - 1, row))
             room -= size
         self.key += 1
         for number, part in enumerate(parts, 1):
@@ -283,10 +291,11 @@ class Follow:
         row.changed = lambda: self._changed(row)
         self.rows.append(row)
         self._hear(row.ears, track, "name", row.changed)
-        if track.has_midi_input:
+        if hasattr(track.mixer_device, "sends"):
+            self._hear(row.ears, track.mixer_device, "sends", row.changed)
+        if getattr(track, "has_midi_input", False):
             for what in ("color", "devices", "input_routing_type", "input_routing_channel"):
                 self._hear(row.ears, track, what, row.changed)
-            self._hear(row.ears, track.mixer_device, "sends", row.changed)
         return row
 
     def _drop(self, row):
@@ -295,24 +304,28 @@ class Follow:
         for control in row.controls:
             self._forget(control)
 
-    def _read(self, row):
-        """Read a track again. Tracks that take no MIDI matter only for their name, and for a take."""
+    def _read(self, row, role):
+        """Only instrument tracks need device and input routing details."""
         row.stale = False
         track = row.track
         used = []
         numbers = {}
-        facts = {"name": _text(track.name), "midi": int(bool(track.has_midi_input)), "c": numbers}
-        if track.can_be_armed:
+        midi = not role and track.has_midi_input
+        facts = {"name": _text(getattr(track, "name", "Main")), "midi": int(bool(midi)), "c": numbers, "role": role,
+                 "color": int(getattr(track, "color", 0))}
+        if not role and track.can_be_armed:
             numbers["arm"] = self._control(row, used, track, "arm")
         self._deafen(row.device_ears)
-        if facts["midi"]:
-            mixer = track.mixer_device
+        mixer = track.mixer_device
+        if role != "private":
             numbers["volume"] = self._control(row, used, mixer.volume)
+        if role not in ("main", "private", "backing"):
             numbers["mute"] = self._control(row, used, track, "mute")
             numbers["solo"] = self._control(row, used, track, "solo")
-            for place, send in enumerate(tuple(mixer.sends)[:2]):
-                numbers["send%d" % place] = self._control(row, used, send)
-            facts["color"] = int(track.color)
+            if role != "return":
+                for place, send in enumerate(tuple(mixer.sends)[:2]):
+                    numbers["send%d" % place] = self._control(row, used, send)
+        if midi:
             facts["in"] = [_text(track.input_routing_type.display_name), _text(track.input_routing_channel.display_name)]
             try:
                 facts.update(self._read_devices(row, used))

@@ -8,11 +8,11 @@ import time
 
 try:  # Inside Live these files are a package.
     from .stagerig_follow import Follow
-    from .stagerig_take import Take, add_audio
+    from .stagerig_take import OURS, Take, add_audio
     from .stagerig_songs import Songs, music_folder
 except ImportError:
     from stagerig_follow import Follow
-    from stagerig_take import Take, add_audio
+    from stagerig_take import OURS, Take, add_audio
     from stagerig_songs import Songs, music_folder
 
 
@@ -256,6 +256,15 @@ def attach(manager):
         return
     voice = Voice()
     take, follow = Take(manager, voice.say), Follow(manager, voice.say)
+
+    def role(track):
+        if track.name in OURS or track == take.sound.track:
+            return "private"
+        if take.owns(track):
+            return "backing" if songs.active and songs.active[0] == track and not track.mute else "private"
+        return "group" if getattr(track, "is_foldable", False) else ""
+
+    follow.role = role
     parts = (take, follow)
     try:
         songs = Songs(manager, voice.say, take)

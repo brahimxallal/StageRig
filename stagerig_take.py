@@ -5,6 +5,7 @@ changes a moment after the call. So everything is a chain of jobs, generators th
 """
 
 import json
+import math
 import time
 import zlib
 
@@ -90,6 +91,7 @@ class Take:
         self.manager, self.say = manager, say
         self.state, self.message = "idle", ""
         self.tape = Tape(0, 0.0)
+        self.rehearsal = None
         self.sound = Sound(self._song)
         self.song_file = lambda: ""
         self.owns = lambda track: False
@@ -117,8 +119,11 @@ class Take:
 
     def step(self):
         try:
+            if self.rehearsal:
+                self._check_range()
             self._go_on()
         except Exception as error:
+            self._release_range()
             self._fail(str(error) if isinstance(error, ValueError) else WENT_WRONG)
         try:
             self._read_clips()
@@ -128,6 +133,7 @@ class Take:
 
     def close(self):
         """Live drops the script. Change nothing in Live."""
+        self._release_range()
         self.jobs = []
         self.reading = self.due = None
         self._deafen()
@@ -157,6 +163,8 @@ class Take:
                 tape = Tape(number, first.start, first.planned, first.limit, first.quiet)
                 bars, more = args[2], args[3:]
             tape.filmed = bool(more and more[0])  # Then its video needs Live's sound.
+            self._release_range()
+            self.faults = 0  # An earlier idle read error must never bypass this take's cleanup.
             self._end_playback(self._record(tape, int(bars)))
             self.tape, self.first, self.home = tape, first, None
             self.state, self.message, self.told = "countIn", "", False
@@ -199,9 +207,59 @@ class Take:
     def _play(self, song, args):
         number, beat = args[0], float(args[1])
         if self.state in ("idle", "review") and (self.moved or not song.is_playing):
-            self._then(self._begin(beat))
+            if len(args) > 2:
+                end, repeat, file = float(args[2]), bool(args[3]), args[4]
+                if not (0 <= beat < end and math.isfinite(end)) or file != self.song_file():
+                    raise ValueError("The song changed. Choose the part again.")
+                if repeat and not all(hasattr(song, k) for k in ("loop", "loop_start", "loop_length")):
+                    raise ValueError("Live cannot loop this part. Use Play once.")
+                self._then(self._rehearse(song, beat, end, repeat, file))
+            else:
+                self._then(self._begin(beat))
             self._move_on()
         return (1, number)
+
+    def _rehearse(self, song, start, end, repeat, file):
+        if song.is_playing or file != self.song_file():
+            raise ValueError("Stop playback and choose the part again.")
+        old = (song.loop, getattr(song, "loop_start", 0), getattr(song, "loop_length", 0))
+        self.rehearsal = [song, file, end, old, {}, False]
+        changes = [("loop", False)]
+        if repeat:
+            changes += [("loop_start", start), ("loop_length", end - start), ("loop", True)]
+        for name, value in changes:
+            self.rehearsal[4][name] = value
+            setattr(song, name, value)
+            if not (yield from self._until(.5, lambda: _close(getattr(song, name), value))):
+                raise ValueError("Live refused the loop. Check the Arrangement.")
+        yield from self._begin(start)
+        self.rehearsal[5] = True
+
+    def _check_range(self):
+        song, file, end, old, applied, started = self.rehearsal
+        if not started:
+            return
+        if not song.is_playing or song.record_mode or file != self.song_file():
+            self._release_range()
+        elif any(not _close(getattr(song, k), v) for k, v in applied.items()):
+            self.rehearsal = None  # The player changed the loop manually.
+        elif not applied["loop"] and song.current_song_time >= end:
+            song.stop_playing()
+            self._release_range()
+
+    def _release_range(self):
+        if not self.rehearsal:
+            return
+        song, file, _, old, applied, _ = self.rehearsal
+        self.rehearsal = None
+        if song != self._song() or file != self.song_file():
+            return
+        if any(not _close(getattr(song, k), v) for k, v in applied.items()):
+            return
+        if "loop_start" in applied:
+            song.loop = False
+            song.loop_start, song.loop_length = old[1:]
+        song.loop = old[0]
 
     def leave(self):
         """The player went on to another song: a take that waits for Keep or Redo is kept."""
@@ -627,17 +685,19 @@ class Take:
 
     def _save_old_clips(self, song, tracks):
         """Recording replaces what lies on the main lane. Live keeps takes in lanes, but not every other clip."""
-        tape, taken = self.tape, set(self._takes(song))
-        copies = [(_source(c), c.start_time, c.end_time) for t in song.tracks if t.name in KEPT
+        tape = self.tape
+        copies = [c for t in song.tracks if t.name in KEPT
                   for c in t.arrangement_clips]
         for track in tracks:
             for clip in tuple(track.arrangement_clips):
                 if clip.end_time <= tape.start + NEAR or 0 <= tape.limit <= clip.start_time + NEAR:
                     continue
-                if self._mark(clip) in taken or self._in_a_lane(track, clip):
+                # A previous take's name/start is not proof that its MIDI still exists.
+                if self._in_a_lane(track, clip):
                     continue
-                if any(source == _source(clip) and start <= clip.start_time + NEAR and end >= clip.end_time - NEAR
-                       for source, start, end in copies):
+                if any(other.is_audio_clip == clip.is_audio_clip and other.name == clip.name
+                       and other.start_time <= clip.start_time + NEAR and other.end_time >= clip.end_time - NEAR
+                       and self._same_content(other, clip) for other in copies):
                     continue  # What an earlier take left over of a clip we have.
                 try:
                     self._copy(song, track, clip)
@@ -657,7 +717,19 @@ class Take:
     def _same_content(one, two):
         if one.is_audio_clip:
             return one.file_path == two.file_path
-        return _notes(one) == _notes(two)
+
+        def events(clip):
+            origin = clip.start_time
+            return sorted((n.pitch, round(origin + n.start_time, 6), n.duration, n.velocity, n.mute,
+                           getattr(n, "probability", 1), getattr(n, "velocity_deviation", 0),
+                           getattr(n, "release_velocity", 64))
+                          for n in clip.get_notes_extended(0, 128, -8192.0, 16384.0))
+
+        saved = events(one)
+        if one.start_time < two.start_time or one.end_time > two.end_time:
+            # A cut can leave the tail of a clip that is already saved whole.
+            saved = [n for n in saved if two.start_time <= n[1] < two.end_time]
+        return saved == events(two)
 
     def _copy(self, song, track, clip):
         start, end, made = clip.start_time, clip.end_time, False
@@ -676,7 +748,8 @@ class Take:
                 kept.name, kept.mute = KEPT[0], True
                 self._rearm()
             kept.duplicate_clip_to_arrangement(clip, start)
-            if not any(_close(c.start_time, start) and _close(c.end_time, end) for c in kept.arrangement_clips):
+            if not any(_close(c.start_time, start) and _close(c.end_time, end) and self._same_content(c, clip)
+                       for c in kept.arrangement_clips):
                 raise RuntimeError("no copy")
         except Exception:
             if made and not kept.arrangement_clips:

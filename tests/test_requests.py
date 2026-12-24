@@ -410,6 +410,19 @@ class GateTests(Case):
 class TableTests(Case):
     """Every event of the plan's table that is not in the classes above."""
 
+    def test_waveform_reuses_the_local_wav_and_tracks_changes(self):
+        import wave
+
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "Bühne 音楽.wav"
+            with wave.open(str(path), "wb") as wav:
+                wav.setparams((2, 2, 44100, 0, "NONE", ""))
+                wav.writeframes(bytes(2048) + b"\x00\x80\0\0" * 512)
+            peaks = song.waveform(path, 1)
+            self.assertEqual(peaks, [0] * 256 + [255] * 256)
+            self.assertIs(song.waveform(path, 1), peaks)
+            self.assertIsNot(song.waveform(path, 2), peaks)
+
     def test_a_saved_song_needs_no_thread_and_no_process(self):
         w = self.world(step=0.01)
         w.save("Alpha")

@@ -24,11 +24,14 @@ class Stage(test_bridge.Stage):
     LIVE = SongsLive
 
     def __init__(self, test):
+        self.mix = []
         self.said = []  # What the songs part reports
         super().__init__(test)
         self.song.view.selected_track = self.keys
 
     def receive(self, address, args, way):
+        if address == "/stagerig/set":
+            self.mix = json.loads(args[1])["tracks"]
         if address == "/stagerig/stat_song":
             self.said.append(json.loads(args[1]))
         super().receive(address, args, way)
@@ -76,6 +79,19 @@ class SongTakes(unittest.TestCase):
 
     def notes(self):
         return json.loads(self.stage.song.data.get("stagerig_song_takes", "[]"))
+
+    def test_mixer_follows_active_song_and_never_exposes_managed_mutes(self):
+        for n in (1, 2):
+            self.assertEqual(self.stage.load(n), "")
+            self.stage.live.ask("/stagerig/set")
+            self.stage.run(1)
+            current = [row for row in self.stage.mix if row["role"] == "backing"]
+            self.assertEqual(len(current), 1)
+            self.assertEqual(set(current[0]["c"]), {"volume"})
+            self.assertEqual(current[0]["name"], self.stage.song.tracks[-1].name)
+            for row in self.stage.mix:
+                if row["role"] == "private":
+                    self.assertEqual(row["c"], {})
 
     def test_a_take_is_heard_with_its_own_song_only(self):
         stage = self.stage

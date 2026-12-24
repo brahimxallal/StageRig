@@ -282,6 +282,7 @@ class Performance:
             "plan": plan and {"song": plan["name"], "start": plan["start"],
                               "end": None if plan["end"] < 0 else plan["end"], "sure": plan["sure"]},
             "can_record": self.can_record,
+            "can_rehearse": self.demo or bool(getattr(getattr(self.rig, "picture", None), "can_rehearse", False)),
             "set_songs": [{"name": s.name, "start": s.start, "end": s.end} for s in self.songs()],
             "clap_id": self.clap_id,
             "count_in": round(remaining, 2),
@@ -831,6 +832,17 @@ class Performance:
         elif kind == "play":
             if self._busy():
                 raise ValueError("Finish the take before starting playback.")
+            if intent.get("part") is not None:
+                if self.rig.is_playing:
+                    raise ValueError("Stop playback before playing a part.")
+                if not self.demo and not getattr(getattr(self.rig, "picture", None), "can_rehearse", False):
+                    raise ValueError("Update the Live script and reopen Live to play a part.")
+                span = self._prepared()
+                plan = self._part_plan(span, intent["part"])
+                self._move_on()
+                self._play_id = self._ask("/stagerig/play", plan["start"], plan["end"],
+                                          int(intent.get("loop") is True), span["song"])
+                return True
             if not self._has_takes:
                 self._send("/live/song/continue_playing")
                 return True

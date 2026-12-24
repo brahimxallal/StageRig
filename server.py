@@ -34,8 +34,8 @@ from performance import Performance
 from qr_svg import qr_svg
 from song import Songs
 
-VERSION = "2.1.0"
-RELEASE = VERSION
+VERSION = "2.1.1"
+RELEASE = VERSION + " beta 1"
 OWN_PITCH = "Third Hand Pitch", "StageRig Pitch"  # The same names as in stagerig_bridge.py, which runs inside Live.
 DEMO = False
 
@@ -531,16 +531,19 @@ def state_patch(old: dict, new: dict):
     """The "set" and "tracks" of a patch from one state to the next. Both are empty if nothing changed."""
     # The position travels in clock events.
     changed = {k: v for k, v in new.items()
-               if k not in ("tracks", "version", "song_time", "count_in") and (k not in old or old[k] != v)}
+               if k not in ("tracks", "mix_tracks", "version", "song_time", "count_in") and (k not in old or old[k] != v)}
     tracks = {}
-    before, after = old["tracks"], new["tracks"]
-    if [(t["index"], t.keys()) for t in before] != [(t["index"], t.keys()) for t in after]:
-        changed["tracks"] = after
-    else:
-        for was, track in zip(before, after):
-            fields = {k: v for k, v in track.items() if was[k] != v}
-            if fields:
-                tracks[str(track["index"])] = fields
+    # Instrument and mixer rows share Live indices but have different fields.
+    # Never send the whole bank when only one fader moved.
+    for key, prefix in (("tracks", ""), ("mix_tracks", "m")):
+        before, after = old.get(key, []), new.get(key, [])
+        if [(t["index"], t.keys()) for t in before] != [(t["index"], t.keys()) for t in after]:
+            changed[key] = after
+        else:
+            for was, track in zip(before, after):
+                fields = {k: v for k, v in track.items() if was[k] != v}
+                if fields:
+                    tracks[prefix + str(track["index"])] = fields
     return changed, tracks
 
 
@@ -1419,6 +1422,29 @@ class RigController:
             bus["drums"] = self.performance.has_drums_only(bus["track_indices"])
         return [buses_map[b] for b in ordered_ids], tracks_out
 
+    def _mix_tracks(self):
+        """Mixer controls are independent of the armable instrument pads."""
+        channels = []
+        picture = self.picture
+        for index, row in {**self.raw_tracks, **(picture.outputs if picture else {})}.items():
+            role = row.get("role") or ("instrument" if row["has_midi_input"] else "audio")
+            if role == "private" or row["has_midi_input"] is None:
+                continue
+            if picture:
+                number = picture.controls.get((index, "volume"))
+                if number is None:
+                    continue  # Old bridge without audio controls.
+                identity = f"{picture.instance}/{number}"
+                sends = [key for key in self._sends() if (index, key) in picture.controls]
+            else:
+                if row.get("role") or not row["has_midi_input"] and not DEMO:
+                    continue  # Legacy OSC cannot identify managed audio safely.
+                identity, sends = "", self._sends()
+            channels.append(dict(index=index, identity=identity, role=role, name=row["raw_name"],
+                                 color=row["color"], volume=row["volume"], mute=row["mute"], solo=row["solo"],
+                                 **{key: row[key] for key in sends}))
+        return sorted(channels, key=lambda c: {"backing": -1, "return": 1, "main": 2}.get(c["role"], 0))
+
     def get_snapshot(self) -> dict:
         with self.lock:
             buses, tracks = self._build_buses_and_tracks()
@@ -1437,6 +1463,7 @@ class RigController:
                 "send_slots": dict(self.send_slots_ok),
                 "buses": buses,
                 "tracks": tracks,
+                "mix_tracks": self._mix_tracks(),
                 "live_scenes": self.live_scenes,
                 "ui": self.data["ui"],
                 "trackMeta": self.data["trackMeta"],
@@ -1519,7 +1546,15 @@ class RigController:
             param = str(intent["param"])
             val = intent["value"]
             with self.lock:
-                if idx not in self.raw_tracks:
+                if "identity" in intent or idx < 0:
+                    target = next((c for c in self._mix_tracks() if c["index"] == idx), None)
+                    if not target or target["identity"] != intent.get("identity"):
+                        raise ValueError("The mixer changed. Try again.")
+                    allowed = ("volume",) if target["role"] in ("main", "backing") else (
+                        "volume", "mute", "solo", *self._sends())
+                    if param not in allowed or param not in target or not math.isfinite(float(val)):
+                        raise ValueError("That control is unavailable.")
+                elif idx not in self.raw_tracks:
                     raise ValueError(f"Track {idx} not found")
                 if param == "volume" or param in self._sends():
                     self._change([(idx, param, max(0.0, min(1.0, float(val))))])
@@ -1555,6 +1590,12 @@ class RigController:
             return {"ok": True}
 
         if kind == "setTempo":
+            if "rendition" in intent:
+                with self.lock:
+                    active = self.songs and self.songs.now().get("active")
+                    if (not active or active["rendition"] != intent["rendition"] or not active.get("follows")
+                            or self.is_recording() or self.performance.take != "idle"):
+                        raise ValueError("Choose the active song and enable Follow Live’s tempo first.")
             bpm = max(40.0, min(260.0, round(float(intent["bpm"]), 1)))
             self.send_osc("/live/song/set/tempo", bpm)
             with self.lock:
@@ -2168,6 +2209,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._send_json({"items": rig.songs.online(text)})
         elif path == "/api/songs/chart":
             self._send_chart(rig.songs.chart(rendition, rev), rev)
+        elif path == "/api/songs/peaks":
+            self._send_json([] if DEMO else rig.songs.envelope(rendition))
         elif path == "/api/songs/file":
             self._send_song_file(rendition, asked.get("as", [""])[0])
         elif path == "/api/songs/places":

@@ -22,6 +22,18 @@ SOURCE = "yt:aaaaaaaaaaa"
 WANT = dict(offset=0.0, downbeat=None, bpm=None, factor=1.0, lock=True, meter=None, pitch=0, mute=[])
 
 
+class WorkerFolder(tempfile.TemporaryDirectory):
+    def cleanup(self):
+        # Windows may hold the exited worker's working directory briefly. Fail on persistent locks.
+        for attempt in range(11):
+            try:
+                return super().cleanup()
+            except PermissionError as error:
+                if getattr(error, "winerror", None) != 32 or attempt == 10:
+                    raise
+                time.sleep(.1)
+
+
 def ready_studio(root, **plan):
     """An installed add-on whose process is the stand-in."""
     root = Path(root)
@@ -65,7 +77,7 @@ class Fast:
 @patch.object(studio, "WINDOWS", True)
 class WorkerTests(unittest.TestCase):
     def setUp(self):
-        folder = tempfile.TemporaryDirectory()
+        folder = WorkerFolder()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name) / "Bühne 音楽"
 
@@ -115,6 +127,8 @@ class WorkerTests(unittest.TestCase):
                 self.prepare(value)
             self.assertFalse(value.worker.alive())
             behave(value)
+            # Only the deliberate hang needs a fast clock. Give the fresh process its real startup budget.
+            value.worker.clock = time.monotonic
             self.assertTrue(self.prepare(value)["chart"])
             self.assertEqual(value.worker.starts, 2)
             value.worker.kill()

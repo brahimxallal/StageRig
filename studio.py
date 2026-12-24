@@ -86,7 +86,8 @@ class Worker:
     """The add-on's audio process. One thread asks it one question at a time and may start it again."""
 
     # Seconds without a word until the process counts as hanging.
-    QUIET = dict(start=20, ping=5, search=20, finding=30, downloading=20, separating=180, beat=60, bars=60)
+    QUIET = dict(start=20, ping=5, search=20, finding=30, downloading=20, separating=180, beat=60, bars=60,
+                 decoding=60, rendering=60, chords=60, sections=60)
 
     def __init__(self, studio, tools=None, clock=time.monotonic):
         self.studio, self.tools, self.clock = studio, tools or studio.tools, clock

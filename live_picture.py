@@ -33,6 +33,8 @@ class LivePicture:
         self.parts = {}
         self.values = {}            # Control: (packet, value)
         self.places = {}            # Control: (track or list of values, key) where the rig keeps its value
+        self.can_rehearse = False
+        self.outputs = {}
         self.controls = {}          # (track, "volume") or (track, (device, parameter)): control
         self.number = 0             # The last change we sent.
         self.waiting = {}           # Changes without an answer: when they were sent
@@ -46,6 +48,7 @@ class LivePicture:
         if address == "/stagerig/stat_follow":
             if args[1] != self.instance:
                 return False
+            self.can_rehearse = len(args) > 6 and args[6] == 1
             changed = self._read_status(*args[2:6])
         else:
             packet = json.loads(args[1])
@@ -141,7 +144,7 @@ class LivePicture:
         """The picture is complete. Make the rig look like it."""
         rig = self.rig
         rig.raw_tracks, rig.device_params = {}, {}
-        self.places, self.controls = {}, {}
+        self.places, self.controls, self.outputs = {}, {}, {}
         for part in parts:
             for track in part["tracks"]:
                 self._show_track(track)
@@ -161,6 +164,10 @@ class LivePicture:
     def _show_track(self, track):
         index = track["t"]
         row = self.rig._ensure_track(index)
+        if index < 0:
+            self.outputs[index] = self.rig.raw_tracks.pop(index)
+        row["role"] = track.get("role", "")
+        row["color"] = f"#{track.get('color', 0) & 0xFFFFFF:06x}"
         row.update(raw_name=track["name"], group=track["group"], has_midi_input=track["midi"] == 1,
                    can_be_armed="arm" in track["c"], routing={"type", "channel"})
         for name, (control, _) in track["c"].items():

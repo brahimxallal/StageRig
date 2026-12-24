@@ -15,10 +15,10 @@ To install Third Hand, see the [README](../README.md).
 
 - **Stage:** pads are grouped by the keyboard that plays them. A new patch is armed before the old one is disarmed. Layer stacks instruments, and Queue holds a patch until you tap Go, press Space or use a pedal on CC 66.
 - **Snapshots:** save the armed instruments with their levels, sends and rack macros. Tracks are matched by name, so reordering them in Live is fine.
-- **Mixer:** volume, sends and mute. Tap **Parameters** to open an instrument's controls. A fader moves only after your finger crosses its current position, so levels don't jump. What you change in Live shows on the phone at once.
+- **Mixer** shows the active backing track, instruments, audio tracks, groups, returns and Main. Scroll sideways for more channels. Tap **Unlock Main** before changing the output level. Tap **Parameters** to open an instrument's controls. A fader moves only after your finger crosses its current position, so levels don't jump. What you change in Live shows on the phone at once.
 - **Transpose:** one key for every keyboard, up to 11 semitones up or down, always in the top bar.
 - **Octave:** each keyboard has its own, up to 4 octaves up or down. Third Hand finds the keyboards from your Live set.
-- **Record:** one tap. The take starts at the beginning of the song, or at the playhead if you choose, and stops at the end of the song or when you press Stop. It then plays back, with **Keep** or **Redo**. Redo keeps the earlier take. An optional screen flash and sync click help you line up video.
+- **Record:** one tap. The take starts at the beginning of the song, or at the playhead if you choose, and stops at the end of the song or when you press Stop. It then plays back, with **Keep** or **Redo**. Redo can replace the MIDI on the main lane. Check the take lanes or the muted **Third Hand kept** track for the previous version. If Third Hand cannot verify or save a copy, it stops before recording. An optional screen flash and sync click help you line up video.
 - **Band view:** a second QR code gives your band a read-only page with the current section, chords and beat.
 - **Songs:** type a title. The recording downloads by itself, joins your open Live set and shows its chords.
 - **Sections:** jump between the locators in your Live set, change their order and add chords or notes. Open them from the menu next to the search field on **Songs**.
@@ -42,7 +42,9 @@ Open **Songs**, type a title and tap **Get**. Typing mistakes are fine, and a li
 - **Newest on top.** Every song you type is in one list. Tap a title to read its chords, also while another song plays.
 - **Wrong recording?** Open the chart, then **More** and **Wrong song?** to choose another one.
 - You can mute instruments, change the key or the tempo, and type your own chord over a wrong one.
-- **Record only a part.** Open the chart, tap **Record: Whole song**, then a section, or the first and the last bar. The take starts and stops there by itself.
+- **Choose a part.** Tap a section under the waveform or drag across the waveform. The handles snap to bars. For an exact range, tap **Choose part** or the current bar range, then tap the first and last bars in the chart. Tap **All** to reset.
+- **Rehearse and record.** Check the bars and times above the waveform. Use **Play once** or **Loop**, then stop and tap **Record**. The take uses the same range. Tap **Levels** to balance the backing and your instruments while the chart stays open.
+- **If a new song takes a while**, watch the progress label. Open **More** after preparation to see the time spent downloading, finding beats and working out chords.
 - Chords, key, tempo and sections are estimates, so check them before a gig.
 - A saved song opens again without internet.
 - Songs can be up to 12 minutes long, 15 minutes from a link.
@@ -69,7 +71,7 @@ After Stop, the take opens on the phone you play with. You see the camera's pict
 
 - **Normal** never moves. There is only a short fade at both ends.
 - **Downbeats** comes a little closer on the first beat of some bars. Tap it again for other bars.
-- **Studied** moves from the first picture on, arrives on a downbeat after about three seconds, follows the phrases of the song, is closest on the strongest downbeat, and ends as wide as it began.
+- **Studied** moves from the first picture on, arrives on a downbeat after about three seconds, follows the phrases of the song and short bursts of notes you play, is closest on the strongest downbeat, and ends as wide as it began.
 
 All moves are slow and go to the middle of the picture, never closer than 1.2 times. The sound, the notes and the bars of this take decide when. Studied follows research on music videos, on zooms that make people feel sick, and on what Instagram says about its ranking. Nobody has measured whether it brings more viewers.
 

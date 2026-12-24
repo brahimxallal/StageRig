@@ -251,10 +251,26 @@
   }
   .channels { display: flex; background: var(--hairline); gap: 1px; overflow-x: auto; min-height: 0; }
   .ch-strip {
-    display: flex; flex-direction: column; align-items: center;
+    display: grid; justify-items: center; align-items: center; grid-template-columns: minmax(0,1fr);
+    grid-template-areas: "name" "bus" "sends" "fader" "db" "acts" "params";
+    grid-template-rows: auto auto var(--send-height,84px) minmax(100px,1fr) auto 40px 40px;
     min-width: 104px; flex: 1; max-width: 152px; padding: var(--sp-3) var(--sp-2); gap: var(--sp-2);
     background: var(--canvas); position: relative;
   }
+  /* Keep the same dB scale across channels, including strips without sends or buttons. */
+  .channels:not(:has(.send-pair)) { --send-height:0px }
+  .channels:has(.send-pair):not(:has(.h-bar:nth-child(2))) { --send-height:40px }
+  .ch-strip .ch-name { grid-area:name }
+  .ch-strip .ch-bus { grid-area:bus }
+  .ch-strip .send-pair { grid-area:sends }
+  .ch-strip .v-fader { grid-area:fader; height:100%; min-height:0 }
+  .ch-strip .ch-db { grid-area:db }
+  .ch-strip .ch-actions { grid-area:acts }
+  .ch-strip .params { grid-area:params }
+  .ch-strip[data-role=main] { background:var(--surface) }
+  .ch-strip .main-lock { grid-area:acts; width:100%; min-height:40px }
+  .ch-strip .v-fader[aria-disabled=true] { opacity:.55 }
+  .ch-strip[data-role=backing] .ch-bus { color:var(--accent); font-weight:700 }
   .ch-color { position: absolute; top: 0; left: 0; right: 0; height: 4px; }
   .ch-name { flex-shrink: 0; font-size: 13px; font-weight: 700; text-align: center; width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: var(--sp-1); }
   .ch-bus { flex-shrink: 0; font-size: 11px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
@@ -606,14 +622,11 @@
     .pad { padding:8px 10px; min-height:82px }
     .pad-name { font-size:19px; margin:4px 0 0 }
     /* A short screen has no height for a tall fader, so its buttons move beside it. */
-    .ch-strip { display:grid; grid-template-columns:52px minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) auto auto; grid-template-areas:"name name" "fader sends" "fader acts" "db params"; min-width:168px; max-width:260px; min-height:0; align-items:center; padding:8px }
+    .ch-strip { display:grid; grid-template-columns:52px minmax(0,1fr); grid-template-rows:auto minmax(0,1fr) 40px 40px; grid-template-areas:"name name" "fader sends" "fader acts" "db params"; min-width:168px; max-width:260px; min-height:0; align-items:center; padding:8px }
     .ch-strip .ch-bus { display:none }
-    .ch-strip .ch-name { grid-area:name }
-    .ch-strip .send-pair { grid-area:sends; grid-template-columns:minmax(0,1fr); align-self:end }
-    .ch-strip .v-fader { grid-area:fader; min-height:0; height:100%; padding:10px 0 }
-    .ch-strip .ch-db { grid-area:db; font-size:11px; text-align:center }
-    .ch-strip .ch-actions { grid-area:acts }
-    .ch-strip .params { grid-area:params }
+    .ch-strip .send-pair { align-self:end }
+    .ch-strip .v-fader { padding:10px 0 }
+    .ch-strip .ch-db { font-size:11px; text-align:center }
   }
   @media(max-height:480px) {
     /* One line, so that pads stay in sight above the take bar. */
@@ -1054,8 +1067,21 @@ function renderPerform(ws) {
   } else ws.appendChild(stripRow);
 }
 
+function mixerTracks() {
+  var instruments = app.state.tracks || [], rows = app.state.mix_tracks;
+  if (!rows) return instruments;
+  var labels = {audio:'Audio', backing:'Backing', group:'Group', main:'Main output', return:'Return'};
+  return rows.map(function(row) {
+    var pad = instruments.find(function(t) { return t.index === row.index; });
+    return Object.assign({}, pad || {}, row, {raw_name:row.name, name:pad ? pad.name : row.name,
+      bus:pad ? pad.bus : labels[row.role] || 'Instrument', pad:!!pad});
+  });
+}
+function levelIntent(t, param, value) {
+  return {type:'setParam', track:t.index, identity:t.identity, param:param, value:value};
+}
 function findTrack(index) {
-  var tracks = app.state.tracks || [];
+  var tracks = mixerTracks();
   for (var i = 0; i < tracks.length; i++) if (tracks[i].index === index) return tracks[i];
 }
 // Draws what changed in Live without redrawing the page, so a level never costs a tap.
@@ -1064,7 +1090,7 @@ function updateLevels() {
   app.levelFrame = requestAnimationFrame(function() {
     app.levelFrame = 0;
     var sliders = $('workspace').querySelectorAll('[role=slider]');
-    for (var i = 0; i < sliders.length; i++) sliders[i].sync();
+    for (var i = 0; i < sliders.length; i++) if (sliders[i].sync) sliders[i].sync();
   });
 }
 
@@ -1169,7 +1195,11 @@ function bindSlider(el, key, min, max, read, draw, intent, vertical) {
 }
 
 function renderMixer(ws) {
-  var tracks = app.state.tracks || [];
+  var tracks = mixerTracks();
+  if (!tracks.length && app.state.connected) {
+    ws.innerHTML = '<div class="empty-state"><h2>Live connected</h2><p>No mixer controls yet. Check your tracks or reopen Live to load the updated script.</p></div>';
+    return;
+  }
   if (!tracks.length) {
     ws.innerHTML = '<div class="empty-state"><h2>No tracks available</h2><p>Connect Ableton Live to control track levels, sends, and device parameters.</p></div>';
     return;
@@ -1189,6 +1219,8 @@ function renderMixer(ws) {
     (function(t) {
       var ch = document.createElement('div');
       ch.className = 'ch-strip';
+      ch.dataset.role = t.role || 'instrument';
+      ch.title = t.name;
       ch.innerHTML =
         '<span class="ch-color" style="background:' + escAttr(t.color) + '" aria-hidden="true"></span>' +
         '<span class="ch-name">' + escAttr(t.name) + '</span>' +
@@ -1198,6 +1230,7 @@ function renderMixer(ws) {
       if (sendSlots[0] !== false && sendSlots['0'] !== false) sendDefs.push([sendNames[0] || 'A', 'send_a']);
       if (sendSlots[1] !== false && sendSlots['1'] !== false) sendDefs.push([sendNames[1] || 'B', 'send_b']);
 
+      sendDefs = sendDefs.filter(function(d) { return t[d[1]] !== undefined; });
       if (sendDefs.length) {
         var sends = document.createElement('div');
         sends.className = 'send-pair';
@@ -1227,7 +1260,7 @@ function renderMixer(ws) {
             bindSlider(hb, t.index + ' ' + key, 0, 1,
               function() { var now = findTrack(t.index); return now && (now[key] || 0); },
               function(v) { fill.style.width = (v * 100) + '%'; valSpan.textContent = Math.round(v * 100); },
-              function(v) { return { type: 'setParam', track: t.index, param: key, value: v }; }
+              function(v) { return levelIntent(t, key, v); }
             );
             sends.appendChild(hb);
           })(sendDefs[si][0], sendDefs[si][1]);
@@ -1265,9 +1298,23 @@ function renderMixer(ws) {
           vcap.style.bottom = (v * 100) + '%';
           dbEl.textContent = volToDb(v);
         },
-        function(v) { return { type: 'setParam', track: t.index, param: 'volume', value: v }; },
+        function(v) { return levelIntent(t, 'volume', v); },
         true
       );
+      if (t.role === 'main') {
+        var lock = document.createElement('button');
+        lock.type = 'button';
+        lock.className = 'ch-btn main-lock';
+        function protect(locked) {
+          vf.inert = locked;
+          vf.style.pointerEvents = locked ? 'none' : '';
+          vf.setAttribute('aria-disabled', String(locked));
+          lock.textContent = locked ? 'Unlock Main' : 'Lock Main';
+        }
+        protect(true);
+        lock.onclick = function() { protect(vf.getAttribute('aria-disabled') !== 'true'); };
+        ch.appendChild(lock);
+      }
       ch.appendChild(vf);
       ch.appendChild(dbEl);
 
@@ -1283,10 +1330,21 @@ function renderMixer(ws) {
       bMute.type = 'button';
       bMute.className = 'ch-btn' + (t.mute ? ' mute-on' : '');
       bMute.textContent = 'Mute';
-      bindTap(bMute, function() { haptic(10); perform({ type: 'setParam', track: t.index, param: 'mute', value: !t.mute }); });
-      acts.appendChild(bArm);
-      acts.appendChild(bMute);
-      ch.appendChild(acts);
+      bindTap(bMute, function() { haptic(10); perform(levelIntent(t, 'mute', !t.mute)); });
+      if (t.role !== 'main' && t.role !== 'backing') {
+        if (t.pad !== false) acts.appendChild(bArm);
+        else {
+          var solo = document.createElement('button');
+          solo.type = 'button';
+          solo.className = 'ch-btn' + (t.solo ? ' arm-on' : '');
+          solo.textContent = 'Solo';
+          solo.setAttribute('aria-pressed',String(t.solo));
+          bindTap(solo, function() { perform(levelIntent(t, 'solo', !t.solo)); });
+          acts.appendChild(solo);
+        }
+        acts.appendChild(bMute);
+        ch.appendChild(acts);
+      }
 
       var bMac = document.createElement('button');
       bMac.type = 'button';
@@ -1303,7 +1361,7 @@ function renderMixer(ws) {
         }
         render();
       });
-      ch.appendChild(bMac);
+      if (t.pad !== false) ch.appendChild(bMac);
       channels.appendChild(ch);
     })(tracks[ti]);
   }
@@ -2251,18 +2309,20 @@ function updateTake() {
   Cover.update(phase, song);
   updateTakeBar();
   // While a take runs, its bar has the controls.
-  $('dock').hidden = !(song || app.tab === 'setlist') || !idle;
+  $('dock').hidden = !(song || app.tab === 'setlist' || app.tab === 'mix' && playing) || !idle;
   // What Record will do: with its options, or when something is in its way.
   var camera = takePrefs.film && s.camera, worry = camera && camera.text && s.can_record ? camera.text : '';
   $('planLine').hidden = $('dock').hidden || !(app.recordOpen || worry || !chart && (app.linkDown || !s.connected || !s.can_record));
   $('recordFilm').hidden = !(camera && camera.ready);
   $('recPanel').hidden = $('dock').hidden || !app.recordOpen;
   var off = app.takeBusy || !s.connected || app.linkDown, other = chart && Song.other();
-  $('record').disabled = off || !s.can_record || playing;
+  var drafting = chart && Song.drafting();
+  $('record').disabled = off || !s.can_record || playing || drafting;
   setText('takeHelp', worry && !app.recordOpen ? worry : planText());
-  setText('playText', playing ? 'Stop' : 'Play');
-  setText('playWhat', Song.title() || 'Live set');
-  $('play').disabled = $('toStart').disabled = $('metro').disabled = off;
+  setText('playText', playing ? 'Stop' : chart && Song.part() ? 'Play once' : 'Play');
+  setText('playWhat', chart && Song.part() ? Song.partText().split(',')[0] : Song.title() || 'Live set');
+  $('toStart').disabled = $('metro').disabled = off;
+  $('play').disabled = off || !playing && drafting;
   $('metro').setAttribute('aria-pressed', String(Boolean(s.metronome)));
   $('options').setAttribute('aria-expanded', String(Boolean(app.recordOpen)));
   setText('options', app.recordOpen ? 'Close' : 'Options');
@@ -2280,7 +2340,9 @@ $('record').onclick = function() {
   if (Song.onChart() && Song.other()) Song.openThen(go); else go();
 };
 $('play').onclick = function() {
-  if (app.tab === 'song' && Song.onChart() && Song.other() && !Clock.playing()) Song.play(); else takeCommand(Clock.playing() ? 'stop' : 'play');
+  if (app.tab === 'song' && Song.onChart() && !Clock.playing() && Song.part()) Song.preview(false);
+  else if (app.tab === 'song' && Song.onChart() && Song.other() && !Clock.playing()) Song.play();
+  else takeCommand(Clock.playing() ? 'stop' : 'play');
 };
 $('toStart').onclick = function() { takeCommand('toStart'); };
 $('metro').onclick = function() { perform({type:'metronome', on:!app.state.metronome}); };
@@ -2384,7 +2446,7 @@ function render() {
   app.redraw = app.dragging > 0;
   if (app.redraw) return;
   var ws = document.getElementById('workspace');
-  if (app.tab === 'song' && $('songForm')) return updateTake();  // Keeps what is typed.
+  if (app.tab === 'song' && $('songForm')) { Song.levels(); updateLevels(); return updateTake(); }  // Keeps what is typed.
   var old = ws.querySelectorAll('.buses,.channels,.macro-grid,.cue-list,.scene-strip,.song-list,.part-grid');
   var offsets = Array.prototype.map.call(old,function(n){return [n.scrollLeft,n.scrollTop];});
   var focused = Array.prototype.indexOf.call(ws.querySelectorAll('button,[tabindex]'),document.activeElement);
@@ -2500,12 +2562,14 @@ function draw() {
   if (app.stale) {
     app.stale = false;
     var tracks = app.state.tracks || [];
-    var levels = JSON.stringify(tracks.map(function(t) {
+    var mix = app.state.mix_tracks || [];
+    var levels = JSON.stringify(tracks.concat(mix).map(function(t) {
       return [t.volume, t.send_a, t.send_b, (t.macros || []).map(function(m) { return m.value; })];
     }));
     // Everything except the position, which changes all the time, and the levels.
     var layout = JSON.stringify(Object.assign({}, app.state, {
       song_time: 0, count_in: 0, tempo: 0, is_playing: 0, run: 0, version: 0, clap_id: 0,
+      mix_tracks: mix.map(function(t) { return Object.assign({}, t, {volume:0, send_a:0, send_b:0}); }),
       tracks: tracks.map(function(t) {
         return Object.assign({}, t, {volume: 0, send_a: 0, send_b: 0,
           macros: (t.macros || []).map(function(m) { return Object.assign({}, m, {value: 0}); })});
@@ -2540,6 +2604,10 @@ function applyPatch(patch) {
   var next = Object.assign({}, state, patch.set, {version: patch.version});
   next.tracks = next.tracks.map(function(t) {
     return patch.tracks[t.index] ? Object.assign({}, t, patch.tracks[t.index]) : t;
+  });
+  if (next.mix_tracks) next.mix_tracks = next.mix_tracks.map(function(t) {
+    var fields = patch.tracks['m' + t.index];
+    return fields ? Object.assign({}, t, fields) : t;
   });
   applyIncomingState(next);
 }

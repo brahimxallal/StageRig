@@ -212,7 +212,11 @@ class Worker:
         with youtube(extract_flat=True) as client:
             found = client.extract_info("ytsearch8:" + message["text"], download=False)
         if not message.get("quick"):
-            music.join(max(0.0, until - time.monotonic()))
+            # A useful primary result should not wait seconds for optional metadata.
+            budget = max(0.0, until - time.monotonic())
+            if any(row and row.get("duration") for row in found.get("entries") or ()):
+                budget = min(.45, budget)
+            music.join(budget)
         found = [entry for entry in found.get("entries") or () if entry]
         for song in songs[:1]:
             there = [entry for entry in found if entry.get("id") == song["id"]]
@@ -287,7 +291,9 @@ class Worker:
         info = self.find(source[3:])
         names = {"title": str(info.get("title") or ""), "channel": str(info.get("channel") or info.get("uploader") or "")}
         with open_new(path) as file:
-            count = decode(job, self.download(job, info), file)
+            compressed = self.download(job, info)
+            job.step("decoding")
+            count = decode(job, compressed, file)
             if count < 10 * RATE:
                 raise Trouble("audio")
             file.seek(0)
@@ -338,7 +344,7 @@ class Worker:
         for song in [song] + [song_audio.unlocked(song)] * song["lock"]:
             def blocks(song=song):
                 for block in song_audio.render(sound, song):
-                    job.step("bars")
+                    job.step("rendering")
                     yield block
 
             music = pitched(blocks(), pitch, job.wait) if pitch else blocks()
@@ -347,12 +353,11 @@ class Worker:
                 for block in music:
                     file.writeframes(memoryview(np.ascontiguousarray(block)).cast("B"))
                 frames = file.getnframes()
-            job.step("bars")
+            job.step("rendering")
             # The header of a plain WAV is 44 bytes.
             finished = np.memmap(out, "<i2", "r", 44, (frames, 2))
             first, worst, _ = song_audio.measure(sound, finished, song)
             del finished
-            # The pitch filter smears attacks, so single bars can't be judged as sharply.
             if first <= FAR[1] and worst <= FAR[0] * (2 if pitch else 1):
                 break
         return song, frames
@@ -360,7 +365,9 @@ class Worker:
     def harmony(self, job, source, stems, folder, chart, offset):
         """Sections, key and chords. Always from the whole band, whatever the player muted."""
         def step():
-            job.step("bars")
+            job.step("chords")
+
+        step()
 
         def notes(name, *sounds):
             path = folder / f"{name}-{song_audio.ANALYSIS}.npy"
@@ -370,6 +377,7 @@ class Worker:
         if stems is not None:
             parts = notes("parts", Mix(stems, ["other", "guitar", "keys", "bass"]), Mix(stems, ["bass"]))
         found = song_audio.harmony(chart, full, parts, offset, step)
+        job.step("sections")
         return dict(found, sections=song_audio.sections(source[round(offset * RATE) :], chart))
 
 

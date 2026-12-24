@@ -167,6 +167,27 @@ class FollowTests(unittest.TestCase):
         self.assertLess(live.rig.picture.last - before, 40)
         self.assertFollows(live)
 
+    def test_audio_groups_returns_and_main_have_independent_faders(self):
+        live = self.set()
+        live.song.tracks = [live.track("Input", midi=False), live.track("Band", midi=False, group=True)]
+        live.song.changed("tracks")
+        live.run(2)
+        rows = live.rig._mix_tracks()
+        self.assertEqual([r["role"] for r in rows], ["audio", "group", "return", "return", "main"])
+        self.assertFalse(live.rig._build_buses_and_tracks()[1])
+        for row in rows:
+            live.do("setParam", track=row["index"], identity=row["identity"], param="volume", value=.37)
+        live.run(1)
+        for track in [*live.song.tracks, *live.song.return_tracks, live.song.master_track]:
+            self.assertAlmostEqual(track.mixer_device.volume.value, .37, places=4)
+        with self.assertRaises(ValueError):
+            live.do("setParam", track=rows[-1]["index"], identity=rows[-1]["identity"], param="mute", value=True)
+        live.song.tracks.reverse()
+        live.song.changed("tracks")
+        live.run(2)
+        with self.assertRaises(ValueError):
+            live.do("setParam", track=0, identity=rows[0]["identity"], param="volume", value=1)
+
     def test_a_pad_changes_all_tracks_in_one_go(self):
         live = self.set("Piano", "Organ", "Synth")
         live.song.tracks[0].arm = True

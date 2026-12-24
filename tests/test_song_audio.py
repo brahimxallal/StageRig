@@ -358,6 +358,28 @@ class Protocol(unittest.TestCase):
             with self.subTest(code=code):
                 self.assertEqual(studio_daemon.reason(error), code)
 
+    def test_search_can_return_before_optional_metadata(self):
+        release = threading.Event()
+        finished = threading.Event()
+
+        def delayed(text, songs):
+            release.wait(7)
+            finished.set()
+
+        with patch.object(studio_daemon, "youtube") as client:
+            client.return_value.__enter__.return_value.extract_info.return_value = {
+                "entries": [{"id": "test", "duration": 180}]}
+            self.worker.search_music = delayed
+            try:
+                started = time.monotonic()
+                result = self.worker.do_search(None, {"text": "test"})
+                self.assertLess(time.monotonic() - started, 2)
+                self.assertEqual(result[0]["id"], "test")
+                self.assertFalse(finished.is_set())
+            finally:
+                release.set()
+                self.assertTrue(finished.wait(2))
+
     def test_search_answers_what_the_site_said(self):
         entries = [None] + [{"id": str(k), "title": "T", "duration": 200, "url": "https://secret.example"} for k in range(9)]
 

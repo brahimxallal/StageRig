@@ -364,9 +364,17 @@ class Cue(Thing):
 
 class Song(Thing):
     """The transport. position is what Live shows, marker is where Play starts, resume is where Continue starts."""
+    @property
+    def loop_length(self):
+        return self.loop_end - self.loop_start
+
+    @loop_length.setter
+    def loop_length(self, length):
+        self.loop_end = self.loop_start + length
+
     SWITCHES = ("loop", "punch_in", "punch_out", "arrangement_overdub", "back_to_arranger")
-    WRITE = SWITCHES + ("current_song_time", "start_time", "record_mode", "tempo", "metronome")
-    READ = WRITE + ("tracks", "return_tracks", "cue_points", "is_playing", "is_counting_in", "count_in_duration",
+    WRITE = SWITCHES + ("loop_start", "loop_length", "current_song_time", "start_time", "record_mode", "tempo", "metronome")
+    READ = WRITE + ("master_track", "tracks", "return_tracks", "cue_points", "is_playing", "is_counting_in", "count_in_duration",
                     "signature_numerator", "signature_denominator", "is_ableton_link_enabled", "session_record")
     CALL = ("start_playing", "stop_playing", "continue_playing", "create_midi_track", "create_audio_track",
             "delete_track", "get_data", "set_data")
@@ -380,6 +388,7 @@ class Song(Thing):
         self.loop_start, self.loop_end = 0.0, 16.0
         self.tempos, self.meters = {0.0: 120.0}, {0.0: (4, 4)}
         self.tracks, self.return_tracks, self.cue_points, self.data = [], [], [], {}
+        self.master_track = Track(live, "Main", audio=True)
 
     def at(self, table):
         """Tempo and meter can change along the Arrangement. The count-in has those of the place it leads to."""

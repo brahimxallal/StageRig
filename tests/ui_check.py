@@ -7,7 +7,6 @@ import json
 import os
 import socket
 import sys
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -326,6 +325,28 @@ def mixer(page):
     """Parameters open from their own button only, and close again."""
     page.click("#tabMix")
     check(page, "mix")
+    # The demo has only instrument pads. Include tracks with fewer controls and compare their scales.
+    assert page.evaluate("""() => {
+        const saved = app.state.mix_tracks;
+        const channel = (index,role) => ({index,role,name:role,volume:.6,color:'#bbb'});
+        try {
+            app.state.mix_tracks = [channel(40,'backing'), app.state.tracks[0], channel(41,'audio'),
+                channel(42,'group'), channel(-2,'return'), channel(-1,'main')];
+            render();
+            const scales = Array.from(document.querySelectorAll('.v-track'), f => {
+                const r = f.getBoundingClientRect(); return [r.top, r.bottom].join('/');
+            });
+            const lock = document.querySelector('.main-lock'), main = document.querySelector('[data-role=main] .v-fader');
+            if (!main.inert || document.querySelector('[data-role=backing] .ch-actions')) return false;
+            lock.click();
+            if (main.inert) return false;
+            lock.click();
+            return main.inert && scales.length === 6 && new Set(scales).size === 1;
+        } finally {
+            app.state.mix_tracks = saved;
+            render();
+        }
+    }"""), "Mixed faders have different scales or Main is unprotected."
     assert not page.locator(".macros-pane").count(), "Parameters opened by themselves."
     for width, height in ((844, 390), (844, 300), (640, 320)):
         check(page, f"mix-{width}-{height}", width, height)
@@ -407,12 +428,26 @@ def panels(page):
 
 def exact(page):
     """The player picks bars on the chart, and Record takes only those and stops by itself."""
+    page.locator('#sectionStrip [data-act="section"]').nth(1).click()
+    part = page.evaluate("Song.part()")
+    assert part and part["end"] > part["start"]
+    assert page.inner_text("#playText") == "Play once"
+    page.locator(".edge.to").press("ArrowLeft")
+    assert page.evaluate("Song.part().end") < part["end"]
+    page.click("#repeat")
+    page.wait_for_function("Clock.playing() && $('playText').textContent === 'Stop'")
+    page.click("#play")
+    page.wait_for_function("!Clock.playing()")
+    page.click('[data-act="levels"]')
+    assert page.locator("#quickLevels .gain").count()
+    page.click('[data-act="levels"]')
     page.click("#tPart")
     look(page, "part")
     page.locator('[data-act="section"]').nth(1).click()  # A whole section with one tap.
     page.wait_for_function("$('tPart').textContent.startsWith('RecordBars ')")
     page.click("#tPart")
     page.locator("#bar3").click()  # The last bar first works too. This song starts in bar 2.
+    assert page.is_disabled("#record") and page.is_disabled("#play")
     page.locator("#bar2").click()
     page.wait_for_function("$('tPart').textContent === 'RecordBars 4 to 5'")
     assert page.locator(".bar.chosen").evaluate_all("cells => cells.map(c => c.id)") == ["bar2", "bar3"]
@@ -702,8 +737,10 @@ def answers(browser, base):
     page.evaluate("""() => { app.state.camera = {ready:true, text:'', film:'', state:'done',
         cover:{key:'k1', state:'making', preview:1, text:'Making the video, 10 %', sound_ms:0, style:'studied', mix:0, again:false}};
         updateTake(); }""")
-    page.click("#coverLine")
-    page.wait_for_timeout(500)
+    # Wait for the actual range probe, which can take longer than 500 ms on a busy PC.
+    with page.expect_event("requestfailed", predicate=lambda req: "/preview" in req.url
+                           and req.headers.get("range") == "bytes=0-99"):
+        page.click("#coverLine")
     assert len(asked) == 2 and page.inner_text("#coverText") == "Making the video, 10 %", asked
     page.wait_for_function("$('coverText').textContent.startsWith('This phone can’t show the camera’s video.')")
     page.close()
@@ -715,12 +752,12 @@ def whole(browser, base):
     import library
     import studio
     from test_requests import Live
-    from test_worker import ready_studio
+    from test_worker import WorkerFolder, ready_studio
     rig, live, demo = server.rig, Live(), server.rig.songs
     found = [dict(id=c * 11, title=t, channel=a, duration=s) for c, t, a, s in (
         ("a", "Fan cover of Mirrors", "Somebody", 300), ("b", "Mirrors (Official Video)", "Justin Timberlake", 484))]
     sent, over = rig.send_osc, threading.Event()
-    with tempfile.TemporaryDirectory() as folder, patch.object(studio, "WINDOWS", True), \
+    with WorkerFolder() as folder, patch.object(studio, "WINDOWS", True), \
             patch.object(studio, "STEM", None):
         root = Path(folder)
         tools = ready_studio(root / "app", seconds=8, step=0.15, entries={"mirors justin timberlak": found})

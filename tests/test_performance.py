@@ -175,6 +175,19 @@ class PartTests(Take):
         self.record(part={"song": "v1", "start": 160.5, "end": 200})
         self.assertEqual(self.asked(), ("record", 160.5, 200.0, -1.0, 2.0, 2))
 
+    def test_play_and_repeat_use_the_recording_range_and_refuse_stale_songs(self):
+        self.rig.picture = Obj(can_rehearse=True)
+        part = dict(song="v1", start=64, end=96)
+        for repeat in (True, False):
+            self.tap("play", part=part, loop=repeat)
+            self.assertEqual(self.sent[-1][0], "/stagerig/play")
+            self.assertEqual(self.sent[-1][2:], (64., 96., int(repeat), "f.wav"))
+        with self.assertRaises(ValueError):
+            self.tap("play", part=dict(part, song="v2"))
+        self.rig.picture.can_rehearse = False
+        with self.assertRaises(ValueError):
+            self.tap("play", part=part)
+
     def test_without_a_part_it_is_the_whole_song(self):
         self.record(part=None)
         self.assertEqual(self.asked(), ("record", 0.0, 200.0, -1.0, 2.0, 2))

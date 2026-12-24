@@ -48,6 +48,8 @@ class Phone:
         self.state.update(data["set"], version=data["version"])
         for track in self.state["tracks"]:
             track.update(data["tracks"].get(str(track["index"]), {}))
+        for channel in self.state.get("mix_tracks", ()):
+            channel.update(data["tracks"].get("m" + str(channel["index"]), {}))
 
 
 class SyncCase(unittest.TestCase):

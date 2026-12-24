@@ -17,6 +17,7 @@ class DemoTake:
         self.stopped_at = 0.0  # Where the recording ended, so where playback stops.
         self.before = None     # What Cancel goes back to.
         self.after = 0.0       # When recording begins.
+        self.rehearsal = None
         self._last = 0.0
         self._timer = None
 
@@ -34,6 +35,7 @@ class DemoTake:
             self._leave()
             if args[1] >= 0:
                 self.performance.song_time = args[1]
+            self.rehearsal = args[1:4] if len(args) >= 4 else None
             self._run(True)
         elif address == "/live/song/continue_playing":
             self._run(True)
@@ -55,6 +57,8 @@ class DemoTake:
         self._report()
 
     def _run(self, playing):
+        if not playing:
+            self.rehearsal = None
         self.rig.is_playing = playing
         self._last = time.monotonic()
         self._arm()
@@ -117,6 +121,13 @@ class DemoTake:
         if not self.rig.is_playing:
             return
         self.performance.song_time += passed
+        if self.rehearsal:
+            start, end, repeat = self.rehearsal
+            if self.performance.song_time >= end:
+                self.performance.song_time = start if repeat else end
+                if not repeat:
+                    self._run(False)
+            return
         stops = [beat for beat in (self.end, self.limit) if beat >= 0]
         if self.state == "recording" and stops and self.performance.song_time >= min(stops):
             self.stopped_at = self.performance.song_time = min(stops)

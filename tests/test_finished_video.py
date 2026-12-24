@@ -105,6 +105,14 @@ class PlanTests(unittest.TestCase):
                     ins = [second for second, _ in self.arrivals(plan)]
                     self.assertGreaterEqual(min(np.diff(ins), default=9), 5, about)
 
+    def test_phrase_uses_a_change_in_playing_and_ignores_pitch_register(self):
+        events = [[i * .4, 50, 90, .2] for i in range(20)]
+        self.assertIsNone(cover_plan.phrase_landing(events, 0, 20))
+        events += [[8 + i * .12, 48 + i, 40, .1] for i in range(6)]
+        self.assertAlmostEqual(cover_plan.phrase_landing(events, 0, 20), 8.6)
+        self.assertAlmostEqual(cover_plan.phrase_landing(
+            [[t, p + 30, v, d] for t, p, v, d in events], 0, 20), 8.6)
+
     def test_normal_has_only_two_small_fades(self):
         for bars, notes in self.SONGS.values():
             (plan,) = self.made(notes, bars=bars)["normal"]

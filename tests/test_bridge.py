@@ -324,6 +324,24 @@ class BridgeTests(StageCase):
         self.assertEqual(len(stage.keys.take_lanes), 2)
         self.assertTidy(stage)
 
+    def test_redo_keeps_midi_even_when_lane_is_missing_or_has_different_notes(self):
+        for missing in (True, False):
+            with self.subTest(missing=missing):
+                stage = self.stage()
+                stage.record(0.0, end=8.0, quiet=0.0)
+                stage.until("review")
+                clip = stage.keys.arrangement_clips[0]
+                clip.notes = [(1.0, .25, 70)]
+                if missing:
+                    stage.keys.take_lanes = []
+                else:
+                    stage.keys.take_lanes[0].arrangement_clips[0].notes = [(1.0, .25, 71)]
+                stage.take("redo", 0)
+                stage.until("recording").until("review")
+                saved = [c for t in stage.song.tracks if t.name == "Third Hand kept" and t.mute
+                         for c in t.arrangement_clips]
+                self.assertEqual([c.notes for c in saved], [[(1.0, .25, 70)]])
+
     def test_a_cancelled_take_leaves_no_trace(self):
         for count, wait in itertools.product((0, 2), (0, .02, .5, 1.5)):
             with self.subTest(count=count, wait=wait):
@@ -533,6 +551,34 @@ class BridgeTests(StageCase):
                     self.assertEqual(guides, [4.0] * there)
                     self.assertEqual("sync guide" in stage.states[-1][5], not there)
                     self.assertTrue(stage.keys.arm)
+
+    def test_rehearsal_obeys_end_and_restores_the_arrangement_loop(self):
+        for repeat in (False, True):
+            for delay in (1, 3):
+                with self.subTest(repeat=repeat, delay=delay):
+                    stage = self.stage(delay=delay)
+                    song = stage.song
+                    song.loop, song.loop_start, song.loop_end = True, 40., 48.
+                    stage.tap("/stagerig/play", 8., 10., int(repeat), "")
+                    stage.run(2)
+                    self.assertEqual(song.running, repeat)
+                    if repeat:
+                        self.assertTrue(8 <= song.position < 10.1)
+                        song.stop_playing()
+                        stage.run(.3)
+                    else:
+                        self.assertAlmostEqual(song.position, 10, delta=.15)
+                    self.assertEqual((song.loop, song.loop_start, song.loop_length), (True, 40., 8.))
+
+    def test_rehearsal_respects_manual_changes(self):
+        stage = self.stage()
+        stage.tap("/stagerig/play", 8., 10., 1, "")
+        stage.run(.4)
+        stage.song.loop_length = 12
+        stage.run(.5)
+        stage.song.stop_playing()
+        stage.run(.3)
+        self.assertEqual(stage.song.loop_length, 12)
 
     def test_play_and_locate_agree_with_the_phone(self):
         for delay in range(4):
