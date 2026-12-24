@@ -2,6 +2,7 @@
 
 import json
 import os
+import random
 import tempfile
 import unittest
 from pathlib import Path
@@ -18,13 +19,14 @@ from stagerig_songs import KEY, Songs, clip_mark, show_takes
 
 
 class Audio(fake.Clip):
-    READ = fake.Clip.READ + ("warping", "looping", "loop_start", "warp_markers")
+    READ = fake.Clip.READ + ("warping", "looping", "loop_start", "warp_markers", "gain", "pitch_coarse")
     WRITE = fake.Clip.WRITE + ("warping", "looping")
 
     def __init__(self, live, track, path, start=0):
         super().__init__(live, track, start, start + live.song.tempo / 2, file=path)
         self.warping = self.looping = True
-        self.loop_start = 0
+        self.loop_start = self.pitch_coarse = 0
+        self.gain = 0.4
         self.warp_markers = [SimpleNamespace(beat_time=i, sample_time=i / 2) for i in (0, 60)]
 
 
@@ -602,6 +604,7 @@ class Switching(unittest.TestCase):
     def test_round_trip_without_a_phone_or_reliable_replies(self):
         queue = []
         pc = LiveSongs(lambda *a: queue.append(a), self, lambda: None, lambda: self.stage.now)
+        pc.listed = lambda: ["1", "2"]                   # both are in the open list, so both stay in the set
         def sync():
             pc.receive("/stagerig/stat_song", [1, json.dumps(self.status())])
         sync()
@@ -704,3 +707,397 @@ class Switching(unittest.TestCase):
         self.assertIn(track, self.song.tracks)
         self.assertFalse(track.data)
         self.assertTrue(track.mute)
+
+
+class Both(unittest.TestCase):
+    """The app's side and Live's side, with packets between them that a test can lose or hold back."""
+    setUp_live, enter, version, by_file = Switching.setUp, Switching.enter, Switching.version, Switching.by_file
+    status, drop = Switching.status, Switching.drop
+
+    def setUp(self):
+        self.setUp_live()
+        self.stage.clip(self.keys, 200, 216, "riff")    # after the songs end, or Live would ask about it
+        self.keys.devices = ["Piano"]
+        self.vocal = self.stage.track("Vocal", audio=True)
+        self.stage.clip(self.vocal, 100, 120, file="C:/mine/vocal.wav")
+        self.vocal.mute = False
+        self.mine_of_the_player = self.song.tracks[:]
+        self.listed, self.wire, self.lose, self.late, self.asked = [], [], 0, [], 0
+        self.pc = self.app()
+        self.before = self.player()
+        self.settle()
+
+    def app(self):
+        pc = LiveSongs(lambda *a: self.wire.append(a), self, lambda: None, lambda: self.stage.now)
+        pc.listed = lambda: list(self.listed)
+        return pc
+
+    def player(self):
+        """Everything that is the player's."""
+        def clip(c):
+            return c.start_time, c.end_time, c.muted, c.file, c.name, c.notes, c.warping
+        return repr([(t.name, t.mute, t.arm, t.solo, t.devices, t.current_monitoring_state, t.color,
+                      t.output_routing_type.display_name, t.input_routing_type.display_name,
+                      [clip(c) for c in t.arrangement_clips], [s.has_clip for s in t.clip_slots])
+                     for t in self.mine_of_the_player])
+
+    def deliver(self):
+        packets, self.wire[:] = self.wire[:], []
+        for address, *args in packets:
+            if address != "/stagerig/song":
+                continue
+            if self.lose:
+                self.lose -= 1
+                continue
+            try:
+                self.part.handlers()[address](self.stage.manager.song, args)
+            except ValueError:
+                self.pc.receive(address, [0, args[0]])
+
+    def step(self, count=1):
+        for _ in range(count):
+            self.deliver()
+            self.stage.run()
+            self.part.step()
+            self.pc.receive("/stagerig/stat_song", [1, json.dumps(self.status())])
+            if self.stage.steps % 100 == 0:
+                self.pc.poll()
+            self.audible()
+        self.assertFalse(self.stage.errors)
+
+    def settle(self):
+        quiet = 0
+        for _ in range(3000):
+            self.step()
+            quiet = 0 if self.wire or self.part.work or self.pc._out else quiet + 1
+            if quiet > 60:
+                return
+        self.fail("It never came to rest.")
+
+    def tap(self, n, go="play"):
+        self.asked += 1
+        self.pc.perform("chooseSong", dict(request="t%d" % self.asked, id=str(n), go=go))
+
+    def load(self, n, **kw):
+        self.tap(n, **kw)
+        self.settle()
+        self.assertEqual(self.pc.active_id(), str(n))
+        self.assertIsNone(self.pc.state()["next"])
+
+    def cancel(self):
+        self.pc.perform("cancelSong", {"request": "t%d" % self.asked})
+
+    def songs(self):
+        """The songs that have a track of Third Hand in the set."""
+        return sorted(self.by_file(Path(t.arrangement_clips[0].file).name) for t in self.song.tracks
+                      if t not in self.mine_of_the_player and t.data)
+
+    def audible(self):
+        on = [t.name for t in self.song.tracks if t not in self.mine_of_the_player and t.data and not t.mute]
+        self.assertLessEqual(len(on), 1, on)
+
+    def track_of(self, n):
+        return next(t for t in self.song.tracks if t.data and t.arrangement_clips
+                    and t.arrangement_clips[0].file.endswith(self.version(n)["file"]))
+
+    def only(self, *songs, active):
+        self.assertEqual(self.songs(), sorted(str(s) for s in songs))
+        self.assertEqual(self.player(), self.before)
+        self.assertEqual(self.status()["active"]["file"], self.version(active)["file"])
+        self.assertEqual(self.pc.active_id(), str(active))
+        self.assertEqual(sorted(self.pc.state()["inLive"]), self.songs())
+        self.assertIsNone(self.pc.state()["next"])
+        self.assertFalse(self.track_of(active).mute)
+        self.assertLessEqual(len(json.loads(self.song.data[KEY])["tokens"]), len(songs))
+
+    def test_the_song_before_is_removed(self):
+        self.load(1)
+        self.load(2)
+        self.only(2, active=2)
+        self.load(1)                                     # going back is simply loading it again
+        self.only(1, active=1)
+        self.assertEqual(self.stage.imports, 3)
+
+    def test_a_third_song_overtakes_the_second(self):
+        self.load(1)
+        self.tap(2)
+        while self.stage.imports < 2:
+            self.step()
+        self.tap(3)
+        self.settle()
+        self.only(3, active=3)
+
+    def test_a_failed_import_leaves_the_song_before_as_it_was(self):
+        self.load(1)
+        one = self.track_of(1)
+        self.stage.failure = "import"
+        self.tap(2)
+        self.settle()
+        self.stage.failure = ""
+        self.assertEqual(self.songs(), ["1"])
+        self.assertIs(self.track_of(1), one)
+        self.assertFalse(one.mute)
+        self.assertEqual(self.pc.state()["next"]["code"], "import")
+        self.assertEqual(self.player(), self.before)
+
+    def test_a_cancelled_song_leaves_with_the_next_switch(self):
+        self.load(1)
+        self.tap(2)
+        while self.stage.imports < 2:
+            self.step()
+        self.cancel()
+        self.settle()
+        self.assertEqual((self.pc.active_id(), self.track_of(1).mute), ("1", False))
+        self.load(3)
+        self.only(3, active=3)
+
+    def test_a_loop_that_was_set_by_hand(self):
+        self.load(1)
+        self.song.loop, self.song.loop_start, self.song.loop_end = True, 4.0, 8.0
+        self.stage.failure = "cue"
+        self.tap(2)
+        self.settle()
+        self.stage.failure = ""
+        self.assertEqual(self.songs(), ["1", "2"])       # nothing switched, so nothing is removed
+        self.assertFalse(self.track_of(1).mute)
+        self.assertTrue(self.song.loop)
+        self.load(2)
+        self.assertEqual((self.song.loop_start, self.song.loop_end), (4.0, 8.0))
+        self.only(2, active=2)
+
+    def test_a_recording_refuses_and_changes_nothing(self):
+        self.load(1, go="")
+        self.takes.state = "recording"
+        tracks = self.song.tracks[:]
+        self.tap(2)
+        self.settle()
+        self.assertEqual(self.song.tracks, tracks)
+        self.assertEqual((self.pc.active_id(), self.track_of(1).mute), ("1", False))
+        self.assertEqual(self.pc.state()["next"]["code"], "take")
+        self.assertEqual(self.player(), self.before)
+
+    def test_a_take_that_starts_during_the_switch_keeps_both(self):
+        self.load(1)
+        self.tap(2)
+        while self.stage.imports < 2:
+            self.step()
+        self.song.record_mode = True
+        self.settle()
+        self.assertEqual(self.songs(), ["1", "2"])
+        self.assertFalse(self.track_of(1).mute)
+
+    def test_a_preloaded_setlist_stays(self):
+        self.pc.perform("prepareInLive", dict(ids=["1", "2", "3"]))
+        self.settle()
+        self.assertEqual(self.songs(), ["1", "2", "3"])
+        self.load(1)
+        self.load(2)
+        self.only(1, 2, 3, active=2)
+        self.load(4)
+        self.only(1, 2, 3, 4, active=4)
+        self.load(3)
+        self.only(1, 2, 3, active=3)
+        # Also after Third Hand was closed: the set remembers what was put into it.
+        self.pc = self.app()
+        self.settle()
+        self.load(4)
+        self.load(1)
+        self.only(1, 2, 3, active=1)
+
+    def test_songs_of_the_open_list_stay(self):
+        self.listed = ["1", "2"]
+        self.load(1)
+        self.load(2)
+        self.load(3)
+        self.load(4)
+        self.only(1, 2, 4, active=4)
+        self.listed = []                                 # another list is open now
+        self.load(3)
+        self.only(3, active=3)
+
+    def test_a_song_with_a_kept_take_stays(self):
+        self.load(1)
+        self.takes.notes.append(dict(track="Keys", start=40, end=44, mark="x", song=self.version(1)["file"]))
+        self.load(2)
+        self.only(1, 2, active=2)
+
+    def test_a_track_that_the_player_changed_stays(self):
+        def device(t):
+            t.devices = ["EQ"]
+
+        def lane(t):
+            t.take_lanes = [SimpleNamespace(arrangement_clips=[object()])]
+
+        def slot(t):
+            t.clip_slots.append(SimpleNamespace(has_clip=True))
+
+        def volume(t):
+            t.mixer_device.volume.value = 0.5
+
+        def pitch(t):
+            t.arrangement_clips[0].pitch_coarse = 2
+
+        edits = dict(rename=lambda t: setattr(t, "name", "Mine"), device=device, lane=lane, slot=slot,
+                     volume=volume, pitch=pitch, solo=lambda t: setattr(t, "solo", True),
+                     arm=lambda t: setattr(t, "arm", True), monitor=lambda t: setattr(t, "current_monitoring_state", 0),
+                     colour=lambda t: setattr(t, "color", 7), group=lambda t: setattr(t, "group_track", self.vocal),
+                     move=lambda t: setattr(t.arrangement_clips[0], "start_time", 8))
+        for name, edit in edits.items():
+            with self.subTest(name):
+                self.setUp()
+                self.load(1)
+                one = self.track_of(1)
+                edit(one)
+                self.load(2)
+                self.assertIn(one, self.song.tracks)
+                self.assertTrue(one.mute)
+
+    def test_a_song_that_follows_lives_tempo_stays(self):
+        self.load(1, go="")
+        self.pc.perform("followTempo", dict(on=True))
+        self.settle()
+        self.load(2)
+        self.assertEqual(self.songs(), ["1", "2"])
+
+    def test_an_output_the_player_chose_stays_theirs(self):
+        self.load(1)
+        one = self.track_of(1)
+        one.output_routing_type = SimpleNamespace(display_name="Cue")
+        self.tap(1)
+        self.settle()
+        self.tap_button("check")
+        self.load(2)
+        self.assertIn(one, self.song.tracks)
+
+    def tap_button(self, code):
+        self.pc.perform("loadSong", dict(request="t%d" % self.asked, agree=code))
+        self.settle()
+
+    def test_two_quick_taps_and_lost_and_late_packets(self):
+        self.load(1)
+        self.tap(2)
+        self.tap(2)
+        self.settle()
+        self.only(2, active=2)
+        self.assertEqual(self.stage.imports, 2)
+        for lost in (1, 2, 3):
+            with self.subTest(lost=lost):
+                self.lose = lost
+                self.load(3 if self.pc.active_id() != "3" else 4)
+                self.only(int(self.pc.active_id()), active=int(self.pc.active_id()))
+        self.tap(1)                                      # this one is held back until the next was asked
+        held, self.wire[:] = self.wire[:], []
+        self.tap(2)
+        self.settle()
+        self.wire.extend(held)
+        self.settle()
+        self.only(2, active=2)
+
+    def test_a_removal_that_fails_is_no_error(self):
+        self.load(1)
+        with patch.object(Set, "delete_track", lambda *a: (_ for _ in ()).throw(RuntimeError())):
+            self.load(2)
+        self.assertEqual(self.songs(), ["1", "2"])
+        self.load(3)
+        self.only(3, active=3)
+
+    def test_undo_brings_a_removed_song_back_as_ours(self):
+        self.load(1)
+        one = self.track_of(1)
+        self.load(2)
+        one.alive = True
+        self.song.tracks = self.song.tracks + [one]      # Live's Undo, which may leave the set's notes as they are
+        self.step(600)
+        self.load(1)
+        self.only(1, active=1)
+        self.assertEqual(self.stage.imports, 2)          # the track that came back is used again
+
+    def test_no_track_goes_while_live_plays_and_a_placed_song_tidies_too(self):
+        self.load(1)
+        self.assertTrue(self.song.running)
+        running, delete = [], Set.delete_track
+        with patch.object(Set, "delete_track", lambda song, i: (running.append(song.running), delete(song, i))):
+            self.load(2)
+            self.drop(3).mute = True                     # already silent, so only one song is ever heard
+            self.pc.perform("chooseSong", dict(request="drop", id="3", go="stop"))
+            self.settle()
+            self.pc.perform("loadSong", dict(request="drop", agree="found"))
+            self.settle()
+        self.assertEqual(running, [False, False])
+        self.assertEqual((self.songs(), self.pc.active_id()), (["3"], "3"))
+
+    def test_a_song_from_an_older_third_hand_goes_only_at_the_values_of_live(self):
+        for volume, left in ((0.85, ["2"]), (0.5, ["1", "2"])):
+            with self.subTest(volume=volume):
+                self.setUp()
+                self.load(1)
+                one = self.track_of(1)
+                note = json.loads(one.data[KEY])
+                del note["set"], note["sound"]
+                one.data[KEY] = json.dumps(note)
+                one.mixer_device.volume.value = volume
+                self.step(600)
+                self.load(2)
+                self.assertEqual(self.songs(), left)
+
+    def test_another_set_keeps_what_was_put_into_it(self):
+        self.pc.perform("prepareInLive", dict(ids=["1", "2"]))
+        self.settle()
+        self.stage.close_set()
+        self.stage.song = self.song = Set(self.stage)
+        self.song.data[KEY] = json.dumps(dict(v=1, tokens=[], on="", preload=[self.version(3)["file"][9:21]]))
+        self.song.view.selected_track = self.stage.track("Keys")
+        self.settle()
+        self.load(3)
+        self.assertEqual(json.loads(self.song.data[KEY])["preload"], [self.version(3)["file"][9:21]])
+
+    def test_random_evenings(self):
+        for seed in range(25):
+            with self.subTest(seed=seed):
+                self.setUp()
+                self.evening(random.Random(seed))
+
+    def evening(self, dice):
+        preload = []
+        for turn in range(14):
+            what = dice.choice(["tap", "tap", "tap", "tap", "double", "overtake", "cancel", "fail", "take",
+                                "lose", "preload", "list", "stop"])
+            n = dice.randint(1, 4)
+            note = "turn %d %s %d" % (turn, what, n)
+            if what == "preload" and not self.pc.state()["joining"]:
+                preload = dice.sample(["1", "2", "3", "4"], 2)
+                self.pc.perform("prepareInLive", dict(ids=preload))
+            elif what == "list":
+                self.listed = dice.sample(["1", "2", "3", "4"], dice.randint(0, 2))
+            elif what == "stop":
+                self.song.stop()
+            elif what == "take":
+                self.takes.state = "recording"
+                self.step(60)
+                tracks, on = self.song.tracks[:], self.pc.active_id()
+                self.tap(n)
+                self.step(100)
+                self.assertEqual((self.song.tracks, self.pc.active_id()), (tracks, on), note)
+                self.takes.state = "idle"
+            else:
+                self.stage.failure = "import" if what == "fail" else ""
+                self.lose = dice.randint(1, 3) if what == "lose" else 0
+                self.tap(n)
+                if what == "double":
+                    self.tap(n)
+                if what in ("overtake", "cancel"):
+                    self.step(dice.randint(1, 30))
+                    if what == "cancel":
+                        self.cancel()
+                    else:
+                        n = dice.randint(1, 4)
+                        self.tap(n)
+            self.settle()
+            self.stage.failure, self.lose = "", 0
+            self.assertEqual(self.player(), self.before, note)
+            active = self.status()["active"]
+            self.assertEqual(self.pc.active_id(), active and self.by_file(active["file"]), note)
+            if what in ("tap", "double", "overtake") and self.pc.state()["next"] is None and active:
+                self.assertEqual(self.pc.active_id(), str(n), note)
+                needed = {str(n), *preload, *self.listed}
+                self.assertFalse(set(self.songs()) - needed, note)

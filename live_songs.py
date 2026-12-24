@@ -14,6 +14,7 @@ import time
 LOST = 0.5       # seconds after which a state of Live that doesn't know our request means the request is lost
 PLAY = 20.0      # seconds a tap on Play counts while Live is still busy with something else
 SILENT = 60.0    # seconds Live may be silent while it adds a recording
+KEEP = 300       # names that Live takes in one request
 NOTE = 8.0       # seconds a passing sentence stays
 
 LOAD, FOLLOW = "Play", "Follow this chart"
@@ -142,7 +143,8 @@ class LiveSongs:
         self._live = None               # its last state, None without a connection
         self._heard = 0.0
         self._next = self._out = self._active = self._manual = self._run = None
-        self._keep = []
+        self._keep = []                 # files that were put into the set together
+        self.listed = lambda: ()        # versions of the songs of the open list
         self._misses = {}               # version -> why it couldn't join the open set
         self._message, self._note, self._note_until = "", "", 0.0
         self._uncertain = False         # after a failed way back nothing loads without a tap
@@ -329,13 +331,27 @@ class LiveSongs:
         if go:
             order[go] = True
         if version:
-            order.update(plays=self._live["plays"], agree=agree, keep=self._keep, title=version["title"][:48],
+            keep = self._needed()
+            # Live removes the songs that nobody needs only if it hears of every one that is needed.
+            order.update(plays=self._live["plays"], agree=agree, keep=keep[:KEEP], preload=self._keep,
+                         tidy=len(keep) <= KEEP and not self._live.get("more"), title=version["title"][:48],
                          **{key: version[key] for key in ("file", "bytes", "seconds", "bpm", "beats", "meter")})
         self._out = {"number": self._number, "do": do, "request": request, "version": version and version["id"],
                      "go": go, "along": do == "prepare" or bool(go),
                      "text": json.dumps(order), "plays": self._live["plays"],
                      "at": 0.0, "tries": 0, "again": True, "cancel": False, "refused": False}
         self._post(self._out)
+
+    def _needed(self):
+        """Files of the songs that stay in the set: put in together, in the open list, or still to be added."""
+        wanted = set(self.listed())
+        if self._run and self._run["running"]:
+            wanted.update(self._run["ids"])
+        keep = set(self._keep)
+        for name, _ in self._live["songs"]:
+            if self.library.by_file("StageRig-%s.wav" % name) in wanted:
+                keep.add(name)
+        return sorted(keep)
 
     def _post(self, out):
         out["at"] = self.clock()

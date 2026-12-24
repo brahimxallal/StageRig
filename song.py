@@ -149,6 +149,7 @@ class Songs:
         self.cache = self.studio.base.parent / "cache"
         self.live = live or LiveSongs(rig.send_osc, self.library, self._live_changed, clock)
         self.live.changed = self._live_changed
+        self.live.listed = self._listed
         self.carrier = Carrier(self.library, app=app, changed=self._carried, busy=self._taking, ready=self._arrived)
         self.changed = lambda what: None        # "now" or "library". Only sets a flag
         self.log = lambda error, **more: None   # the server's list of errors
@@ -190,6 +191,10 @@ class Songs:
         self._marks = {}                        # typed setlist row -> Live as it was at that tap
         self._hold = None                       # a better chart that waits for its moment, see _improve
         self._said, self._said_no, self._in_live = "", 0, []
+
+    def _listed(self):
+        """The songs of the open list. Live keeps their tracks."""
+        return [row["version"] for row in self.library.items(self.library.current()) if row["version"]]
 
     @property
     def rev(self):

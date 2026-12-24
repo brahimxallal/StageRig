@@ -2,7 +2,8 @@
 
 A song is one audio track with one recording at bar 1. Many can wait in the set, muted, and at most one is heard.
 Third Hand changes only tracks that carry its note and that the note of the set knows. Everything else is the player's.
-A request runs in small pieces, one per step, because Live applies many changes only after a call has ended."""
+A request runs in small pieces, one per step, because Live applies many changes only after a call has ended.
+After a switch, the songs that Third Hand added and nobody needs any more leave the set again."""
 
 import json
 import logging
@@ -29,6 +30,8 @@ READ = 5.0                 # seconds until the notes are read again, because Und
 SETTLE = 1.0               # seconds Live gets to do what it was told
 TICK = 0.15                # seconds between two positions
 PACKET = 7600              # bytes, Live's socket takes 8 KB
+KEEP = 300                 # names that one request can protect: a full list and what was put into the set
+OLD = 50                   # removed songs that stay known, so Live's Undo brings them back as ours
 BROKEN = "Close and reopen Ableton Live once. Third Hand was updated."
 SONG = {"id", "file", "name", "title", "seconds", "bpm", "beats", "meter", "follows", "out", "long", "used"}
 
@@ -61,6 +64,19 @@ def _holds_only(track, file):
     return (not len(track.devices) and not any(slot.has_clip for slot in getattr(track, "clip_slots", ()))
             and not any(len(lane.arrangement_clips) for lane in getattr(track, "take_lanes", ()))
             and len(clips) <= 1 and all(recording(clip) == file for clip in clips))
+
+
+def _mix(track):
+    """How a track is set. A new value here is the player's work on it."""
+    mixer = track.mixer_device
+    pan = getattr(mixer, "panning", None)
+    return [round(mixer.volume.value, 3), round(pan.value, 3) if pan is not None else 0.0,
+            [round(send.value, 3) for send in mixer.sends]]
+
+
+def _sound(clip):
+    """What the player can change on a recording without moving it."""
+    return [str(getattr(clip, name, "")) for name in ("name", "gain", "pitch_coarse", "pitch_fine")]
 
 
 def clip_mark(clip):
@@ -289,12 +305,13 @@ class Songs:
                 or type(meter[0]) is not int or not 1 <= meter[0] <= 32 or type(meter[1]) is not int
                 or meter[1] not in (1, 2, 4, 8, 16)):
             raise ValueError(BROKEN)
-        keep = order.get("keep", [])
+        keep, preload = order.get("keep", []), order.get("preload", [])
         agree = order.get("agree", "")
         if (type(order.get("plays")) is not int or type(order.get("bytes")) is not int
                 or not isinstance(agree, str) or set(agree.split()) - {"check", "other"}
-                or not isinstance(keep, list) or len(keep) > 100
-                or any(not isinstance(name, str) or not re.fullmatch("[0-9a-f]{12}", name) for name in keep)):
+                or any(not isinstance(names, list) or len(names) > KEEP
+                       or any(not isinstance(name, str) or not re.fullmatch("[0-9a-f]{12}", name) for name in names)
+                       for names in (keep, preload))):
             raise ValueError(BROKEN)
         _number(order, "plays", 0, 2 ** 31)
         _number(order, "bytes", 1, 2 ** 40)
@@ -304,7 +321,8 @@ class Songs:
         order["play"] = order.get("play") is True
         order["stop"] = order["play"] or order.get("stop") is True
         order["along"] = do == "prepare" or order["stop"]
-        order["agree"], order["keep"] = agree.split(), keep
+        order["agree"], order["keep"], order["preload"] = agree.split(), keep, preload
+        order["tidy"] = order.get("tidy") is True      # only an app that sends a complete `keep` asks for it
         return {"load": self._load, "prepare": self._prepare, "place": self._place}[do](order)
 
     def _cancel(self, about):
@@ -418,11 +436,12 @@ class Songs:
             book = None
         self.data = book is not None
         self.book = book or {"v": 1, "tokens": [], "on": "", "mixed": 0}
+        known = self.book["tokens"] + self.book.get("old", [])
         mine = []
-        if self.book["tokens"]:
+        if known:
             for track in self.song.tracks:
                 note = _note(track)
-                if note and SONG <= set(note) and note["id"] in self.book["tokens"]:
+                if note and SONG <= set(note) and note["id"] in known:
                     mine.append((track, note))
         ids = [note["id"] for track, note in mine]
         self.mine = [(track, note) for track, note in mine if ids.count(note["id"]) == 1]
@@ -597,6 +616,9 @@ class Songs:
         self._read_notes()
         if not self.data:
             raise Refused("data")
+        if order.get("preload") and order["preload"] != self.book.get("preload"):
+            self.book["preload"] = order["preload"]    # the set remembers it when Third Hand is closed
+            self._save(self.song, self.book)
 
     def _until(self, ready, seconds=SETTLE):
         """Gives Live a moment to do what it was told, and says if it did."""
@@ -684,6 +706,8 @@ class Songs:
         `made`: Third Hand added the track. A track that the player brought is never deleted to make room."""
         note = {"v": 1, "id": "%012x" % random.getrandbits(48), "name": track.name, "follows": False,
                 "out": _output(track), "long": None, "used": 0, "made": made}
+        if made:
+            note["set"] = [_output(track), _mix(track), track.color, track.current_monitoring_state]
         note.update((key, order[key]) for key in ("file", "title", "seconds", "bpm", "beats", "meter"))
         self.book["tokens"].append(note["id"])
         try:
@@ -811,7 +835,8 @@ class Songs:
             restore()
             raise
 
-    def _delete(self, track):
+    def _delete(self, track, keep_known=False):
+        """`keep_known`: Live's Undo can bring the track back, and then it is still ours."""
         token = next((note["id"] for mine, note in self.mine if mine == track), None)
         for index, other in enumerate(self.song.tracks):
             if other == track:
@@ -820,18 +845,52 @@ class Songs:
         self.mine = [mine for mine in self.mine if mine[0] != track]
         if token in self.book["tokens"]:
             self.book["tokens"].remove(token)
+            if keep_known:
+                self.book["old"] = (self.book.get("old", []) + [token])[-OLD:]
             self._save(self.song, self.book)
 
     def _spare(self, order):
-        """The song that was used longest ago and may go. It must be untouched, silent and not needed soon."""
-        takes = {take.get("song") for take in (self.take.takes() if self.take is not None else ())}
-        spare = [(note["used"], place) for place, (track, note) in enumerate(self.mine)
-                 if note.get("made") and track.mute and note["file"] not in (self.book["on"], order["file"])
-                 and note["file"] not in takes and note["file"][9:21] not in order["keep"]
-                 and track.name == note["name"] and _holds_only(track, note["file"]) and not self._wrong(track, note)]
+        """The song that was used longest ago and may go."""
+        spare = self._spares(order)
         if not spare:
             raise Refused("room")
-        return self.mine[min(spare)[1]][0]
+        return min(spare, key=lambda one: one[0])[1]
+
+    def _spares(self, order):
+        """(last use, track) of each song that may go. It must be untouched, silent and not needed soon."""
+        takes = {take.get("song") for take in (self.take.takes() if self.take is not None else ())}
+        keep = {*order["keep"], *order.get("preload", ()), *self.book.get("preload", ())}
+        return [(note["used"], track) for track, note in self.mine
+                if note.get("made") and track.mute and note["file"] not in (self.book["on"], order["file"])
+                and note["file"] not in takes and note["file"][9:21] not in keep and self._untouched(track, note)]
+
+    def _untouched(self, track, note):
+        """The track is still as Third Hand made it, so nothing of the player's goes with it."""
+        if (track.name != note["name"] or not _holds_only(track, note["file"]) or self._wrong(track, note)
+                or note["follows"] or track.solo or track.can_be_armed and track.arm
+                or getattr(track, "group_track", None) is not None):
+            return False
+        now = [_output(track), _mix(track), track.color, track.current_monitoring_state]
+        if "set" in note:
+            same = now == note["set"]
+        else:                                          # added before this was written down: Live's own values
+            volume, pan, sends = now[1]
+            same = volume == 0.85 and not pan and not any(sends)
+        return same and ("sound" not in note or _sound(self._clip(track, note)) == note["sound"])
+
+    def _tidy(self, order):
+        """The new song is on. The one before it, and those of requests that were overtaken, leave the set. The switch
+        has just checked that no take runs and that Live stands still.
+
+        Whatever goes wrong here, the switch has succeeded."""
+        if not order["tidy"]:
+            return
+        try:
+            self._read_notes()
+            for _, track in self._spares(order):
+                self._delete(track, keep_known=True)
+        except Exception:
+            log.warning("Third Hand couldn't remove a song that nobody needs", exc_info=True)
 
     def _mend(self, track, note):
         """Lets the recording play as it is: switched on, not looped, and warped only if it follows Live."""
@@ -853,7 +912,7 @@ class Songs:
             beats, tempo = clip.end_time - clip.start_time, self.song.tempo
             if abs(beats * 60 / tempo - note["seconds"]) > 0.25 or abs(clip.loop_start) > 0.02:
                 raise Refused("cut")
-            note["long"] = [beats, tempo]
+            note["long"], note["sound"] = [beats, tempo], _sound(clip)
             self._save(track, note)
 
     # The requests
@@ -883,6 +942,7 @@ class Songs:
         if order["stop"]:
             yield from self._stop(order)       # only now, so the music goes on until the song is there
         yield from self._switch(order, *found)
+        self._tidy(order)
         if order["play"]:
             self._start_playing()
 
@@ -911,6 +971,7 @@ class Songs:
         if order["stop"]:
             yield from self._stop(order)
         yield from self._take_over(track, order)
+        self._tidy(order)
         if order["play"]:
             self._start_playing()
 
