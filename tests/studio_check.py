@@ -42,12 +42,17 @@ def main():
     print("Separation check passed.")
 
 
+def model_check_names():
+    return "nothing", "folding", "folding, basic", "folding+nchwc", "folding+transpose", "transpose", "everything"
+
+
 def compare(addon):
     """What the network needs with other settings. A failure here says nothing about the app."""
-    for what in ("reference", "all-on", "folding", "folding+nchwc", "folding+cse", "folding+matmul", "nchwc", "none"):
+    for what in ("reference", *model_check_names()):
         try:
-            subprocess.run([addon.tools / "python.exe", "-X", "utf8", ROOT / "tests" / "model_check.py", what],
-                           env=studio_device.child_env(addon.base / "scratch"), timeout=300)
+            code = subprocess.run([addon.tools / "python.exe", "-X", "utf8", ROOT / "tests" / "model_check.py", what],
+                                  env=studio_device.child_env(addon.base / "scratch"), timeout=300).returncode
+            print(what, "ended with", code, flush=True)
         except subprocess.TimeoutExpired:
             print(what, "took too long")
 

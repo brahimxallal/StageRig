@@ -1442,7 +1442,8 @@ class RigController:
                 keys = ["volume", "mute", "solo", *self._sends()]
                 identity = f"osc/{index}/{row['raw_name']}"
             channels.append(dict(index=index, identity=identity, role=role, name=row["raw_name"],
-                                 color=row["color"], **{key: row[key] for key in keys}))
+                                 color=row["color"], **{key: row[key] for key in keys},
+                                 **({"arm": row["arm"]} if role == "audio" and picture and (index, "arm") in picture.controls else {})))
         return sorted(channels, key=lambda c: {"backing": -1, "return": 1, "main": 2}.get(c["role"], 0))
 
     def get_snapshot(self) -> dict:

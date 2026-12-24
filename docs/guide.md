@@ -43,8 +43,8 @@ Open **Songs**, type a title and tap **Get**. Typing mistakes are fine, and a li
 - **Newest on top.** Every song you type is in one list. Tap a title to read its chords, also while another song plays.
 - **Wrong recording?** Open the chart, then **More** and **Wrong song?** to choose another one.
 - You can mute instruments, change the key or the tempo, and type your own chord over a wrong one.
-- **Choose a part.** Tap a section under the waveform or drag across the waveform. The handles snap to bars. For an exact range, tap **Choose part** or the current bar range, then tap the first and last bars in the chart. Tap **All** to reset.
-- **Rehearse and record.** Check the bars and times above the waveform. Use **Play once** or **Loop**, then stop and tap **Record**. The take uses the same range. Tap **Levels** for the same channels and controls as in the Mixer while the chart stays open.
+- **Choose a part.** Tap a section under the waveform, drag across the waveform, or tap where the part starts and where it ends. **−1 bar** and **+1 bar** move the end you touched last. Tap **All** for the whole song again.
+- **Rehearse and record.** Check the bars and times above the waveform. Use **Play once** or **Loop**, then tap **Record**. You don't have to stop first. The take uses the same range. Tap **Levels** for the same channels and controls as in the Mixer while the chart stays open.
 - **If a new song takes a while**, watch the progress label. Open **More** after preparation to see the time spent downloading, finding beats and working out chords.
 - Chords, key, tempo and sections are estimates, so check them before a gig.
 - A saved song opens again without internet.

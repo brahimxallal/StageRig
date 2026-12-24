@@ -5,6 +5,7 @@ or to the path of another Chromium-based browser.
 """
 import json
 import os
+import re
 import socket
 import sys
 import threading
@@ -18,13 +19,24 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import server
 
 SHOTS = Path(sys.argv[1]) if len(sys.argv) > 1 else None
+ERRORS = []  # Script errors of every page.
 OVERFLOW = """Array.from(document.querySelectorAll('.shell,.rail,.bus-bar,.ch-strip,.mixer-layout,.pad-grid,.buses,.part-pane,.dialog,.console,.take-bar,.song,.lists,.chart,.next,.dock,body'))
     .filter(e => e.scrollWidth > e.clientWidth + 2).map(e => e.className || e.tagName)"""
 
 
+def watch(page):
+    page.on("pageerror", lambda e: ERRORS.append(str(e.stack)))
+    return page
+
+
+def drawn(page):
+    """Two frames: the layout has followed a new size or new news."""
+    page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+
+
 def check(page, name, width=390, height=844):
     page.set_viewport_size({"width": width, "height": height})
-    page.wait_for_timeout(150)
+    drawn(page)
     if SHOTS:
         page.screenshot(path=SHOTS / f"{name}.png")
     if page.locator("#fsBtn").count() and not page.locator("#backdrop.open").count():
@@ -114,6 +126,8 @@ def stage(page, base):
     page.click("#thLight")
     page.click("#tabPerform")
     check(page, "day")
+    names_and_sizes(page)
+    status(page)
 
     # Panic disarms everything, and the saved layer brings its three tracks back.
     page.click("#panicBtn")
@@ -154,13 +168,104 @@ def title(page, text, timeout=5000):
     assert page.locator("#takeSay").text_content().startswith(text)  # Read aloud by a screen reader.
 
 
+# The buttons that a finger can reach now: on the screen and with nothing on top.
+TOUCHABLE = """Array.from(document.querySelectorAll('button')).filter(b => { const r = b.getBoundingClientRect();
+    return r.width && r.height && b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); })
+    .map(b => (b.id === 'panicBtn' ? 'Panic' : b.textContent.startsWith('Stop') ? 'Stop' : ''))"""
+# Every control has a name in the accessibility tree.
+NAMELESS = re.compile(r"^\s*- (button|slider|textbox|combobox|checkbox|link)(?! \"| '| /)", re.M)
+
+
+def reachable(page, state):
+    """While something runs, Stop and Panic are one tap away on every tab."""
+    for tab in ("#tabPerform", "#tabMix", "#tabSong"):
+        page.click(tab)
+        for width, height in ((390, 844), (320, 568), (667, 375)):
+            page.set_viewport_size({"width": width, "height": height})
+            drawn(page)
+            found = page.evaluate(TOUCHABLE)
+            assert "Stop" in found and "Panic" in found, f"{state} {tab} {width}x{height}: {[f for f in found if f]}"
+            if SHOTS:
+                page.screenshot(path=SHOTS / f"{state}-{tab[4:].lower()}-{width}.png")
+    page.set_viewport_size({"width": 390, "height": 844})
+
+
+# A phone's larger text enlarges every font. The big chord opts out, as on the phone.
+ENLARGE = """() => { document.querySelectorAll('[data-was]').forEach(e => { e.style.fontSize = e.dataset.was; });
+    const all = Array.from(document.querySelectorAll('body *')).filter(e => !e.matches('.own, .hero strong'));
+    const sizes = all.map(e => parseFloat(getComputedStyle(e).fontSize));
+    all.forEach((e, i) => { e.dataset.was = e.style.fontSize; e.style.fontSize = 2 * sizes[i] + 'px'; });
+    window.dispatchEvent(new Event('resize')); }"""
+
+
+def every_size(page, state, large=False):
+    """Every tab fits, keeps Panic in reach and names its controls."""
+    for tab in ("#tabPerform", "#tabMix", "#tabSong"):
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.click(tab)
+        tree = page.locator("body").aria_snapshot()
+        assert not NAMELESS.search(tree), f"{state} {tab}: a control without a name in\n{tree}"
+        if SHOTS:
+            (SHOTS / f"{state}-{tab[4:].lower()}.aria.txt").write_text(tree, encoding="utf-8")
+        for width, height in ((320, 568), (390, 844), (667, 375), (844, 390), (768, 1024), (1280, 800)):
+            name = f"{state}-{tab[4:].lower()}-{width}x{height}" + ("-large" if large else "")
+            page.set_viewport_size({"width": width, "height": height})
+            if large:
+                page.click(tab)  # Drawn again, at the normal size.
+                drawn(page)
+                page.evaluate(ENLARGE)
+            drawn(page)
+            if SHOTS:
+                page.screenshot(path=SHOTS / f"{name}.png")
+            wide = page.evaluate(OVERFLOW)
+            assert not wide, f"{name}: content is wider than the screen in {wide}"
+            assert "Panic" in page.evaluate(TOUCHABLE), f"{name}: Panic is out of reach."
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.reload()
+    page.wait_for_selector(".pad")
+
+
+def status(page):
+    """One line names the one thing to fix, and the video of a kept take is followed to the end."""
+    page.click("#tabSong")
+    assert page.locator("#planLine").is_hidden(), page.inner_text("#takeHelp")
+    page.click("#panicBtn")
+    page.wait_for_function("$('takeHelp').textContent.startsWith('No instrument is armed') && !$('planLine').hidden")
+    page.click("#tabPerform")
+    assert page.locator("#planLine").is_hidden()
+    page.locator(".pad").nth(0).click()
+    page.wait_for_selector('.pad[aria-pressed=true]')
+    page.evaluate("app.state.storage_error = 'Your saved rig is damaged.'; updateTake()")
+    assert page.inner_text("#planLine") == "Your saved rig is damaged."
+    page.evaluate("app.state.storage_error = ''")
+    camera = """c => { app.state.camera = Object.assign({ready:true, text:'', film:'', cover:null}, c); updateTake(); }"""
+    cover = dict(key="k9", state="making", preview=0, text="Making the video, 10 %", sound_ms=0, style="studied", mix=0,
+                 again=False)
+    line = page.locator("#coverLine")
+    page.evaluate(camera, {"state": "sending", "film": "Saving the video, 40 %"})
+    assert line.inner_text().strip() == "Saving the video, 40 %" and line.is_disabled()
+    page.evaluate(camera, {"state": "done", "cover": cover})
+    assert line.inner_text().strip() == "Making the video, 10 %"
+    assert page.text_content("#filmSay") == "Making the video."  # Without the percent.
+    page.evaluate(camera, {"state": "done", "cover": dict(cover, state="failed", again=True, text="It did not work.")})
+    with page.expect_request(lambda r: r.url.endswith("/api/perform") and r.post_data_json["type"] == "coverSound"):
+        page.click("#coverLine:has-text('Try again')")
+    page.evaluate("app.state.camera = null; updateTake()")
+    assert line.is_hidden()
+
+
+def names_and_sizes(page):
+    every_size(page, "idle")
+    every_size(page, "text200", large=True)
+
+
 def idle(page):
     page.wait_for_function("app.state.take === 'idle' && $('takeBar').hidden && !app.takeBusy")
 
 
 def tap(page, selector):
     """A player's tap: take buttons that just changed their meaning ignore taps for a moment."""
-    page.wait_for_function("!app.takeBusy && Date.now() - app.takeSince >= 400")
+    page.wait_for_function("!app.takeBusy && Date.now() - app.takeSince >= 400 && !(Date.now() - app.listenSince < 400)")
     page.click(selector)
 
 
@@ -211,6 +316,8 @@ def takes(page):
     step = page.evaluate("app.state.take_step")
     page.evaluate("$('record').click(); $('record').click()")
     title(page, "Counting in")
+    assert page.inner_text("#takeStop") == "Stop"
+    reachable(page, "count-in")
     assert page.locator("#takeCount").inner_text() in ("1", "2", "3", "4")
     assert [s["type"] for s in sent] == ["recordTake"], f"A second tap sent {sent}"
     assert sent[0]["step"] == step, "The tap did not say which picture it was made on."
@@ -223,12 +330,15 @@ def takes(page):
     title(page, "Recording")
     assert page.locator("#takeLine").inner_text() == "Bar 1 of 32"
     bar_everywhere(page, "recording")
+    reachable(page, "recording")
     tap(page, "#takeStop")
     title(page, "Your take")
     taps = len(sent)
     page.evaluate("$('takeRedo').click()")  # The second tap of a double tap on Stop.
     assert len(sent) == taps, f"A double tap went on to Redo: {sent[taps:]}"
-    assert page.locator("#takeListen").is_hidden() and page.locator("#takeStop").is_hidden()
+    # While the take plays back, Stop stands where Listen will be.
+    assert page.inner_text("#takeListen") == "Stop" and page.locator("#takeStop").is_hidden()
+    reachable(page, "playback")
     keep = page.locator("#takeKeep").bounding_box()
     tap(page, "#takeRedo")
     title(page, "Recording")
@@ -434,7 +544,7 @@ def mixer(page):
 
 # Targets a finger can miss, and words that are cut off.
 SMALL = """Array.from(document.querySelectorAll('.song button, .song input, .song a, .next button'))
-    .filter(e => { const r = e.getBoundingClientRect(); return r.width && (r.height < 40 || r.width < 40); })
+    .filter(e => { const r = e.getBoundingClientRect(); return r.width && (r.height < 44 || r.width < 44); })
     .map(e => e.id || e.textContent)"""
 # The same rows as tests/test_chords.py writes from chords.py: tonic, mode, root, bass, quality and the three spellings.
 NAMES = """rows => rows.flatMap(r => ['Pro', 'Clean', 'Nashville'].map((style, i) => {
@@ -482,46 +592,137 @@ def panels(page):
         page.click(tool)
 
 
+def rail(page, bar):
+    """The point of the timeline that stands for a bar of the chart, counted from its first bar."""
+    beats = page.locator(".map .bar").evaluate_all("cells => cells.map(c => Number(c.dataset.beat))")
+    end = 2 * beats[-1] - beats[-2]
+    box = page.locator("#railWave").bounding_box()
+    return {"x": box["x"] + box["width"] * (beats[bar] + 2 - beats[0]) / (end - beats[0]), "y": box["y"] + box["height"] / 2}
+
+
+def chosen(page):
+    return page.locator(".bar.chosen").evaluate_all("cells => cells.map(c => Number(c.id.slice(3)))")
+
+
+def timeline(page):
+    """One way to choose a part: the timeline, by tap, drag and keyboard."""
+    assert not page.locator("#tPart, .pick-part").count(), "A second way to choose bars came back."
+    bars = page.locator(".map .bar").count()
+    first, last = page.locator(".edge.from"), page.locator(".edge.to")
+    low = int(first.get_attribute("aria-valuenow"))
+    assert [e.get_attribute("role") for e in (first, last)] == ["slider", "slider"]
+    for edge in (first, last):
+        box = edge.bounding_box()
+        assert box["width"] >= 44 and box["height"] >= 44, box
+    # Keyboard: arrows move one bar, Page keys four, Home and End go as far as they may.
+    first.press("ArrowRight")
+    assert chosen(page) == list(range(1, bars))
+    assert first.get_attribute("aria-valuetext") == f"bar {low + 1}, {bars - 1} bars chosen"
+    assert page.evaluate("document.activeElement.className").startswith("edge from"), "The focus left the handle."
+    first.press("PageUp")
+    assert chosen(page)[0] == 5
+    last.press("Home")
+    assert chosen(page) == [5] and page.inner_text("#rangeText").startswith(f"Bar {low + 5}")
+    last.press("End")
+    assert chosen(page)[-1] == bars - 1
+    first.press("Home")
+    assert not chosen(page) and page.inner_text("#rangeText").startswith("Whole song")
+    # A tap moves the nearer edge, a drag draws a new range, and the bar buttons are exact.
+    page.mouse.click(**rail(page, bars - 3))
+    assert chosen(page) == list(range(0, bars - 2))
+    page.mouse.move(**rail(page, 2))
+    page.mouse.down()
+    page.mouse.move(**rail(page, 6), steps=4)
+    page.mouse.up()
+    assert chosen(page) == [2, 3, 4, 5, 6]
+    for step, wanted in (("-1", [2, 3, 4, 5]), ("-1", [2, 3, 4])):
+        page.click(f'[data-act=nudge][data-step="{step}"]')
+        assert chosen(page) == wanted, chosen(page)
+    assert page.evaluate("document.activeElement.dataset.step") == "-1", "The focus left the bar button."
+    page.click('[data-act=nudge][data-step="-1"]')
+    assert chosen(page) == [2, 3]
+    page.click('[data-act="whole"]')
+    assert not chosen(page) and not page.locator("[data-act=nudge]").count()
+
+
+def cancelled(page):
+    """Record on a running loop waits for Live to stop. A tap in that time takes the recording back."""
+    sent = []
+
+    def note(request):
+        if request.url.endswith("/api/perform"):
+            sent.append(request.post_data_json["type"])
+
+    page.on("request", note)
+    for second in ("#play", "#tabMix"):  # Stop, and another tab.
+        page.click("#repeat")
+        page.wait_for_function("Clock.playing() && !app.takeBusy && !$('record').disabled")
+        # The PC has the stop, and Live has not stopped yet.
+        page.route("**/api/perform", lambda route: route.fulfill(json={"ok": True}), times=1)
+        with page.expect_response("**/api/perform"):
+            tap(page, "#record")
+        page.wait_for_function("!app.takeBusy")
+        page.click(second)
+        server.rig.perform({"type": "stop"})  # Now it does.
+        server.rig._schedule_broadcast()
+        page.wait_for_function("!app.takeBusy && !app.state.is_playing")
+        page.wait_for_timeout(300)  # Longer than the page waits between two looks.
+        assert "recordTake" not in sent and page.evaluate("app.state.take") == "idle", f"{second} did not cancel: {sent}"
+        page.click("#tabSong")
+        if page.locator("#songChart").is_hidden():
+            page.locator('.pick', has_text="Harbour Lights").click()
+        page.wait_for_selector(".map .bar")
+    page.remove_listener("request", note)
+
+
 def exact(page):
-    """The player picks bars on the chart, and Record takes only those and stops by itself."""
+    """The player picks a part, rehearses it in a loop and records it from there."""
     page.locator('#sectionStrip [data-act="section"]').nth(1).click()
     part = page.evaluate("Song.part()")
     assert part and part["end"] > part["start"]
     assert page.inner_text("#playText") == "Play once"
-    page.locator(".edge.to").press("ArrowLeft")
-    assert page.evaluate("Song.part().end") < part["end"]
-    page.click("#repeat")
-    page.wait_for_function("Clock.playing() && $('playText').textContent === 'Stop'")
-    page.click("#play")
-    page.wait_for_function("!Clock.playing()")
+    page.click('[data-act="whole"]')
+    timeline(page)
+    page.mouse.move(**rail(page, 10))  # Away from the handles.
+    page.mouse.down()
+    page.mouse.move(**rail(page, 12), steps=3)
+    page.mouse.up()
+    page.click('[data-act=nudge][data-step="-1"]')
+    assert chosen(page) == [10, 11], chosen(page)
+    part = page.evaluate("Song.part()")
+    numbers = page.locator(".bar.chosen small").all_inner_texts()
+    assert page.inner_text("#recordWhat") == f"bars {numbers[0]} to {numbers[-1]}", page.inner_text("#recordWhat")
     page.click('[data-act="levels"]')
     assert page.locator("#quickLevels .gain").count()
     page.click('[data-act="levels"]')
-    page.click("#tPart")
-    look(page, "part")
-    page.locator('[data-act="section"]').nth(1).click()  # A whole section with one tap.
-    page.wait_for_function("$('tPart').textContent.startsWith('RecordBars ')")
-    page.click("#tPart")
-    page.locator("#bar3").click()  # The last bar first works too. This song starts in bar 2.
-    assert page.is_disabled("#record") and page.is_disabled("#play")
-    page.locator("#bar2").click()
-    page.wait_for_function("$('tPart').textContent === 'RecordBars 4 to 5'")
-    assert page.locator(".bar.chosen").evaluate_all("cells => cells.map(c => c.id)") == ["bar2", "bar3"]
     page.click("#options")
-    assert "bars 4 to 5" in page.inner_text("#takeHelp"), page.inner_text("#takeHelp")
+    assert f"bars {numbers[0]} to {numbers[-1]}" in page.inner_text("#takeHelp"), page.inner_text("#takeHelp")
     page.select_option("#bars", "0")
     page.click("#options")
-    part = page.evaluate("Song.part()")
+    cancelled(page)
+    page.click("#repeat")
+    page.wait_for_function("Clock.playing() && $('playText').textContent === 'Stop'")
+    reachable(page, "rehearse")
+    # Going back to the list and its menu while a part is chosen.
+    page.click("#songBack")
+    page.click("#songMenu")
+    page.wait_for_timeout(450)
+    page.click('[data-act="back"]')
+    page.locator('.pick', has_text="Harbour Lights").click()
+    page.wait_for_selector(".map .bar.chosen")
+    assert not page.is_disabled("#record"), "A loop can't go straight to recording."
     tap(page, "#record")
     title(page, "Recording")
     title(page, "Your take", 30000)
     info = page.evaluate("app.state.take_info")
     assert (info["start"], info["end"]) == (part["start"], part["end"]), f"{part} became {info}"
+    tap(page, "#takeListen")  # Stop, while it plays back.
+    title(page, "Keep this take?")
     tap(page, "#takeKeep")
     idle(page)
-    page.click("#tPart")
+    assert page.inner_text("#toast") == "Take kept."
     page.click('[data-act="whole"]')
-    page.wait_for_function("$('tPart').textContent === 'RecordWhole song' && !document.querySelector('.bar.chosen')")
+    page.wait_for_function("!document.querySelector('.bar.chosen') && $('recordWhat').hidden")
 
 
 def camera(page):
@@ -553,7 +754,7 @@ def camera(page):
 def songs(browser, base):
     """The Songs tab: list, chart, what a player reads, the band's page and the news a phone must survive."""
     server.rig.perform({"type": "stop"})
-    page = browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True)
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
     page.set_default_timeout(5000)
     page.goto(base + "/")
     page.wait_for_selector(".pad")
@@ -715,7 +916,7 @@ def typed(page):
 def answers(browser, base):
     """What Live asks after a tap, and what must not get lost while a new song gets ready or the network drops."""
     rig, songs = server.rig, server.rig.songs
-    page = browser.new_page(viewport={"width": 390, "height": 560}, has_touch=True)
+    page = watch(browser.new_page(viewport={"width": 390, "height": 560}, has_touch=True))
     page.set_default_timeout(8000)
     page.add_init_script("""const real = setTimeout;
         window.setTimeout = (what, ms) => real(what, ms === 10000 ? 50 : ms);""")  # Ten seconds pass at once.
@@ -756,7 +957,8 @@ def answers(browser, base):
     page.click("#songLoad")
     page.wait_for_selector("#workText")
     row.locator(".pick").click()
-    page.click("#tEdit")
+    page.click("#tSound")
+    page.click("#panel [data-act=editing]")
     page.click("#bar4")
     page.click("[data-act=quality][data-value=min7]")
     page.wait_for_function("$('playWhat').textContent === 'Late Arrival' || app.state.is_playing || $('songState').textContent === 'Tap Play to start it'")
@@ -842,7 +1044,7 @@ def whole(browser, base):
         songs.library.open()
         thread = threading.Thread(target=turn, daemon=True)
         thread.start()
-        page = browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True)
+        page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
         page.set_default_timeout(15000)
         try:
             page.goto(base + "/")
@@ -885,7 +1087,7 @@ def setlists(browser, base):
     calm = (songs.active, songs.next, server.rig.is_playing)
     pages = []
     for _ in range(2):
-        page = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True).new_page()
+        page = watch(browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True).new_page())
         page.set_default_timeout(5000)
         page.goto(base + "/")
         page.wait_for_selector(".pad")
@@ -1389,8 +1591,7 @@ def main():
         browser = pw.chromium.launch(**where, args=[
             "--host-resolver-rules=MAP phone.test 127.0.0.1", "--no-proxy-server"])
         page = browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True)
-        errors = []
-        page.on("pageerror", lambda e: errors.append(str(e)))
+        watch(page)
         page.set_default_timeout(5000)
         stage(page, base)
         late_answer(browser, base)
@@ -1405,7 +1606,7 @@ def main():
         whole(browser, base)
         setlists(browser, base)
         answers(browser, base)
-        assert not errors, errors
+        assert not ERRORS, ERRORS
         browser.close()
     print("UI check passed.")
 

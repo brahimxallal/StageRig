@@ -21,13 +21,13 @@ KEPT = Path(tempfile.gettempdir()) / "stagerig-model-check.npy"
 
 # The optimizations of ONNX Runtime that are left out, by name.
 WITHOUT = {
-    "all-on": [],
-    "folding": ["ConstantFolding"],
-    "folding+nchwc": ["ConstantFolding", "NchwcTransformer"],
-    "folding+cse": ["ConstantFolding", "CommonSubexpressionElimination"],
-    "folding+matmul": ["ConstantFolding", "MatMulScaleFusion", "MatmulTransposeFusion"],
-    "nchwc": ["NchwcTransformer"],
-    "none": None,
+    "nothing": "",
+    "folding": "ConstantFolding",
+    "folding, basic": "ConstantFolding",
+    "folding+nchwc": "ConstantFolding;NchwcTransformer",
+    "folding+transpose": "ConstantFolding;TransposeOptimizer",
+    "transpose": "TransposeOptimizer",
+    "everything": None,
 }
 
 
@@ -40,6 +40,10 @@ def where(name):
     options.enable_mem_pattern = options.enable_cpu_mem_arena = False
     if WITHOUT[name] is None:
         options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
+    elif WITHOUT[name]:
+        options.add_session_config_entry("optimization.disable_specified_optimizers", WITHOUT[name])
+    if name.endswith("basic"):
+        options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC
     options.enable_profiling = True
     options.profile_file_prefix = str(Path(tempfile.mkdtemp()) / "run")
     seen, over, block = [], threading.Event(), sound()
@@ -50,8 +54,8 @@ def where(name):
 
     threading.Thread(target=look, daemon=True).start()
     marks = [time.perf_counter()]
-    session = ort.InferenceSession(str(studio_audio.TOOLS / SEPARATOR), options, providers=["CPUExecutionProvider"],
-                                   disabled_optimizers=WITHOUT[name] or None)
+    session = ort.InferenceSession(str(studio_audio.TOOLS / SEPARATOR), options, providers=["CPUExecutionProvider"])
+    top = used_memory()[0]
     marks.append(time.perf_counter())
     for _ in range(3):
         got = session.run(["stems"], {"mix": block})[0][0]
@@ -59,7 +63,7 @@ def where(name):
     over.set()
     tops = [max([m for t, m in seen if a <= t < b] or [0]) for a, b in zip(marks, marks[1:])]
     print("without %-15s highest while loading %d MB, in each part %s MB, now %d MB. Seconds: loading %.1f, parts %s. Difference %.1e" % (
-        name, tops[0], tops[1:], used_memory()[1], marks[1] - marks[0], [round(b - a, 1) for a, b in zip(marks[1:], marks[2:])],
+        name, top, tops[1:], used_memory()[1], marks[1] - marks[0], [round(b - a, 1) for a, b in zip(marks[1:], marks[2:])],
         np.abs(got - np.load(KEPT)).max()), flush=True)
     with open(session.end_profiling(), encoding="utf-8") as f:
         events = json.load(f)
@@ -69,7 +73,7 @@ def where(name):
     for e in steps:
         kinds[e["args"].get("op_name")] = kinds.get(e["args"].get("op_name"), 0) + e["dur"]
     print("  ms:", ", ".join("%s %d" % (k, v // 1000) for k, v in sorted(kinds.items(), key=lambda kv: -kv[1])[:12]))
-    if name not in ("all-on", "folding"):
+    if name not in ("folding",):
         return
     last = 0
     for at, now in seen:
