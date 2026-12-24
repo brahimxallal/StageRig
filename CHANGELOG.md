@@ -16,10 +16,14 @@
 - The key moved from the top bar to Sound settings. The top bar shows it while it is moved. Full screen is in Settings.
 - You choose a part only on the timeline: tap, drag, a section name, or one bar more or less.
 - Main in the Mixer locks again after 10 seconds without a touch.
-- Play at another song asks "Switch?" while a song plays, so one stray tap in the list can't cut it off.
+- Play at another song asks "Switch?" while a song plays, so neither a stray tap nor a double tap can cut it off.
 - A solo shows in the top bar on every tab. The Mixer and Levels say which sounds are on, and a chart says when a part
   loops or an instrument of the recording is off.
 - Before a song plays, its chart shows the chord it starts with.
+- Deleting a saved song from the PC asks first.
+- An empty list can be renamed and deleted.
+- The Mixer writes long names on two lines, so sounds with similar names can be told apart.
+- Messages use everyday words, and say what to do.
 - Third Hand removes its own track of the song before, once the new one is on. A track you changed stays.
 
 ### Fixed
@@ -27,11 +31,17 @@
   longer. What is done is kept if it stops.
 - Levels looks like the Mixer: the same colours, fader and buttons. On a sideways phone it no longer covers the chord.
 - A double tap on Stop starts nothing and changes no sound.
-- Muting an instrument or changing the pitch keeps Song settings open, and keeps the chosen part and the capo.
+- Muting an instrument or changing the pitch keeps Song settings open, and keeps the chosen part and the capo, on the
+  band page too.
+- A mute that is cancelled or fails is no longer shown as done.
+- Reading another chart while a song plays can no longer stop that song with Record.
+- A tap beside a dialog keeps the notes you typed. Panic takes one tap there too.
+- On a small phone every button of the video is in reach.
 - The count-in names the first chord and section of the part you record.
 - Without a connection the Mixer says so, and Panic says when it did not reach the PC.
 - Messages stay long enough to read and no longer cover Stop.
-- With a keyboard or a screen reader you stay at the control you used.
+- With a keyboard or a screen reader you stay at the control you used. The chart is one stop, and the arrow keys walk
+  through its bars.
 - Takes that were split, copied or renamed in Live keep their place, and so do their videos.
 - After Redo only one take is heard, also if the new one is shorter, on another instrument or empty.
 - A cancelled Redo brings the earlier video back, and a late upload never replaces a newer one.

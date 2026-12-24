@@ -34,6 +34,14 @@ def drawn(page):
     page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
 
 
+def until(ready, seconds=5):
+    """For what happens on the PC's side."""
+    end = time.monotonic() + seconds
+    while not ready():
+        assert time.monotonic() < end, "The PC did not get there."
+        time.sleep(0.02)
+
+
 def check(page, name, width=390, height=844):
     page.set_viewport_size({"width": width, "height": height})
     drawn(page)
@@ -584,14 +592,14 @@ def mixer(page):
         }
     }"""), "Mixed faders have different scales or Main is unprotected."
     assert not page.locator(".macros-pane").count(), "Parameters opened by themselves."
-    for width, height in ((844, 390), (844, 300), (640, 320)):
+    for width, height in ((844, 390), (844, 300), (640, 320), (568, 320)):
         check(page, f"mix-{width}-{height}", width, height)
         cut = page.evaluate("""() => { const c = document.querySelector('.channels'), b = c.getBoundingClientRect();
             return c.scrollHeight > c.clientHeight + 1 ||
                 Array.from(c.querySelectorAll('.params')).some(p => p.getBoundingClientRect().bottom > b.bottom + 1); }""")
         assert not cut, f"A Mixer strip is taller than a {width}x{height} screen."
         assert page.locator(".v-fader").first.bounding_box()["height"] >= 90, "The fader is too short to use."
-    for width, height in ((320, 454), (568, 320)):
+    for width, height in ((320, 454),):
         check(page, f"mix-{width}-{height}", width, height)
         hidden = page.evaluate("""Array.from(document.querySelectorAll('.ch-strip .ch-name, .ch-strip .ch-bus'))
             .filter(e => !e.clientHeight || e.clientHeight < e.scrollHeight - 1).length""")
@@ -987,6 +995,9 @@ def typed(page):
     assert page.locator("#songForm").is_visible(), "The page jumped away from the list."
     first.locator(".do").click()  # One stray tap in a list never cuts off the song that plays.
     assert first.locator(".do").inner_text() == "Switch?" and songs.active["title"] == "Mirrors Justin Timberlake"
+    first.locator(".do").click()  # The second tap of a double tap, before anyone could read the question.
+    assert first.locator(".do").inner_text() == "Switch?" and songs.active["title"] == "Mirrors Justin Timberlake"
+    page.wait_for_timeout(420)
     first.locator(".do").click()
     page.wait_for_function("$('songTitle').textContent === 'Another One' && $('songState').textContent === 'Playing'")
     tap(page, "#play")
@@ -1090,10 +1101,10 @@ def in_sight(page, base):
     page.evaluate("document.querySelector('.stage-panel').scrollTop = 999")
     top = page.evaluate("document.querySelector('.stage-panel').scrollTop")
     assert top > 0
-    value = page.locator(".stage-panel .value").last
-    box = value.bounding_box()
+    x, y = page.evaluate("""() => { const r = Array.from(document.querySelectorAll('.stage-panel .value')).pop().getBoundingClientRect();
+        return [r.left + r.width / 2, r.top + r.height / 2]; }""")  # In one go: news from the PC draws the panel again.
     for _ in range(2):
-        page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        page.mouse.click(x, y)
         page.wait_for_timeout(150)
     page.wait_for_function("app.state.buses.slice(-1)[0].octave === 0")
     assert page.evaluate("document.querySelector('.stage-panel').scrollTop") == top, "The settings jumped to the top."
@@ -1147,7 +1158,9 @@ def same_song(browser, base):
     title(page, "Counting in")
     page.wait_for_function("document.activeElement.id === 'takeStop'")  # A keyboard goes on at Stop.
     label = page.evaluate("p => Array.from(document.querySelectorAll('.bar')).filter(b => +b.dataset.beat === p.start)[0].querySelector('.ch').textContent", part)
-    assert [page.inner_text("#nextChord"), page.inner_text("#nextPart")] == [label, "Chorus 1"], "The count-in names the wrong chord."
+    page.wait_for_function("$('where').textContent === 'Count-in'")  # The chart draws a moment after the bar.
+    coming = [page.inner_text("#nextChord"), page.inner_text("#nextPart")]
+    assert coming == [label, "Chorus 1"], f"The count-in names {coming} instead of {label}."
     assert not page.inner_text("#takeLine"), "Beats left stands without its number."
     tap(page, "#takeStop")
     idle(page)
@@ -1219,6 +1232,228 @@ def same_song(browser, base):
     page.close()
 
 
+def slips(browser, base):
+    """What a slip of the thumb must not cost, and ways that must not end nowhere."""
+    rig = server.rig
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+    # A tap beside a dialog keeps what was typed, and Panic beside it takes one tap.
+    page.evaluate("openNotes({name: 'Verse', time: 0})")
+    page.fill("#chart", "Dm7 G7")
+    page.mouse.click(200, 820)
+    assert page.locator("#backdrop.open").count() and page.input_value("#chart") == "Dm7 G7", "A slip lost what was typed."
+    page.keyboard.press("Escape")
+    page.click("#cfgBtn")
+    stops = []
+    page.on("request", lambda r: stops.append(r.post_data) if r.url.endswith("/api/perform") else None)
+    at = page.locator("#panicBtn").bounding_box()
+    sounds = page.evaluate("app.state.tracks.filter(t => t.arm).map(t => t.index)")
+    page.mouse.click(at["x"] + at["width"] / 2, at["y"] + at["height"] / 2)
+    page.wait_for_function("!$('backdrop').classList.contains('open')")
+    page.wait_for_timeout(100)
+    assert len([s for s in stops if "panic" in s]) == 1, "Panic beside a dialog did not work with one tap."
+    for track in sounds:  # Panic switched them off, and later checks play them.
+        rig.perform({"type": "setParam", "track": track, "param": "arm", "value": True})
+    page.wait_for_function("n => app.state.tracks.filter(t => t.arm).length === n", arg=len(sounds))
+    # A long name stays inside its channel.
+    page.click("#tabMix")
+    page.wait_for_selector(".ch-strip")
+    page.evaluate("app.state.tracks.forEach((t, i) => t.name = ['Electric Piano MKII', 'Synthesizer Strings'][i % 2]); render()")
+    for width, height in ((390, 844), (844, 390), (568, 320)):
+        page.set_viewport_size({"width": width, "height": height})
+        assert page.evaluate("""Array.from(document.querySelectorAll('.ch-strip')).every(c => {
+            const n = c.querySelector('.ch-name').getBoundingClientRect(), b = c.getBoundingClientRect();
+            return n.left >= b.left - 1 && n.right <= b.right + 1; })"""), f"{width}x{height}: names of channels overlap."
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("""Array.from(document.querySelectorAll('.ch-name')).every(n => n.scrollHeight <= n.clientHeight + 1 && n.scrollWidth <= n.clientWidth + 1)
+        && new Set(Array.from(document.querySelectorAll('.v-fader')).map(f => f.getBoundingClientRect().top)).size === 1"""), "A long name is cut, or its fader stands lower."
+    # The channel in sight stays when all of them change their size.
+    first = """box => { const b = document.querySelector(box).getBoundingClientRect();
+        return Array.from(document.querySelectorAll(box + ' > *')).findIndex(c => {
+            const r = c.getBoundingClientRect(); return r.right > b.left + 20 && r.bottom > b.top + 20; }); }"""
+    page.evaluate("() => { const c = document.querySelector('.channels'); c.scrollLeft = c.children[2].offsetLeft - c.children[0].offsetLeft; }")
+    before = page.evaluate(first, ".channels")
+    for _ in range(2):
+        page.click(".more-controls")
+        assert before and page.evaluate(first, ".channels") == before, "The Mixer jumped to another channel."
+    # An empty list can get another name or go again, and the PC's own page stays in the menu.
+    song_tab(page)
+    for step in ("[data-act=menu]", "[data-act=sets]"):
+        page.click(step)
+    page.fill("#songInput", "Fridya")
+    page.click("#songLoad")
+    page.wait_for_function("document.querySelector('#songInput').placeholder === 'Type a song'")
+    page.wait_for_timeout(420)  # Rows that just appeared ignore a double tap.
+    page.click("#songMenu")
+    assert page.locator("[data-act=pcPanel]").count(), "This PC left the menu."
+    page.click("[data-act=editSet]")
+    page.click("[data-act=nameSet]")
+    page.fill("#songInput", "Friday")
+    page.keyboard.press("Enter")
+    page.wait_for_function("document.querySelector('#lists .top b').textContent === 'Friday'")
+    page.click("[data-act=deleteSet]")
+    page.locator("[data-act=undoSet]").wait_for()
+    page.wait_for_timeout(420)
+    page.locator("[data-act=openList]").last.click()
+    page.wait_for_function("document.querySelector('#songInput').placeholder === 'Type a song'")
+    page.wait_for_timeout(420)
+    # A saved song goes only after a question.
+    asked, sent = [], []
+    page.on("dialog", lambda d: (asked.append(d.message), d.dismiss()))
+    page.on("request", lambda r: sent.append(r.post_data) if r.url.endswith("/api/songs/pc") and r.method == "POST" else None)
+    page.click("#songMenu")
+    page.click("[data-act=pcPanel]")
+    page.locator('[data-value^="remove:"]').first.click()
+    assert asked and asked[0].startswith("Delete ") and not sent, "A saved song was deleted without a question."
+    rig.perform({"type": "stop"})
+    page.close()
+
+
+def kept(browser, base):
+    """The capo and the part belong to the song, whoever changes it and wherever the phone stands."""
+    rig, songs = server.rig, server.rig.songs
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+    song_tab(page)
+    songs.do({"do": "play", "item": next(s["id"] for s in songs.home()["set"]["songs"] if s["title"] == "Northbound"), "go": "stop"})
+    page.wait_for_function("$('songState') && $('songState').textContent === 'Ready in Live'")
+    band = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
+    band.goto(base + "/band")
+    band.wait_for_selector(".map .bar")
+    for phone in (page, band):
+        if phone is page:
+            phone.click("#tSound")
+            phone.click("#panel [data-act=reading]")
+        else:
+            phone.click("#tShift")
+        while phone.inner_text("#panel [data-act=capo] + output") != "2":
+            phone.click('#panel [data-act=capo][data-step="1"]')
+        phone.click("#tShift")
+    opened(page, "#tPractice", "#railWave")
+    page.locator('#sectionStrip [data-act="section"]', has_text="Chorus").first.click()
+    part, reading, theirs = page.evaluate("Song.part()"), page.inner_text("#bar1 .in"), band.inner_text("#bar1 .in")
+    old = songs.active["rendition"]
+    page.click("#tSound")
+    page.click("#panel [data-act=mute][data-value=keys]")
+    page.click("#songBack")  # Back in the list before it is made.
+    until(lambda: songs.active and songs.active["rendition"] != old)
+    page.wait_for_timeout(300)
+    if page.locator("#songList").is_visible():
+        page.locator(".row", has_text="Northbound").locator(".pick").click()
+    page.wait_for_function("$('songState').textContent === 'Ready in Live'")
+    now = page.evaluate("Song.part()")
+    assert now and (now["start"], now["end"], now["song"]) == (part["start"], part["end"], songs.active["rendition"]), "The part is gone."
+    assert page.inner_text("#bar1 .in") == reading, "The capo is gone."
+    band.wait_for_timeout(300)
+    assert band.inner_text("#bar1 .in") == theirs, "The band lost its capo."
+    band.close()
+
+    # Song settings takes the place of Levels, also while the song plays.
+    tap(page, "#play")
+    page.wait_for_function("Clock.playing()")
+    opened(page, "#tLevels", "#quickLevels")
+    page.click("#tSound")
+    for width, height in ((844, 390), (667, 375), (390, 844), (320, 568)):
+        page.set_viewport_size({"width": width, "height": height})
+        drawn(page)
+        assert page.is_visible("#panel") and page.is_hidden("#quickLevels"), f"{width}x{height}: Levels lies over Song settings."
+    page.click("#tSound")
+    assert page.is_visible("#quickLevels"), "Levels did not come back."
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.click("#tLevels")
+
+    # A chart that is only read neither stops the song that plays nor speaks for it.
+    playing = songs.active["title"]
+    page.click("#songBack")
+    page.locator(".row", has_text="Paper Lanterns").locator(".pick").click()
+    page.wait_for_function("Song.other()")
+    opened(page, "#tPractice", "#railWave")
+    if not page.evaluate("Song.part()"):  # Parts wait until the music stops.
+        rig.perform({"type": "stop"})
+        page.wait_for_function("!Clock.playing() && !justTurned()")
+        page.locator('#sectionStrip [data-act="section"]').nth(1).click()
+        rig.perform({"type": "play"})
+        page.wait_for_function("Clock.playing() && !justTurned()")
+    assert page.is_disabled("#record") and page.inner_text("#recordWhat") == "stop first" and page.inner_text("#playWhat") == playing
+    page.click("#songStart")
+    page.wait_for_function("$('songStart').textContent === 'Switch?'")
+    page.click("#songStart")  # A double tap.
+    assert songs.active["title"] == playing and rig.is_playing, "Reading a chart cost the music."
+    page.wait_for_timeout(420)
+    page.click("#songStart")
+    until(lambda: songs.active and songs.active["title"] == "Paper Lanterns")
+    tap(page, "#play")
+    page.wait_for_function("!Clock.playing() && !justTurned()")
+
+    # What was cancelled is not shown as muted, and two steps of bar 1 are two steps.
+    page.click("#songBack")
+    page.locator(".row", has_text="Borrowed Time").locator(".do").click()
+    page.locator("[data-act=activate]").first.click()
+    until(lambda: songs.active and songs.active["title"] == "Borrowed Time")
+    if page.locator("#songList").is_visible():
+        page.locator(".row", has_text="Borrowed Time").locator(".pick").click()
+    page.click("#tSound")
+    drums = page.locator("#panel [data-act=mute][data-value=drums]")
+    drums.click()
+    until(lambda: songs.next and songs.next["phase"] == "prepared")
+    assert drums.get_attribute("aria-pressed") == "true"
+    songs.do({"do": "cancel", "id": songs.next["id"]})
+    page.wait_for_function("""document.querySelector('#panel [data-value="drums"]').getAttribute('aria-pressed') === 'false'""", timeout=1000)
+    wants = []
+    page.on("request", lambda r: wants.append(json.loads(r.post_data)["want"]) if "change" in (r.post_data or "") else None)
+    for what in ("[data-act=move][data-value='1']", "[data-act=move][data-value='1']", "[data-value=keys]"):
+        page.click("#panel " + what)
+    assert wants == [{"move": 1}, {"move": 2}, {"move": 2, "mute": ["keys"]}], wants
+    page.wait_for_timeout(200)
+    songs.do({"do": "cancel", "id": songs.next["id"]})
+    rig.perform({"type": "stop"})
+    songs.do({"do": "close"})
+    page.close()
+
+
+def by_keyboard(browser, base):
+    """Nobody who uses a keyboard is thrown back to the start of the page, and the chart is one stop."""
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}))
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+    song_tab(page)
+
+    def press(target, key="Enter"):
+        page.focus(target)
+        page.keyboard.press(key)
+        page.wait_for_timeout(120)
+        assert page.evaluate("document.activeElement !== document.body && Boolean(document.activeElement.offsetParent)"), f"{target} lost the focus."
+
+    for target in ("#songMenu", "[data-act=sets]", "#lists [data-act=menu]", "[data-act=editSet]", "[data-act=pickSong]", "[data-act=putSong]",
+                   "[data-act=undoSet]", "[data-act=nameSet]", "[data-act=keepName]", "[data-act=editSet]"):
+        press(target)
+        page.wait_for_timeout(300)  # Rows that just appeared ignore a double tap.
+    press('.row:has-text("Northbound") .pick')
+    page.wait_for_selector(".map .bar")
+    page.focus("#songBack")
+    way = []
+    while "play" not in way and len(way) < 25:
+        page.keyboard.press("Tab")
+        way.append(page.evaluate("document.activeElement.id"))
+    assert "play" in way and len([i for i in way if i.startswith("bar") and i != "bars"]) == 1, f"The chart is in the way of a keyboard: {way}"
+    page.focus("#bar0")
+    for key, bar in (("ArrowRight", "bar1"), ("ArrowDown", "bar5"), ("ArrowUp", "bar1"), ("ArrowLeft", "bar0")):
+        page.keyboard.press(key)
+        assert page.evaluate("document.activeElement.id") == bar, f"{key} went to the wrong bar."
+    for target in ("#tSound", "#panel [data-act=editing]", "#bar2", "#panel [data-act=cancelEdit]", "#tEdit", "#tSound", "#panel [data-act=keyPanel]",
+                   "#panel [data-act=sound]", "#panel [data-act=reading]", "#tShift"):
+        press(target)
+    page.click("#tabPerform")
+    opened(page, "#stageMore", ".stage-panel")
+    was = page.get_attribute("#keyUp", "aria-label")
+    press("#keyUp")
+    page.wait_for_function("was => $('keyUp').getAttribute('aria-label') !== was && document.activeElement.id === 'keyUp'", arg=was)
+    server.rig.perform({"type": "transpose", "step": -1})
+    page.close()
+
+
 def answers(browser, base):
     """What Live asks after a tap, and what must not get lost while a new song gets ready or the network drops."""
     rig, songs = server.rig, server.rig.songs
@@ -1243,7 +1478,7 @@ def answers(browser, base):
     row.locator(".pick").click()
     page.wait_for_selector(".map .bar")
     page.click("#options")
-    assert page.inner_text("#takeHelp") == "Opens Borrowed Time in Live and records it from the start."
+    assert page.inner_text("#takeHelp") == "Opens Borrowed Time in Live and records it from the start.", page.inner_text("#takeHelp")
     page.click("#options")
     page.click("#record")
     go = page.locator("#nextLine [data-act=activate]")
@@ -1372,6 +1607,8 @@ def whole(browser, base):
             page.wait_for_function("!document.querySelector('#lists').textContent.includes('Adding')")
             assert live.playing and live.active["title"] == "Mirrors" and len(live.files) == 2, "A new song disturbed Live."
             row.locator(".do").click()
+            row.locator(".do", has_text="Switch?").wait_for()
+            page.wait_for_timeout(420)  # Longer than a double tap.
             row.locator(".do", has_text="Switch?").click()  # Another song plays, so it asks once.
             page.wait_for_function("$('songTitle').textContent === 'Second Song' && $('songState').textContent === 'Playing'")
             assert live.playing and live.active["title"] == "Second Song"
@@ -1915,6 +2152,9 @@ def main():
         songs(browser, base)
         whole(browser, base)
         same_song(browser, base)
+        slips(browser, base)
+        kept(browser, base)
+        by_keyboard(browser, base)
         setlists(browser, base)
         answers(browser, base)
         assert not ERRORS, ERRORS

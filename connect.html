@@ -115,7 +115,7 @@ details { border-bottom:1px solid #373b42; padding:4px 0 }
       </details>
     </section>
     <section class="checks" aria-label="Setup">
-      <h1 id="headline" role="status">Checking your setup…</h1>
+      <h1><span id="headline" role="status">Checking your setup…</span></h1>
       <div class="row" id="liveRow"><h2 id="live">Ableton Live</h2><p id="guidance"></p>
         <ol id="first" hidden>
           <li>Open Ableton Live. If it was open while you installed Third Hand, close it and open it again.</li>
@@ -290,8 +290,9 @@ function display(h) {
   if (release && release !== h.release) location.reload();  // This page belongs to the version before.
   release = h.release;
   $('version').textContent = 'v' + h.release;
-  $('headline').textContent = h.demo ? 'Demo rig' : on ? (h.tracks ? 'Ready to play' : 'Live connected') :
+  var headline = h.demo ? 'Demo rig' : on ? (h.tracks ? 'Ready to play' : 'Live connected') :
       osc.status === 'live_running' ? 'Close Live to finish' : !osc.ok ? 'Check AbletonOSC' : 'Waiting for Live';
+  if ($('headline').textContent !== headline) $('headline').textContent = headline;  // A screen reader hears it once.
   $('openLive').hidden=on || osc.status === 'live_running' || !h.live_program;
   $('openLive').textContent='Open ' + h.live_program;
   $('forget').hidden=h.demo;
@@ -308,8 +309,8 @@ function display(h) {
       osc.status === 'custom_script' || osc.status === 'linked_script' ? 'Your existing script was preserved. Repair to install the Third Hand bridge with a backup.' :
       osc.status === 'library_offline' ? 'Reconnect your User Library drive.' :
       !osc.ok ? osc.error || 'Install the bundled script from the Windows setup.' :
-      on && !h.bridge ? 'Restart Live to load the Third Hand bridge.' :
-      osc.status === 'updated' ? 'Script updated. Restart Live if it was open.' :
+      on && !h.bridge ? 'Close Live and open it again, so it loads Third Hand.' :
+      osc.status === 'updated' ? 'Updated. If Live was open, close it and open it again.' :
       (osc.configured ? 'Using the library selected in Live.' : 'Using your Ableton User Library.');
   if ($('rigNotice').textContent !== h.rig_notice) $('rigNotice').textContent = h.rig_notice;
   $('fix').hidden = osc.ok || h.demo;
@@ -372,7 +373,7 @@ $('copy').onclick = function() {
 $('allow').onclick = function() { action('firewall'); };
 $('fix').onclick = $('rescan').onclick = function() { action('detect'); };
 $('repair').onclick = function() {
-  if (confirm('Back up the existing AbletonOSC folder and install the Third Hand version? Restart Live afterwards.')) action('install-osc');
+  if (confirm('Back up the AbletonOSC folder and install the one that comes with Third Hand? Close Live and open it again afterwards.')) action('install-osc');
 };
 $('openLive').onclick=function(){action('open-live');};
 $('forget').onclick=function(){

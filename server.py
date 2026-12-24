@@ -1534,7 +1534,7 @@ class RigController:
                 if not target:
                     raise ValueError(f"Track {idx} not found")
                 if intent.get("expectedName", target["raw_name"]) != target["raw_name"]:
-                    raise ValueError("The Live set changed. Choose a patch again.")
+                    raise ValueError("The Live set changed. Choose the sound again.")
                 bus = target["bus"]
                 new_arm = exclusive or not target["arm"]
                 if new_arm:

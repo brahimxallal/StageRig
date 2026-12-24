@@ -39,7 +39,7 @@ BAR = {"finding": (0, 8), "downloading": (8, 40), "separating": (40, 60), "decod
 # Why a song can't be prepared: what the player reads, and the second way that the page offers.
 WHY = {
     "offline": ("No internet on the PC. Saved songs still work.", "retry"),
-    "online": ("Online search is off. Turn it on under This PC to get new songs.", "online"),
+    "online": ("Online search is off. On the PC, open Songs, the menu, This PC, and turn it on.", "online"),
     "tools": ("The download tools aren't ready. Tap Try again.", "retry"),
     "none": ("New songs need Third Hand on a Windows PC.", ""),
     "not_found": ("Nothing found. Add the artist, or paste a link.", ""),

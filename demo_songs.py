@@ -59,6 +59,7 @@ class DemoSongs:
         self.active, self.next = None, None
         self.edits, self.keys = {}, {}  # By song: the player's chords and key.
         self.mixes = {}                 # By song: what "change" asked for.
+        self.made = {}                  # The same by version, because a change counts from the one that was tapped.
         self.state = dict(UNSAVED)
         self.online_on, self.advance, self.studio_state = True, False, "ready"
         self.work, self.count, self.timers = None, 0, []  # work: what the copy thread says about the list.
@@ -484,7 +485,9 @@ class DemoSongs:
         i = self._song_of(body)
         want = dict(body.get("want") or {})
         move = want.pop("move", 0)
-        mix = dict(self.mixes.get(i, {}), **want)
+        now = self.mixes.get(i, {})
+        self.made.setdefault(self._rendition(i), now)
+        mix = dict(self.made.get(body.get("rendition"), now), **want)
         if move:
             mix["moved"] = mix.get("moved", 0) + move
         self.mixes[i] = mix

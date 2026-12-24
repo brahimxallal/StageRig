@@ -760,7 +760,7 @@ def tidy_cache(cache, scratch, output, pinned=(), protected=(), enough=None, now
 
     cache holds one folder per recording ID. pinned (rows of the open setlist) go last and only when enough()
     is still false; protected (Active, Next, the job, songs in the Live Set) are never touched. Without
-    enough, everything that can be made again for songs that are not pinned goes (the "Free space" button).
+    enough, everything that can be made again for songs that are not pinned goes (the "Clear temporary files" button).
     """
     freed = 0
     now = time.time() if now is None else now
@@ -787,8 +787,8 @@ def tidy_cache(cache, scratch, output, pinned=(), protected=(), enough=None, now
         else:
             drop(path)
     for path in cache.glob("*/*") if cache.is_dir() else []:
-        if path.name in ("data.npy", "stems.tmp") or (path.name.endswith(".part") and old(path)):
-            drop(path)
+        if path.name in ("data.npy", "stems.tmp") or (path.name.endswith((".part", ".done")) and old(path)):
+            drop(path)  # Also a separation that nobody went on with.
     for path in output.glob(".*.part") if output.is_dir() else []:
         if re.fullmatch(r"\.[0-9a-f]{12}\.part", path.name) and old(path):
             drop(path)

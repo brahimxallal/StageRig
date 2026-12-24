@@ -641,6 +641,12 @@ class SpaceTests(unittest.TestCase):
                 (output / name).write_bytes(b"x")
                 os.utime(str(output / name), (1, 1))
 
+            stale, fresh = cache / "s_cccccccccccc", cache / "s_dddddddddddd"
+            for folder in (stale, fresh):  # A separation that nobody went on with, and one of a moment ago.
+                for name in ("stems.npy.part", "stems.npy.done"):
+                    (folder / name).write_bytes(b"x")
+                    os.utime(str(folder / name), (3, 3) if folder is stale else None)
+
             def run(enough):
                 return lib.tidy_cache(cache, root / "scratch", output, pinned={"s_aaaaaaaaaaaa"},
                                       protected={"s_dddddddddddd"}, enough=enough)
@@ -652,7 +658,8 @@ class SpaceTests(unittest.TestCase):
             run(lambda: next(gone))
             self.assertEqual(left("stems.npy"), ["a", "c", "d"])
             self.assertEqual(sorted(p.name for p in output.iterdir()), ["StageRig-0123456789ab.wav", "take.part"])
-            run(None)  # "Free space" leaves the open setlist alone.
+            self.assertEqual([len(list(folder.glob("stems.npy.*"))) for folder in (stale, fresh)], [0, 2])
+            run(None)  # "Clear temporary files" leaves the open setlist alone.
             self.assertEqual((left("stems.npy"), left("source.npy")), (["a", "d"], ["a", "d"]))
             run(lambda: False)
             self.assertEqual((left("stems.npy"), left("source.npy"), len(left("grid.json"))), (["d"], ["d"], 4))

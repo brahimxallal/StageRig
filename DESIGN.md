@@ -27,8 +27,9 @@ zero decorative gradients, and zero all-caps micro-label spam.
 - What is on never hides. A moved key shows in the top row, a moved octave beside its keyboard, Layer and Queue on Sound settings, a chosen part on Practice, a muted instrument or pitch on Song settings, a solo in its channel and in the top row, and On at the channel of a sound that plays.
 - Channels start with name, fader, level and Mute. More controls adds sends, Arm, Solo and Parameters, for the Mixer and Levels together, and the phone remembers it.
 - The timeline and Levels take turns. On a phone Levels takes the place of the bars.
-- One tap never costs the music: Stop ignores a second tap for 0.4 seconds, and Play at another song asks "Switch?" while one plays.
+- One tap never costs the music: Stop ignores a second tap for 0.4 seconds, and Play at another song asks "Switch?" while one plays, for longer than a double tap. What can't be undone asks first.
 - A message stays 70 ms per letter, at least 1.6 seconds, and sits above the bottom row.
+- The capo and the chosen part belong to the recording, so every version of a song keeps them.
 - Everyday words: On, not Armed. Save these sounds, not Snapshot. A hint shows once and goes after the first tap.
 ## Song pages
 - Three tabs: Stage, Mixer, Songs. What isn't needed for playing is in the menu beside the song field. `song.css` uses the tokens of the page that loads it and brings no colours of its own.

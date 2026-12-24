@@ -311,6 +311,10 @@ def main():
 
         # The player hears it a little late, and gets it again with the sound moved.
         player.click("#coverSync")
+        for width, height in ((320, 568), (375, 553), (844, 390), (390, 844)):
+            player.set_viewport_size({"width": width, "height": height})
+            for button in ("#soundEarlier", "#soundLater", "#coverSync", "#coverClose"):
+                player.click(button, trial=True, timeout=2000)  # In reach, and nothing lies on top.
         player.click("#soundEarlier")
         player.wait_for_function("document.getElementById('soundMs').textContent === '-10 ms'")
         phone.wait_for_function("() => !document.getElementById('go').textContent")  # The old one is not offered any more.

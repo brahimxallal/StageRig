@@ -80,14 +80,14 @@ class PerformanceTests(unittest.TestCase):
         self.assertFalse(self.p.perform({"type": "configure"}))
 
     def test_bridge_detection_and_actions(self):
-        with self.assertRaisesRegex(ValueError, "Install the Third Hand bridge"):
+        with self.assertRaisesRegex(ValueError, "Close Ableton Live and open it again"):
             self.p.perform({"type": "transpose", "step": 1})
         self.p.poll()
         # Match the pinned OSCServer's wildcard rules.
         probe = next(address for address, *_ in self.sent if address.startswith("/stagerig"))
         self.assertTrue(re.match(probe.replace("*", "[^/]+"), "/stagerig/status"))
         self.p.receive("/stagerig/status", [1, 1, 1, 0, 0, 0])
-        with self.assertRaisesRegex(ValueError, "Restart Live"):  # Live still runs the bridge from beta 2.
+        with self.assertRaisesRegex(ValueError, "Close and reopen Ableton Live"):  # Live still runs the bridge from beta 2.
             self.p.perform({"type": "transpose", "step": 1})
         self.p.panic()
         self.assertIn(("/stagerig/panic", 1), self.sent)
@@ -268,6 +268,19 @@ class PartTests(Take):
         self.assertFalse(looping(False))
         self.tap("play", part=part, loop=False)
         self.assertFalse(looping(True))
+        looping(False)
+        self.tap("play", part=part, loop=True)
+        self.assertTrue(looping(True))
+        other = dict(self.rig.songs.live.span(), id="v2")
+        self.rig.songs.live.span = lambda: other  # Another song starts, and Live never stood still.
+        self.assertFalse(looping(True))
+
+    def test_a_loop_that_live_refuses_is_forgotten(self):
+        self.rig.picture = Obj(can_rehearse=True)
+        self.tap("play", part=dict(song="v1", start=64, end=96), loop=True)
+        self.p._refused(self.p._play_id, "Live is busy.")
+        self.rig.is_playing = True  # Started in Live itself.
+        self.assertFalse(self.p.snapshot()["looping"])
 
     def test_without_a_part_it_is_the_whole_song(self):
         self.record(part=None)
