@@ -51,7 +51,7 @@ class Performance:
         self._demo = DemoTake(self) if demo else None
         # The take survives reset(): Live going quiet or "Sync Live" must not forget it.
         self.take, self.playing = "idle", False
-        self._loop, self._looped = None, False  # The song with a part that was asked to repeat, and whether Live has begun it.
+        self._loop, self._looped = None, False  # Song, start and end of a part that was asked to repeat, and whether Live has begun it.
         self.take_step = 0
         self._take_id = 0
         self._span = (0.0, -1.0, "")  # start, end and song of the take
@@ -271,12 +271,12 @@ class Performance:
         start, end, song = self._span
         plan = self._plan("start") if self.can_record else None
         remaining = max(0.0, self._count_end - time.monotonic()) if self.take == "countIn" else 0
-        if self._loop and self.rig.is_playing and self._loop == (self._prepared() or {}).get("id"):
+        if self._loop and self.rig.is_playing and self._loop[0] == (self._prepared() or {}).get("id"):
             self._looped = True
         elif self._looped:  # A loop ends with its playback or its song, whoever stopped it.
             self._loop, self._looped = None, False
         return {
-            "looping": self._looped,
+            "looping": self._looped and list(self._loop[1:]),
             "live_version": self.live_version,
             "bridge": self.bridge,
             "can_import": self.bridge and self.can_import,
@@ -936,7 +936,7 @@ class Performance:
                 span = self._prepared()
                 plan = self._part_plan(span, intent["part"])
                 self._move_on()
-                self._loop = span["id"] if intent.get("loop") is True else None
+                self._loop = (span["id"], plan["start"], plan["end"]) if intent.get("loop") is True else None
                 self._play_id = self._ask("/stagerig/play", plan["start"], plan["end"],
                                           int(intent.get("loop") is True), span["song"])
                 return True

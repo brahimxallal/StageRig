@@ -155,7 +155,7 @@
 .hero #nextChord { font-size:24px }
 .hero .soon { background:var(--surface-active); outline:2px solid var(--accent); outline-offset:-2px }
 .hero .soon strong { color:var(--accent) }
-.map { grid-area:map; position:relative; overflow-y:auto; overscroll-behavior:contain; display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); grid-auto-rows:max-content; align-content:start; border-bottom:var(--edge) }
+.map { grid-area:map; position:relative; overflow-y:auto; overflow-anchor:none; overscroll-behavior:contain; display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); grid-auto-rows:max-content; align-content:start; border-bottom:var(--edge) }
 .map.two { grid-template-columns:repeat(2,minmax(0,1fr)) }
 .map.one { grid-template-columns:minmax(0,1fr) }
 .map h3 { grid-column:1/-1; margin:0; padding:6px 12px 2px; font-size:13px; font-weight:600; color:var(--ink-2) }
@@ -170,6 +170,7 @@
 .map.editing .bar { background:var(--surface) }
 .map .hint { grid-column:1/-1; padding:8px 12px }
 .map.editing .bar { outline:1px dashed var(--ink-2); outline-offset:-4px }
+.song .map .bar:focus-visible { outline:3px solid currentColor; outline-offset:-4px }  /* Over the marks of editing and of the playhead. */
 /* The chosen bars keep their mark while playing. */
 .map .bar.chosen { background:var(--surface-active); border-top:3px solid var(--accent); padding-top:0 }
 .tools { grid-area:tools; display:flex; flex-wrap:wrap; min-width:0 }

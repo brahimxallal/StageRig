@@ -267,7 +267,7 @@
   .ch-strip .v-fader { grid-area:fader; height:100%; min-height:0 }
   .ch-strip .ch-db { grid-area:db }
   .ch-strip .ch-actions { grid-area:acts }
-  .ch-strip .params { grid-area:params }
+  .ch-strip .params { grid-area:params; width:100% }
   .ch-strip[data-role=main] { background:var(--surface) }
   .ch-strip .main-lock { grid-area:acts; width:100%; min-height:44px }
   .ch-strip .v-fader[aria-disabled=true] { opacity:.55 }
@@ -304,6 +304,9 @@
   .lv .lv-acts { display:flex; gap:4px }
   .lv .lv-acts .ch-btn { flex:1 0 auto; min-width:44px; height:auto }
   .lv .main-lock { min-width:104px }
+  .lv .lv-sends .ch-btn { height:auto }
+  #quickLevels .pane-action { padding:0 12px; border:1px solid var(--hairline-strong); background:var(--canvas); font-size:12px }
+  #quickLevels .macros-pane { flex:1 1 auto }
   .lv .lv-sends { grid-column:1 / -1; display:grid; grid-template-columns:repeat(auto-fit,minmax(104px,1fr)); gap:4px }
   .ch-strip[data-role=backing] .ch-bus { color:var(--accent); font-weight:700 }
   .ch-color { position: absolute; top: 0; left: 0; right: 0; height: 4px; }
@@ -507,7 +510,9 @@
   .pad.queued { outline:3px dashed var(--accent); outline-offset:-6px }
   .scene-strip { height:48px; flex:1; min-width:0 }
   .strip-row { display:flex; flex-shrink:0; background:var(--surface); border-top:1px solid var(--hairline) }
-  .strip-row .scene-strip { border-top:0 }
+  .strip-row .scene-strip { border-top:0; height:auto; min-height:48px }
+  .scene-btn:not(.add) { max-width:55vw; white-space:normal; overflow-wrap:anywhere; line-height:1.2; text-align:left }  /* A long name never hides the next one. */
+  @media(max-width:519px) { .scene-item:not(:first-child) .rest { display:none } }
   .strip-row #queueBtn[aria-pressed=true] { background:var(--accent); color:var(--accent-ink) }
   .mode-btn { flex-shrink:0; border:0; border-right:1px solid var(--hairline); background:transparent; color:var(--ink-2); min-width:56px; padding:0 12px; font-size:13px; font-weight:600; cursor:pointer }
   .mode-btn.layer-on { background:var(--layer); color:var(--layer-ink) }
@@ -704,20 +709,21 @@
     .pad-name { font-size:19px; margin:4px 0 0 }
     /* A short screen has no height for a tall fader, so its buttons move beside it. */
     .ch-strip { display:grid; grid-template-columns:minmax(60px,max-content) minmax(max-content,1fr); grid-template-rows:auto minmax(0,1fr) minmax(44px,auto) minmax(44px,auto); grid-template-areas:"name name" "fader sends" "fader acts" "db params"; flex:0 0 auto; min-width:212px; max-width:none; min-height:0; align-items:center; padding:8px }
-    .channels.simple .ch-strip { grid-template-columns:minmax(0,1fr); grid-template-areas:"name" "fader" "db" "acts"; grid-template-rows:auto minmax(0,1fr) auto minmax(44px,auto); min-width:92px; max-width:152px; min-height:0; gap:4px; flex:1 }
+    .channels.simple .ch-strip { grid-template-columns:minmax(0,1fr); grid-template-areas:"name" "bus" "fader" "db" "acts"; grid-template-rows:auto auto minmax(0,1fr) auto minmax(44px,auto); min-width:92px; max-width:152px; min-height:0; gap:4px; flex:1 }
     .channels { align-items:stretch }
     .mixer-page { flex-direction:row }
     .mixer-layout { min-width:0 }
     .mixer-page .more-controls { width:min-content; min-width:76px; padding:0 8px; border-top:0; border-left:1px solid var(--hairline) }
     .ch-strip .ch-bus { display:none }
-    .ch-strip.on { background:var(--surface-active) }  /* Its sound is on. Elsewhere the line above says so. */
+    .channels.simple .ch-strip .ch-bus { display:block }
+    .ch-strip.on { background:var(--surface-active) }  /* Its sound is on. With all controls, Arm says so. */
     .ch-strip .send-pair { align-self:end }
     .ch-strip .v-fader { padding:10px 0 }
     .ch-strip .ch-db { font-size:11px; text-align:center; white-space:nowrap }
     .h-bar-top .num { white-space:nowrap }
     .channels.long .ch-name { display:block; white-space:nowrap; height:auto }
     .ch-strip .ch-name { width:0; min-width:100% }  /* A long name never widens the channel. */
-    .ch-strip[data-role=backing] .ch-name::before { content:"Backing / "; color:var(--accent) }
+    .channels:not(.simple) .ch-strip[data-role=backing] .ch-name::before { content:"Backing / "; color:var(--accent) }
   }
   @media(max-height:480px) {
     /* One line, so that pads stay in sight above the take bar. */
@@ -1133,7 +1139,8 @@ function renderPerform(ws) {
   var addBtn = document.createElement('button');
   addBtn.type = 'button';
   addBtn.className = 'scene-btn add';
-  addBtn.textContent = '+ Save these sounds';
+  addBtn.innerHTML = '+ Save<span class="rest"> these sounds</span>';
+  addBtn.setAttribute('aria-label', 'Save these sounds');
   addBtn.onclick = function() { openSaveSceneDialog(); };
   addWrap.appendChild(addBtn);
 
@@ -1518,13 +1525,119 @@ function bindSlider(el, key, min, max, read, draw, intent, vertical) {
   el.sync();
 }
 
-// Back at the button that opened them.
-function closeParameters() {
+// The knobs of one sound, opened with its Parameters button, in the Mixer and in Levels.
+function focusedTrack(tracks) { return app.panel && tracks.filter(function(t) { return chId(t) === app.panel.id; })[0] || null; }
+function paramsButton(t, open) {
+  var button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'ch-btn params' + (open ? ' selected' : '');
+  button.setAttribute('aria-expanded', String(open));
+  button.textContent = 'Parameters';
+  button.dataset.id = chId(t);
+  bindTap(button, function() {
+    haptic(10);
+    if (open) return closeParameters();
+    app.panel = { id: chId(t) };
+    if (t.primary_device !== null && typeof t.primary_device !== 'undefined') {
+      perform({ type: 'fetchMacros', track: t.index, device: t.primary_device });
+    }
+    render();
+    if ($('closePanel')) $('closePanel').focus({preventScroll:true});
+  });
+  return button;
+}
+function closeParameters() {  // A keyboard goes on at the button that opened them.
   var id = String(app.panel && app.panel.id);
   app.panel = null;
   render();
   var from = Array.prototype.filter.call(document.querySelectorAll('.ch-btn.params'), function(b) { return b.dataset.id === id; })[0];
   if (from) from.focus({preventScroll:true});
+}
+function parametersPane(foundFocus) {
+  var mp = document.createElement('section');
+  mp.className = 'macros-pane';
+  var devIdx = (foundFocus.primary_device !== null && typeof foundFocus.primary_device !== 'undefined') ? foundFocus.primary_device : 0;
+  var devName = (foundFocus.devices && foundFocus.devices[devIdx]) ? foundFocus.devices[devIdx] : 'Device';
+  var head = document.createElement('div');
+  head.className = 'pane-head';
+  head.innerHTML = '<span class="pane-title">' + escAttr(foundFocus.name) + ' (' + escAttr(devName) + ')</span>';
+  var readBtn = document.createElement('button');
+  readBtn.type = 'button';
+  readBtn.className = 'pane-action';
+  readBtn.textContent = 'Refresh';
+  readBtn.onclick = function() {
+    if (foundFocus.primary_device !== null && typeof foundFocus.primary_device !== 'undefined') {
+      perform({ type: 'fetchMacros', track: foundFocus.index, device: foundFocus.primary_device });
+      notify('Reading device parameters');
+    }
+  };
+  head.appendChild(readBtn);
+  var closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.id = 'closePanel';
+  closeBtn.className = 'pane-action';
+  closeBtn.textContent = 'Close';
+  closeBtn.onclick = closeParameters;
+  head.appendChild(closeBtn);
+  mp.appendChild(head);
+
+  var macros = foundFocus.macros || [];
+  if (!macros.length) {
+    var empty = document.createElement('div');
+    empty.className = 'empty-state';
+    empty.innerHTML = '<h2>Device parameters</h2><p>Tap Refresh to load knobs and macro controls from ' + escAttr(devName) + '.</p>';
+    mp.appendChild(empty);
+  } else {
+    var mg = document.createElement('div');
+    mg.className = 'macro-grid';
+    for (var mi = 0; mi < macros.length; mi++) {
+      (function(m) {
+        var cell = document.createElement('div');
+        cell.className = 'macro-cell';
+        cell.setAttribute('role', 'slider');
+        cell.setAttribute('tabindex', '0');
+        cell.setAttribute('aria-label', m.name);
+        var id = chId(foundFocus);
+        var row = document.createElement('div');
+        row.className = 'macro-row';
+        var nm = document.createElement('span');
+        nm.className = 'macro-name';
+        nm.textContent = m.name;
+        var vl = document.createElement('span');
+        vl.className = 'num';
+        row.appendChild(nm);
+        row.appendChild(vl);
+
+        var trk = document.createElement('div');
+        trk.className = 'macro-track';
+        var fill = document.createElement('div');
+        fill.className = 'macro-fill';
+        trk.appendChild(fill);
+        cell.appendChild(row);
+        cell.appendChild(trk);
+
+        bindSlider(cell, id + ' ' + m.device + ' ' + m.param, m.min, m.max,
+          function() {
+            var now = findTrack(id);
+            var found = now && now.macros.filter(function(x) { return x.device === m.device && x.param === m.param; })[0];
+            return found && found.value;
+          },
+          function(v) {
+            var p = Math.max(0, Math.min(100, ((v - m.min) / Math.max(0.0001, m.max - m.min)) * 100));
+            fill.style.width = p + '%';
+            vl.textContent = m.max > 1.5 ? Math.round(v) : Math.round(p) + '%';
+          },
+          function(v) {
+            var now = findTrack(id) || foundFocus;
+            return { type: 'setDeviceParam', track: now.index, identity: foundFocus.identity, device: m.device, param: m.param, value: v };
+          }
+        );
+        mg.appendChild(cell);
+      })(macros[mi]);
+    }
+    mp.appendChild(mg);
+  }
+  return mp;
 }
 
 function renderMixer(ws) {
@@ -1539,7 +1652,7 @@ function renderMixer(ws) {
   }
 
   // Only the Parameters button opens the panel. Another Live set closes it.
-  var foundFocus = app.panel && tracks.filter(function(t) { return chId(t) === app.panel.id; })[0];
+  var foundFocus = focusedTrack(tracks);
   if (!foundFocus) app.panel = null;
 
   var layout = document.createElement('div');
@@ -1630,24 +1743,7 @@ function renderMixer(ws) {
       if (t.mute !== undefined) acts.appendChild(channelButton(t, 'mute', 'Mute', 'mute-on'));
       if (acts.childNodes.length) ch.appendChild(acts);
 
-      var bMac = document.createElement('button');
-      bMac.type = 'button';
-      bMac.className = 'ch-btn params' + (t === foundFocus ? ' selected' : '');
-      bMac.setAttribute('aria-expanded', String(t === foundFocus));
-      bMac.style.width = '100%';
-      bMac.textContent = 'Parameters';
-      bMac.dataset.id = chId(t);
-      bindTap(bMac, function() {
-        haptic(10);
-        if (t === foundFocus) return closeParameters();
-        app.panel = { id: chId(t) };
-        if (t.primary_device !== null && typeof t.primary_device !== 'undefined') {
-          perform({ type: 'fetchMacros', track: t.index, device: t.primary_device });
-        }
-        render();
-        if ($('closePanel')) $('closePanel').focus({preventScroll:true});
-      });
-      if (t.pad && app.full) ch.appendChild(bMac);
+      if (t.pad && app.full) ch.appendChild(paramsButton(t, t === foundFocus));
       channels.appendChild(ch);
     })(tracks[ti]);
   }
@@ -1658,92 +1754,7 @@ function renderMixer(ws) {
   page.appendChild(moreControls());
   ws.appendChild(page);
   longNames();
-  if (!foundFocus) return;
-
-  var mp = document.createElement('section');
-  mp.className = 'macros-pane';
-  var devIdx = (foundFocus.primary_device !== null && typeof foundFocus.primary_device !== 'undefined') ? foundFocus.primary_device : 0;
-  var devName = (foundFocus.devices && foundFocus.devices[devIdx]) ? foundFocus.devices[devIdx] : 'Device';
-  var head = document.createElement('div');
-  head.className = 'pane-head';
-  head.innerHTML = '<span class="pane-title">' + escAttr(foundFocus.name) + ' (' + escAttr(devName) + ')</span>';
-  var readBtn = document.createElement('button');
-  readBtn.type = 'button';
-  readBtn.className = 'pane-action';
-  readBtn.textContent = 'Refresh';
-  readBtn.onclick = function() {
-    if (foundFocus.primary_device !== null && typeof foundFocus.primary_device !== 'undefined') {
-      perform({ type: 'fetchMacros', track: foundFocus.index, device: foundFocus.primary_device });
-      notify('Reading device parameters');
-    }
-  };
-  head.appendChild(readBtn);
-  var closeBtn = document.createElement('button');
-  closeBtn.type = 'button';
-  closeBtn.id = 'closePanel';
-  closeBtn.className = 'pane-action';
-  closeBtn.textContent = 'Close';
-  closeBtn.onclick = closeParameters;
-  head.appendChild(closeBtn);
-  mp.appendChild(head);
-
-  var macros = foundFocus.macros || [];
-  if (!macros.length) {
-    var empty = document.createElement('div');
-    empty.className = 'empty-state';
-    empty.innerHTML = '<h2>Device parameters</h2><p>Tap Refresh to load knobs and macro controls from ' + escAttr(devName) + '.</p>';
-    mp.appendChild(empty);
-  } else {
-    var mg = document.createElement('div');
-    mg.className = 'macro-grid';
-    for (var mi = 0; mi < macros.length; mi++) {
-      (function(m) {
-        var cell = document.createElement('div');
-        cell.className = 'macro-cell';
-        cell.setAttribute('role', 'slider');
-        cell.setAttribute('tabindex', '0');
-        cell.setAttribute('aria-label', m.name);
-        var id = chId(foundFocus);
-        var row = document.createElement('div');
-        row.className = 'macro-row';
-        var nm = document.createElement('span');
-        nm.className = 'macro-name';
-        nm.textContent = m.name;
-        var vl = document.createElement('span');
-        vl.className = 'num';
-        row.appendChild(nm);
-        row.appendChild(vl);
-
-        var trk = document.createElement('div');
-        trk.className = 'macro-track';
-        var fill = document.createElement('div');
-        fill.className = 'macro-fill';
-        trk.appendChild(fill);
-        cell.appendChild(row);
-        cell.appendChild(trk);
-
-        bindSlider(cell, id + ' ' + m.device + ' ' + m.param, m.min, m.max,
-          function() {
-            var now = findTrack(id);
-            var found = now && now.macros.filter(function(x) { return x.device === m.device && x.param === m.param; })[0];
-            return found && found.value;
-          },
-          function(v) {
-            var p = Math.max(0, Math.min(100, ((v - m.min) / Math.max(0.0001, m.max - m.min)) * 100));
-            fill.style.width = p + '%';
-            vl.textContent = m.max > 1.5 ? Math.round(v) : Math.round(p) + '%';
-          },
-          function(v) {
-            var now = findTrack(id) || foundFocus;
-            return { type: 'setDeviceParam', track: now.index, identity: foundFocus.identity, device: m.device, param: m.param, value: v };
-          }
-        );
-        mg.appendChild(cell);
-      })(macros[mi]);
-    }
-    mp.appendChild(mg);
-  }
-  layout.appendChild(mp);
+  if (foundFocus) layout.appendChild(parametersPane(foundFocus));
 }
 
 function renderSetlist(ws) {
@@ -1771,7 +1782,7 @@ function renderSetlist(ws) {
   sp.className = 'song-pane';
   var shead = document.createElement('div');
   shead.className = 'pane-head';
-  shead.innerHTML = '<span class="pane-title">Songs (' + songs.length + ')</span>';
+  shead.innerHTML = '<span class="pane-title">Songs with saved parts (' + songs.length + ')</span>';
   var addSong = document.createElement('button');
   addSong.type = 'button';
   addSong.className = 'pane-action';
@@ -2128,7 +2139,7 @@ function setEdit(on) {
   app.editMode = on;
   app.tab = 'perform';
   render();
-  notify(on ? 'Tap a pad or keyboard name to rename it' : 'Names saved.');
+  notify(on ? 'Tap a sound or a keyboard to rename it. Tap × to delete saved sounds.' : 'Names saved.');
 }
 function locatorKey(c) { return JSON.stringify([c.name,c.time]); }
 function cueState() {
@@ -2286,7 +2297,8 @@ function filmText() {
 function takeCommand(type, soundOnly, told) {
   var onTake = /Take$|^retake$/.test(type);
   // The second tap of a double tap must not hit what the button has become.
-  if (app.takeBusy || onTake && Date.now() - app.takeSince < 400) return;
+  // Stop never waits for the answer to an earlier tap.
+  if (app.takeBusy && (app.takeBusy === type || !/^stop/.test(type)) || onTake && Date.now() - app.takeSince < 400) return;
   var intent = {type: type};
   // The PC ignores a tap that was made on an older picture of the take.
   if (onTake) intent.step = app.state.take_step;
@@ -2301,12 +2313,12 @@ function takeCommand(type, soundOnly, told) {
     Cover.mine = intent.film;
   }
   haptic(16);
-  app.takeBusy = true;
+  app.takeBusy = type;
   updateTake();
   perform(intent).then(function(result) {
     if (!result) app.flash = false;
     else if (told) notify(told);
-    app.takeBusy = false;
+    if (app.takeBusy === type) app.takeBusy = '';
     updateTake();
   });
 }
@@ -2410,18 +2422,20 @@ function updateTakeBar() {
   var waiting = phase === 'playing' || phase === 'review';
   // While the take plays, Listen's place holds Stop, so Keep and Redo don't move under a finger.
   var listen = phase === 'playing' ? 'Stop' : Cover.there() ? 'Watch' : 'Listen';
-  $('takeListen').hidden = !waiting || lost;
+  $('takeListen').hidden = !waiting || lost && phase !== 'playing';
   if ($('takeListen').textContent === 'Stop' && listen !== 'Stop') app.listenSince = Date.now();  // A late tap on Stop.
   setText('takeListen', listen);
   $('takeListen').classList.toggle('record', phase === 'playing');
   // A take that was filmed is watched right above, once there is something to see.
   $('takeListen').style.visibility = watching && phase !== 'playing' ? 'hidden' : '';
   $('takeKeep').hidden = $('takeRedo').hidden = !waiting || lost;
-  $('takeStop').hidden = waiting || lost;
+  $('takeStop').hidden = waiting || lost && phase === 'noFilm';  // A tap may still arrive, or it says that it did not.
   $('takeSound').hidden = phase !== 'noFilm' || lost;
   setText('takeStop', phase === 'noFilm' ? 'Cancel' : 'Stop');
   $('takeStop').classList.toggle('record', phase !== 'noFilm');
-  ['takeListen', 'takeKeep', 'takeRedo', 'takeStop', 'takeSound'].forEach(function(id) { $(id).disabled = app.takeBusy; });
+  ['takeListen', 'takeKeep', 'takeRedo', 'takeStop', 'takeSound'].forEach(function(id) {
+    $(id).disabled = app.takeBusy === 'stopTake' || Boolean(app.takeBusy) && $(id).textContent !== 'Stop';
+  });
 }
 
 // The video of the last take. The PC sends the camera's own pictures with Live's sound and says where to move in.
@@ -2456,7 +2470,9 @@ var Cover = {
   },
   close: function() {
     $('coverVideo').pause();
-    $('cover').hidden = true;
+    $('cover').hidden = $('coverShift').hidden = true;
+    $('cover').classList.remove('shifting');
+    $('coverSync').setAttribute('aria-expanded', 'false');
     document.querySelector('.shell').classList.remove('on-cover');
   },
   load: function() {
@@ -2758,7 +2774,7 @@ function updateTake() {
   $('planLine').hidden = !idle || !(wrong || options);
   $('planLine').classList.toggle('problem', Boolean(wrong));
   $('recPanel').hidden = !options || !idle;
-  var off = app.takeBusy || !s.connected || app.linkDown, part = chart && Song.part();
+  var off = Boolean(app.takeBusy) || !s.connected || app.linkDown, part = chart && Song.part();
   var own = part && !Song.other();  // Of the song in Live, not of one that is only read.
   // A part that is being rehearsed can go straight to recording.
   $('record').disabled = off || !s.can_record || playing && !own;
@@ -2770,7 +2786,7 @@ function updateTake() {
   setText('playText', playing || !full ? 'Stop' : part ? 'Play once' : 'Play');
   setText('playWhat', part && (own || !playing) ? Song.partText().split(',')[0] : Song.title() || 'Live set');
   $('toStart').disabled = $('metro').disabled = off;
-  $('play').disabled = off;
+  $('play').disabled = off && !(playing && app.takeBusy !== 'stop');
   $('metro').setAttribute('aria-pressed', String(Boolean(s.metronome)));
   $('options').setAttribute('aria-expanded', String(Boolean(app.recordOpen)));
   setText('options', app.recordOpen ? 'Close' : 'Record settings');
@@ -2889,8 +2905,9 @@ function openSettingsDialog() {
       '<div class="pref-row"><span>Full screen</span><button type="button" id="fsBtn" class="cta" aria-label="Full screen"></button></div>' +
       '<div class="pref-row"><span>Vibrate on tap</span><button type="button" id="tHap" class="cta">' + (uiPref('haptics', true) ? 'On' : 'Off') + '</button></div>' +
       '<div class="pref-row"><span>Keep screen awake</span><button type="button" id="tWake" class="cta">' + (uiPref('wakeLock', true) ? 'On' : 'Off') + '</button></div>' +
-      '<button class="cta" id="rename">' + (app.editMode ? 'Finish renaming' : 'Rename sounds and keyboards') + '</button>' +
-      (localPC ? '<a class="cta" href="/connect">Pair phones and band</a>' : '') +
+      '<button class="cta" id="rename">' + (app.editMode ? 'Finish editing' : 'Edit names and saved sounds') + '</button>' +
+      (localPC ? '<a class="cta" href="/connect">Pair phones and band</a>' :
+        '<p class="help">Another phone or the band? Scan the code in the Third Hand window on the PC.</p>') +
       '<details class="rare"><summary>More settings</summary>' +
       '<div class="pref-row"><span>Order of the keyboards</span><button type="button" id="tSwap" class="cta">Turn around</button></div>' +
       '<div class="pref-row"><span>Something in Live is missing here</span><button class="cta" id="syncNow">Sync Live</button></div>' +
@@ -2938,6 +2955,7 @@ function render() {
   else if (app.tab === 'mix') renderMixer(ws);
   else if (app.tab === 'song') Song.mount(ws, false);
   else renderSetlist(ws);
+  if (app.tab !== 'song') Song.leave();
   if (app.renderedTab===app.tab) {
     Array.prototype.forEach.call(ws.querySelectorAll(SCROLLS), function(n) {
       var at = offsets[n.classList[0]];
@@ -2950,7 +2968,7 @@ function render() {
   updateTake();  // The bottom row belongs to the Songs tab.
 }
 
-$('tabSong').onclick = function() { haptic(8); app.tab = 'song'; render(); };
+$('tabSong').onclick = function() { haptic(8); if (app.tab !== 'song') app.panel = null; app.tab = 'song'; render(); };
 $('takeStop').onclick=function(){takeCommand('stopTake');};
 $('takeKeep').onclick=function(){takeCommand('keepTake', false, 'Take kept. Find it in Record settings.');};
 $('takeRedo').onclick=function(){takeCommand('retake');};
@@ -2973,6 +2991,7 @@ $('soloChip').onclick = function() {
 };
 $('keyChip').onclick = function() { haptic(8); app.tab = 'perform'; app.stageOpen = true; render(); };
 document.addEventListener('keydown',function(e){
+  if (e.repeat && e.key === 'Enter' && e.target.tagName === 'BUTTON') e.preventDefault();  // One press is one tap.
   if ($('backdrop').classList.contains('open')) {
     if(e.key==='Escape') closeDialog();
     if(e.key==='Tab'){
@@ -2992,7 +3011,7 @@ document.getElementById('tabMix').onclick = function() { haptic(8); if (app.tab 
 bindTap(document.getElementById('tempoBtn'), function() { haptic(10); perform({ type: 'tapTempo' }); });
 document.getElementById('cfgBtn').onclick = function() { haptic(10); openSettingsDialog(); };
 bindTap(document.getElementById('panicBtn'), function() { haptic(35); app.queued=null; app.queueMode=false; perform({type:'panic'}).then(function(ok){
-  if (ok) notify('Stopped. All sounds are off.');
+  if (ok) notify(app.state.connected ? 'Stopped. All sounds are off.' : 'Live is not answering. Stop it on the PC.');
   else if (ok === undefined) notify('Panic did not reach the PC. Stop Live there.');
 }); });
 function isFull() { return Boolean(document.fullscreenElement || document.webkitFullscreenElement); }

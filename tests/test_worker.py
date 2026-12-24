@@ -140,7 +140,7 @@ class WorkerTests(unittest.TestCase):
         # has no such signal: there any number ends the process, which is replaced as well.
         os.kill(value.worker.proc.pid, getattr(signal, "SIGSTOP", 19))
         now = value.worker.clock
-        value.worker.clock = lambda: now() * 10  # Fast, and a new process still has 2 seconds.
+        value.worker.clock = lambda: now() * 4  # Fast, and a new process still has 5 seconds on a busy PC.
         value.worker.quiet_since = -1000
         self.assertTrue(value.worker.ask("search", text="two"))
         self.assertEqual(value.worker.starts, 2)

@@ -344,6 +344,12 @@ def main():
         player.wait_for_function("document.getElementById('coverVideo').currentTime > .3")
         assert player.evaluate("document.getElementById('coverVideo').videoWidth") == 1080
         shot(player, "player-watch-finished")
+        player.set_viewport_size({"width": 844, "height": 390})
+        player.click("#coverSync")
+        player.click("#coverClose")
+        player.click("#takeListen")
+        assert player.is_visible("#coverStyles") and player.is_hidden("#coverShift"), "The next video opens without its three styles."
+        player.set_viewport_size({"width": 390, "height": 844})
         player.click("#coverClose")
 
         assert film.facts["skipped"] < film.facts["frames"] / 5, film.facts

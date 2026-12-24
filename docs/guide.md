@@ -14,7 +14,7 @@ To install Third Hand, see the [README](../README.md).
 ## On stage
 
 - **Stage:** pads are grouped by the keyboard that plays them. Tap a sound to play it. A new sound is armed before the old one is disarmed. **Sound settings** has the key, the octaves, Layer and Queue. Layer plays several sounds together, and Queue holds a sound until you tap Go, press Space or use a pedal on CC 66.
-- **Save these sounds** keeps the sounds that are on with their levels, sends and rack macros. Tracks are matched by name, so reordering them in Live is fine.
+- **Save these sounds** keeps the sounds that are on with their levels, sends and rack macros. Tracks are matched by name, so reordering them in Live is fine. To delete one, open **Settings**, then **Edit names and saved sounds**.
 - **Mixer** shows the active backing track, instruments, audio tracks, groups, returns and Main. Scroll sideways for more channels. Each channel starts with its fader and Mute, with Live's own dB values. **More controls** adds sends, Arm, Solo and Parameters, and the phone remembers your choice. A solo always shows while it is on, also in the top bar. A channel whose sound is on says **On**. Tap **Unlock Main** before changing the output level. It locks again after 10 seconds without a touch. Tap **Parameters** to open an instrument's controls. A fader moves only after your finger crosses its current position, so levels don't jump. What you change in Live shows on the phone at once.
 - **Transpose:** one key for every keyboard, up to 11 semitones up or down, in **Sound settings** on Stage. While the key is moved, the top bar shows it on every tab.
 - **Octave:** each keyboard has its own in **Sound settings**, up to 4 octaves up or down. Third Hand finds the keyboards from your Live set.
@@ -22,7 +22,7 @@ To install Third Hand, see the [README](../README.md).
 - **Takes:** open **Songs**, **Record settings** and **Takes** for every take of the song. **Play** or **Watch** brings one back into the song, and you choose Keep or Redo again. Under **More** you change its name or delete it. A deleted take is only muted in Live, and **Undo** brings it back.
 - **Band view:** a second QR code gives your band a read-only page with the current section, chords and beat.
 - **Songs:** type a title. The recording downloads by itself, joins your open Live set and shows its chords.
-- **Sections:** jump between the locators in your Live set, change their order and add chords or notes. Open them from the menu next to the search field on **Songs**.
+- **Sections:** jump between the locators in your Live set, change their order and add chords or notes. Open them from the menu next to the search field on **Songs**. **Saved parts** keeps the sounds for each part of a song, so one tap brings the next part.
 - **Panic:** stops playback, disarms MIDI tracks and sends sustain off and all notes off to the MIDI output chosen for AbletonOSC.
 
 ### How transpose works
@@ -42,7 +42,7 @@ Open **Songs**, type a title and tap **Get**. Typing mistakes are fine, and a li
 - **Your set keeps playing.** A new song joins on Third Hand's own track, muted, with one silent bar in front. When you tap **Play**, Live takes the song's tempo and bars and starts it. Once the new song is on, Third Hand removes its own track of the song before. It keeps the track if you changed something on it, if you recorded takes to it, or if the song is on your open list.
 - **Newest on top.** Every song you type is in one list. Tap a title to read its chords, also while another song plays.
 - **Wrong recording?** Open the chart, then **Song settings** and **Wrong song?** to choose another one.
-- You can mute instruments, change the key or the tempo, and type your own chord over a wrong one.
+- You can mute instruments, change the key, and type your own chord over a wrong one. To practice slower, stop and use **Practice tempo** in **Song settings**. **Original** brings the tempo back.
 - **Choose a part.** Tap **Practice a part**. Then tap a section under the waveform, drag across the waveform, or tap where the part starts and where it ends. **−1 bar** and **+1 bar** move the end you touched last. Tap **All** for the whole song again.
 - **Rehearse and record.** Check the bars and times above the waveform. Use **Play once** or **Loop**, then tap **Record**. You don't have to stop first. The take uses the same range. Tap **Levels** for the same channels and controls as in the Mixer while the chart stays open.
 - **If a new song takes a while**, watch the progress label. Open **Song settings** after preparation to see the time spent downloading, finding beats and working out chords.
@@ -105,7 +105,7 @@ The controller QR code and PIN give full control, so keep them private. **Forget
 
 ## Your saved rig
 
-Snapshots, songs and settings are in `rig_data.json` next to Third Hand. A copy of the last good version is kept as `rig_data.json.bak`, and Settings has Export and Import.
+Your saved sounds, songs and settings are in `rig_data.json` next to Third Hand. A copy of the last good version is kept as `rig_data.json.bak`. **Export rig** and **Import rig** are in **Settings**, under **More settings**.
 
 ## Updates
 

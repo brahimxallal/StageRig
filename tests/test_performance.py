@@ -258,10 +258,10 @@ class PartTests(Take):
 
         def looping(playing):
             self.rig.is_playing = playing
-            return self.p.snapshot()["looping"]
+            return self.p.snapshot()["looping"]  # Every phone reads which beats repeat.
 
         self.tap("play", part=part, loop=True)
-        self.assertEqual([looping(False), looping(True), looping(True)], [False, True, True])  # Live takes a moment to start.
+        self.assertEqual([looping(False), looping(True), looping(True)], [False, [64, 96], [64, 96]])  # Live takes a moment to start.
         self.assertEqual([looping(False), looping(True)], [False, False])  # Stopped and started in Live itself.
         self.tap("stop")
         self.tap("play", part=part, loop=True)

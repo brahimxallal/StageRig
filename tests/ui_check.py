@@ -1232,6 +1232,14 @@ def same_song(browser, base):
     page.close()
 
 
+def sounds_on(page):
+    """Panic switched the sounds off, and later checks play them."""
+    page.wait_for_function("!app.state.tracks.some(t => t.arm)")
+    for track in page.evaluate("app.state.buses.map(b => app.state.tracks.filter(t => t.bus === b.id)[0].index)"):
+        server.rig.perform({"type": "setParam", "track": track, "param": "arm", "value": True})
+    page.wait_for_function("app.state.tracks.some(t => t.arm)")
+
+
 def slips(browser, base):
     """What a slip of the thumb must not cost, and ways that must not end nowhere."""
     rig = server.rig
@@ -1248,14 +1256,11 @@ def slips(browser, base):
     stops = []
     page.on("request", lambda r: stops.append(r.post_data) if r.url.endswith("/api/perform") else None)
     at = page.locator("#panicBtn").bounding_box()
-    sounds = page.evaluate("app.state.tracks.filter(t => t.arm).map(t => t.index)")
     page.mouse.click(at["x"] + at["width"] / 2, at["y"] + at["height"] / 2)
     page.wait_for_function("!$('backdrop').classList.contains('open')")
     page.wait_for_timeout(100)
     assert len([s for s in stops if "panic" in s]) == 1, "Panic beside a dialog did not work with one tap."
-    for track in sounds:  # Panic switched them off, and later checks play them.
-        rig.perform({"type": "setParam", "track": track, "param": "arm", "value": True})
-    page.wait_for_function("n => app.state.tracks.filter(t => t.arm).length === n", arg=len(sounds))
+    sounds_on(page)
     # A long name stays inside its channel.
     page.click("#tabMix")
     page.wait_for_selector(".ch-strip")
@@ -1408,6 +1413,135 @@ def kept(browser, base):
     assert wants == [{"move": 1}, {"move": 2}, {"move": 2, "mute": ["keys"]}], wants
     page.wait_for_timeout(200)
     songs.do({"do": "cancel", "id": songs.next["id"]})
+    rig.perform({"type": "stop"})
+    songs.do({"do": "close"})
+    page.close()
+
+
+def stays_true(browser, base):
+    """What the screen says is what happens: in a loop, at another tempo, on bad Wi-Fi and in both mixers."""
+    rig, songs = server.rig, server.rig.songs
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+    song_tab(page)
+    songs.do({"do": "play", "item": next(s["id"] for s in songs.home()["set"]["songs"] if s["title"] == "Northbound"), "go": "stop"})
+    page.wait_for_function("$('songState') && $('songState').textContent === 'Ready in Live'")
+
+    # A part that repeats: after its last bar comes its first one, on every phone. While it plays, the timeline says why it rests.
+    band = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
+    band.goto(base + "/band")
+    band.wait_for_selector(".map .bar")
+    opened(page, "#tPractice", "#railWave")
+    strip = page.locator('#sectionStrip [data-act="section"]')
+    strip.nth(1).click()  # It starts with another chord than the part behind it.
+    whole = page.inner_text("#rangeText")
+    page.click("#repeat")
+    page.wait_for_function("Clock.playing() && app.state.looping")
+    assert page.inner_text("#rangeText") == "Stop to change the part"
+    first, behind = page.evaluate("""app.state.looping.map(b => document.querySelector('.map .bar[data-beat="' + b + '"] .ch').textContent)""")
+    assert first != behind
+    for phone in (page, band):
+        phone.wait_for_function("app.state.looping[1] - Clock.read() < 2 && Clock.read() < app.state.looping[1]", timeout=30000)
+        said = phone.evaluate("['nextChord', 'nextPart'].map(name => document.getElementById(name).textContent)")
+        assert said == [first, "Again in 1 bar"], f"In a loop comes {first}, and the screen says {said}."
+    band.close()
+
+    # Neither a stray tap nor a double tap on a bar or on To start moves the music.
+    at = page.evaluate("Clock.read()")
+    for target, question in (("#songStart", "Restart?"), ("#bar1", "Jump?")):
+        page.dblclick(target)
+        assert question in page.inner_text(target), f"{target} did not ask."
+    assert rig.is_playing and (page.evaluate("Clock.read()") > at or page.evaluate("app.state.looping")), "A double tap moved the music."
+    page.click("#songStart")
+    page.click("#tabMix")  # The question ends while another tab is open.
+    page.wait_for_timeout(2700)
+    assert not ERRORS, ERRORS
+    page.click("#tabSong")
+    page.wait_for_selector("#railWave")
+
+    # Slow Wi-Fi: Stop works before the answer to an earlier tap is there. Lost Wi-Fi: Stop stays and says so.
+    tap(page, "#play")
+    page.wait_for_function("!Clock.playing() && !justTurned()")
+    assert page.inner_text("#rangeText") == whole
+    page.click('#sectionStrip [data-act="whole"]')
+    held = []
+    page.route("**/api/perform", lambda route: held.append(route) if "play" in route.request.post_data else route.continue_())
+    with page.expect_request("**/api/perform"):
+        page.evaluate("takeCommand('play')")
+    rig.perform({"type": "play"})  # It arrived. Only its answer is late.
+    page.wait_for_function("Clock.playing() && !justTurned()")
+    page.click("#play")
+    page.wait_for_function("!Clock.playing()")
+    held[0].fulfill(json={"ok": True})
+    page.unroute("**/api/perform")
+    page.wait_for_function("!app.takeBusy && !justTurned() && !$('play').disabled")
+    tap(page, "#play")
+    page.wait_for_function("Clock.playing() && !justTurned()")
+    page.evaluate("app.linkDown = true; updateTake()")
+    page.route("**/api/perform", lambda route: route.abort())
+    page.click("#play")
+    page.wait_for_function("$('toast').textContent.startsWith('Not sent.')")
+    page.unroute("**/api/perform")
+    page.evaluate("app.linkDown = false; updateTake()")
+    page.wait_for_function("!$('play').disabled")
+    tap(page, "#play")
+    page.wait_for_function("!Clock.playing() && !justTurned()")
+    page.evaluate("app.state.connected = false")
+    page.click("#panicBtn")
+    page.wait_for_function("$('toast').textContent === 'Live is not answering. Stop it on the PC.'")
+    page.evaluate("app.state.connected = true")
+    sounds_on(page)
+
+    # A slower tempo is one tap, and it shows once the settings are closed.
+    page.click("#tSound")
+    page.click("[data-act=speed][data-value=slow]")
+    page.wait_for_function("Math.abs(app.state.tempo - 106.2) < .1")
+    page.click("#tSound")
+    assert "106 BPM" in page.inner_text("#tSound"), "Nothing says that the song is slower."
+    page.click("#tSound")
+    page.click("[data-act=speed][data-value=original]")
+    page.wait_for_function("app.state.tempo === 118 && !$('tSound').textContent.includes('BPM')")
+    page.click("#panel [data-act=followTempo]")
+    page.wait_for_function("document.querySelector('[data-act=followTempo]').getAttribute('aria-pressed') === 'false'")
+    page.click("#tSound")
+
+    # The chart keeps its place under Song settings.
+    page.hover("#map")
+    page.mouse.wheel(0, 400)
+    page.wait_for_selector("#tFollow")  # The player reads somewhere else now.
+    page.wait_for_timeout(200)
+    place = page.evaluate("$('map').scrollTop")
+    assert place > 100
+    page.click("#tSound")
+    page.click("#tSound")
+    assert abs(page.evaluate("$('map').scrollTop") - place) < 2, "The chart jumped."
+
+    # Parameters are the same in Levels and in the Mixer.
+    opened(page, "#tLevels", "#quickLevels")
+    if page.inner_text("#quickLevels .more-controls") == "More controls":
+        page.click("#quickLevels .more-controls")
+    knobs = "Array.from(document.querySelectorAll('.macro-cell')).map(c => c.getAttribute('aria-label') + c.querySelector('.num').textContent)"
+    for width, height in ((320, 568), (844, 390), (390, 844)):
+        page.set_viewport_size({"width": width, "height": height})
+        page.locator("#quickLevels .params").nth(1).click()
+        page.wait_for_selector("#quickLevels .macro-cell")
+        assert page.evaluate("document.activeElement.id") == "closePanel"
+        look(page, f"levels-parameters-{width}")
+        levels = page.evaluate(knobs)
+        page.click("#closePanel")
+        assert page.evaluate("document.activeElement.className").startswith("ch-btn params")
+    page.click("#tabMix")
+    page.locator(".ch-strip .params").nth(1).click()
+    page.wait_for_selector(".macro-cell")
+    assert levels and page.evaluate(knobs) == levels, "The two mixers show other knobs."
+    page.click("#closePanel")
+    page.click(".more-controls")
+    # Sideways the Mixer still says which sounds are on.
+    for width, height in ((844, 390), (667, 375), (568, 320)):
+        page.set_viewport_size({"width": width, "height": height})
+        assert page.locator(".ch-strip.on .ch-bus").first.inner_text().startswith("On / "), f"{width}x{height}: On is hidden."
+        assert page.evaluate("Math.min(...Array.from(document.querySelectorAll('.v-fader')).map(f => f.clientHeight))") >= 90
     rig.perform({"type": "stop"})
     songs.do({"do": "close"})
     page.close()
@@ -2010,7 +2144,7 @@ def dead_link(browser, port, codes):
     stage_page.get_by_text("Reconnecting to Third Hand").wait_for(timeout=12000)
     title(stage_page, "Phone offline")
     assert stage_page.locator("#takeLine").inner_text() == "Recording goes on in Live by itself."
-    assert not stage_page.locator("#takeBar button:visible").count(), "Offline, the take bar still has buttons."
+    assert stage_page.locator("#takeBar button:visible").all_inner_texts() == ["Stop"], "Offline, a take keeps Stop and nothing else."
     assert stage_page.locator("#bpmUnit").inner_text() == "Offline"
     stage_page.click("#cfgBtn")
     stage_page.click("#fsBtn")
@@ -2154,6 +2288,7 @@ def main():
         same_song(browser, base)
         slips(browser, base)
         kept(browser, base)
+        stays_true(browser, base)
         by_keyboard(browser, base)
         setlists(browser, base)
         answers(browser, base)

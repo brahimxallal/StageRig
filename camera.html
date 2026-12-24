@@ -23,8 +23,9 @@ h1 { display:flex; align-items:center; gap:12px; margin:0; font-size:26px; line-
 h1::before { content:""; flex:none; width:14px; height:14px; border-radius:50%; background:var(--hairline) }
 .ready h1::before,.clip h1::before { background:var(--accent) }
 .filming h1::before { background:var(--kill) }
+.filming h1 { flex-wrap:wrap }  /* With large text the time goes below the word. */
 .message h1::before { display:none }
-#time { font:500 26px "IBM Plex Mono",ui-monospace,monospace; font-variant-numeric:tabular-nums; margin-left:auto }
+#time { font:500 26px "IBM Plex Mono",ui-monospace,monospace; font-variant-numeric:tabular-nums; margin-left:auto; white-space:nowrap }
 p { margin:6px 0 0; color:var(--ink-2); text-wrap:pretty }
 button { min-height:48px; padding:0 16px; border:1px solid var(--hairline); background:none; color:inherit; font:600 16px "Space Grotesk",sans-serif; touch-action:manipulation }
 button.primary { background:var(--accent); border-color:var(--accent); color:var(--accent-ink) }

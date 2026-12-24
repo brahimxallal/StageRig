@@ -550,7 +550,7 @@ def state_patch(old: dict, new: dict):
 def band_view(state: dict, rev: str) -> dict:
     """What the band page shows. The slow part is left out if the page has it already."""
     view = {key: state.get(key) for key in (
-        "run", "tempo", "connected", "is_playing", "key", "song_time", "beats_per_bar", "demo", "page")}
+        "run", "tempo", "connected", "is_playing", "looping", "key", "song_time", "beats_per_bar", "demo", "page")}
     slow = {"locators": state.get("locators"), "notes": state["ui"].get("notes", {}),
             "order": state["ui"].get("locatorOrder", [])}
     # Made from the content, so it still fits after a restart of the PC.

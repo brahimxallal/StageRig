@@ -24,10 +24,10 @@ zero decorative gradients, and zero all-caps micro-label spam.
   or `role="slider"` semantics, visible `:focus-visible` ring, and `prefers-reduced-motion` support.
 ## First use
 - A screen shows what the player needs now. The rest is behind one button per screen, named after what is inside: Sound settings, More controls, Song settings, Record settings.
-- What is on never hides. A moved key shows in the top row, a moved octave beside its keyboard, Layer and Queue on Sound settings, a chosen part on Practice, a muted instrument or pitch on Song settings, a solo in its channel and in the top row, and On at the channel of a sound that plays.
+- What is on never hides. A moved key shows in the top row, a moved octave beside its keyboard, Layer and Queue on Sound settings, a chosen part on Practice, a muted instrument, pitch or tempo on Song settings, a solo in its channel and in the top row, and On at the channel of a sound that plays.
 - Channels start with name, fader, level and Mute. More controls adds sends, Arm, Solo and Parameters, for the Mixer and Levels together, and the phone remembers it.
 - The timeline and Levels take turns. On a phone Levels takes the place of the bars.
-- One tap never costs the music: Stop ignores a second tap for 0.4 seconds, and Play at another song asks "Switch?" while one plays, for longer than a double tap. What can't be undone asks first.
+- One tap never costs the music: Stop ignores a second tap for 0.4 seconds, and while a song plays, another song asks "Switch?", a bar "Jump?" and To start "Restart?", for longer than a double tap. What can't be undone asks first.
 - A message stays 70 ms per letter, at least 1.6 seconds, and sits above the bottom row.
 - The capo and the chosen part belong to the recording, so every version of a song keeps them.
 - Everyday words: On, not Armed. Save these sounds, not Snapshot. A hint shows once and goes after the first tap.
@@ -35,7 +35,8 @@ zero decorative gradients, and zero all-caps micro-label spam.
 - Three tabs: Stage, Mixer, Songs. What isn't needed for playing is in the menu beside the song field. `song.css` uses the tokens of the page that loads it and brings no colours of its own.
 - The current chord keeps one size and one place for the whole song, set by its widest chord. State changes never move it.
 - One row at the bottom: Record settings, Play and Record. The next song joins it only when there is something to tap.
-- While anything plays, counts in or records, Stop is on every tab. Panic is always in the top row.
+- While anything plays, counts in or records, Stop is on every tab. Panic is always in the top row. Stop never waits for an answer, and both say when they did not arrive.
+- In a part that repeats, Up next is the chord the music really goes to.
 - The timeline is the one way to choose a part. It opens with Practice a part. My view is in Song settings, and shows beside it while the chords are shifted.
 - One status line names the one thing to fix. It is hidden while all is well.
 - One line per song and one button: Play, Stop, Get or Try again. While a song downloads, its line shows the step, the percent and a thin bar, and only those change.

@@ -5,7 +5,9 @@
 ### New
 - **Takes** under Record settings lists every take of the song. Play or watch one again, change its edit, give it a name, or
   delete it and undo that. The videos stay with their takes.
-- Levels in the song chart has the same channels and controls as the Mixer, with every send and Live's own dB values.
+- Levels in the song chart has the same channels and controls as the Mixer, with every send, the parameters of a sound
+  and Live's own dB values.
+- Practice tempo in Song settings slows a song down with one tap. The button shows the tempo while it is changed.
 - Record works while a part loops. Stop is on every tab while something plays.
 - One line says what stands in the way of the next take, and how far its video is.
 
@@ -16,13 +18,15 @@
 - The key moved from the top bar to Sound settings. The top bar shows it while it is moved. Full screen is in Settings.
 - You choose a part only on the timeline: tap, drag, a section name, or one bar more or less.
 - Main in the Mixer locks again after 10 seconds without a touch.
-- Play at another song asks "Switch?" while a song plays, so neither a stray tap nor a double tap can cut it off.
+- While a song plays, another song asks "Switch?", a bar "Jump?" and To start "Restart?", so neither a stray tap nor a
+  double tap can cut it off.
 - A solo shows in the top bar on every tab. The Mixer and Levels say which sounds are on, and a chart says when a part
   loops or an instrument of the recording is off.
 - Before a song plays, its chart shows the chord it starts with.
 - Deleting a saved song from the PC asks first.
 - An empty list can be renamed and deleted.
 - The Mixer writes long names on two lines, so sounds with similar names can be told apart.
+- A saved set of sounds with a long name takes two lines and hides nothing behind it.
 - Messages use everyday words, and say what to do.
 - Third Hand removes its own track of the song before, once the new one is on. A track you changed stays.
 
@@ -33,6 +37,12 @@
 - A double tap on Stop starts nothing and changes no sound.
 - Muting an instrument or changing the pitch keeps Song settings open, and keeps the chosen part and the capo, on the
   band page too.
+- While a part repeats, "Up next" shows the chord it goes back to, on the band page too. Before, it named the chord
+  behind the part.
+- On slow Wi-Fi Stop works at once, and without a connection it says that it did not arrive.
+- Panic no longer says that all sounds are off when Live doesn't answer.
+- A song title you typed stays in the field when it didn't reach the PC.
+- The chart keeps its place when you close Song settings, Levels or a chord you corrected.
 - A mute that is cancelled or fails is no longer shown as done.
 - Reading another chart while a song plays can no longer stop that song with Record.
 - A tap beside a dialog keeps the notes you typed. Panic takes one tap there too.
