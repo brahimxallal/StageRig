@@ -35,8 +35,9 @@ try {
     # Keep installation and migration logic, but disable profile registration, shortcuts and startup.
     $iss = Get-Content -Raw -LiteralPath "$PSScriptRoot\ThirdHand.iss"
     $iss = $iss.Replace('UsePreviousAppDir=yes', "UsePreviousAppDir=no`nUninstallable=no`nCreateUninstallRegKey=no")
-    $iss = $iss.Replace('DefaultDirName={localappdata}\Programs\Third Hand', 'DefaultDirName={src}\fallback')
-    # Never touch the real Desktop or Downloads folder.
+    $iss = $iss.Replace('DefaultDirName={code:Place}', 'DefaultDirName={src}\fallback')
+    # Never touch the real Desktop, Downloads or program folder.
+    $iss = $iss.Replace("'{localappdata}\Programs\", "'{src}\apps\")
     $iss = $iss.Replace("'{userdesktop}'", "'{src}\desktop'").Replace("'{%USERPROFILE}\Downloads'", "'{src}\downloads'")
     $iss = $iss.Replace("'{userdesktop}\", "'{src}\desktop\").Replace("'{userprograms}\", "'{src}\programs\")
     $iss = $iss -replace '(?s)\[Icons\].*?\[Code\]', '[Code]'

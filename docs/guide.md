@@ -138,7 +138,7 @@ Uninstalling removes Third Hand, the download tools, the cache and the phones' p
 | Saved rig | `rig_data.json` in the Third Hand folder |
 | Lists you took along | `Third Hand Setlists` on the drive or in Documents |
 
-If you used version 2.0 or older, the first two and the last one are still called StageRig, and so is the folder of an installed copy. Third Hand goes on using them.
+If you used version 2.0 or older, the first two and the last one can still be called StageRig, and so can the folder of an installed copy. Third Hand goes on using them.
 
 Delete those folders yourself if you want everything gone. With the portable version, delete `ThirdHand.exe` and the folders above.
 
@@ -146,6 +146,6 @@ Delete those folders yourself if you want everything gone. With the portable ver
 
 Third Hand installs its AbletonOSC script in your User Library. If you have changed that script yourself, Third Hand leaves it alone until you choose Repair, and then it keeps a backup. If Ableton Live is open during an update, Third Hand asks you to close it and then finishes the update.
 
-**Coming from 2.0, when this was called StageRig:** 2.0 can't install this version by itself, because the name of the file changed. Run ThirdHand-Setup.exe once. It replaces the old program and its shortcuts, and keeps your rig, songs, recordings, pairing and settings. With the portable version, put `ThirdHand.exe` into the folder of `StageRig.exe` and delete the old file. Third Hand still recognises the tracks and effects that 2.0 made in your Live sets.
+**Coming from 2.0, when this was called StageRig:** 2.0 can't install this version by itself, because the name of the file changed. Run ThirdHand-Setup.exe once. It replaces the old program and its shortcuts, and keeps your rig, songs, recordings, pairing and settings. With the portable version, put `ThirdHand.exe` into the folder of `StageRig.exe` and delete the old file. Third Hand still recognises the tracks and effects that 2.0 made in your Live sets. If you pinned StageRig to the taskbar or made your own shortcut, make it again. If you once allowed `StageRig.exe` in Windows Security, allow `ThirdHand.exe` there too.
 
 **Coming from version 1:** run Setup. It quits the old copy, looks for it beside Setup, on your Desktop and in Downloads, and brings your saved rig along. The old EXE is renamed to `StageRig.exe.bak`. If you kept version 1 in another folder, move Setup into that folder first.

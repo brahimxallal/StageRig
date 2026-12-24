@@ -198,6 +198,11 @@ class TakeTests(FolderCase):
         self.take()
         self.assertTrue((self.usb / sf.FOLDERS[0] / "My songs" / "setlist.json").is_file())
         self.assertFalse((self.usb / sf.FOLDERS[1]).exists())
+        # A drive with both folders shows the lists of both.
+        (self.usb / sf.FOLDERS[1]).mkdir()
+        self.take()
+        folders = {folder for folder, *_ in self.carrier()._folders()}
+        self.assertEqual(folders, {self.usb / name / "My songs" for name in sf.FOLDERS})
 
     def test_taking_again_removes_only_our_own_files(self):
         self.take()

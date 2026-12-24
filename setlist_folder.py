@@ -366,11 +366,12 @@ class Carrier:
 
     def _folders(self, drives_=None):
         """[(folder, manifest, drive)] of every folder that passes the full check."""
-        out, roots = [], [(lib.own_folder(d["path"], *FOLDERS), d) for d in (drives_ or self.drives())]
+        # Both names. Another PC may still take lists along with version 2.0.
+        out, roots = [], [(d["path"] / name, d) for d in (drives_ or self.drives()) for name in FOLDERS]
         if getattr(sys, "frozen", False):
-            beside = lib.own_folder(Path(sys.executable).parent, *FOLDERS)
-            if all(beside != root for root, _ in roots):
-                roots.append((beside, {"short": "This PC", "home": True}))
+            for beside in (Path(sys.executable).parent / name for name in FOLDERS):
+                if all(beside != root for root, _ in roots):
+                    roots.append((beside, {"short": "This PC", "home": True}))
         for root, drive in roots:
             try:
                 names = sorted(os.listdir(root))[:MAX_FOLDERS]

@@ -36,8 +36,8 @@ RATE = 44100
 STEMS = ("bass", "drums", "guitar", "keys", "vocals")
 def own_folder(place, old="StageRig", new="Third Hand"):
     """Our folder in the player's Music or Videos, or on a drive. Until version 2.0 this was called StageRig. A place that
-    has that folder keeps it, because Live sets and the song list point into it."""
-    return place / (old if (place / old).is_dir() else new)
+    has only that folder keeps it, because Live sets and the song list point into it."""
+    return place / (old if (place / old).is_dir() and not (place / new).is_dir() else new)
 
 
 WAV_NAME = re.compile(r"StageRig-[0-9a-f]{12}\.wav")

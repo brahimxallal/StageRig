@@ -7,6 +7,8 @@ StageRig is now called Third Hand. The app does the same as 2.0.
 - If you have 2.0, download ThirdHand-Setup.exe and run it once. 2.0 can't install this version by itself, because the
   name of the file changed. Later versions install themselves again.
 - Setup replaces the old program and its shortcuts. Your rig, songs, lists, recordings, videos and paired phones stay.
+- A shortcut you pinned or made yourself has to be made again. If you allowed StageRig.exe in Windows Security, allow
+  ThirdHand.exe there too.
 - Folders that are named StageRig keep that name and stay in use. A new PC gets folders named Third Hand.
 - Tracks and Pitch effects that 2.0 made in your Live sets are still recognised.
 

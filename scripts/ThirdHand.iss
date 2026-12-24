@@ -19,7 +19,7 @@ OutputDir=..\dist
 OutputBaseFilename=ThirdHand-Setup
 ArchitecturesAllowed=x64compatible
 PrivilegesRequired=lowest
-DefaultDirName={localappdata}\Programs\Third Hand
+DefaultDirName={code:Place}
 UsePreviousAppDir=yes
 DisableDirPage=yes
 DisableProgramGroupPage=yes
@@ -66,6 +66,16 @@ var
 function IsUpdate: Boolean;
 begin
   Result := ExpandConstant('{param:UPDATE|}') <> '';
+end;
+
+// Where a first install goes. Somebody may uninstall StageRig before this, and that leaves the saved rig in its folder.
+function Place(Param: String): String;
+var
+  Old: String;
+begin
+  Result := ExpandConstant('{localappdata}\Programs\Third Hand');
+  Old := ExpandConstant('{localappdata}\Programs\StageRig');
+  if FileExists(Old + '\rig_data.json') and not FileExists(Result + '\rig_data.json') then Result := Old;
 end;
 
 // A shortcut under the old name gets the new one, also in an update.

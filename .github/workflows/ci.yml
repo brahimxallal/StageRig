@@ -190,6 +190,18 @@ jobs:
           if ((Get-FileHash "$app\runtime\pairing.json").Hash -ne $keys) { throw 'The update changed the pairing keys.' }
           if ((Get-Content -Raw "$app\rig_data.json") -notmatch 'FromBefore') { throw 'The update lost the rig.' }
           Setup "$app\unins000.exe"
+          # Somebody who uninstalls StageRig first gets the rig back too. The rig of the step before is not theirs.
+          Remove-Item -Recurse -Force "$env:LOCALAPPDATA\Programs\Third Hand"
+          Setup "$PWD\before\StageRig-Setup.exe"
+          Setup "$app\unins000.exe"
+          Start-Sleep 3
+          if (Test-Path "$app\StageRig.exe") { throw 'StageRig was not uninstalled.' }
+          Setup "$PWD\dist\ThirdHand-Setup.exe"
+          StartApp ThirdHand | Out-Null
+          if ((Invoke-RestMethod "$base/api/state").songs.name -notcontains 'FromBefore') { throw 'The rig of an uninstalled StageRig was not found.' }
+          Setup "$app\unins000.exe"
+          Start-Sleep 3
+          Remove-Item -Recurse -Force $app
       - name: An installed Third Hand updates itself
         run: |
           python -u tests/update_check.py --iscc $env:ISCC

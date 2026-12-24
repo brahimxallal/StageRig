@@ -79,11 +79,16 @@ class PureTests(unittest.TestCase):
     def test_a_folder_from_version_2_0_stays_in_use(self):
         with tempfile.TemporaryDirectory() as home, mock.patch.object(Path, "home", return_value=Path(home)):
             music = Path(home) / "Music"
-            for name in ("Third Hand", "StageRig"):
-                (music / name).mkdir(parents=True)
-                with self.subTest(name=name):
-                    self.assertEqual(lib.own_folder(music), music / name)
-                    self.assertEqual(stagerig_songs.music_folder(), music / name)
+            # A new PC, one that had 2.0, and one where 2.0 ran again later and made its folder.
+            for there, used in (((), "Third Hand"), (("StageRig",), "StageRig"), (("Third Hand",), "Third Hand"),
+                                (("Third Hand", "StageRig"), "Third Hand")):
+                for name in there:
+                    (music / name).mkdir(parents=True)
+                with self.subTest(there=there):
+                    self.assertEqual(lib.own_folder(music), music / used)
+                    self.assertEqual(stagerig_songs.music_folder(), music / used)
+                for name in there:
+                    (music / name).rmdir()
 
     def test_identities(self):
         self.assertEqual(

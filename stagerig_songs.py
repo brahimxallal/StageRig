@@ -17,9 +17,9 @@ from pathlib import Path
 
 def music_folder():
     """Where the recordings are, the same as own_folder() in library.py. Live sets point into the folder of version 2.0
-    and older, when this was called StageRig, so a PC that has it keeps it."""
-    old = Path.home() / "Music" / "StageRig"
-    return old if old.is_dir() else Path.home() / "Music" / "Third Hand"
+    and older, when this was called StageRig, so a PC that has only that one keeps it."""
+    old, new = (Path.home() / "Music" / name for name in ("StageRig", "Third Hand"))
+    return old if old.is_dir() and not new.is_dir() else new
 
 
 KEY = "stagerig_songs"     # our notes, which Live saves with the track and with the set
