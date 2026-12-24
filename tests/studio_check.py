@@ -30,13 +30,14 @@ def main():
         addon.install(stop)
         addon.model(stop)
         assert addon.has_model(), "The separation model did not arrive."
-        print("Add-on and separation model installed.")
-        subprocess.run(
-            [addon.tools / "python.exe", "-X", "utf8", ROOT / "tests" / "song_check.py", "--stems"],
-            env=studio_device.child_env(addon.base / "scratch"),
-            check=True,
-            timeout=1800,
-        )
+        print("Add-on and separation model installed.", flush=True)
+        for mode in (["--cost"], ["--cost", "--arena"], ["--stems"]):
+            subprocess.run(
+                [addon.tools / "python.exe", "-X", "utf8", ROOT / "tests" / "song_check.py", *mode],
+                env=studio_device.child_env(addon.base / "scratch"),
+                check=True,
+                timeout=1800,
+            )
     print("Separation check passed.")
 
 

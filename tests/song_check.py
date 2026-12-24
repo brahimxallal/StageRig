@@ -2,10 +2,13 @@
 
 --seed    also put the song into the cache as abcdefghijk, so it can be prepared without the internet
 --stems   also separate it with the real network and read the chords from the parts
+--cost    only print what a separation with the real network needs: memory and seconds per part, on the processor
+          (--arena: with ONNX Runtime's memory arena, to compare)
 """
 
 import re
 import sys
+import time
 from pathlib import Path
 
 # Embedded Python isolates the import path.
@@ -15,6 +18,7 @@ sys.path += [
     str(Path(__file__).resolve().parents[1]),
 ]
 import numpy as np
+import studio_audio
 from chords import label
 from song_audio import RATE, chart_of, decide, harmony, hear, listen, measure, render, tuning_of
 from studio_audio import SEPARATOR, Mix, Networks, separate
@@ -85,7 +89,53 @@ def names(chart):
     return [next((name for row, name in rows if row[0] <= beat < row[1]), "-") for beat in range(4, 36)]
 
 
+def used_memory():
+    """(most memory this process ever had, what it has now) in MB."""
+    if sys.platform != "win32":
+        with open("/proc/self/status", encoding="utf-8") as f:
+            rows = dict(line.split(":", 1) for line in f)
+        return tuple(int(rows[name].split()[0]) // 1000 for name in ("VmHWM", "VmRSS"))
+    import ctypes
+
+    class Counters(ctypes.Structure):
+        _fields_ = [("size", ctypes.c_uint32), ("faults", ctypes.c_uint32)] + [
+            (name, ctypes.c_size_t) for name in ("peak", "now", "a", "b", "c", "d", "file", "peak_file", "own")]
+
+    value = Counters(size=ctypes.sizeof(Counters))
+    kernel = ctypes.windll.kernel32
+    kernel.GetCurrentProcess.restype = ctypes.c_void_p
+    kernel.K32GetProcessMemoryInfo.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32]
+    if not kernel.K32GetProcessMemoryInfo(kernel.GetCurrentProcess(), ctypes.byref(value), value.size):
+        raise ctypes.WinError()
+    return value.peak // 1_000_000, value.now // 1_000_000
+
+
+def cost(seconds=30):
+    """Run in a process of its own, so that the highest memory is the separation's."""
+    import tempfile
+
+    if "--arena" in sys.argv:
+        studio_audio.SEPARATOR = ""  # No name is the separator's then.
+    data = np.tile(fixture()[0], (1 + seconds // 62, 1))[: RATE * seconds]
+    before, marks = used_memory()[1], []
+
+    def step(percent):
+        marks.append((time.perf_counter(), used_memory()[1]))
+
+    with tempfile.TemporaryDirectory() as folder:
+        separate(data, Path(folder) / "stems.npy", Networks("cpu", 2)(SEPARATOR), step)
+    step(100)
+    took = [b[0] - a[0] for a, b in zip(marks, marks[1:])]
+    print("memory arena on," if "--arena" in sys.argv else "memory arena off,", end=" ")
+    print("separation on the processor, 2 threads: before %d MB, highest %d MB, between parts %s MB" % (
+        before, used_memory()[0], [m for _, m in marks[1:]]))
+    print("seconds per part of 7.8 s (the first one loads the network): %s" % [round(t, 1) for t in took])
+
+
 if __name__ == "__main__":
+    if "--cost" in sys.argv:
+        cost()
+        sys.exit()
     data, chords, bass, bars = fixture()
     networks = Networks("cpu", 2)
     if "--seed" in sys.argv:
