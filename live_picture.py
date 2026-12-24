@@ -8,7 +8,8 @@ GONE = "The Live set just changed. Try again."  # The bridge says the same.
 NO_ANSWER = "Live didn't answer. Try again."
 
 # The mixer controls: their names in the picture, and in the state the phones get.
-MIXER = {"volume": "volume", "arm": "arm", "mute": "mute", "solo": "solo", "send0": "send_a", "send1": "send_b"}
+MIXER = {"volume": "volume", "arm": "arm", "mute": "mute", "solo": "solo",
+         **{"send%d" % n: "send_" + chr(97 + n) for n in range(12)}}
 SWITCHES = ("arm", "mute", "solo")
 
 
@@ -34,6 +35,7 @@ class LivePicture:
         self.values = {}            # Control: (packet, value)
         self.places = {}            # Control: (track or list of values, key) where the rig keeps its value
         self.can_rehearse = False
+        self.scale = None           # The dB texts of Live's faders, see stagerig_follow.py.
         self.outputs = {}
         self.controls = {}          # (track, "volume") or (track, (device, parameter)): control
         self.number = 0             # The last change we sent.
@@ -145,6 +147,7 @@ class LivePicture:
         rig = self.rig
         rig.raw_tracks, rig.device_params = {}, {}
         self.places, self.controls, self.outputs = {}, {}, {}
+        self.scale = parts[0].get("scale") or None
         for part in parts:
             for track in part["tracks"]:
                 self._show_track(track)
@@ -171,6 +174,7 @@ class LivePicture:
         row.update(raw_name=track["name"], group=track["group"], has_midi_input=track["midi"] == 1,
                    can_be_armed="arm" in track["c"], routing={"type", "channel"})
         for name, (control, _) in track["c"].items():
+            row.setdefault(MIXER[name], 0.0)  # Sends after the second one.
             self._place(control, index, MIXER[name], row, MIXER[name])
         if not row["has_midi_input"]:
             return

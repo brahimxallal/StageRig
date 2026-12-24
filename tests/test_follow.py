@@ -188,6 +188,79 @@ class FollowTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             live.do("setParam", track=0, identity=rows[0]["identity"], param="volume", value=1)
 
+    def channels(self, live):
+        """The mixer channels as a phone gets them, by name."""
+        return {row["name"]: row for row in live.rig.get_snapshot()["mix_tracks"]}
+
+    def test_the_phones_get_the_db_texts_of_live(self):
+        live = self.set("Piano")
+        volume, send = live.song.tracks[0].mixer_device.volume, live.song.tracks[0].mixer_device.sends[0]
+        scale = live.rig.get_snapshot()["scale"]
+        for name, control in (("volume", volume), ("send", send)):
+            table = scale[name]
+            self.assertIsNone(table[0])  # -inf dB
+            for step, db in enumerate(table[1:], 1):
+                self.assertEqual("%.1f dB" % db, control.str_for_value(step / (len(table) - 1)))
+
+    def test_a_new_color_of_an_audio_track_shows(self):
+        live = self.set()
+        live.song.return_tracks[0].put("color", 0x102030)
+        live.run(.2)
+        self.assertEqual(self.channels(live)["A-Reverb"]["color"], "#102030")
+
+    def test_mute_and_solo_only_where_live_has_them(self):
+        live = self.set("Piano")
+        rows = self.channels(live)
+        self.assertFalse({"mute", "solo", "send_a"} & set(rows["Main"]))
+        self.assertLessEqual({"volume", "mute", "solo"}, set(rows["A-Reverb"]))
+        self.assertFalse({"send_a", "send_b"} & set(rows["A-Reverb"]))
+
+    def test_a_track_without_audio_output_stays_without_a_fader(self):
+        live = Set(self, ["Piano", "Sequencer"])
+        sequencer = live.song.tracks[1]
+        sequencer.has_audio_output = False
+        sequencer.devices = []
+        live.run(2)
+        row = self.channels(live)["Sequencer"]
+        self.assertFalse({"volume", "send_a"} & set(row))
+        self.assertLessEqual({"mute", "solo"}, set(row))
+        live.do("setParam", track=row["index"], identity=row["identity"], param="mute", value=True)
+        with self.assertRaises(ValueError):
+            live.do("setParam", track=row["index"], identity=row["identity"], param="volume", value=.5)
+        live.run(.1)
+        self.assertTrue(sequencer.mute)
+        # A snapshot that was saved when the track had a fader still works.
+        live.do("recallSnapshot", armedNames=["Sequencer"],
+                levels={"Sequencer": {"volume": .5, "send_a": .5}})
+        live.run(.1)
+        self.assertTrue(sequencer.arm)
+
+    def test_every_return_is_a_send(self):
+        live = self.set("Piano", returns=("A-Reverb", "B-Delay", "C-Chorus", "D-Room"))
+        row = self.channels(live)["Piano"]
+        self.assertEqual([key for key in row if key.startswith("send_")], ["send_a", "send_b", "send_c", "send_d"])
+        self.assertEqual(live.rig.get_snapshot()["send_names"], ["Reverb", "Delay", "Chorus", "Room"])
+        live.do("setParam", track=row["index"], identity=row["identity"], param="send_d", value=.5)
+        live.run(.1)
+        self.assertEqual(live.song.tracks[0].mixer_device.sends[3].value, .5)
+        self.assertEqual(self.channels(live)["Piano"]["send_d"], .5)
+
+    def test_a_drag_never_lands_on_the_track_that_took_its_place(self):
+        live = self.set("Piano", "Organ", "Synth")
+        held = self.channels(live)["Organ"]  # The finger went down here.
+        piano, organ, synth = live.song.tracks
+        live.song.tracks = [synth, piano, organ]
+        live.song.changed("tracks")
+        live.run(2)
+        knob = dict(device=0, param=1, value=99, identity=held["identity"])
+        with self.assertRaises(ValueError):
+            live.do("setDeviceParam", track=held["index"], **knob)  # Piano sits there now.
+        now = self.channels(live)["Organ"]
+        self.assertEqual(now["identity"], held["identity"])
+        live.do("setDeviceParam", track=now["index"], **knob)
+        live.run(.5)
+        self.assertEqual([t.devices[0].parameters[1].value for t in (piano, organ, synth)], [0, 99, 0])
+
     def test_a_pad_changes_all_tracks_in_one_go(self):
         live = self.set("Piano", "Organ", "Synth")
         live.song.tracks[0].arm = True

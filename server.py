@@ -1431,18 +1431,18 @@ class RigController:
             if role == "private" or row["has_midi_input"] is None:
                 continue
             if picture:
-                number = picture.controls.get((index, "volume"))
-                if number is None:
+                # Only what Live has: Main has no Mute, a track without sound no fader.
+                keys = [key for key in live_picture.MIXER.values() if key != "arm" and (index, key) in picture.controls]
+                if not keys:
                     continue  # Old bridge without audio controls.
-                identity = f"{picture.instance}/{number}"
-                sends = [key for key in self._sends() if (index, key) in picture.controls]
+                identity = f"{picture.instance}/{picture.controls[index, keys[0]]}"
             else:
                 if row.get("role") or not row["has_midi_input"] and not DEMO:
                     continue  # Legacy OSC cannot identify managed audio safely.
-                identity, sends = "", self._sends()
+                keys = ["volume", "mute", "solo", *self._sends()]
+                identity = f"osc/{index}/{row['raw_name']}"
             channels.append(dict(index=index, identity=identity, role=role, name=row["raw_name"],
-                                 color=row["color"], volume=row["volume"], mute=row["mute"], solo=row["solo"],
-                                 **{key: row[key] for key in sends}))
+                                 color=row["color"], **{key: row[key] for key in keys}))
         return sorted(channels, key=lambda c: {"backing": -1, "return": 1, "main": 2}.get(c["role"], 0))
 
     def get_snapshot(self) -> dict:
@@ -1464,6 +1464,7 @@ class RigController:
                 "buses": buses,
                 "tracks": tracks,
                 "mix_tracks": self._mix_tracks(),
+                "scale": self.picture.scale if self.picture else None,
                 "live_scenes": self.live_scenes,
                 "ui": self.data["ui"],
                 "trackMeta": self.data["trackMeta"],
@@ -1471,6 +1472,13 @@ class RigController:
                 "combos": self.data["combos"],
                 "songs": self.data["songs"],
             }
+
+    def _channel(self, intent) -> dict:
+        """The mixer channel a phone means. Never another track that took its place meanwhile."""
+        channel = next((c for c in self._mix_tracks() if c["index"] == int(intent["track"])), None)
+        if not channel or channel["identity"] != intent.get("identity"):
+            raise ValueError("The mixer changed. Try again.")
+        return channel
 
     def _sends(self) -> list:
         return [name for slot, name in enumerate(("send_a", "send_b")) if self.send_slots_ok.get(slot, True)]
@@ -1546,17 +1554,16 @@ class RigController:
             param = str(intent["param"])
             val = intent["value"]
             with self.lock:
+                sends = self._sends()
                 if "identity" in intent or idx < 0:
-                    target = next((c for c in self._mix_tracks() if c["index"] == idx), None)
-                    if not target or target["identity"] != intent.get("identity"):
-                        raise ValueError("The mixer changed. Try again.")
-                    allowed = ("volume",) if target["role"] in ("main", "backing") else (
-                        "volume", "mute", "solo", *self._sends())
-                    if param not in allowed or param not in target or not math.isfinite(float(val)):
+                    target = self._channel(intent)
+                    sends = [key for key in target if key.startswith("send_")]
+                    if param not in ("volume", "mute", "solo", *sends) or param not in target \
+                            or not math.isfinite(float(val)):
                         raise ValueError("That control is unavailable.")
                 elif idx not in self.raw_tracks:
                     raise ValueError(f"Track {idx} not found")
-                if param == "volume" or param in self._sends():
+                if param == "volume" or param in sends:
                     self._change([(idx, param, max(0.0, min(1.0, float(val))))])
                 elif param in ("arm", "mute", "solo"):
                     if param == "arm" and val:
@@ -1576,6 +1583,8 @@ class RigController:
             p_idx = int(intent["param"])
             fv = float(intent["value"])
             with self.lock:
+                if "identity" in intent:
+                    self._channel(intent)
                 dp = self.device_params.get((t_idx, d_idx))
                 if (not dp or not math.isfinite(fv) or p_idx < 0
                         or any(p_idx >= len(dp[k]) for k in ("values", "mins", "maxs"))):
@@ -1659,7 +1668,9 @@ class RigController:
                             value = min(macro["max"], max(macro["min"], float(saved["value"])))
                             changes.append((idx, (macro["device"], macro["param"]), value))
                     changes += [(idx, name, max(0.0, min(1.0, float(lv[name]))))
-                                for name in ("volume", *self._sends()) if name in lv]
+                                for name in ("volume", *self._sends()) if name in lv
+                                # A track that lost its instrument has no fader any more.
+                                and (not self.follows or (idx, name) in self.picture.controls)]
 
                 if not self.follows:
                     self._change(changes)  # Racks first. A new Pitch effect may move them one slot.

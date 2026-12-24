@@ -166,7 +166,17 @@ class Lane(Thing):
 
 class Parameter(Thing):
     READ, WRITE = ("name", "original_name", "value", "min", "max", "is_enabled"), ("value",)
-    WATCH = ("name", "value")
+    CALL, WATCH = ("str_for_value",), ("name", "value")
+
+    def str_for_value(self, value):
+        """The text on Live's own control. A mixer fader is not linear in dB below 0.4."""
+        if self.name not in ("Track Volume", "Send"):
+            return "%.2f" % value
+        if value <= 0:
+            return "-inf dB"
+        top = 6.0 if self.name == "Track Volume" else 0.0
+        db = top + 40 * (value - 1) if value >= .4 else top - 24 - 150 * (.4 - value)
+        return "%.1f dB" % db
 
     def __init__(self, live, name, value=0.0, low=0.0, high=1.0):
         super().__init__(live)
@@ -212,7 +222,7 @@ class Track(Thing):
     READ = ("name", "arm", "mute", "can_be_armed", "implicit_arm", "is_foldable", "has_midi_input", "has_audio_input",
             "output_meter_level", "current_monitoring_state", "arrangement_clips", "take_lanes", "devices", "solo",
             "color", "group_track", "mixer_device", "input_routing_type", "input_routing_channel",
-            "available_input_routing_types", "clip_slots")
+            "available_input_routing_types", "clip_slots", "has_audio_output")
     WRITE = ("name", "arm", "mute", "solo", "current_monitoring_state", "input_routing_type")
     CALL = ("duplicate_clip_to_arrangement", "create_audio_clip", "delete_clip")
     WATCH = ("name", "arm", "mute", "solo", "color", "arrangement_clips", "devices", "input_routing_type",
@@ -231,6 +241,7 @@ class Track(Thing):
         self.writing, self.covered, self.loud_at = None, [], -9.0
         self.clip_slots = []
         self.born = live.steps if hasattr(live, "steps") else 0
+        self.has_audio_output = True  # Not so for a MIDI track without an instrument.
 
     @property
     def arm(self):
