@@ -245,8 +245,10 @@ class ProcessorTests(unittest.TestCase):
             need(self.tools, 400_000_000)  # A drive that doesn't tell must not stop anybody.
 
     def test_memory_does_not_flicker(self):
-        for used, left, was, tight in ((91, 9000, False, True), (50, 600, False, True), (88, 900, False, False),
-                                       (88, 9000, True, True), (80, 900, True, True), (80, 1100, True, False)):
+        # A share alone says nothing: a PC with much memory has gigabytes free at 90 percent.
+        for used, left, was, tight in ((91, 1400, False, True), (50, 600, False, True), (88, 900, False, False),
+                                       (88, 1900, True, True), (80, 900, True, True), (80, 1100, True, False),
+                                       (91, 9000, False, False), (95, 1600, False, False), (88, 9000, True, False)):
             with self.subTest(used=used, left=left, was=was), \
                     patch.object(studio_device, "memory", return_value=(used, left)):
                 self.assertEqual(studio_device.memory_tight(was), tight)

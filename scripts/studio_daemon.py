@@ -5,6 +5,7 @@ A thread reads stdin, so ping, cancel and pace work while a job runs. A job runs
 """
 
 import concurrent.futures
+import contextlib
 import errno
 import json
 import os
@@ -107,6 +108,8 @@ def reason(error):
     for e in seen:
         if isinstance(e, Trouble):
             return e.code
+    if any(isinstance(e, MemoryError) for e in seen):
+        return "memory"
     if any(isinstance(e, OSError) and e.errno == errno.ENOSPC for e in seen):
         return "space"
     if any("not a bot" in str(e) for e in seen):  # The site refuses this PC for now, not this recording.
@@ -246,27 +249,58 @@ class Worker:
         stems = None
         if want["mute"] or (folder / "stems.npy").exists():
             stems = self.stems(job, source, folder)
-        heard = kept(folder / f"beat-{song_audio.ANALYSIS}.npy", lambda: song_audio.hear(
-            source, lambda name: self.networks(name, job.wait), lambda percent: job.step("beat", percent)))
-        x = np.arange(len(heard[0])) + want["offset"] * song_audio.FPS
-        heard = np.stack([np.interp(x[x < len(row)], np.arange(len(row)), row) for row in heard])
-        job.step("bars")
-        data = source[begin:]
-        song = song_audio.decide(data, heard, want, lambda: job.step("bars"))
-        sound = Mix(stems[:, begin:], [name for name in STEMS if name not in want["mute"]]) if want["mute"] else data
-        song, frames = self.write(job, sound, song, want["pitch"], message["out"])
-        made = {"offset": want["offset"], "downbeat": round(song["downbeat"], 3), "meter": song["meter"],
-                "factor": song["factor"], "bpm": song["bpm"], "lock": song["lock"], "pitch": want["pitch"],
-                "mute": want["mute"], "renderer": song_audio.RENDERER}
-        chart = song_audio.chart_of(song)
-        chart.update(self.harmony(job, source, stems, folder, chart, want["offset"]))
-        return {"recording": about, "made": made, "wav": {"frames": frames}, "chart": chart, "unsure": song["unsure"]}
+        with self.listen_ahead(job, source, stems, folder) as ahead:
+            heard = kept(folder / f"beat-{song_audio.ANALYSIS}.npy", lambda: song_audio.hear(
+                source, lambda name: self.networks(name, job.wait), lambda percent: job.step("beat", percent)))
+            x = np.arange(len(heard[0])) + want["offset"] * song_audio.FPS
+            heard = np.stack([np.interp(x[x < len(row)], np.arange(len(row)), row) for row in heard])
+            job.step("bars")
+            data = source[begin:]
+            song = song_audio.decide(data, heard, want, lambda: job.step("bars"))
+            sound = Mix(stems[:, begin:], [name for name in STEMS if name not in want["mute"]]) if want["mute"] else data
+            song, frames = self.write(job, sound, song, want["pitch"], message["out"])
+            made = {"offset": want["offset"], "downbeat": round(song["downbeat"], 3), "meter": song["meter"],
+                    "factor": song["factor"], "bpm": song["bpm"], "lock": song["lock"], "pitch": want["pitch"],
+                    "mute": want["mute"], "renderer": song_audio.RENDERER}
+            chart = song_audio.chart_of(song)
+            while ahead.is_alive():
+                job.step("chords")
+                ahead.join(0.1)
+            chart.update(self.harmony(job, source, stems, folder, chart, want["offset"]))
+            return {"recording": about, "made": made, "wav": {"frames": frames}, "chart": chart, "unsure": song["unsure"]}
 
     def do_refine(self, job, message):
         folder, chart = Path(message["folder"]), message["chart"]
         source, _ = self.recording(job, message["source"], folder, message.get("known"))
         stems = self.stems(job, source, folder)
         return {"chart": dict(chart, **self.harmony(job, source, stems, folder, chart, message["made"]["offset"]))}
+
+    @contextlib.contextmanager
+    def listen_ahead(self, job, source, stems, folder):
+        """Work out the notes for the chords while the beat is looked for, on a processor core that is free then.
+
+        Only while Live stands still. Otherwise, and after any failure, harmony() does it in its turn.
+        """
+        over = threading.Event()
+
+        def go_on():
+            if over.is_set() or job.cancelled or self.pace != "full":
+                raise Cancelled
+
+        def work():
+            try:
+                go_on()
+                notes(source, stems, folder, go_on)
+            except Exception:
+                pass
+
+        thread = threading.Thread(target=work, daemon=True)
+        thread.start()
+        try:
+            yield thread
+        finally:
+            over.set()  # No use after a failure, and a new recording can't replace files that are still read.
+            thread.join()
 
     # --- The recording and its parts ---
 
@@ -283,7 +317,7 @@ class Worker:
         except (OSError, ValueError, KeyError, TypeError):
             pass
         data = None  # Windows can't replace a file that is still mapped.
-        for old in folder.glob("*.npy"):  # Parts of another recording.
+        for old in [*folder.glob("*.npy"), *folder.glob("stems.npy.*")]:  # Parts of another recording.
             old.unlink()
         if not re.fullmatch(r"yt:[\w-]{11}", source):
             raise Trouble("failed")
@@ -368,20 +402,25 @@ class Worker:
             job.step("chords")
 
         step()
-
-        def notes(name, *sounds):
-            path = folder / f"{name}-{song_audio.ANALYSIS}.npy"
-            return kept(path, lambda: np.stack([song_audio.listen(x, song_audio.tuning_of(source), step) for x in sounds]))
-
-        full, parts = notes("notes", source)[0], None
-        if stems is not None:
-            parts = notes("parts", Mix(stems, ["other", "guitar", "keys", "bass"]), Mix(stems, ["bass"]))
+        full, parts = notes(source, stems, folder, step)
         found = song_audio.harmony(chart, full, parts, offset, step)
         job.step("sections")
         return dict(found, sections=song_audio.sections(source[round(offset * RATE) :], chart))
 
 
 # --- Files ---
+
+
+def notes(source, stems, folder, step):
+    """What sounds when: of the whole recording, and of the instruments that carry the chords if they are separated."""
+    def listened(name, *sounds):
+        path = folder / f"{name}-{song_audio.ANALYSIS}.npy"
+        return kept(path, lambda: np.stack([song_audio.listen(x, song_audio.tuning_of(source), step) for x in sounds]))
+
+    full = listened("notes", source)[0]
+    if stems is None:
+        return full, None
+    return full, listened("parts", Mix(stems, ["other", "guitar", "keys", "bass"]), Mix(stems, ["bass"]))
 
 
 class open_new:
