@@ -326,8 +326,8 @@ def idle(page):
 
 
 def tap(page, selector):
-    """A player's tap: take buttons that just changed their meaning ignore taps for a moment."""
-    page.wait_for_function("!app.takeBusy && Date.now() - app.takeSince >= 400 && !(Date.now() - app.listenSince < 400)")
+    """A player's tap: what just changed its meaning ignores taps for a moment."""
+    page.wait_for_function("!app.takeBusy && !justTurned() && Date.now() - app.takeSince >= 400 && !(Date.now() - app.listenSince < 400)")
     page.click(selector)
 
 
@@ -805,7 +805,7 @@ def exact(page):
     title(page, "Keep this take?")
     tap(page, "#takeKeep")
     idle(page)
-    assert page.inner_text("#toast") == "Take kept."
+    assert page.inner_text("#toast") == "Take kept. Find it in Record settings."
     page.click('[data-act="whole"]')
     page.wait_for_function("!document.querySelector('.bar.chosen') && $('recordWhat').hidden")
 
@@ -868,9 +868,9 @@ def songs(browser, base):
     page.wait_for_function("$('songState').textContent === 'Tap Play to start it'")
     assert server.rig.songs.active["title"] != "Harbour Lights (Live at the Old Mill, the Long Version)"
     assert page.inner_text("#playWhat").startswith("Harbour Lights")  # Play says what it starts.
-    page.click("#play")
+    tap(page, "#play")
     page.wait_for_function("$('songState').textContent === 'Playing' && $('playText').textContent === 'Stop'")
-    page.click("#play")
+    tap(page, "#play")
     page.wait_for_function("$('songState').textContent === 'Ready in Live'")
     look(page, "chart")
     cut = """Array.from(document.querySelectorAll('#nowChord, #nextChord, .map .bar .in'))
@@ -908,14 +908,14 @@ def songs(browser, base):
         server.rig.perform({"type": "transpose", "step": -1})
     page.wait_for_function("app.state.transpose === 0")
 
-    page.click("#play")
+    tap(page, "#play")
     page.wait_for_function("$('songState').textContent === 'Playing'")
     band.wait_for_function("document.getElementById('songState').textContent === 'Playing'")
     now = page.locator("#nowChord").bounding_box()
     assert (now["x"], now["y"], now["height"]) == (before["x"], before["y"], before["height"]), "The chord moved."
     page.locator("#bar5").click()
     assert "Jump?" in page.locator("#bar5").inner_text(), "One tap jumped while playing."
-    page.click("#play")
+    tap(page, "#play")
     page.wait_for_function("$('songState').textContent === 'Ready in Live'")
 
     exact(page)
@@ -971,7 +971,7 @@ def typed(page):
     assert page.inner_text("#songTitle") == "Mirrors Justin Timberlake"
 
     # While a song plays, the next one comes without touching it. Its Play switches over.
-    page.click("#play")
+    tap(page, "#play")
     page.wait_for_function("$('songState').textContent === 'Playing'")
     page.click("#songBack")
     page.locator(".row", has_text="Sundial").locator(".pick").click()  # Reading another chart keeps Stop where it is.
@@ -985,9 +985,11 @@ def typed(page):
     page.wait_for_function("!document.querySelector('#lists .row').textContent.includes('Adding')")
     assert songs.active["title"] == "Mirrors Justin Timberlake" and server.rig.is_playing, "A new song stopped the music."
     assert page.locator("#songForm").is_visible(), "The page jumped away from the list."
+    first.locator(".do").click()  # One stray tap in a list never cuts off the song that plays.
+    assert first.locator(".do").inner_text() == "Switch?" and songs.active["title"] == "Mirrors Justin Timberlake"
     first.locator(".do").click()
     page.wait_for_function("$('songTitle').textContent === 'Another One' && $('songState').textContent === 'Playing'")
-    page.click("#play")
+    tap(page, "#play")
     page.wait_for_function("$('songState').textContent === 'Ready in Live'")
     page.click("#songBack")
 
@@ -1005,6 +1007,214 @@ def typed(page):
     page.click("#songMenu")
     look(page, "songs-menu")
     page.click('[data-act="back"]')
+
+
+def double_taps(page, base):
+    """The second tap of a double tap on Stop hits nothing: not Play, not a saved sound, not Save."""
+    rig = server.rig
+    page.goto(base + "/")
+    page.wait_for_selector(".pad")
+    page.set_viewport_size({"width": 390, "height": 844})
+    on = "app.state.tracks.filter(t => t.arm).map(t => t.index).join()"
+    sounds = page.evaluate(on)
+    for tab, at in (("#tabPerform", (60, 195, 340)), ("#tabMix", (60, 340)), ("#tabSong", (190,))):
+        page.click(tab)
+        page.wait_for_timeout(100)
+        for x in at:
+            rig.perform({"type": "play"})
+            page.wait_for_function("Clock.playing() && !$('dock').hidden && !justTurned() && !$('play').disabled")
+            box = page.locator("#play").bounding_box()
+            page.mouse.click(x, box["y"] + box["height"] / 2)
+            page.wait_for_timeout(180)
+            page.mouse.click(x, box["y"] + box["height"] / 2)
+            page.wait_for_timeout(500)
+            assert not rig.is_playing, f"{tab} {x}: the second tap started the music again."
+            assert not page.locator("#backdrop.open, .stage-panel").count(), f"{tab} {x}: the second tap opened something."
+            assert page.evaluate(on) == sounds, f"{tab} {x}: the second tap changed the sounds."
+    page.click("#tabPerform")
+
+
+def in_sight(page, base):
+    """What is on shows where the player looks, and what was tapped stays where it is."""
+    rig = server.rig
+    page.goto(base + "/")
+    page.wait_for_selector(".pad")
+    # A solo anywhere silences sounds that Stage shows as on.
+    page.set_viewport_size({"width": 320, "height": 568})
+    last = page.evaluate("mixerTracks().filter(t => t.pad).slice(-1)[0].index")
+    rig.perform({"type": "transpose", "step": -1})
+    rig.perform({"type": "setParam", "track": last, "param": "solo", "value": True})
+    page.wait_for_selector("#soloChip:not([hidden])")
+    check(page, "solo-small", 320, 568)
+    page.click("#soloChip")
+    assert page.evaluate("""() => { const r = document.querySelector('.solo.arm-on').getBoundingClientRect();
+        return r.left >= 0 && r.right <= innerWidth && r.width >= 44; }"""), "The solo is out of sight."
+    page.click(".solo.arm-on")
+    page.wait_for_selector("#soloChip", state="hidden")
+    rig.perform({"type": "transpose", "step": 1})
+    # The channel of a sound that is on says so, and follows Live.
+    names = page.evaluate("app.state.tracks.filter(t => t.arm).map(t => t.name)")
+    marked = "Array.from(document.querySelectorAll('.ch-strip.on')).map(c => c.querySelector('.ch-name').textContent)"
+    assert page.evaluate(marked) == names and page.locator(".ch-strip.on .ch-bus").first.inner_text().startswith("On / ")
+    # A lost phone says what is wrong on the Mixer too, and Panic says that nobody heard it.
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.evaluate("app.linkDown = true; updateTake()")
+    assert "Phone offline" in page.inner_text("#planLine")
+    page.route("**/api/perform", lambda route: route.abort(), times=1)
+    page.click("#panicBtn")
+    page.wait_for_function("$('toast').textContent.startsWith('Panic did not reach the PC')")
+    page.evaluate("app.linkDown = false; updateTake()")
+    page.click("#tabPerform")
+    # Every name of both keyboards on the smallest phones.
+    for width, height in ((320, 568), (360, 640), (375, 667)):
+        page.set_viewport_size({"width": width, "height": height})
+        drawn(page)
+        assert page.evaluate("""() => { const end = document.querySelector('.buses').getBoundingClientRect().bottom;
+            return Array.from(document.querySelectorAll('.pad-name')).every(n => n.getBoundingClientRect().bottom <= end + 1); }"""), \
+            f"{width}x{height}: a sound has no name in sight."
+    # The settings stay where they were scrolled to, so the second tap of "Reset?" lands.
+    page.set_viewport_size({"width": 320, "height": 568})
+    page.focus("#stageMore")
+    page.keyboard.press("Enter")
+    assert page.evaluate("document.activeElement.id") == "stageMore", "The focus jumped onto another control."
+    page.evaluate(ENLARGE)
+    assert page.evaluate("""Array.from(document.querySelectorAll('.stage-panel .pref-row'))
+        .every(r => r.scrollHeight <= r.clientHeight + 4)"""), "Large text prints one setting over the next."
+    page.keyboard.press("Enter")
+    page.keyboard.press("Enter")
+    page.wait_for_selector(".stage-panel")
+    page.evaluate("app.state.buses.forEach(b => perform({type: 'octave', bus: b.id, step: 1}))")
+    page.wait_for_function("app.state.buses.every(b => b.octave === 1)")
+    page.evaluate("document.querySelector('.stage-panel').scrollTop = 999")
+    top = page.evaluate("document.querySelector('.stage-panel').scrollTop")
+    assert top > 0
+    value = page.locator(".stage-panel .value").last
+    box = value.bounding_box()
+    for _ in range(2):
+        page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        page.wait_for_timeout(150)
+    page.wait_for_function("app.state.buses.slice(-1)[0].octave === 0")
+    assert page.evaluate("document.querySelector('.stage-panel').scrollTop") == top, "The settings jumped to the top."
+    rig.perform({"type": "octave", "bus": page.evaluate("app.state.buses[0].id"), "step": -1})
+    page.click("#stageMore")
+    page.set_viewport_size({"width": 390, "height": 844})
+    # A message never covers Stop, and a long one stays long enough to be read.
+    rig.perform({"type": "play"})
+    page.wait_for_function("Clock.playing() && !$('dock').hidden")
+    page.evaluate("notify('Close and reopen Ableton Live once, then record. Third Hand was updated.')")
+    page.wait_for_timeout(2500)
+    assert page.evaluate("""$('toast').classList.contains('show') &&
+        $('toast').getBoundingClientRect().bottom <= $('play').getBoundingClientRect().top"""), "The message is gone, or covers Stop."
+    rig.perform({"type": "stop"})
+    # Tab stays inside the settings while the rare ones are closed.
+    page.click("#cfgBtn")
+    page.focus(".rare summary")
+    page.keyboard.press("Tab")
+    assert page.evaluate("$('dialog').contains(document.activeElement)"), "Tab left the dialog."
+    page.keyboard.press("Escape")
+
+
+def same_song(browser, base):
+    """A song without its vocals is still that song: its settings stay open, and the part, the capo and the loop stay."""
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+    song_tab(page)
+    page.locator(".pick", has_text="Northbound").click()
+    page.wait_for_selector(".map .bar")
+    assert page.evaluate("document.activeElement.id") == "songBack", "Opening a song lost the focus."
+    if page.inner_text("#songState") == "Tap Play to start it":
+        assert page.inner_text("#where") == "Starts with" and page.inner_text("#nowChord") == page.inner_text("#bar0 .in")
+    tap(page, "#play")
+    page.wait_for_function("$('songState').textContent === 'Playing' && !justTurned()")
+    tap(page, "#play")
+    page.wait_for_function("$('songState').textContent === 'Ready in Live'")
+    opened(page, "#tPractice", "#railWave")
+    chorus = page.locator('#sectionStrip [data-act="section"]', has_text="Chorus").first
+    chorus.click()
+    assert page.evaluate("document.activeElement.textContent").startswith("Chorus"), "The focus left the part."
+    ring = "getComputedStyle(document.activeElement).outlineStyle + getComputedStyle(document.activeElement).outlineWidth"
+    page.keyboard.press("Tab")
+    page.keyboard.press("Shift+Tab")
+    assert page.evaluate(ring) == "solid3px", "A chosen button hides its focus."
+    part = page.evaluate("Song.part()")
+    # Whoever counts in reads the chord and the part that come first.
+    page.wait_for_function("!justTurned() && !$('record').disabled")
+    page.focus("#record")
+    page.keyboard.press("Enter")
+    title(page, "Counting in")
+    page.wait_for_function("document.activeElement.id === 'takeStop'")  # A keyboard goes on at Stop.
+    label = page.evaluate("p => Array.from(document.querySelectorAll('.bar')).filter(b => +b.dataset.beat === p.start)[0].querySelector('.ch').textContent", part)
+    assert [page.inner_text("#nextChord"), page.inner_text("#nextPart")] == [label, "Chorus 1"], "The count-in names the wrong chord."
+    assert not page.inner_text("#takeLine"), "Beats left stands without its number."
+    tap(page, "#takeStop")
+    idle(page)
+    page.wait_for_function("!$('repeat').disabled && !justTurned()")
+    page.click("#repeat")
+    page.wait_for_function("$('songState').textContent === 'Looping'")
+    assert page.get_attribute("#repeat", "aria-pressed") == "true"
+    page.wait_for_function("!justTurned()")
+    tap(page, "#play")
+    page.wait_for_function("$('songState').textContent === 'Ready in Live'")
+    page.click("#tSound")
+    page.click("#panel [data-act=reading]")
+    page.click('#panel [data-act=capo][data-step="1"]')
+    page.click("#tShift")
+    reading = page.inner_text("#bar1 .in")
+    page.click("#tSound")
+    vocals, drums = (page.locator(f"#panel [data-act=mute][data-value={v}]") for v in ("vocals", "drums"))
+    vocals.click()
+    drums.click()  # At once, before the first one is made.
+    page.wait_for_function("$('songState').textContent === 'Ready in Live' && !app.state.is_playing")
+    page.wait_for_timeout(600)
+    assert [b.get_attribute("aria-pressed") for b in (vocals, drums)] == ["true", "true"], "One of two quick taps got lost."
+    drums.click()
+    page.click("#tSound")
+    page.wait_for_function("$('tSound').innerText.includes('Vocals off')")
+    assert page.inner_text("#bar1 .in") == reading, "The capo is gone."
+    now = page.evaluate("Song.part()")
+    assert (now["start"], now["end"]) == (part["start"], part["end"]) and now["song"] != part["song"], "The chosen part is gone."
+    # Levels keeps the chord and its button for the rest in sight.
+    page.click("#tLevels")
+    for width, height in ((320, 568), (390, 844), (844, 390), (667, 375)):
+        page.set_viewport_size({"width": width, "height": height})
+        drawn(page)
+        assert page.evaluate("""() => { const more = document.querySelector('#quickLevels .more-controls').getBoundingClientRect(),
+            seen = (r, inside) => { const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+                return !!at && !!at.closest(inside); };
+            return seen(more, '.more-controls') && seen($('nowChord').getBoundingClientRect(), '#nowChord'); }"""), \
+            f"{width}x{height}: Levels covers the chord, or its button is out of sight."
+    page.click("#tLevels")
+    # The parts by name also on a small and on a sideways phone.
+    for width, height in ((320, 568), (667, 375), (844, 390)):
+        page.set_viewport_size({"width": width, "height": height})
+        drawn(page)
+        opened(page, "#tPractice", "#railWave")
+        assert chorus.is_visible(), f"{width}x{height}: no parts by name."
+        assert not page.evaluate(OVERFLOW)
+        closed(page, "#tPractice", "#railWave")
+    page.set_viewport_size({"width": 390, "height": 844})
+    # Takes belong to the song in Live. Another chart says whose they are.
+    server.rig.perform({"type": "recordTake", "bars": 0})
+    title(page, "Recording")
+    page.wait_for_timeout(500)
+    tap(page, "#takeStop")
+    page.locator("#takeKeep").wait_for()
+    page.focus("#takeKeep")
+    tap(page, "#takeKeep")
+    idle(page)
+    page.click("#songBack")
+    assert page.get_attribute(".row .do", "aria-label").split(" ", 1)[1] == page.locator(".row b").first.inner_text()
+    page.locator(".pick", has_text="Harbour Lights").click()
+    page.wait_for_function("Song.other()")
+    opened(page, "#options", "#recPanel")
+    assert page.inner_text("#takesOpen").startswith("Takes of Northbound")
+    page.click("#takesOpen")
+    assert page.inner_text("#dialogTitle") == "Takes of Northbound"
+    page.keyboard.press("Escape")
+    page.click("#options")
+    server.rig.songs.do({"do": "close"})
+    page.close()
 
 
 def answers(browser, base):
@@ -1160,6 +1370,7 @@ def whole(browser, base):
             page.wait_for_function("!document.querySelector('#lists').textContent.includes('Adding')")
             assert live.playing and live.active["title"] == "Mirrors" and len(live.files) == 2, "A new song disturbed Live."
             row.locator(".do").click()
+            row.locator(".do", has_text="Switch?").click()  # Another song plays, so it asks once.
             page.wait_for_function("$('songTitle').textContent === 'Second Song' && $('songState').textContent === 'Playing'")
             assert live.playing and live.active["title"] == "Second Song"
             assert not errors, errors
@@ -1696,9 +1907,12 @@ def main():
         dead_link(browser, port, server.http_srv.pairing)
         pairing(page, base)
         new_version(page, base)
+        double_taps(page, base)
+        in_sight(page, base)
         stream(browser)
         songs(browser, base)
         whole(browser, base)
+        same_song(browser, base)
         setlists(browser, base)
         answers(browser, base)
         assert not ERRORS, ERRORS

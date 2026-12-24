@@ -216,7 +216,8 @@ class DemoSongs:
                 if c[0] <= edit["beat"] < c[1]:
                     c[2:] = (edit["root"] + shift) % 12 if edit["root"] >= 0 else edit["root"], \
                             (edit["bass"] + shift) % 12 if edit["bass"] >= 0 else edit["bass"], edit["quality"], 2
-        out = dict(format=1, rendition=rendition, rev=self._rev(i), title=self.songs[i][0], artist=self.songs[i][1], tier="pro",
+        out = dict(format=1, rendition=rendition, recording=f"k_{i:012x}", rev=self._rev(i), title=self.songs[i][0],
+                   artist=self.songs[i][1], tier="pro",
                    bpm=self._bpm(i), meter=meter, bar=bar, pulse=pulse, start=bar, end=at, lock=True, tonic=tonic,
                    mode=mode, shift=shift, sections=sections, chords=chords, check=0,
                    mute=self.mixes.get(i, {}).get("mute", []), factor=self.mixes.get(i, {}).get("factor", 1.0))

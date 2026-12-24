@@ -423,11 +423,12 @@ class Songs:
         page = self.library.chart(version)
         if page is None:
             return None
-        made = self._entry(version).get("made") or {}
+        entry = self._entry(version)
+        made = entry.get("made") or {}
         with self.lock:
             self._ends[version] = page["end"]
         last, timing = getattr(self, "_last_timing", (None, None))
-        return dict(page, mute=list(made.get("mute", [])), factor=made.get("factor", 1.0),
+        return dict(page, recording=entry.get("recording", ""), mute=list(made.get("mute", [])), factor=made.get("factor", 1.0),
                     **({"timing": timing} if last == version else {}))
 
     def envelope(self, rendition):

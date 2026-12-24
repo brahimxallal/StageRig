@@ -276,14 +276,14 @@
   .send-pair:has(.h-bar:nth-child(3)) .h-bar { touch-action:pan-y }
   /* Levels in the song chart: the same channels and controls, one below the other. */
   #quickLevels { max-height:34vh }
-  @media(max-height:480px) and (min-width:520px) { #quickLevels { max-height:46vh } }
+  @media(max-height:480px) and (min-width:520px) { #quickLevels { max-height:none } }
   /* On a phone Levels takes the place of the bars, and the chord stays above the thumb. */
   @media(min-height:481px) and (max-width:519px) {
     .chart.levels:not(.open) .map { display:none }
     .chart.levels:not(.open) { grid-template-rows:auto minmax(0,1fr) auto auto auto }
     .chart.levels .over,.chart.levels .passage { min-height:0; display:flex; flex-direction:column }
     .chart.levels .passage { flex:1 }
-    .chart.levels #quickLevels { flex:1; min-height:0; max-height:none; align-content:start }
+    .chart.levels #quickLevels { flex:1; min-height:0; max-height:none }
     .chart.levels .beats { flex-shrink:0 }
   }
   /* The chart has its own button styles. In Levels they look as in the Mixer. */
@@ -299,6 +299,7 @@
   .gain.volume i i::before, .gain.volume i i::after { content:""; position:absolute }
   .gain.volume i i::before { right:-6px; top:-5px; width:10px; height:12px; border:1px solid var(--hairline-strong); background:var(--surface-active) }
   .gain.volume i i::after { right:-1px; top:-2px; width:2px; height:8px; background:var(--ink-1) }
+  .gain .lv-on { flex:none; margin-left:auto; font-size:12px; font-weight:700 }
   .lv .lv-none { align-self:center; padding:0 10px; font-size:13px }
   .lv .lv-acts { display:flex; gap:4px }
   .lv .lv-acts .ch-btn { flex:1 0 auto; min-width:44px; height:auto }
@@ -466,7 +467,7 @@
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
   }
-.install-bar{display:none;align-items:center;justify-content:space-between;gap:12px;padding:8px 16px;background:var(--accent);color:var(--accent-ink);font-size:13px;font-weight:700;flex-shrink:0}.install-bar button{height:30px;padding:0 12px;border:1px solid var(--accent-ink);background:transparent;color:var(--accent-ink);font-weight:700;cursor:pointer}
+.install-bar{display:none;align-items:center;justify-content:space-between;gap:12px;padding:4px 16px;background:var(--accent);color:var(--accent-ink);font-size:13px;font-weight:700;flex-shrink:0}.install-bar button{min-height:44px;min-width:44px;padding:0 12px;border:1px solid var(--accent-ink);background:transparent;color:var(--accent-ink);font-weight:700;cursor:pointer}
   [hidden] { display:none !important }
   html { color-scheme:dark }
   html[data-theme=light] { color-scheme:light }
@@ -512,9 +513,9 @@
   .mode-btn.layer-on { background:var(--layer); color:var(--layer-ink) }
   .mode-btn small { display:block; font-size:11px; color:var(--accent) }
   .mode-btn[aria-expanded=true] { color:var(--ink-1); background:var(--surface-active) }
-  #keyChip { color:var(--accent); white-space:nowrap }
+  #keyChip,#soloChip { color:var(--accent); white-space:nowrap }
   .plan-line.tip { color:var(--ink-1); font-size:15px }
-  .stage-panel { flex-shrink:0; max-height:50%; overflow-y:auto; overscroll-behavior:contain; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr)); gap:0 24px; padding:4px 12px; background:var(--surface); border-top:1px solid var(--hairline) }
+  .stage-panel { flex-shrink:0; max-height:50%; overflow-y:auto; overscroll-behavior:contain; display:grid; grid-auto-rows:max-content; grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr)); gap:0 24px; padding:4px 12px; background:var(--surface); border-top:1px solid var(--hairline) }
   .stage-panel .pref-row { min-height:52px; font-size:14px }
   .stage-panel .pref-row span { min-width:0; overflow-wrap:anywhere }
   .stage-panel .pref-row small { display:block; font-size:12px; color:var(--ink-2) }
@@ -527,14 +528,16 @@
   /* The mixer with one button for the rest: below the channels, or beside them on a sideways phone. */
   .mixer-page { flex:1; min-height:0; display:flex; flex-direction:column }
   .mixer-page .more-controls { min-height:48px; border-right:0; border-top:1px solid var(--hairline); background:var(--surface); color:var(--ink-1) }
-  .channels.simple .ch-strip { grid-template-areas:"name" "bus" "fader" "db" "acts"; grid-template-rows:auto auto minmax(100px,1fr) auto minmax(44px,auto); min-width:92px; max-width:152px; min-height:max(100%,280px) }
+  .channels.simple .ch-strip { grid-template-areas:"name" "bus" "fader" "db" "acts"; grid-template-rows:auto auto minmax(100px,1fr) auto minmax(44px,auto); min-width:92px; max-width:152px; min-height:100%; min-height:max(100%,280px) }
+  .channels.simple .ch-name { margin:var(--sp-1) -6px 0; width:auto; align-self:stretch }  /* A name of two words fits. */
+  .channels.simple .ch-btn { min-width:44px }  /* A solo that is on stands beside Mute, or above it. */
   .workspace>.scene-strip { flex:none }
   .scene-del,.part-del,.q-btn,.ch-btn,.pane-action,.h-bar { min-width:44px; min-height:44px }
   .pane-head { height:auto; min-height:48px; gap:8px; padding:4px 12px }
   .takes .field input,.dialog-head .pane-action { min-height:44px }
   .pane-title { overflow-wrap:anywhere; min-width:0; flex:1 }
   .pane-action { flex-shrink:0 }
-  .ch-strip { min-width:160px; max-width:176px; min-height:max(100%,412px) }
+  .ch-strip { min-width:160px; max-width:176px; min-height:100%; min-height:max(100%,412px) }
   .channels { overflow:auto; align-items:flex-start }  /* Large text makes a strip taller, so its rows never overlap. */
   .h-bar { padding:6px }
   .part-name { padding-right:32px; overflow-wrap:anywhere }
@@ -546,10 +549,13 @@
   .cta { min-height:44px; height:auto; padding:8px 12px; text-align:center }
   .cta:disabled { opacity:.55; cursor:default }
   .cta:active,.pane-action:active,.scene-btn:active { transform:scale(.96) }
+  /* A press shows at once, also on a phone that can't vibrate. */
+  .ch-btn:active,.mode-btn:active,.dock > button:not(.record):not(:disabled):active { background:var(--surface-press) }
+  .rail-btn.kill:active,.record:not(:disabled):active,.cta.primary:active,.mode-btn.layer-on:active,.ch-btn.mute-on:active,.ch-btn.arm-on:active { filter:brightness(.85) }
   button:focus-visible, a:focus-visible, summary:focus-visible { outline:3px solid currentColor; outline-offset:-4px }
   .field input,.field select,textarea { font-size:16px; min-width:0; width:100%; border-radius:0 }
   textarea { padding:12px; resize:vertical; background:var(--canvas); color:var(--ink-1); font-family:var(--font-mono); border:1px solid var(--hairline-strong); user-select:text; -webkit-user-select:text }
-  .toast { max-width:92vw; width:max-content; font-size:14px; bottom:max(16px,env(safe-area-inset-bottom)) }
+  .toast { max-width:92vw; width:max-content; font-size:14px; bottom:64px; bottom:calc(64px + env(safe-area-inset-bottom)) }  /* Above the bottom row, so Stop and Go keep their names. */
   .step-footer .step-btn { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
   .cue-row { display:flex; align-items:stretch; border-bottom:1px solid var(--hairline); background:var(--surface); min-height:64px }
   .cue-row.current { border-left:5px solid var(--accent); background:var(--surface-active) }
@@ -679,6 +685,11 @@
     .song-row { min-width:146px; max-width:260px }
     .scene-btn { padding:0 12px }
   }
+  /* A small phone: every name of the lower keyboard stays in sight too. */
+  @media(max-width:639px) and (max-height:700px) {
+    .pad-grid,.buses.cols-2 .pad-grid,.buses.cols-3 .pad-grid { grid-auto-rows:minmax(min-content,1fr) }
+    .pad { min-height:72px; padding:8px 12px }
+  }
   @media(max-height:480px) and (min-width:640px) {
     .rail { flex-wrap:nowrap }
     .rail-btn { padding:0 6px; flex:1 1 auto; min-width:44px }
@@ -697,6 +708,7 @@
     .mixer-layout { min-width:0 }
     .mixer-page .more-controls { width:min-content; min-width:76px; padding:0 8px; border-top:0; border-left:1px solid var(--hairline) }
     .ch-strip .ch-bus { display:none }
+    .ch-strip.on { background:var(--surface-active) }  /* Its sound is on. Elsewhere the line above says so. */
     .ch-strip .send-pair { align-self:end }
     .ch-strip .v-fader { padding:10px 0 }
     .ch-strip .ch-db { font-size:11px; text-align:center; white-space:nowrap }
@@ -732,6 +744,7 @@
     <button id="tabSong" class="rail-btn tab" type="button" aria-pressed="false">Songs</button>
     <div class="rail-spacer" aria-hidden="true"></div>
     <button id="keyChip" class="rail-btn" type="button" hidden></button>
+    <button id="soloChip" class="rail-btn" type="button" aria-label="Solo is on. Open the Mixer" hidden>Solo</button>
     <button id="cfgBtn" class="rail-btn" type="button" aria-label="Settings">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
     </button>
@@ -817,6 +830,8 @@ var app = {
     songs: []
   },
   tab: 'perform',
+  wasPlaying: false,
+  playSince: 0,
   layerMode: false,
   editMode: false,
   queueMode: false,
@@ -858,7 +873,7 @@ function notify(msg) {
   el.textContent = msg;
   el.classList.add('show');
   clearTimeout(app.toastTimer);
-  app.toastTimer = setTimeout(function() { el.classList.remove('show'); }, 1600);
+  app.toastTimer = setTimeout(function() { el.classList.remove('show'); }, Math.max(1600, msg.length * 70));  // Time to read it.
 }
 
 function haptic(ms) {
@@ -927,7 +942,7 @@ function perform(intent) {
     if (data && Array.isArray(data.tracks)) applyIncomingState(data);
     return data;
   }).catch(function() {
-    notify('Connection lost. Check the pairing window.');
+    notify(NOT_SENT);
   });
 }
 
@@ -950,6 +965,8 @@ function renderRail() {
   var key = app.state.transpose;
   $('keyChip').hidden = !key;
   setText('keyChip', key ? 'Key ' + signed(key).replace('-', '−') : '');
+  // A solo silences sounds that Stage shows as on, so every tab says that too.
+  $('soloChip').hidden = !mixerTracks().some(function(t) { return t.solo; });
   updateCues();
   updateTake();
 }
@@ -998,8 +1015,8 @@ function renderPerform(ws) {
   if (!buses.length) {
     ws.innerHTML =
       '<div class="empty-state">' +
-      '<h2>No MIDI tracks detected</h2>' +
-      '<p>Create MIDI instrument tracks in Ableton Live and Third Hand will map every controller bus automatically.</p>' +
+      '<h2>No instruments yet</h2>' +
+      '<p>Add an instrument track in Ableton Live. It shows up here by itself.</p>' +
       '</div>';
     return;
   }
@@ -1114,7 +1131,6 @@ function renderPerform(ws) {
   addBtn.textContent = '+ Save these sounds';
   addBtn.onclick = function() { openSaveSceneDialog(); };
   addWrap.appendChild(addBtn);
-  strip.appendChild(addWrap);
 
   var combos = app.state.combos || [];
   for (var ci = 0; ci < combos.length; ci++) {
@@ -1143,6 +1159,7 @@ function renderPerform(ws) {
       strip.appendChild(item);
     })(combos[ci]);
   }
+  strip.appendChild(addWrap);  // What is recalled on stage comes first.
   if (app.queued) {
     var pending = document.createElement('div');
     pending.className = 'step-footer';
@@ -1239,6 +1256,7 @@ function moreControls() {
 // A solo silences other channels, so it always shows while it is on.
 function soloButton(t) {
   var button = channelButton(t, 'solo', 'Solo', 'arm-on'), sync = button.sync;
+  button.classList.add('solo');
   button.sync = function() { sync(); button.hidden = !app.full && button.getAttribute('aria-pressed') !== 'true'; };
   button.sync();
   return button;
@@ -1283,6 +1301,20 @@ function levelSlider(el, t, param, draw, vertical) {
     function(v) { var text = levelText(param, v); el.setAttribute('aria-valuetext', text); draw(v, text); },
     function(v) { if (t.role === 'main') keepMainOpen(); return levelIntent(t, param, v); },
     vertical);
+}
+// Whether its sound is on, as a word, in both mixers. It follows Live without a redraw.
+function onMark(t, draw) {
+  var id = chId(t), el = document.createElement('span');
+  el.setAttribute('data-live', '');
+  if (!draw) el.className = 'lv-on';
+  el.sync = function() {
+    var now = findTrack(id), on = Boolean(now && now.arm);
+    if (draw) return draw(on, el);
+    el.hidden = !on;
+    el.textContent = 'On';
+  };
+  el.sync();
+  return el;
 }
 function armButton(t) {
   var id = chId(t), button = document.createElement('button');
@@ -1467,6 +1499,15 @@ function bindSlider(el, key, min, max, read, draw, intent, vertical) {
   el.sync();
 }
 
+// Back at the button that opened them.
+function closeParameters() {
+  var id = String(app.panel && app.panel.id);
+  app.panel = null;
+  render();
+  var from = Array.prototype.filter.call(document.querySelectorAll('.ch-btn.params'), function(b) { return b.dataset.id === id; })[0];
+  if (from) from.focus({preventScroll:true});
+}
+
 function renderMixer(ws) {
   var tracks = mixerTracks();
   if (!tracks.length && app.state.connected) {
@@ -1495,8 +1536,13 @@ function renderMixer(ws) {
       ch.title = t.name;
       ch.innerHTML =
         '<span class="ch-color" style="background:' + escAttr(t.color) + '" aria-hidden="true"></span>' +
-        '<span class="ch-name">' + escAttr(t.name) + '</span>' +
-        '<span class="ch-bus">' + escAttr(t.bus) + '</span>';
+        '<span class="ch-name">' + escAttr(t.name) + '</span>';
+      var place = onMark(t, function(on, el) {
+        el.textContent = (on && t.pad ? 'On / ' : '') + t.bus;
+        ch.classList.toggle('on', Boolean(on && t.pad));
+      });
+      place.className = 'ch-bus';
+      ch.appendChild(place);
 
       var sendDefs = app.full ? sendKeys(t) : [];
       if (sendDefs.length) {
@@ -1571,14 +1617,16 @@ function renderMixer(ws) {
       bMac.setAttribute('aria-expanded', String(t === foundFocus));
       bMac.style.width = '100%';
       bMac.textContent = 'Parameters';
+      bMac.dataset.id = chId(t);
       bindTap(bMac, function() {
         haptic(10);
-        if (t === foundFocus) { app.panel = null; return render(); }
+        if (t === foundFocus) return closeParameters();
         app.panel = { id: chId(t) };
         if (t.primary_device !== null && typeof t.primary_device !== 'undefined') {
           perform({ type: 'fetchMacros', track: t.index, device: t.primary_device });
         }
         render();
+        if ($('closePanel')) $('closePanel').focus({preventScroll:true});
       });
       if (t.pad && app.full) ch.appendChild(bMac);
       channels.appendChild(ch);
@@ -1615,7 +1663,7 @@ function renderMixer(ws) {
   closeBtn.id = 'closePanel';
   closeBtn.className = 'pane-action';
   closeBtn.textContent = 'Close';
-  closeBtn.onclick = function() { app.panel = null; render(); };
+  closeBtn.onclick = closeParameters;
   head.appendChild(closeBtn);
   mp.appendChild(head);
 
@@ -1724,7 +1772,8 @@ function renderSetlist(ws) {
       var bits = [];
       if (s.key) bits.push(s.key);
       if (s.bpm) bits.push(s.bpm + ' BPM');
-      bits.push((s.sections ? s.sections.length : 0) + ' parts');
+      var n = (s.sections || []).length;
+      bits.push(n + (n === 1 ? ' part' : ' parts'));
       sel.innerHTML = '<span class="song-title">' + escAttr(s.name) + '</span><span class="song-meta num">' + escAttr(bits.join(', ')) + '</span>';
       sel.onclick = function() { haptic(10); app.activeSongId = s.id; app.activeSectionId = null; render(); };
       var del = document.createElement('button');
@@ -1752,7 +1801,7 @@ function renderSetlist(ws) {
     pp.innerHTML =
       '<div class="empty-state">' +
       '<h2>Build your live setlist</h2>' +
-      '<p>Add a song, arm the instruments you want for each section, and step forward with one tap on stage.</p>' +
+      '<p>Add a song. Turn on the sounds for each part on Stage, then save them here as a part. On stage, one tap brings the next part.</p>' +
       '<button class="cta primary" type="button" id="firstSongBtn">Add first song</button>' +
       '</div>';
     pp.querySelector('#firstSongBtn').onclick = function() { openNewSongDialog(); };
@@ -1783,7 +1832,7 @@ function renderSetlist(ws) {
         trig.className = 'part-trigger';
         trig.innerHTML =
           '<span class="part-name">' + escAttr(sec.name) + '</span>' +
-          '<span class="part-summary">' + escAttr(sec.summary || (sec.armedNames || []).join(' + ') || 'No armed tracks') + '</span>';
+          '<span class="part-summary">' + escAttr(sec.summary || (sec.armedNames || []).join(' + ') || 'No sounds') + '</span>';
         bindTap(trig, function() { recallSection(active, sec); });
         var del = document.createElement('button');
         del.type = 'button';
@@ -1878,10 +1927,10 @@ function openSaveSceneDialog() {
   var armed = (app.state.tracks || []).filter(function(t) { return t.arm; });
   if (!armed.length) return notify('Tap a sound on Stage first.');
   var suggested = armed.map(function(t) { return t.name; }).join(' + ') || 'Main rig';
-  openDialog('Save rig snapshot',
-    '<div class="field"><label for="scName">Snapshot name</label><input id="scName" value="' + escAttr(suggested) + '" /></div>' +
-    '<div class="diag">Saves armed instruments, levels, sends and loaded rack macros.</div>' +
-    '<button type="button" id="scSave" class="cta primary">Save snapshot</button>',
+  openDialog('Save these sounds',
+    '<div class="field"><label for="scName">Name</label><input id="scName" value="' + escAttr(suggested) + '" /></div>' +
+    '<div class="diag">Saves the sounds that are on, with their levels, sends and parameters.</div>' +
+    '<button type="button" id="scSave" class="cta primary">Save</button>',
     function(el) {
       el.querySelector('#scSave').onclick = function() {
         var name = el.querySelector('#scName').value.trim();
@@ -1894,7 +1943,7 @@ function openSaveSceneDialog() {
           levels: captureLevels(armed)
         }]);
         haptic(16);
-        perform({type:'configure', combos:next}).then(function(ok){ if (ok) { closeDialog(); notify('Snapshot saved'); } });
+        perform({type:'configure', combos:next}).then(function(ok){ if (ok) { closeDialog(); notify('Sounds saved.'); } });
       };
     }
   );
@@ -1930,7 +1979,7 @@ function openCapturePartDialog(song) {
   openDialog('Capture part for ' + song.name,
     '<div class="quick-parts">' + qHtml + '</div>' +
     '<div class="field"><label for="pName">Part name</label><input id="pName" value="Verse" /></div>' +
-    '<div class="diag">Active tracks: ' + escAttr(armed.map(function(t) { return t.name; }).join(' + ') || 'None') + '</div>' +
+    '<div class="diag">Sounds that are on: ' + escAttr(armed.map(function(t) { return t.name; }).join(' + ') || 'None') + '</div>' +
     '<button type="button" id="pSave" class="cta primary">Save part</button>',
     function(el) {
       var qbs = el.querySelectorAll('.q-btn');
@@ -1966,16 +2015,16 @@ function openCapturePartDialog(song) {
 
 function openTrackDialog(t) {
   var buses = app.state.buses || [];
-  var opts = '<option value="">Auto (' + escAttr(t.input_type) + ')</option>';
+  var opts = '<option value="">Automatic (' + escAttr(t.input_type) + ')</option>';
   for (var i = 0; i < buses.length; i++) {
     opts += '<option value="' + escAttr(buses[i].id) + '"' + (t.bus === buses[i].id ? ' selected' : '') + '>' + escAttr(buses[i].label) + '</option>';
   }
-  openDialog('Edit pad (' + t.raw_name + ')',
-    '<div class="field"><label for="mLabel">Pad label</label><input id="mLabel" value="' + escAttr(t.name) + '" /></div>' +
-    '<div class="field"><label for="mBus">Controller bus</label><select id="mBus">' + opts + '</select></div>' +
+  openDialog('Rename sound (' + t.raw_name + ')',
+    '<div class="field"><label for="mLabel">Name</label><input id="mLabel" value="' + escAttr(t.name) + '" /></div>' +
+    '<div class="field"><label for="mBus">Keyboard</label><select id="mBus">' + opts + '</select></div>' +
     '<div class="btn-row">' +
-      '<button type="button" id="mReset" class="cta">Reset auto</button>' +
-      '<button type="button" id="mSave" class="cta primary">Save pad</button>' +
+      '<button type="button" id="mReset" class="cta">Reset</button>' +
+      '<button type="button" id="mSave" class="cta primary">Save</button>' +
     '</div>',
     function(el) {
       el.querySelector('#mReset').onclick = function() {
@@ -1993,11 +2042,11 @@ function openTrackDialog(t) {
 }
 
 function openBusDialog(bus) {
-  openDialog('Rename controller bus',
-    '<div class="field"><label for="bLabel">Bus name</label><input id="bLabel" value="' + escAttr(bus.label) + '" /></div>' +
+  openDialog('Rename keyboard',
+    '<div class="field"><label for="bLabel">Name</label><input id="bLabel" value="' + escAttr(bus.label) + '" /></div>' +
     '<div class="btn-row">' +
-      '<button type="button" id="bFlip" class="cta">Reverse bus order</button>' +
-      '<button type="button" id="bSave" class="cta primary">Save bus</button>' +
+      '<button type="button" id="bFlip" class="cta">Turn the order around</button>' +
+      '<button type="button" id="bSave" class="cta primary">Save</button>' +
     '</div>',
     function(el) {
       el.querySelector('#bFlip').onclick = function() {
@@ -2152,7 +2201,7 @@ function readRig(file) {
     try {
       var data=JSON.parse(reader.result);
       if (data.format!=='stagerig-1' || !Array.isArray(data.combos) || !Array.isArray(data.songs)) throw Error();
-      if (!confirm('Replace saved snapshots and songs, and apply these rig settings?')) return;
+      if (!confirm('Replace your saved sounds and songs, and use the names from this file?')) return;
       perform({type:'configure',combos:data.combos,songs:data.songs,ui:data.ui || {},trackMeta:data.trackMeta || {},busMeta:data.busMeta || {}}).then(function(ok){
         if (ok) {closeDialog();notify('Rig imported');}
       });
@@ -2316,7 +2365,10 @@ function updateTakeBar() {
   }
   $('takeBar').classList.toggle('rec', phase === 'countIn' || phase === 'recording');
   $('takeDot').hidden = phase !== 'recording' || lost;
-  $('takeCount').hidden = !count || Boolean(app.tab === 'song' && Song.onChart());
+  // One number on the screen: the large one of the chart, unless a panel covers it.
+  var large = app.tab === 'song' && Song.onChart() && $('hero') && $('hero').offsetParent;
+  $('takeCount').hidden = !count || Boolean(large);
+  if (count && large) line = '';
   setText('takeCount', count);
   setText('takeTitle', title);
   setText('takeSong', song);
@@ -2566,9 +2618,11 @@ var Takes = {
   is: function() { return $('backdrop').classList.contains('open') && Boolean($('takesList')); },
   open: function() {
     this.more = 0;
-    openDialog('Takes', '<ul id="takesList" class="takes"></ul><p id="takesNone" class="takes-none">No takes of this song yet. Tap Record to make one.</p><span id="takesSay" class="sr" role="status"></span>');
+    openDialog(this.title(), '<ul id="takesList" class="takes"></ul><p id="takesNone" class="takes-none">No takes of this song yet. Tap Record to make one.</p><span id="takesSay" class="sr" role="status"></span>');
     this.draw(true);
   },
+  // They belong to the song in Live. While another chart is on the screen, they say so.
+  title: function() { return app.tab === 'song' && Song.onChart() && Song.other() && Song.live() ? 'Takes of ' + Song.live() : 'Takes'; },
   when: function(at) {
     var day = new Date(at * 1000), time = day.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
     return day.toDateString() === new Date().toDateString() ? time : day.toLocaleDateString('en', {day:'numeric', month:'short'}) + ', ' + time;
@@ -2593,7 +2647,7 @@ var Takes = {
   draw: function(fresh) {
     var self = this, takes = this.list(), count = takes.filter(function(t) { return !t.gone; }).length;
     $('takesOpen').hidden = !count && !takes.length;
-    setText('takesOpen', 'Takes (' + count + ')');
+    setText('takesOpen', this.title() + ' (' + count + ')');
     if (!this.is()) return;
     if (takePhase() !== 'idle' && takePhase() !== 'review') return closeDialog();
     var html = takes.map(function(t) { return self.row(t); }).join(''), box = $('takesList');
@@ -2645,6 +2699,13 @@ $('dialog').addEventListener('submit', function(e) {
   Takes.tap('rename', Takes.more);
 });
 
+// The second tap of a double tap must not hit what Stop or Play has just become.
+function justTurned() {
+  var playing = Clock.playing();
+  if (playing !== app.wasPlaying) { app.wasPlaying = playing; app.playSince = Date.now(); setTimeout(updateTake, 420); }
+  return Date.now() - app.playSince < 400;
+}
+
 // The take bar, and on the Songs tab the bottom row and the recording options.
 function updateTake() {
   var s = app.state, phase = takePhase(), idle = phase === 'idle', song = app.tab === 'song';
@@ -2653,12 +2714,14 @@ function updateTake() {
   Cover.update(phase, song);
   Takes.draw();
   updateTakeBar();
+  // Stop turns into Play, or its row goes. For a moment a second tap does nothing, and nothing takes its place.
+  var turned = justTurned();
   // While a take runs, its bar has the controls. Away from the songs, only Stop shows, while something plays.
   var full = song || app.tab === 'setlist';
-  $('dock').hidden = !(full || playing) || !idle;
+  $('dock').hidden = !(full || playing || turned) || !idle;
   $('dock').classList.toggle('stop-only', !full);
   // One line: what stands in the way, or with the options open what Record will do.
-  var wrong = full || s.storage_error ? problem() : '', options = full && app.recordOpen;
+  var wrong = full || s.storage_error || app.tab === 'mix' && app.linkDown ? problem() : '', options = full && app.recordOpen;
   $('planLine').hidden = !idle || !(wrong || options);
   $('planLine').classList.toggle('problem', Boolean(wrong));
   $('recPanel').hidden = !options || !idle;
@@ -2667,9 +2730,10 @@ function updateTake() {
   $('record').disabled = off || !s.can_record || playing && !part;
   setText('takeHelp', wrong || planText());
   var what = [part && Song.partBars(), takePrefs.film && s.camera && s.camera.ready && (part ? 'filmed' : 'with the camera')].filter(Boolean).join(', ');
+  if (playing && !part) what = 'stop first';
   setText('recordWhat', what);
   $('recordWhat').hidden = !what;
-  setText('playText', playing ? 'Stop' : chart && Song.part() ? 'Play once' : 'Play');
+  setText('playText', playing || !full ? 'Stop' : chart && Song.part() ? 'Play once' : 'Play');
   setText('playWhat', chart && Song.part() ? Song.partText().split(',')[0] : Song.title() || 'Live set');
   $('toStart').disabled = $('metro').disabled = off;
   $('play').disabled = off;
@@ -2682,7 +2746,22 @@ function updateTake() {
   $('clapper').checked = takePrefs.clapper;
   $('filmLabel').hidden = !s.camera;
   $('film').checked = takePrefs.film;
+  keepPlace();
 }
+
+// The bottom rows replace each other. A keyboard that was in one goes on at the button that counts now.
+function keepPlace() {
+  var now = document.activeElement, was = app.keys && app.hadFocus;
+  function works(b) { return b.offsetParent && !b.disabled; }
+  if (!was || now !== was && now !== document.body || now === was && works(was)) return;
+  if (!$('dock').contains(was) && !$('takeBar').contains(was)) return;
+  var next = [was, $('takeStop'), $('takeKeep'), $('play')].filter(works)[0];
+  if (next) next.focus({preventScroll:true});
+}
+document.addEventListener('focusin', function(e) { app.hadFocus = e.target; });
+document.addEventListener('keydown', function(e) { if (e.key === 'Tab') app.keys = true; }, true);
+document.addEventListener('pointerdown', function() { app.keys = false; }, true);
+document.addEventListener('touchstart', function() {}, {passive:true});  // Without a listener an iPhone shows no press.
 
 $('options').onclick = function() { app.recordOpen = !app.recordOpen; if (app.recordOpen && app.tab === 'song') Song.close(); updateTake(); };
 // Any other tap while Record waits for Live to stop takes the recording back: Stop, Play, another tab or Panic.
@@ -2701,6 +2780,7 @@ $('record').onclick = function() {
   } else if (Song.onChart() && Song.other()) Song.openThen(go); else go();
 };
 $('play').onclick = function() {
+  if (justTurned()) return;
   if (app.tab === 'song' && Song.onChart() && !Clock.playing() && Song.part()) Song.preview(false);
   else if (app.tab === 'song' && Song.onChart() && Song.other() && !Clock.playing()) Song.play();
   else takeCommand(Clock.playing() ? 'stop' : 'play');
@@ -2814,20 +2894,22 @@ function render() {
   var ws = document.getElementById('workspace');
   if (app.renderedTab !== app.tab) app.mainUntil = 0;  // Main is locked again on the next visit.
   if (app.tab === 'song' && $('songForm')) { Song.levels(); updateLevels(); return updateTake(); }  // Keeps what is typed.
-  var old = ws.querySelectorAll('.buses,.channels,.macro-grid,.cue-list,.scene-strip,.song-list,.part-grid');
-  var offsets = Array.prototype.map.call(old,function(n){return [n.scrollLeft,n.scrollTop];});
+  var SCROLLS = '.buses,.stage-panel,.channels,.macro-grid,.cue-list,.scene-strip,.song-list,.part-grid', offsets = {};
+  Array.prototype.forEach.call(ws.querySelectorAll(SCROLLS), function(n) { offsets[n.classList[0]] = [n.scrollLeft, n.scrollTop]; });
+  // By its name first: a panel that opens moves every button after it.
   var focused = Array.prototype.indexOf.call(ws.querySelectorAll('button,[tabindex]'),document.activeElement);
+  var name = focused >= 0 && document.activeElement.id;
   ws.innerHTML = '';
   if (app.tab === 'perform') renderPerform(ws);
   else if (app.tab === 'mix') renderMixer(ws);
   else if (app.tab === 'song') Song.mount(ws, false);
   else renderSetlist(ws);
-  var newNodes = ws.querySelectorAll('.buses,.channels,.macro-grid,.cue-list,.scene-strip,.song-list,.part-grid');
   if (app.renderedTab===app.tab) {
-    for (var i=0;i<newNodes.length;i++) {
-      if (offsets[i]) {newNodes[i].scrollLeft=offsets[i][0];newNodes[i].scrollTop=offsets[i][1];}
-    }
-    var target=ws.querySelectorAll('button,[tabindex]')[focused];
+    Array.prototype.forEach.call(ws.querySelectorAll(SCROLLS), function(n) {
+      var at = offsets[n.classList[0]];
+      if (at) { n.scrollLeft = at[0]; n.scrollTop = at[1]; }
+    });
+    var target = name && $(name) || ws.querySelectorAll('button,[tabindex]')[focused];
     if (target) target.focus({preventScroll:true});
   }
   app.renderedTab=app.tab;
@@ -2836,7 +2918,7 @@ function render() {
 
 $('tabSong').onclick = function() { haptic(8); app.tab = 'song'; render(); };
 $('takeStop').onclick=function(){takeCommand('stopTake');};
-$('takeKeep').onclick=function(){takeCommand('keepTake', false, 'Take kept.');};
+$('takeKeep').onclick=function(){takeCommand('keepTake', false, 'Take kept. Find it in Record settings.');};
 $('takeRedo').onclick=function(){takeCommand('retake');};
 $('takeListen').onclick=function(){
   if (Date.now() - app.listenSince < 400) return;  // A tap meant for what stood here a moment ago.
@@ -2850,12 +2932,17 @@ $('cueStrip').onclick=function(){
   if(now) openNotes(now);
   else { app.tab = 'setlist'; render(); }
 };
+$('soloChip').onclick = function() {
+  haptic(8); app.tab = 'mix'; app.panel = null; render();
+  var on = document.querySelector('.ch-btn.solo.arm-on');
+  if (on) on.scrollIntoView({block:'nearest', inline:'nearest'});
+};
 $('keyChip').onclick = function() { haptic(8); app.tab = 'perform'; app.stageOpen = true; render(); };
 document.addEventListener('keydown',function(e){
   if ($('backdrop').classList.contains('open')) {
     if(e.key==='Escape') closeDialog();
     if(e.key==='Tab'){
-      var controls=Array.prototype.filter.call($('dialog').querySelectorAll('button:not(:disabled),input:not([hidden]),textarea,select,a,summary'),function(e){return e.offsetParent;});
+      var controls=Array.prototype.filter.call($('dialog').querySelectorAll('button:not(:disabled),input:not([hidden]),textarea,select,a,summary'),function(e){return e.offsetParent && !e.closest('details:not([open]) > :not(summary)');});
       var first=controls[0],last=controls[controls.length-1];
       if (e.shiftKey && document.activeElement===first) { e.preventDefault(); last.focus(); }
       if (!e.shiftKey && document.activeElement===last) { e.preventDefault(); first.focus(); }
@@ -2870,7 +2957,10 @@ document.getElementById('tabPerform').onclick = function() { haptic(8); app.tab 
 document.getElementById('tabMix').onclick = function() { haptic(8); if (app.tab !== 'mix') app.panel = null; app.tab = 'mix'; render(); };
 bindTap(document.getElementById('tempoBtn'), function() { haptic(10); perform({ type: 'tapTempo' }); });
 document.getElementById('cfgBtn').onclick = function() { haptic(10); openSettingsDialog(); };
-bindTap(document.getElementById('panicBtn'), function() { haptic(35); app.queued=null; app.queueMode=false; perform({type:'panic'}).then(function(ok){if(ok) notify('Playback stopped. MIDI tracks disarmed.');}); });
+bindTap(document.getElementById('panicBtn'), function() { haptic(35); app.queued=null; app.queueMode=false; perform({type:'panic'}).then(function(ok){
+  if (ok) notify('Stopped. All sounds are off.');
+  else if (ok === undefined) notify('Panic did not reach the PC. Stop Live there.');
+}); });
 function isFull() { return Boolean(document.fullscreenElement || document.webkitFullscreenElement); }
 function showFull() {
   if (!$('fsBtn')) return;  // It is in the settings.

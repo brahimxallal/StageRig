@@ -1644,9 +1644,9 @@ class RigController:
                 target_set = {by_name[nm] for nm in armed_names if nm in by_name}
                 matched = [t for t in tracks if t["raw_name"] in armed_names]
                 if len(target_set) != len(armed_names):
-                    raise ValueError("Snapshot tracks are missing from this Live set.")
+                    raise ValueError("Some of these sounds are missing from this Live set.")
                 if len(matched) != len(armed_names):
-                    raise ValueError("Rename duplicate tracks in Live before recalling this snapshot.")
+                    raise ValueError("Two tracks in Live have the same name. Rename one, then tap again.")
                 if not armed_names and armed_indices:
                     valid = {t["index"] for t in tracks}
                     target_set = {i for i in armed_indices if i in valid}

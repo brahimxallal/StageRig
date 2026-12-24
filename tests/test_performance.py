@@ -252,6 +252,23 @@ class PartTests(Take):
         with self.assertRaises(ValueError):
             self.tap("play", part=part)
 
+    def test_a_loop_is_told_until_the_music_stops(self):
+        self.rig.picture = Obj(can_rehearse=True)
+        part = dict(song="v1", start=64, end=96)
+
+        def looping(playing):
+            self.rig.is_playing = playing
+            return self.p.snapshot()["looping"]
+
+        self.tap("play", part=part, loop=True)
+        self.assertEqual([looping(False), looping(True), looping(True)], [False, True, True])  # Live takes a moment to start.
+        self.assertEqual([looping(False), looping(True)], [False, False])  # Stopped and started in Live itself.
+        self.tap("stop")
+        self.tap("play", part=part, loop=True)
+        self.assertFalse(looping(False))
+        self.tap("play", part=part, loop=False)
+        self.assertFalse(looping(True))
+
     def test_without_a_part_it_is_the_whole_song(self):
         self.record(part=None)
         self.assertEqual(self.asked(), ("record", 0.0, 200.0, -1.0, 2.0, 2))
@@ -391,7 +408,7 @@ class TakeTests(Take):
         self.assertEqual(len(self.sent), 3)
 
     def test_record_needs_an_armed_track_and_a_still_transport(self):
-        for message, change in (("Arm a track", lambda: self.rig.raw_tracks[1].update(arm=False)),
+        for message, change in (("No sound is on", lambda: self.rig.raw_tracks[1].update(arm=False)),
                                 ("Stop playback", lambda: setattr(self.rig, "is_playing", True)),
                                 ("count-in", lambda: None)):
             self.rig.raw_tracks[1]["arm"], self.rig.is_playing = True, False

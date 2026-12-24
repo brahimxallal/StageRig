@@ -51,6 +51,7 @@ class Performance:
         self._demo = DemoTake(self) if demo else None
         # The take survives reset(): Live going quiet or "Sync Live" must not forget it.
         self.take, self.playing = "idle", False
+        self._loop = self._looped = False  # A part that was asked to repeat, and whether Live has begun it.
         self.take_step = 0
         self._take_id = 0
         self._span = (0.0, -1.0, "")  # start, end and song of the take
@@ -270,7 +271,12 @@ class Performance:
         start, end, song = self._span
         plan = self._plan("start") if self.can_record else None
         remaining = max(0.0, self._count_end - time.monotonic()) if self.take == "countIn" else 0
+        if self.rig.is_playing:
+            self._looped = self._loop
+        elif self._looped:  # A loop ends with its playback, whoever stopped it.
+            self._loop = self._looped = False
         return {
+            "looping": self._loop and self.rig.is_playing,
             "live_version": self.live_version,
             "bridge": self.bridge,
             "can_import": self.bridge and self.can_import,
@@ -853,7 +859,7 @@ class Performance:
         if self.rig.is_playing and not self.playing:
             raise ValueError("Stop playback first.")
         if not self._armed():
-            raise ValueError("Arm a track before recording.")
+            raise ValueError("No sound is on. Tap one on Stage, then record.")
         bars = self._bars(intent)
         flash = self._flash_wanted(intent)
         origin = "playhead" if intent.get("from") == "playhead" and not intent.get("part") else "start"
@@ -919,6 +925,8 @@ class Performance:
         elif kind == "play":
             if self._busy():
                 raise ValueError("Finish the take before starting playback.")
+            if not self.rig.is_playing:
+                self._loop = self._looped = False
             if intent.get("part") is not None:
                 if self.rig.is_playing:
                     raise ValueError("Stop playback before playing a part.")
@@ -927,6 +935,7 @@ class Performance:
                 span = self._prepared()
                 plan = self._part_plan(span, intent["part"])
                 self._move_on()
+                self._loop = intent.get("loop") is True
                 self._play_id = self._ask("/stagerig/play", plan["start"], plan["end"],
                                           int(intent.get("loop") is True), span["song"])
                 return True
