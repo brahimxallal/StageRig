@@ -178,6 +178,15 @@ class Book:
             samples += [Sample(track, found) for found in self.pieces(track, clip) if not found.muted]
         return samples
 
+    def cover(self, song):
+        """A take can lie wholly under a longer one from another place. Then nobody hears it any more."""
+        takes = self.read()
+        for take in takes:
+            if take["song"] == song and not take.get("out") and not take.get("gone") and not any(
+                    x.notes is None or x.notes for x in self.heard(take)):  # A sliver without a note is no music.
+                take["under"] = 1
+        self.write(takes)
+
     def replaced(self, tape, tracks, first):
         """The takes that end with this recording: the one to redo, or one from the same start on the same tracks."""
         takes = [take for take in self.read() if not take.get("out") and not take.get("gone")]
@@ -198,5 +207,14 @@ class Book:
 
     def list(self):
         return [{"id": take["id"], "name": take["name"], "at": take["at"], "song": take["song"], "start": take["start"],
-                 "end": take["end"], "on": not take.get("out"), "gone": bool(take.get("gone"))}
-                for take in self.read()[-SHOWN:]]
+                 "end": take["end"], "on": not take.get("out") and not take.get("under"), "gone": bool(take.get("gone"))}
+                for take in self.latest()]
+
+    def latest(self):
+        """The last ones of every song, so that much practice on one song doesn't push out the takes of another."""
+        left, rows = {}, []
+        for take in reversed(self.read()):
+            left[take["song"]] = left.get(take["song"], SHOWN) - 1
+            if left[take["song"]] >= 0:
+                rows.insert(0, take)
+        return rows

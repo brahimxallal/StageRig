@@ -216,6 +216,53 @@ class TakesTests(StageCase):
         stage.run(.2)
         self.assertTrue(stage.keys.arrangement_clips[0].muted)
 
+    def test_a_take_under_a_longer_one_is_not_called_heard(self):
+        stage = self.stage()
+        part = stage.play(1, 72, start=8.0)
+        stage.take("keep", 0, 0)
+        stage.run(.5)
+        whole = stage.play(8, 60)
+        stage.take("keep", 0, 0)
+        stage.run(.5)
+
+        def told():
+            return {take["id"]: take["on"] for take in stage.takes}
+
+        self.assertEqual(told(), {part: False, whole: True})
+        stage.take("delete", whole)
+        stage.run(.5)
+        self.assertEqual((stage.heard(), told()[part]), ({}, False))
+        stage.take("undelete", whole)
+        stage.run(.5)
+        stage.take("open", part)
+        stage.until("playing").until("review", 60).run(.3)
+        self.assertTrue(told()[part])
+        self.assertIn([72], [heard[2] for heard in stage.heard()[stage.keys.name]])
+
+    def test_much_practice_on_one_song_keeps_the_takes_of_another(self):
+        stage = self.stage()
+        rows = [dict(id=n, group=n, at=1, song="b" if n > 1 else "a", name="", start=0.0, end=4.0, plan=[-1, -1, 2], clips=[])
+                for n in range(1, 102)]
+        stage.song.data["stagerig_book"] = json.dumps(rows)
+        stage.live.ask("/stagerig/takes")
+        stage.run(1)
+        self.assertEqual({take["id"] for take in stage.takes}, {1, *range(42, 102)})
+
+    def test_the_same_trouble_is_told_again(self):
+        stage = self.stage()
+        first = stage.play(4)
+        stage.play(3, 72, redo=True)
+        stage.take("keep", 0, 0)
+        stage.run(.5)
+        stage.song.tracks[:] = [t for t in stage.song.tracks if t.name != "Third Hand kept"]
+        for _ in range(2):
+            stage.states.clear()
+            stage.take("open", first)
+            stage.run(1)
+            told = [state[5] for state in stage.states]
+            self.assertIn("only in the take lanes", told[-1])
+        self.assertEqual(told[0], "")  # The old sentence goes first, so the PC hears that it is said again.
+
     def test_names_and_the_list_stay_with_the_set(self):
         stage = self.stage()
         first = stage.play(4)

@@ -27,7 +27,7 @@ zero decorative gradients, and zero all-caps micro-label spam.
 - What is on never hides. A moved key shows in the top row, a moved octave beside its keyboard, Layer and Queue on Sound settings, a chosen part on Practice, a muted instrument, pitch or tempo on Song settings, a solo in its channel and in the top row, and On at the channel of a sound that plays.
 - Channels start with name, fader, level and Mute. More controls adds sends, Arm, Solo and Parameters, for the Mixer and Levels together, and the phone remembers it.
 - The timeline and Levels take turns. On a phone Levels takes the place of the bars.
-- One tap never costs the music: Stop ignores a second tap for 0.4 seconds, and while a song plays, another song asks "Switch?", a bar "Jump?" and To start "Restart?", for longer than a double tap. What can't be undone asks first.
+- One tap never costs the music: Stop ignores a second tap for 0.4 seconds, and while a song plays, another song asks "Switch?", a bar "Jump?" and To start and Back to start "Restart?", for longer than a double tap. Panic and another tab take back what still waits to start. What can't be undone asks first.
 - A message stays 70 ms per letter, at least 1.6 seconds, and sits above the bottom row.
 - The capo and the chosen part belong to the recording, so every version of a song keeps them.
 - Everyday words: On, not Armed. Save these sounds, not Snapshot. A hint shows once and goes after the first tap.

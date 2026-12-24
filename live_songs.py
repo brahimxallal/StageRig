@@ -333,7 +333,8 @@ class LiveSongs:
         if version:
             keep = self._needed()
             # Live removes the songs that nobody needs only if it hears of every one that is needed.
-            order.update(plays=self._live["plays"], agree=agree, keep=keep[:KEEP], preload=self._keep,
+            order.update(plays=self._live["plays"], agree=agree, preload=self._keep,
+                         keep=[name for name in keep if name not in self._keep][:KEEP - len(self._keep)],
                          tidy=len(keep) <= KEEP and not self._live.get("more"), title=version["title"][:48],
                          **{key: version[key] for key in ("file", "bytes", "seconds", "bpm", "beats", "meter")})
         self._out = {"number": self._number, "do": do, "request": request, "version": version and version["id"],

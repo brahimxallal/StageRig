@@ -26,6 +26,7 @@ h1::before { content:""; flex:none; width:14px; height:14px; border-radius:50%; 
 .filming h1 { flex-wrap:wrap }  /* With large text the time goes below the word. */
 .message h1::before { display:none }
 #time { font:500 26px "IBM Plex Mono",ui-monospace,monospace; font-variant-numeric:tabular-nums; margin-left:auto; white-space:nowrap }
+#say { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
 p { margin:6px 0 0; color:var(--ink-2); text-wrap:pretty }
 button { min-height:48px; padding:0 16px; border:1px solid var(--hairline); background:none; color:inherit; font:600 16px "Space Grotesk",sans-serif; touch-action:manipulation }
 button.primary { background:var(--accent); border-color:var(--accent); color:var(--accent-ink) }
@@ -41,7 +42,7 @@ button:focus-visible { outline:3px solid var(--ink-1); outline-offset:2px }
 <body class="message">
 <div id="view" hidden><video id="picture" autoplay muted playsinline hidden></video><video id="clip" autoplay muted loop playsinline hidden></video></div>
 <div id="bar">
-  <div id="words"><h1><span id="title" role="status">One moment</span><span id="time" hidden></span></h1><p id="text" role="status"></p></div>
+  <div id="words"><h1><span id="title" role="status">One moment</span><span id="time" hidden></span></h1><p id="text"></p><span id="say" role="status"></span></div>
   <button id="go" class="primary" type="button" hidden></button>
   <button id="side" type="button" hidden></button>
 </div>

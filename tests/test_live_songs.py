@@ -5,8 +5,10 @@ from pathlib import Path
 import threading
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import song
+import stagerig_songs
 from live_songs import LiveSongs
 
 
@@ -319,6 +321,17 @@ class Decisions(unittest.TestCase):
         self.read(done=[[self.sent[-1][1], "", ""]], more=1)          # not every song of the set is named
         self.choose("three", "b", go="play")
         self.assertFalse(self.last()["tidy"])
+
+    def test_an_order_with_the_most_songs_still_fits(self):
+        names = ["%012x" % n for n in range(4, 604)]
+        for ready in (0, 150, 300):
+            with self.subTest(ready=ready):
+                self.pc._keep = names[:ready]
+                self.read(songs=[[name, "ready"] for name in names], done=[[self.sent and self.sent[-1][1], "", ""]])
+                with patch.object(self.pc, "_needed", lambda: names[:300]):
+                    self.choose("one", "r%d" % ready, go="play")
+                self.assertLess(len(self.sent[-1][2].encode()), stagerig_songs.PACKET)
+                self.assertEqual(set(self.last()["keep"]) | set(self.last()["preload"]), set(names[:300]))
 
     def test_prepare_skips_loaded_versions_and_goes_on_while_live_plays(self):
         self.read(songs=[["000000000001", "ready"]])

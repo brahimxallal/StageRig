@@ -275,6 +275,13 @@ class PartTests(Take):
         self.rig.songs.live.span = lambda: other  # Another song starts, and Live never stood still.
         self.assertFalse(looping(True))
 
+    def test_a_loop_that_was_stopped_before_it_began_is_forgotten(self):
+        self.rig.picture = Obj(can_rehearse=True)
+        self.tap("play", part=dict(song="v1", start=64, end=96), loop=True)
+        self.tap("stop")
+        self.rig.is_playing = True
+        self.assertFalse(self.p.snapshot()["looping"])
+
     def test_a_loop_that_live_refuses_is_forgotten(self):
         self.rig.picture = Obj(can_rehearse=True)
         self.tap("play", part=dict(song="v1", start=64, end=96), loop=True)
@@ -419,6 +426,25 @@ class TakeTests(Take):
         self.tap("keepTake")
         self.tap("stopTake")
         self.assertEqual(len(self.sent), 3)
+
+    def test_stop_counts_during_the_whole_take_whatever_the_phone_shows(self):
+        self.record(step=self.p.take_step)
+        counting = self.p.take_step
+        number = self.number()
+        self.stat("recording", number)
+        self.assertGreater(self.p.take_step, counting)
+        self.tap("stopTake", step=counting)  # Tapped while the count-in ended.
+        self.assertEqual([m[2] for m in self.sent], ["record", "stop"])
+        self.stat("review", number)
+        self.tap("keepTake", step=counting)  # Everything else needs the picture of now.
+        self.assertEqual(len(self.sent), 2)
+
+    def test_a_sentence_that_was_taken_back_is_shown_again(self):
+        number = self.review()
+        for message, shown in (("Trouble", "Trouble"), ("Trouble", ""), ("", ""), ("Trouble", "Trouble")):
+            self.p.error = ""
+            self.stat("review", number, message=message)
+            self.assertEqual(self.p.error, shown)
 
     def test_record_needs_an_armed_track_and_a_still_transport(self):
         for message, change in (("No sound is on", lambda: self.rig.raw_tracks[1].update(arm=False)),

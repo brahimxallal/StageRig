@@ -7,7 +7,8 @@
   delete it and undo that. The videos stay with their takes.
 - Levels in the song chart has the same channels and controls as the Mixer, with every send, the parameters of a sound
   and Live's own dB values.
-- Practice tempo in Song settings slows a song down with one tap. The button shows the tempo while it is changed.
+- Practice tempo in Song settings slows a song down with one tap, also a song that isn't open yet. Quick taps add up.
+  The button shows the tempo while it is changed.
 - Record works while a part loops. Stop is on every tab while something plays.
 - One line says what stands in the way of the next take, and how far its video is.
 
@@ -18,8 +19,8 @@
 - The key moved from the top bar to Sound settings. The top bar shows it while it is moved. Full screen is in Settings.
 - You choose a part only on the timeline: tap, drag, a section name, or one bar more or less.
 - Main in the Mixer locks again after 10 seconds without a touch.
-- While a song plays, another song asks "Switch?", a bar "Jump?" and To start "Restart?", so neither a stray tap nor a
-  double tap can cut it off.
+- While a song plays, another song asks "Switch?", a bar "Jump?" and To start or Back to start "Restart?", so neither a
+  stray tap nor a double tap can cut it off.
 - A solo shows in the top bar on every tab. The Mixer and Levels say which sounds are on, and a chart says when a part
   loops or an instrument of the recording is off.
 - Before a song plays, its chart shows the chord it starts with.
@@ -49,11 +50,24 @@
 - On a small phone every button of the video is in reach.
 - The count-in names the first chord and section of the part you record.
 - Without a connection the Mixer says so, and Panic says when it did not reach the PC.
+- While you hold a fader, a tap with another finger works: Mute, Stop and Panic too.
+- Panic, or opening another tab, also takes back a Record or Play that still waits for its song to open.
+- A tap that can't do anything yet says why: a sound that is already on, a bar of a song that isn't playing, and the
+  practice tempo while a take waits.
+- Where a part repeats, the chart goes back with the music and no longer shows the bar behind it for a moment.
+- Stop works right after the count-in.
+- Every control has its own name for a screen reader, with the channel it belongs to. It also says when a song is ready
+  and when the connection is lost or back.
 - Messages stay long enough to read and no longer cover Stop.
 - With a keyboard or a screen reader you stay at the control you used. The chart is one stop, and the arrow keys walk
   through its bars.
 - Takes that were split, copied or renamed in Live keep their place, and so do their videos.
 - After Redo only one take is heard, also if the new one is shorter, on another instrument or empty.
+- A song with more than 60 takes shows the latest ones, and no song loses its takes to another one.
+- A take keeps its video when the PC's disk is full, and Undo never lays an old video over a new one. A video you deleted
+  by hand is no trouble.
+- Songs load again with more than 230 prepared songs in one Live set.
+- The list of takes says "In the song" only for a take you can hear. If a take can't be opened, every tap says why.
 - A cancelled Redo brings the earlier video back, and a late upload never replaces a newer one.
 - The dB values below 0 dB were wrong.
 

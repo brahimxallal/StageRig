@@ -429,6 +429,41 @@ class ShelfTests(Phone):
         (self.folder / "videos" / camera.AWAY).rmdir()
         self.assertEqual(self.videos(), before)
 
+    def test_a_video_that_was_deleted_by_hand_is_no_trouble(self):
+        self.take(7)
+        self.take(8)
+        self.camera = self.start()
+        for about in self.camera.shelf.values():
+            about.with_suffix(".mp4").unlink()
+        self.assertIsNone(self.camera.show_take(7))
+        self.assertIsNone(self.camera.view())  # Every phone reads this.
+        self.assertFalse(self.camera.has_video(7))
+        self.camera = self.start()
+        self.assertFalse(self.camera.has_video(8))
+
+    def test_undo_never_lays_an_old_video_over_a_new_one(self):
+        self.clock.strftime = lambda text, *at: "2026-12-24 20-15 "  # All within one minute.
+        first = self.take(7)
+        before = self.camera.shelf[7].with_suffix(".mp4").name
+        self.assertTrue(self.camera.put_away(7, True))
+        second = self.take(8)
+        self.assertNotEqual(self.camera.shelf[8].with_suffix(".mp4").name, before)
+        self.assertTrue(self.camera.put_away(7, False))
+        self.assertEqual(len(list((self.folder / "videos").glob("*.mp4"))), 2)
+        self.assertNotEqual(first, second)
+
+    def test_a_full_disk_keeps_the_note_that_names_the_take(self):
+        key = self.take(7)
+
+        def full(path, *_):
+            open(path, "w").close()  # The old words are gone, and there is no room for the new ones.
+            raise OSError(errno.ENOSPC, "full")
+
+        with patch("library.os.fsync", side_effect=OSError(errno.ENOSPC, "full")), patch.object(Path, "write_text", full):
+            self.make(key)
+        self.camera = self.start()
+        self.assertTrue(self.camera.has_video(7))
+
     def test_after_a_restart_one_video_is_made_once(self):
         self.take(7)
         with patch.object(cover.Covers, "_start", lambda covers: None):

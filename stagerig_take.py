@@ -201,6 +201,8 @@ class Take:
             take = self.book.find(args[2], takes)
             if action == "open":
                 self._check_open(song, take)
+                if self.message:
+                    self._show(self.state)  # Else the same trouble again looks like the old news.
                 self._end_playback(self._open(take))
             elif action == "rename":
                 take["name"] = " ".join(str(args[3]).split())[:60] or take["name"]
@@ -621,6 +623,7 @@ class Take:
         self._remember(song, [c for _, c in full])
         try:
             self.book.add(tape, full, [number for number, _ in tape.over])
+            self.book.cover(tape.song)
             self._tell_takes()
         except Exception:
             pass  # Then it isn't in the list of takes. The recording itself is safe.
@@ -866,9 +869,11 @@ class Take:
         for other in takes:
             if other["id"] == take["id"]:
                 other.pop("out", None)
+                other.pop("under", None)
             elif other["id"] in [number for number, _ in over]:
                 other["out"] = 1
         self.book.write(takes)
+        self.book.cover(take["song"])
         self._tell_takes()
         self.tape, self.first, self.home = tape, None, None
         self.faults = 0
@@ -902,6 +907,8 @@ class Take:
             if other:
                 take["out"] = 1
         self.book.write(takes)
+        if not gone:
+            self.book.cover(take["song"])
 
     def _takes_asked(self, song, args):
         self.listed = None

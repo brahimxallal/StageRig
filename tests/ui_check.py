@@ -1547,6 +1547,228 @@ def stays_true(browser, base):
     page.close()
 
 
+def two_fingers(browser, base):
+    """While one finger holds a fader, a tap of another one counts. A browser makes no click for it."""
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True))
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+    page.click("#tabMix")
+    page.wait_for_selector(".v-fader")
+    fingers = page.context.new_cdp_session(page)
+
+    def touch(kind, **at):
+        fingers.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [
+            {"id": number, "x": x, "y": y} for number, (x, y) in enumerate(at.values(), len(at) == 1 and "tap" in at)]})
+
+    def middle(target):
+        box = page.locator(target).first.bounding_box()
+        return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+    page.evaluate("window.clicks = 0; document.addEventListener('click', () => clicks++, true)")
+    x, y = middle(".ch-strip:nth-child(3) .v-fader")
+    for target, done in ((".ch-strip:nth-child(2) button:visible", "app.state.tracks[1].mute"),
+                         ("#panicBtn", "app.state.tracks.every(t => !t.arm)")):
+        tap = middle(target)
+        touch("touchStart", hold=(x, y))
+        for step in range(5):
+            touch("touchMove", hold=(x, y + 4 * step))
+        page.wait_for_function("app.dragging === 1")
+        page.evaluate("window.clicks = 0")
+        touch("touchStart", hold=(x, y + 16), tap=tap)
+        touch("touchEnd", tap=tap)
+        page.wait_for_function(done)
+        assert page.evaluate("[app.dragging, clicks]") == [1, 1], f"{target}: the fader was let go, or the tap counted twice."
+        touch("touchEnd")
+        page.wait_for_function("app.dragging === 0")
+        page.wait_for_timeout(100)
+    page.evaluate("window.clicks = 0")
+    page.touchscreen.tap(*middle(".ch-strip:nth-child(2) button:visible"))
+    page.wait_for_function("!app.state.tracks[1].mute")
+    assert page.evaluate("clicks") == 1, "One tap counted twice."
+    sounds_on(page)
+    page.close()
+
+
+def first_taps(browser, base):
+    """What somebody taps first gets an answer, and nothing starts, jumps or gets lost behind his back."""
+    rig, songs = server.rig, server.rig.songs
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+
+    def toast():
+        return page.evaluate("$('toast').classList.contains('show') ? $('toast').textContent : ''")
+
+    def read(name):
+        song_tab(page)
+        if page.is_visible("#songChart"):
+            page.click("#songBack")
+            page.wait_for_selector("#songForm", state="visible")
+        page.wait_for_timeout(450)  # The second tap of a double tap opens nothing.
+        page.locator("#lists .pick", has_text=name).first.click()
+        page.wait_for_selector(".map .bar")
+
+    # A sound that is on stays on, and says how to turn it off.
+    for bus in page.evaluate("app.state.buses.map(b => b.id)"):  # One sound per keyboard.
+        page.evaluate("bus => { var t = app.state.tracks.find(t => t.bus === bus); if (t) trigger({type:'selectPatch', track:t.index, expectedName:t.raw_name, exclusive:true}, t.name); }", bus)
+    page.wait_for_timeout(300)
+    page.locator('.pad[aria-pressed="true"]').first.click()
+    assert "Layer" in toast(), "A tap on a sound that is on says nothing."
+
+    # A song that never played: a bar says what comes first, and slower opens the song and adds up quick taps.
+    active = (songs.active or {}).get("title")
+    first, second, third = [s["title"] for s in songs.home()["set"]["songs"]
+                            if s["state"] in ("offline", "prepared") and s["title"] != active][:3]
+    read(first)
+    assert page.evaluate("Song.other()")
+    page.click("#bar3")
+    assert "Tap Play first" in toast(), "A bar of a song that isn't in Live says nothing."
+    page.click("#tSound")
+    bpm = page.evaluate("parseFloat($('songBpm').textContent)")
+    for _ in range(3):
+        page.click('#panel [data-act="speed"][data-value="-2"]')
+    page.wait_for_function("bpm => !Song.other() && Math.abs(app.state.tempo - bpm + 6) < .6", arg=bpm, timeout=10000)
+    assert not rig.is_playing, "Practice tempo started the song."
+    page.click('#panel [data-act="speed"][data-value="original"]')
+    page.wait_for_function("bpm => Math.abs(app.state.tempo - bpm) < .6", arg=bpm)
+    page.click("#tSound")
+
+    # A part has its own start. Its loop never shows the bar behind it, and Back to start asks first.
+    opened(page, "#tPractice", "#railWave")
+    page.locator('#sectionStrip [data-act="section"]').first.click()
+    while page.evaluate("Song.part().end - Song.part().start") > 8:
+        page.click('[data-act="nudge"][data-step="-1"]')
+    page.click("#options")
+    assert not page.is_visible("#from"), "Record settings offers a start that a chosen part doesn't use."
+    page.click("#options")
+    page.evaluate("""() => { window.past = 0; (function look() {
+        var loop = app.state.looping;
+        if (loop && Clock.playing() && bar() >= loop[1]) past++;
+        requestAnimationFrame(look); })();
+        function bar() { var at = document.querySelector('.map .bar.at'); return at ? Number(at.dataset.beat) : -1; } }""")
+    page.click("#repeat")
+    page.wait_for_function("Clock.playing() && app.state.looping")
+    turns = page.evaluate("(app.state.looping[1] - app.state.looping[0]) * 60000 / app.state.tempo * 2.5")
+    page.wait_for_timeout(turns)
+    assert not page.evaluate("past"), "At the turn of a loop the chart shows the bar behind it."
+    page.click("#options")
+    page.click("#toStart")
+    assert page.inner_text("#toStart") == "Restart?" and page.evaluate("Boolean(app.state.looping)"), "Back to start cut the song off."
+    page.click("#options")
+    page.click("#play")
+    page.wait_for_function("!Clock.playing()")
+
+    # Stop counts right after the count-in. A waiting take says so, also to who wants another tempo or part.
+    page.wait_for_timeout(450)
+    page.click("#record")
+    page.wait_for_function("takePhase() === 'recording'", timeout=15000)
+    page.click("#takeStop")
+    until(lambda: rig.performance.take != "recording")
+    page.wait_for_function("takePhase() === 'review'", timeout=10000)
+    page.wait_for_function("$('rangeText').textContent === 'Keep or redo the take first'")
+    page.click("#tSound")
+    page.click('#panel [data-act="speed"][data-value="slow"]')
+    assert "Keep or redo" in toast(), "Practice tempo is dead without a word."
+    over = page.evaluate("$('toast').getBoundingClientRect().bottom - $('takeBar').getBoundingClientRect().top")
+    assert over <= 0, "A message covers the take bar."
+    page.click("#tSound")
+    page.wait_for_function("!$('takeKeep').disabled && Date.now() - app.takeSince > 450")  # Not the second tap of a double tap.
+    page.click("#takeKeep")
+    page.wait_for_function("takePhase() === 'idle'")
+
+    # Record on a song that is only read opens it first. Another tab or Panic takes that back.
+    soon = songs._soon
+    songs._soon = lambda wait, then, *more: soon(2 if then == songs._loaded else wait, then, *more)
+    try:
+        for name, away in ((second, "#tabMix"), (third, "#panicBtn")):
+            read(name)
+            page.click("#record")
+            page.wait_for_function("$('songState').textContent.indexOf('Opening') === 0")
+            page.click(away)
+            until(lambda: (songs.active or {}).get("title") == name, 8)  # It opens, and that is all.
+            page.wait_for_timeout(700)
+            assert rig.performance.take == "idle" and not rig.is_playing, f"{away} did not take Record back."
+    finally:
+        songs._soon = soon
+    sounds_on(page)
+
+    # A title that did not arrive waits in its field, also when the player looked elsewhere meanwhile.
+    song_tab(page)
+    if page.is_visible("#songChart"):
+        page.click("#songBack")
+    page.wait_for_selector("#songForm", state="visible")
+    page.fill("#songInput", "My new title")
+    page.route("**/api/songs", lambda route: route.abort() if route.request.method == "POST" else route.continue_())
+    page.click("#songLoad")
+    page.click("#tabMix")
+    page.wait_for_function("$('toast').textContent.indexOf('Not sent') === 0", timeout=15000)
+    page.unroute_all()
+    song_tab(page)
+    if page.is_visible("#songChart"):
+        page.click("#songBack")
+    page.wait_for_function("$('songInput').value === 'My new title'")
+    page.fill("#songInput", "")
+
+    # Closing the parameters goes back to the same channel, in sight.
+    page.click("#tabMix")
+    page.evaluate("app.full = true; render()")
+    for width, height in ((390, 844), (667, 375)):
+        page.set_viewport_size({"width": width, "height": height})
+        for number in range(page.locator(".ch-btn.params").count()):
+            button = page.locator(".ch-btn.params").nth(number)
+            button.scroll_into_view_if_needed()
+            button.click()
+            page.click("#closePanel")
+            seen = page.evaluate("""() => { var b = document.activeElement, r = b.getBoundingClientRect(), box = document.querySelector('.channels').getBoundingClientRect();
+                return b.matches('.params') && r.left >= box.left - 1 && r.right <= box.right + 1; }""")
+            assert seen, f"The channel whose parameters closed is out of sight at {width}x{height}."
+    page.evaluate("app.full = false; render()")
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.close()
+
+
+def heard(browser, base):
+    """What a screen reader hears: every control has a name of its own, and news is said once."""
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+    page.click("#tabMix")
+    page.evaluate("app.full = true; render()")
+    unnamed = """box => { var seen = {}; return Array.from(document.querySelectorAll(box + ' button, ' + box + ' [role=slider]'))
+        .filter(b => b.offsetParent).map(b => b.getAttribute('aria-label') || b.textContent).filter(n => seen[n] || !(seen[n] = 1)); }"""
+    assert not page.evaluate(unnamed, ".channels"), page.evaluate(unnamed, ".channels")
+    assert page.locator('.channels [role="group"][aria-label]').count() == page.locator(".ch-strip").count()
+    fader = page.locator(".v-fader").first
+    fader.focus()
+    before = float(fader.get_attribute("aria-valuenow"))
+    page.keyboard.press("PageDown")
+    page.wait_for_function("was => Math.abs(document.activeElement.getAttribute('aria-valuenow') - was + .1) < .02", arg=before)
+    page.keyboard.press("PageUp")
+    page.evaluate("app.full = false; render()")
+    page.click("#cfgBtn")
+    page.wait_for_selector("#tHap")
+    for name in ("Vibrate on tap", "Keep screen awake"):
+        assert page.locator(f'#dialog button[aria-label="{name}"][aria-pressed]').count() == 1, name
+    assert page.locator('#thDark[aria-pressed="true"], #thLight[aria-pressed="true"]').count() == 1
+    page.keyboard.press("Escape")
+
+    page.click("#tabPerform")
+    page.evaluate("linkLost()")
+    assert "Phone offline" in page.text_content("#newsSay"), "On Stage a lost connection is silent."
+    page.wait_for_function("$('newsSay').textContent === 'Connected again.'", timeout=10000)
+    # A song that somebody waits for is announced on every tab.
+    song_tab(page)
+    if page.is_visible("#songChart"):
+        page.click("#songBack")
+    page.wait_for_selector("#songForm", state="visible")
+    page.fill("#songInput", "Quiet Harbour")
+    page.click("#songLoad")
+    page.wait_for_function("$('songInput').value === ''")
+    page.click("#tabPerform")
+    page.wait_for_function("/ (is ready|did not download)\\.$/.test($('newsSay').textContent)", timeout=30000)
+    page.close()
+
+
 def by_keyboard(browser, base):
     """Nobody who uses a keyboard is thrown back to the start of the page, and the chart is one stop."""
     page = watch(browser.new_page(viewport={"width": 390, "height": 844}))
@@ -2290,6 +2512,9 @@ def main():
         kept(browser, base)
         stays_true(browser, base)
         by_keyboard(browser, base)
+        two_fingers(browser, base)
+        first_taps(browser, base)
+        heard(browser, base)
         setlists(browser, base)
         answers(browser, base)
         assert not ERRORS, ERRORS

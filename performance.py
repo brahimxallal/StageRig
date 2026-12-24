@@ -52,7 +52,7 @@ class Performance:
         # The take survives reset(): Live going quiet or "Sync Live" must not forget it.
         self.take, self.playing = "idle", False
         self._loop, self._looped = None, False  # Song, start and end of a part that was asked to repeat, and whether Live has begun it.
-        self.take_step = 0
+        self.take_step = self._rolls = 0
         self._take_id = 0
         self._span = (0.0, -1.0, "")  # start, end and song of the take
         self._waiting = None          # A record or redo that Live has not answered with a take yet.
@@ -619,7 +619,9 @@ class Performance:
             self._opening = 0
             if self.rig.camera:
                 self._filmed = self.rig.camera.show_take(take_id), take_id
-        if message and (take_id, state) not in self._told:
+        if not message:
+            self._told.discard((take_id, state))
+        elif (take_id, state) not in self._told:
             self._told.add((take_id, state))
             self.error = message
             changed = True
@@ -790,6 +792,7 @@ class Performance:
         if film and self.can_sound:
             values += (1,)
         before = (self.take, self.playing, self._span)
+        self._forget_loop()
         self.error = ""
         self._count_end = 0.0
         self._tapped = None
@@ -815,12 +818,16 @@ class Performance:
         self._ask("/stagerig/take", action, *values)
 
     def _take_tap(self, kind, intent):
-        if "step" in intent and intent["step"] != self.take_step:
-            return  # Tapped on an old picture.
         rolling = self.take in ("countIn", "recording") or self._film_wait
+        # Tapped on an old picture. Only Stop means the same during the whole take.
+        step = intent.get("step", self.take_step)
+        if step != self.take_step and not (kind == "stopTake" and rolling and type(step) is int
+                                            and self._rolls <= step < self.take_step):
+            return
         if kind in ("recordTake", "retake"):
             if not rolling:
                 self.film_failed = ""
+                self._rolls = self.take_step + 1
                 self._begin(kind, intent)
         elif kind == "stopTake":
             if self._film_wait or self.film_failed:
@@ -874,6 +881,7 @@ class Performance:
                          (flash, int(origin == "playhead")), film)
 
     def _stop(self):
+        self._forget_loop()
         if self._has_takes and (self.take in ("countIn", "recording") or self.playing):
             self._tap_once("stop")
             return
@@ -882,7 +890,13 @@ class Performance:
             self._send("/live/song/set/record_mode", 0)
         self.recording = self.rig.is_playing = False
 
+    def _forget_loop(self):
+        """A loop that was asked for and stopped before Live began it. One that plays ends with the playback."""
+        if not self._looped:
+            self._loop = None
+
     def panic(self):
+        self._forget_loop()
         for number in (self._take_id, self._waiting and self._waiting["id"]):
             if number:
                 self._over.add(number)

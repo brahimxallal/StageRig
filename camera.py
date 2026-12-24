@@ -20,6 +20,7 @@ from contextlib import suppress
 from pathlib import Path
 
 import cover
+from library import atomic_write_json
 
 POLL = 5.0          # Seconds a question of the phone waits for news.
 SILENT = 8.0        # A phone that has said nothing for longer is out of reach.
@@ -392,9 +393,9 @@ class Camera:
         """A few words next to an unfinished video, for a start of Third Hand that knows nothing about it."""
         if not film.test:
             note = Path(str(film.part) + ".json")
-            note.write_text(json.dumps({
+            atomic_write_json(note, {
                 "key": film.key, "title": film.title, "seconds": film.seconds, "take": film.take, "rolled": film.rolled,
-                "sound": film.sound_file and film.sound_file.name, "sound_facts": film.sound_facts}), "utf-8")
+                "sound": film.sound_file and film.sound_file.name, "sound_facts": film.sound_facts})
 
     def _news(self):
         self.number += 1
@@ -554,6 +555,7 @@ class Camera:
         for folder in (self.videos, self.videos / AWAY):
             for about in folder.glob("*.json"):
                 with suppress(OSError, ValueError, TypeError, AttributeError):
+                    about.with_suffix(".mp4").stat()  # The video itself may have been deleted by hand.
                     self._shelve(int(json.loads(about.read_text("utf-8")).get("take") or 0), about)
 
     def belongs(self, key, take):
@@ -571,14 +573,17 @@ class Camera:
         with suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
             if about and (film is None or film.path and film.key not in self.covers.known):
                 facts, video = json.loads(about.read_text("utf-8")), about.with_suffix(".mp4")
+                size, seconds = video.stat().st_size, facts["seconds"]  # Somebody may have deleted the video by hand.
                 if film is None:
                     film = Film(cover.cover_key(video), video, facts.get("title", ""))
                     film.state, film.path, film.take = "done", video, take
-                    film.size, film.seconds, film.facts = video.stat().st_size, facts["seconds"], facts
+                    film.size, film.seconds, film.facts = size, seconds, facts
                     film.sound = "here" if (facts.get("sound") or {}).get("file") else ""
                     self.ended[film.key] = film
                 self.covers.add(film.key, video, facts)
         self.last = film
+        if not film:
+            self.shelf.pop(take, None)  # Nothing to watch, so the list offers Play again.
         if film:
             self.replaced.discard(film.key)
         self.changed()
@@ -709,7 +714,7 @@ class Camera:
                     facts["sound"] = dict(film.sound_facts)
                     if film.sound_file:
                         facts["sound"]["file"] = film.sound_file.name
-                film.path.with_suffix(".json").write_text(json.dumps(facts), "utf-8")
+                atomic_write_json(film.path.with_suffix(".json"), facts)
                 self._shelve(film.take, film.path.with_suffix(".json"))
             except OSError as e:
                 self.log("camera-facts", error=type(e).__name__)
@@ -897,7 +902,7 @@ class Camera:
         words = " ".join(re.sub(r'[\x00-\x1f\x7f\\/:*?"<>|]+', " ", title).split()).strip(" .")[:80] or "Take"
         name = time.strftime("%Y-%m-%d %H-%M ") + words
         path, n = self.videos / f"{name}.mp4", 2
-        while path.exists():
+        while path.exists() or (self.videos / AWAY / path.name).exists():  # Undo brings that one back.
             path, n = self.videos / f"{name} {n}.mp4", n + 1
         return path
 

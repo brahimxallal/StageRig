@@ -634,6 +634,9 @@ function render() {
   watch(body === 'clip' ? clip : null);
   show('title', title);
   show('text', text);
+  // A screen reader hears the steps, not every percent.
+  var said = text.replace(/, \d+ %\.$/, '.').replace(/ \d+ MB to go\.$/, '');
+  if (el('say').textContent !== said) el('say').textContent = said;
   show('time', time);
   show('go', go);
   show('side', body === 'ready' ? (facing === 'user' ? 'Back camera' : 'Front camera') : '');

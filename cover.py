@@ -16,6 +16,7 @@ import subprocess
 import threading
 import time
 
+from library import atomic_write_json  # Whole or not at all, so a full disk leaves the old note.
 from studio import SCRIPTS, _close, _group
 from studio_device import FLAGS, child_env
 
@@ -427,7 +428,7 @@ class Covers:
             facts = json.loads(about.read_text("utf-8"))
             facts["cover"] = {"file": cover.out.name, "sound_ms": self.shift, "check": cover.check(),
                               "plan": cover.plan(self.style)}
-            about.write_text(json.dumps(facts), "utf-8")
+            atomic_write_json(about, facts)
 
     def _clean(self, cover):
         cover.shown = None
