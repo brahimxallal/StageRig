@@ -2343,7 +2343,7 @@ function problem() {
   if (app.linkDown) return 'Phone offline. Check the Wi-Fi.';
   if (!s.connected) return 'Open Ableton Live to record.';
   if (s.storage_error) return s.storage_error;
-  if (!s.can_record) return 'Close and reopen Ableton Live once, then record. Third Hand was updated.';
+  if (!s.can_record) return 'Close and reopen Ableton Live once, then record. If this stays, open Third Hand on the PC.';
   if (s.tracks.length && !s.tracks.concat(s.mix_tracks || []).some(function(t) { return t.arm; })) return 'No sound is on. Tap one on Stage to record.';
   return camera && camera.text || '';
 }

@@ -271,6 +271,12 @@ class StudioTests(unittest.TestCase):
         self.studio.settle()
         self.assertFalse(old.exists())
 
+    def test_an_installed_beta_kept_them_next_to_the_program(self):
+        with patch.object(studio.sys, "frozen", True, create=True), \
+                patch.object(studio.sys, "executable", str(self.root / "Programs" / "ThirdHand.exe")):
+            old = studio.Studio(self.root, self.root).old[-1]
+        self.assertEqual(old, (self.root / "Programs" / "runtime" / "studio-1").resolve())
+
     def test_the_model_comes_later_and_can_be_left_out(self):
         self.studio.install(self.stop)
         self.assertFalse(self.studio.has_model())

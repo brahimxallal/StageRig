@@ -1114,7 +1114,7 @@ def in_sight(page, base):
     # A message never covers Stop, and a long one stays long enough to be read.
     rig.perform({"type": "play"})
     page.wait_for_function("Clock.playing() && !$('dock').hidden")
-    page.evaluate("notify('Close and reopen Ableton Live once, then record. Third Hand was updated.')")
+    page.evaluate("notify('Close and reopen Ableton Live once, then record. If this stays, open Third Hand on the PC.')")
     page.wait_for_timeout(2500)
     assert page.evaluate("""$('toast').classList.contains('show') &&
         $('toast').getBoundingClientRect().bottom <= $('play').getBoundingClientRect().top"""), "The message is gone, or covers Stop."
@@ -2179,6 +2179,21 @@ def pairing(page, base):
     assert "role=band" in page.locator("#code").get_attribute("src")
 
 
+def band_after_update(browser, base):
+    """A band page that stays open loads the new version by itself, like the player's page."""
+    band = watch(browser.new_page(viewport={"width": 768, "height": 1024}))
+    band.goto(base + "/band")
+    band.wait_for_function("app.page")
+    band.evaluate("window.before = true")
+    server.rig.page, was = "another", server.rig.page
+    try:
+        server.rig._schedule_broadcast(immediate=True)
+        band.wait_for_function("!window.before && app.page === 'another'", timeout=10000)
+    finally:
+        server.rig.page = was
+    band.close()
+
+
 def new_version(page, base):
     """The window on the PC tells about a newer Third Hand, quietly, and can be told to stop looking."""
     assert page.locator("#versions").is_hidden(), "The demo speaks of new versions, and it never looks."
@@ -2242,7 +2257,7 @@ def new_version(page, base):
 
 def one_error(page, base):
     """A waiting AbletonOSC update is explained once, also after Check again."""
-    message = "Close Ableton Live to finish updating AbletonOSC, then click Check again."
+    message = "Close Ableton Live to finish the update of AbletonOSC. Then open it again."
     waiting = {"ok": False, "status": "live_running", "error": message, "path": "", "live": "Live 12.4"}
 
     def health(route):
@@ -2260,6 +2275,30 @@ def one_error(page, base):
     assert page.locator("body").inner_text().count(message) == 1, "The same error is shown twice."
     assert "Open Live" not in page.locator("body").inner_text(), "Asks to open and close Live at once."
     check(page, "update-waiting", 960, 690)
+    page.unroute_all()
+
+    # Live still answers with the older script. That isn't ready, and a script somebody changed needs Repair in sight.
+    def answers(status, ok):
+        def health(route):
+            data = route.fetch().json()
+            data.update(demo=False, osc_connected=True, bridge=True, tracks=8, osc_install=dict(waiting, status=status, ok=ok))
+            route.fulfill(json=data)
+        return health
+
+    page.route("**/api/health", answers("live_running", False))
+    page.goto(base + "/connect")
+    page.wait_for_function("document.getElementById('headline').textContent === 'Close Live to finish'")
+    assert "update is waiting" in page.inner_text("#osc") and "close it" in page.inner_text("#guidance")
+    page.unroute_all()
+    page.route("**/api/health", answers("updated", True))
+    page.reload()
+    page.wait_for_function("document.getElementById('headline').textContent === 'Ready to play'")
+    assert "open it again" not in page.inner_text("#library"), "Asks for what the player has just done."
+    page.unroute_all()
+    page.route("**/api/health", answers("custom_script", True))
+    page.reload()
+    page.wait_for_function("document.getElementById('fix').offsetParent && document.getElementById('fix').textContent === 'Repair'")
+    assert "was preserved" in page.inner_text("#library"), page.inner_text("#library")
     page.unroute_all()
 
 
@@ -2502,6 +2541,7 @@ def main():
         dead_link(browser, port, server.http_srv.pairing)
         pairing(page, base)
         new_version(page, base)
+        band_after_update(browser, base)
         double_taps(page, base)
         in_sight(page, base)
         stream(browser)

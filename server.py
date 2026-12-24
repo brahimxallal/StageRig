@@ -564,6 +564,7 @@ class RigController:
     # The set as stagerig_follow.py reports it. None with an older bridge or without one: then we ask Live
     # track by track, and send changes by track number.
     picture = None
+    osc_install = {}
     songs = None  # Songs, or DemoSongs in the demo.
     page = ""
     heard = 0.0  # When the position that was last sent arrived.
@@ -1275,7 +1276,12 @@ class RigController:
                     part.tick()
             except Exception as exc:
                 obs.record_error(name, exc)  # The checks below matter more.
-        if DEMO or tick % 3:
+        if DEMO:
+            return
+        if self.osc_install.get("status") == "live_running" and not ableton_setup.live_running():
+            # At once: somebody who is asked to close and reopen Live may take only a few seconds for it.
+            self.osc_install = ensure_ableton_osc_installed()
+        if tick % 3:
             return
         self._retry_load()
         now = time.monotonic()
@@ -1324,7 +1330,8 @@ class RigController:
         if self.picture and not self.picture.complete:
             return None
         tracks = list(self.raw_tracks.values())
-        described = len(tracks) == self.num_tracks and all(
+        # Before the first answer there are no tracks at all. That says nothing about the key, which the set may hold.
+        described = tracks and len(tracks) == self.num_tracks and all(
             t["has_midi_input"] is not None
             and (len(t["routing"]) == 2 or not (t["has_midi_input"] and t["can_be_armed"])) for t in tracks)
         if not described and not DEMO:

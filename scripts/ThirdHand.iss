@@ -266,6 +266,25 @@ begin
     Log('Left portable StageRig 1 in ' + Folder);
 end;
 
+// A portable copy of version 2 stays, because somebody may want it on a stick. A first install starts with its rig and phones.
+procedure BringRig(const Folder: String);
+var
+  Version, App: String;
+begin
+  App := ExpandConstant('{app}');
+  if FileExists(App + '\rig_data.json') or not FileExists(Folder + '\rig_data.json') then Exit;
+  if not GetVersionNumbersString(Folder + '\ThirdHand.exe', Version) and
+      not GetVersionNumbersString(Folder + '\StageRig.exe', Version) then Exit;
+  if not CopyFile(Folder + '\rig_data.json', App + '\rig_data.json', True) then begin
+    SuppressibleMsgBox('Third Hand installed, but your previous rig could not be copied. ' +
+      'It is still in ' + Folder + '.', mbError, MB_OK, IDOK);
+    Exit;
+  end;
+  if FileExists(Folder + '\runtime\pairing.json') and ForceDirectories(App + '\runtime') then
+    CopyFile(Folder + '\runtime\pairing.json', App + '\runtime\pairing.json', True);
+  Log('Brought the rig of the portable copy in ' + Folder);
+end;
+
 // Last, so that the old copy is still there if anything before this fails.
 procedure RemoveOldName;
 begin
@@ -284,6 +303,9 @@ begin
     // Live is closed now. Next time it may be open before Third Hand, and then its script couldn't be replaced.
     Exec(ExpandConstant('{app}\ThirdHand.exe'), '--install-bridge', '', SW_HIDE, ewWaitUntilTerminated, Code)
   else
-    for Index := 0 to 2 do MoveOldVersion(OldFolder(Index));
+    for Index := 0 to 2 do begin
+      MoveOldVersion(OldFolder(Index));
+      BringRig(OldFolder(Index));
+    end;
   RemoveOldName;
 end;

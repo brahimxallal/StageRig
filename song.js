@@ -491,7 +491,7 @@ var Song = (function() {
   function preview(repeat) {
     if (plays() || !chart || takePhase() !== 'idle' || Date.now() - previewed < 400) return;
     previewed = Date.now();  // The second tap of a double tap comes before Live plays.
-    if (!app.state.can_rehearse) return notify('Reopen Live to use the updated song controls.');
+    if (!app.state.can_rehearse) return notify('Close and reopen Ableton Live once, then tap Play. If this stays, open Third Hand on the PC.');
     var chosen = part || {song:chart.rendition,start:drawn.lines[0],end:chart.end};
     function start() {
       if (!chart || chosen.song !== chart.rendition || !root || !root.isConnected || view !== 'chart') return;

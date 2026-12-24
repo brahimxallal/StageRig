@@ -735,7 +735,7 @@ class Both(unittest.TestCase):
         self.assertIn(one, self.song.tracks)
 
     def test_a_changed_song_from_an_older_version_stays(self):
-        for what, value, stays in (("pitch_coarse", 2, True), ("gain", .9, True), ("gain", .4, False)):
+        for what, value, stays in (("pitch_coarse", 2, True), ("gain", .9, True), ("gain", .4, True)):
             with self.subTest(what=what, value=value):
                 self.doCleanups()
                 self.setUp()
@@ -1055,8 +1055,9 @@ class Both(unittest.TestCase):
         self.assertEqual(running, [False, False])
         self.assertEqual((self.songs(), self.pc.active_id()), (["3"], "3"))
 
-    def test_a_song_from_an_older_third_hand_goes_only_at_the_values_of_live(self):
-        for volume, left in ((0.85, ["2"]), (0.5, ["1", "2"])):
+    def test_a_song_from_an_older_third_hand_stays(self):
+        """2.1.0 never took one out, and didn't write down which ones the player had put in for a list."""
+        for volume, left in ((0.85, ["1", "2"]), (0.5, ["1", "2"])):
             with self.subTest(volume=volume):
                 self.setUp()
                 self.load(1)

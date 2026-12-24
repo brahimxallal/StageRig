@@ -186,7 +186,7 @@ class Performance:
             if not self.bridge:
                 raise ValueError("Close Ableton Live and open it again, then try once more. If it stays, open Third Hand on the PC.")
             if not self.can_shift:
-                raise ValueError("Close and reopen Ableton Live once. Third Hand was updated.")
+                raise ValueError("Close and reopen Ableton Live once. If this stays, open Third Hand on the PC.")
             if self.transpose is None:
                 raise ValueError("Still reading your Live set. Try again in a moment.")
         self.error = ""
@@ -720,7 +720,7 @@ class Performance:
         if not self.can_sound or asked >= 15:
             del self._sounds[number]
             self.rig.camera.no_sound(film, "Live did not answer." if self.can_sound else
-                                     "Close and reopen Ableton Live once. Third Hand was updated.")
+                                     "Close and reopen Ableton Live once. If this stays, open Third Hand on the PC.")
             return
         self._sounds[number][1] += 1
         self._send("/stagerig/sound", number)
@@ -863,7 +863,7 @@ class Performance:
 
     def _record(self, intent, film):
         if not self.can_record:
-            raise ValueError("Close and reopen Ableton Live once, then record. Third Hand was updated.")
+            raise ValueError("Close and reopen Ableton Live once, then record. If this stays, open Third Hand on the PC.")
         if self.rig.is_playing and not self.playing:
             raise ValueError("Stop playback first.")
         if not self._armed():
@@ -946,7 +946,7 @@ class Performance:
                 if self.rig.is_playing:
                     raise ValueError("Stop playback before playing a part.")
                 if not self.demo and not getattr(getattr(self.rig, "picture", None), "can_rehearse", False):
-                    raise ValueError("Close and reopen Ableton Live once, then tap Play. Third Hand was updated.")
+                    raise ValueError("Close and reopen Ableton Live once, then tap Play. If this stays, open Third Hand on the PC.")
                 span = self._prepared()
                 plan = self._part_plan(span, intent["part"])
                 self._move_on()

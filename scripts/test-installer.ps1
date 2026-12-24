@@ -73,6 +73,20 @@ try {
             throw 'StageRig 1 on the Desktop was not migrated.'
         }
     }
+    # A first install starts with the rig and the phones of a portable copy, and leaves that copy alone.
+    New-Item -ItemType Directory -Path "$src\downloads\runtime" -Force | Out-Null
+    Copy-Item -LiteralPath $payload.FullName -Destination "$src\downloads"
+    Set-Content -Encoding ascii -LiteralPath "$src\downloads\rig_data.json" -Value '{"combos":[{"name":"portable"}]}'
+    Set-Content -Encoding ascii -LiteralPath "$src\downloads\runtime\pairing.json" -Value '{}'
+    if (Test-Path -LiteralPath "$app\rig_data.json") { Remove-Item -LiteralPath "$app\rig_data.json" }
+    Invoke-IsolatedSetup $setup $app
+    if ((Get-Content -Raw -LiteralPath "$app\rig_data.json") -notmatch 'portable' -or
+        -not (Test-Path -LiteralPath "$app\runtime\pairing.json") -or
+        -not (Test-Path -LiteralPath "$src\downloads\ThirdHand.exe") -or
+        -not (Test-Path -LiteralPath "$src\downloads\rig_data.json")) {
+        throw 'The rig of the portable copy did not come along, or the copy was changed.'
+    }
+    Remove-Item -Recurse -LiteralPath "$app\runtime"
     Set-Content -Encoding ascii -LiteralPath "$app\rig_data.json" -Value '{"songs":[{"name":"saved"}]}'
     Set-Content -Encoding ascii -LiteralPath "$src\StageRig.exe" -Value 'unrelated executable'
     $profileHash = (Get-FileHash -LiteralPath "$app\rig_data.json").Hash

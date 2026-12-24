@@ -4,7 +4,8 @@
 
 ### New
 - **Takes** under Record settings lists every take of the song. Play or watch one again, change its edit, give it a name, or
-  delete it and undo that. The videos stay with their takes.
+  delete it and undo that. The videos stay with their takes. Takes from before this version stay in your Live set, but not
+  in this list.
 - Levels in the song chart has the same channels and controls as the Mixer, with every send, the parameters of a sound
   and Live's own dB values.
 - Practice tempo in Song settings slows a song down with one tap, also a song that isn't open yet. Quick taps add up.
@@ -29,9 +30,15 @@
 - The Mixer writes long names on two lines, so sounds with similar names can be told apart.
 - A saved set of sounds with a long name takes two lines and hides nothing behind it.
 - Messages use everyday words, and say what to do.
-- Third Hand removes its own track of the song before, once the new one is on. A track you changed stays.
+- Third Hand removes its own track of the song before, once the new one is on. A track you changed stays, and so does every
+  song that an older version put into your set.
 
 ### Fixed
+- After an update, Third Hand finishes as soon as you close Live, so you can open it again at once. The window on the PC says
+  clearly when it waits for that.
+- The key you moved stays when Third Hand starts beside an open Live set.
+- Setup brings along the rig and the paired phones of a portable copy next to it, on the Desktop or in Downloads.
+- The band page loads itself again after an update.
 - Muting drums or vocals works on a PC with little free memory. It needs about 1 GB instead of 4.7 GB then and takes
   longer. What is done is kept if it stops.
 - Levels looks like the Mixer: the same colours, fader and buttons. On a sideways phone it no longer covers the chord.

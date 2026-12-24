@@ -60,6 +60,24 @@ class WiringTests(unittest.TestCase):
             self.tick += 1
             self.rig._heartbeat(self.tick)
 
+    def test_the_new_script_arrives_as_soon_as_live_is_closed(self):
+        """Somebody who is asked to close Live and open it again may take only a few seconds for that."""
+        waiting, done = {"ok": False, "status": "live_running", "path": ""}, {"ok": True, "status": "updated", "path": ""}
+        for wait in range(1, 16):  # Whatever the count of the seconds says.
+            self.rig.osc_install, self.rig.connected = waiting, True
+            self.rig.last_rx_mono = self.now
+            with patch.object(server.ableton_setup, "live_running", return_value=True) as live, \
+                    patch.object(server, "ensure_ableton_osc_installed", return_value=done) as install:
+                self.seconds(wait)
+                install.assert_not_called()
+                live.return_value = False
+                self.seconds(1)
+                install.assert_called_once()
+                self.assertEqual(self.rig.osc_install, done)
+                live.reset_mock()
+                self.seconds(3)
+                live.assert_not_called()  # Windows is asked for its programs only while something waits.
+
     def test_a_position_moves_the_clock_and_the_songs_hear_it(self):
         rig = self.rig
         rig._receive("/stagerig/position", [8.5, 96.04, 1])

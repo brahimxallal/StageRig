@@ -18,7 +18,7 @@ KEEP = 300       # names that Live takes in one request
 NOTE = 8.0       # seconds a passing sentence stays
 
 LOAD, FOLLOW = "Play", "Follow this chart"
-CLOSED = "Close and reopen Ableton Live once, then tap Play. Third Hand was updated."
+CLOSED = "Close and reopen Ableton Live once, then tap Play. If this stays, open Third Hand on the PC."
 KNOWN = {"session", "n", "plays", "free", "take", "clip", "data", "active", "songs", "work", "done"}
 
 # What the player reads when a song can't be loaded, and the text of the one button. X stands for a name from Live.
@@ -634,7 +634,7 @@ class LiveSongs:
             raise ValueError("Stop preparing songs first.")
         if code or not self._live["clip"]:
             raise ValueError({"offline": "Live isn't connected.", "none": "Third Hand isn't running inside Live.",
-                              "old": "Close and reopen Ableton Live once. Third Hand was updated."}.get(
+                              "old": "Close and reopen Ableton Live once. If this stays, open Third Hand on the PC."}.get(
                                   code, "This version of Live can't add recordings by itself."))
         ids = list(dict.fromkeys(ids))
         songs = [self.library.version(i) for i in ids]

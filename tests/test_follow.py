@@ -332,6 +332,30 @@ class FollowTests(unittest.TestCase):
             self.assertFollows(live)
             self.assertEqual(live.rig.performance.error, "")
 
+    def test_a_restart_beside_an_open_set_keeps_its_key(self):
+        """Live tells the key before Third Hand knows any track. An update restarts Third Hand in just that way."""
+        def pitch(live, key, octave):
+            effect = Device(live, f"Third Hand Pitch (key {key:+d}, octave {octave:+d})")
+            effect.class_name, effect.type, effect.can_have_chains = "MidiPitcher", 4, False
+            effect.parameters = [Parameter(live, "Device On", 1.0), Parameter(live, "Pitch", key + 12 * octave, -128, 128)]
+            return effect
+
+        band = Set(self, ["Piano"])
+        band.song.tracks.append(band.track("Bass", "Lower"))
+        for track, octave in zip(band.song.tracks, (1, 0), strict=True):
+            track.devices.insert(0, pitch(band.live, 2, octave))
+            track.arm = True
+        names = [track.devices[0].name for track in band.song.tracks]
+        for start in range(3):
+            with self.subTest(start=start):
+                band.open()
+                band.leave("/stagerig/stat*")  # The first question, which Live answers before the tracks.
+                band.run(6)
+                self.assertEqual([track.devices[0].name for track in band.song.tracks], names)
+                self.assertEqual([track.devices[0].parameters[1].value for track in band.song.tracks], [14, 2])
+                state = band.rig.get_snapshot()
+                self.assertEqual((state["transpose"], [b["octave"] for b in state["buses"]]), (2, [1, 0]))
+
     def test_an_old_bridge_is_asked_the_old_way(self):
         live = self.set("Piano")
         handlers = live.live.manager.osc_server.handlers

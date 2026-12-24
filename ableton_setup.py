@@ -19,7 +19,7 @@ _MARKER = ".stagerig-managed"
 _V1_FINGERPRINT = "966ef65e859a819539ccc46ee2ea26b3321196721e8016a1590834ee94a04f5b"
 
 
-_LIVE_OPEN = "Close Ableton Live to finish updating AbletonOSC, then click Check again."
+_LIVE_OPEN = "Close Ableton Live to finish the update of AbletonOSC. Then open it again."
 _BLOCKED = ("Windows is blocking the AbletonOSC folder. Close Ableton Live and any window showing that folder, then click "
             "Check again. If this stays, allow ThirdHand.exe in Windows Security under Controlled folder access.")
 

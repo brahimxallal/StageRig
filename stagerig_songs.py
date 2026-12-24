@@ -857,12 +857,14 @@ class Songs:
             raise Refused("room")
         return min(spare, key=lambda one: one[0])[1]
 
-    def _spares(self, order):
-        """(last use, track) of each song that may go. It must be untouched, silent and not needed soon."""
+    def _spares(self, order, older=True):
+        """(last use, track) of each song that may go. It must be untouched, silent and not needed soon.
+
+        older: also those of a version that didn't write down how it made them, or that they were put in on purpose."""
         takes = {take.get("song") for take in (self.take.takes() if self.take is not None else ())}
         keep = {*order["keep"], *order.get("preload", ()), *self.book.get("preload", ())}
         return [(note["used"], track) for track, note in self.mine
-                if note.get("made") and track.mute and note["file"] not in (self.book["on"], order["file"])
+                if note.get("made") and (older or "set" in note) and track.mute and note["file"] not in (self.book["on"], order["file"])
                 and note["file"] not in takes and note["file"][9:21] not in keep and self._untouched(track, note)]
 
     def _untouched(self, track, note):
@@ -895,7 +897,7 @@ class Songs:
             return
         try:
             self._read_notes()
-            for _, track in self._spares(order):
+            for _, track in self._spares(order, older=False):
                 self._delete(track, keep_known=True)
         except Exception:
             log.warning("Third Hand couldn't remove a song that nobody needs", exc_info=True)

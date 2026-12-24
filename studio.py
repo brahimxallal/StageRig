@@ -296,6 +296,8 @@ class Studio:
         self.old = [self.base / "studio-1"]  # The add-on of beta 3. Only its models can be used again.
         if os.getenv("APPDATA"):
             self.old.append(Path(os.environ["APPDATA"]) / "StageRig" / "runtime" / "studio-1")
+        if getattr(sys, "frozen", False):  # An installed beta of 2.0 kept it next to the program.
+            self.old.append(Path(sys.executable).resolve().parent / "runtime" / "studio-1")
         self.installing = self.outdated = self.older = self.unsettled = False
         self._state, self._size = "off" if WINDOWS else "none", 0
         self.worker = Worker(self)
