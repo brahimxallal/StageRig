@@ -14,6 +14,7 @@ on:
       - scripts/song_audio.py
       - tests/studio_check.py
       - tests/song_check.py
+      - tests/model_check.py
       - .github/workflows/studio.yml
 
 permissions:
