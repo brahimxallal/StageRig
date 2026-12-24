@@ -7,6 +7,7 @@ starts a thread or writes a file.
 
 import datetime
 import errno
+import hashlib
 import ipaddress
 import json
 import math
@@ -30,6 +31,7 @@ FPS = 30
 # Bytes that must be free on the disk before filming. Five minutes in 4K are 1 GB, the copy to watch at once is as big,
 # and the finished video and Live's sound come on top.
 ROOM = 4 * 1000 ** 3
+AWAY = "Deleted takes"  # A folder next to the videos. Undo gets them back from there, and only the player empties it.
 FILM_LIMIT = 16 * 1000 ** 3  # More than an hour in 4K. A camera that somebody forgot must not fill the disk.
 DAYS = 820          # Apple refuses certificates that are valid for more than 825 days.
 
@@ -216,6 +218,9 @@ class Film:
     def __init__(self, key, part, title="", test=False, instead=None):
         self.key, self.part, self.title, self.test = key, Path(part), title or "", test
         self.instead = instead        # The film of the take that this one replaces.
+        self.before = None            # What was the last film until this one was made.
+        self.take = 0                 # The number of its take in Live.
+        self.rolled = time.time()
         self.lock = threading.Lock()  # For the file, so that writing never holds up the rest.
         self.state = "asked"          # asked, filming, sending, then done, short or gone
         self.adopted = False          # From before a restart of Third Hand.
@@ -279,6 +284,7 @@ class Camera:
         self.told = {}         # What the phone said last.
         self.roll_key = None   # The film the phone should be making now.
         self.films = {}        # Films that are not complete yet, oldest first.
+        self.shelf = {}        # The note next to the video of each take, by the number of the take.
         self.ended = {}        # The last films that are complete, by their keys.
         self.last = None       # The last film of a take, for its result.
         self.test = None
@@ -312,6 +318,7 @@ class Camera:
         make_certificate(certificate, addresses)
         self._find_place()
         self._adopt()
+        self._read_shelf()
         self.covers.tidy()
         self.covers.catch_up(self.videos)
         self.on = True
@@ -371,6 +378,8 @@ class Camera:
                 about = json.loads(note.read_text("utf-8"))
                 film = Film(str(about["key"]), part, str(about["title"]))
                 film.size = part.stat().st_size if part.exists() else 0
+                film.take = int(_number(about.get("take"), 0, 1 << 31))
+                film.rolled = _number(about.get("rolled"), 0, 1e11, film.rolled)
                 film.state, film.adopted = "sending", True
                 film.seconds = _number(about.get("seconds"), 0, 86400)
                 sound = part.with_name(Path(str(about.get("sound") or "none")).name)
@@ -385,7 +394,7 @@ class Camera:
         if not film.test:
             note = Path(str(film.part) + ".json")
             note.write_text(json.dumps({
-                "key": film.key, "title": film.title, "seconds": film.seconds,
+                "key": film.key, "title": film.title, "seconds": film.seconds, "take": film.take, "rolled": film.rolled,
                 "sound": film.sound_file and film.sound_file.name, "sound_facts": film.sound_facts}), "utf-8")
 
     def _news(self):
@@ -441,7 +450,7 @@ class Camera:
         if now - self._disk[0] > 30:
             text = ""
             with suppress(OSError):
-                taken = sum(f.stat().st_size for f in self.videos.iterdir() if f.is_file())
+                taken = sum(f.stat().st_size for f in self.videos.rglob("*") if f.is_file())
                 free = shutil.disk_usage(self.videos).free
                 text = f"{_size_text(free)} are free there."
                 if taken:
@@ -462,7 +471,9 @@ class Camera:
                     old.unlink(missing_ok=True)
                 self.test = film
             else:
-                self.last = film
+                film.before, self.last = self.last, film
+                if film.before:
+                    film.before.before = None
             self.films[key] = film
             self.roll_key = key
             self._news()
@@ -492,7 +503,7 @@ class Camera:
             film.state = "gone"
             self.films.pop(film.key, None)
             if self.last is film:
-                self.last = None
+                self.last = film.before  # A Redo that was cancelled leaves the video of the take before.
             for path in (film.part, Path(str(film.part) + ".json"), film.sound_file or film.part):
                 try:
                     path.unlink()
@@ -526,6 +537,77 @@ class Camera:
         """Make the last video again in another style. The next takes get the same one."""
         self.covers.choose(self.last and self.last.key, style, mix)
         self._save()
+
+    # --- The videos of older takes ---
+
+    def _shelve(self, take, about):
+        if take:
+            self.shelf[take] = about
+
+    def _read_shelf(self):
+        """Which video belongs to which take. The file next to each video says it."""
+        self.shelf = {}
+        for folder in (self.videos, self.videos / AWAY):
+            for about in folder.glob("*.json"):
+                with suppress(OSError, ValueError, TypeError, AttributeError):
+                    self._shelve(int(json.loads(about.read_text("utf-8")).get("take") or 0), about)
+
+    def belongs(self, key, take):
+        film = self._film(key)
+        if film:
+            film.take = take
+
+    def has_video(self, take):
+        return take in self.shelf or any(f.take == take and f.state != "asked" for f in list(self.films.values()))
+
+    def show_take(self, take):
+        """An older take is open again, so its video is the one to watch and to edit. Returns its film."""
+        film = next((f for f in [*self.films.values(), *self.ended.values()] if f.take == take and not f.test), None)
+        about = self.shelf.get(take)
+        with suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
+            if about and (film is None or film.path and film.key not in self.covers.known):
+                facts, video = json.loads(about.read_text("utf-8")), about.with_suffix(".mp4")
+                if film is None:
+                    film = Film(hashlib.sha256(about.stem.encode("utf-8")).hexdigest()[:16], video, facts.get("title", ""))
+                    film.state, film.path, film.take = "done", video, take
+                    film.size, film.seconds, film.facts = video.stat().st_size, facts["seconds"], facts
+                    film.sound = "here" if (facts.get("sound") or {}).get("file") else ""
+                    self.ended[film.key] = film
+                self.covers.add(film.key, video, facts)
+        self.last = film
+        if film:
+            self.replaced.discard(film.key)
+        self.changed()
+        return film and film.key
+
+    def put_away(self, take, away):
+        """Move the files of a deleted take into a folder of their own, or back. True once that is done."""
+        about = self.shelf.get(take)
+        if any(f.take == take for f in [*self.films.values(), *(f for f in list(self.ended.values()) if f.sound == "wait")]):
+            return False  # Still on its way.
+        if about is None or (about.parent.name == AWAY) == away:
+            return True
+        keys = [key for key, made in list(self.covers.known.items()) if made.video.with_suffix(".json") == about]
+        if away and any(not self.covers.forget(key) for key in keys):
+            return False
+        target = self.videos / AWAY if away else self.videos
+        try:
+            target.mkdir(exist_ok=True)
+            names = [about.with_suffix(".mp4"), about.with_name(about.stem + " cover.mp4"),
+                     *(about.with_suffix(end) for end in cover.SOUNDS), about]
+            for file in names:  # The note goes last, so a move that was held up goes on where it stopped.
+                if file.exists():
+                    file.replace(target / file.name)
+        except OSError as e:
+            self.log("camera-away", error=type(e).__name__)
+            return False  # Windows doesn't move a video that a phone is still watching.
+        self.shelf[take] = target / about.name
+        for key in [f.key for f in list(self.ended.values()) if f.take == take]:
+            del self.ended[key]
+        if self.last and self.last.take == take:
+            self.last = None
+        self.changed()
+        return True
 
     # --- The finished videos, for the phone they are posted from ---
 
@@ -612,7 +694,7 @@ class Camera:
         with film.lock:
             if film.state not in ("done", "short") or film.test or not film.path or film.path.suffix != ".mp4":
                 return
-            facts = dict(film.facts, seconds=film.seconds, whole=not film.why)
+            facts = dict(film.facts, seconds=film.seconds, whole=not film.why, take=film.take, rolled=film.rolled)
             try:
                 if film.sound_file and film.sound_file.stem != film.path.stem:
                     film.sound_file = film.sound_file.replace(film.path.with_suffix(film.sound_file.suffix))
@@ -621,10 +703,12 @@ class Camera:
                     if film.sound_file:
                         facts["sound"]["file"] = film.sound_file.name
                 film.path.with_suffix(".json").write_text(json.dumps(facts), "utf-8")
+                self._shelve(film.take, film.path.with_suffix(".json"))
             except OSError as e:
                 self.log("camera-facts", error=type(e).__name__)
         if film.sound == "here":
-            self.covers.add(film.key, film.path, facts)
+            # One that arrives late must not push aside the video of a newer take.
+            self.covers.add(film.key, film.path, facts, first=self.last is None or film is self.last)
 
     # --- What the phone says ---
 
@@ -820,7 +904,7 @@ class Camera:
         less = self._quality()[1] if self.expected() else ""
         return {"ready": self.expected() and not trouble, "text": trouble or less and "Camera ready. " + less,
                 "film": self._film_text(self.last) if self.last else "",
-                "state": self.last.state if self.last else "",
+                "state": self.last.state if self.last else "", "take": self.last.take if self.last else 0,
                 "cover": self.covers.view(self.last.key) if self.last else None}
 
     def _film_text(self, film):

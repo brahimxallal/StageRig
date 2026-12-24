@@ -3,6 +3,7 @@
 It takes the same messages and answers with the same reports, so the demo phones behave like real ones.
 """
 
+import json
 import threading
 import time
 
@@ -18,6 +19,7 @@ class DemoTake:
         self.before = None     # What Cancel goes back to.
         self.after = 0.0       # When recording begins.
         self.rehearsal = None
+        self.takes = []        # The list of takes, oldest first
         self._last = 0.0
         self._timer = None
 
@@ -28,6 +30,8 @@ class DemoTake:
     def send(self, address, *args):
         if address == "/stagerig/take":
             self._take(*args)
+        elif address == "/stagerig/t*kes":
+            self._list()
         elif address == "/stagerig/locate":
             self._leave()
             self.performance.song_time = args[1]
@@ -62,6 +66,39 @@ class DemoTake:
         self.rig.is_playing = playing
         self._last = time.monotonic()
         self._arm()
+
+    def _list(self):
+        self.performance.receive("/stagerig/takes", [1, json.dumps(
+            {"key": 0, "part": 1, "parts": 1, "takes": self.takes[::-1]})])
+
+    def _add(self):
+        """A finished recording. The take that it redoes is still in the list, but not heard."""
+        span = self.performance._prepared()
+        song = span["song"] if span else ""
+        for take in self.takes:
+            if take["song"] == song and take["start"] == self.start:
+                take["on"] = False
+        nr = 1 + sum(take["song"] == song for take in self.takes)
+        self.takes.append({"id": self.id, "name": "Take %d" % nr, "at": int(time.time()), "song": song,
+                           "start": self.start, "end": self.stopped_at, "on": True, "gone": False})
+        self._list()
+
+    def _change(self, action, number, name=""):
+        take = next(take for take in self.takes if take["id"] == number)
+        if action == "open":
+            for other in self.takes:
+                if other["song"] == take["song"] and other["start"] == take["start"]:
+                    other["on"] = other is take
+            self._run(False)
+            self.id, self.start, self.stopped_at = number, take["start"], take["end"]
+            self._play_back()
+        elif action == "rename":
+            take["name"] = name
+        else:
+            take["gone"] = action == "delete"
+            if take["gone"] and number == self.id:
+                self._leave()
+        self._list()
 
     def _play_back(self):
         self.performance.song_time = self.start
@@ -98,6 +135,7 @@ class DemoTake:
             self._to("idle" if state == "idle" else "review")
         elif action == "stop" and self.state == "recording":
             self.stopped_at = self.performance.song_time
+            self._add()
             self._play_back()
         elif action == "stop" and self.state == "playing":
             self._run(False)
@@ -108,6 +146,8 @@ class DemoTake:
             self._to("idle")
         elif action == "replay" and self.state == "review":
             self._play_back()
+        elif action in ("open", "rename", "delete", "undelete"):
+            self._change(action, *values)
 
     def step(self):
         """Move the playhead and go on to the next state when it is time."""
@@ -131,6 +171,7 @@ class DemoTake:
         stops = [beat for beat in (self.end, self.limit) if beat >= 0]
         if self.state == "recording" and stops and self.performance.song_time >= min(stops):
             self.stopped_at = self.performance.song_time = min(stops)
+            self._add()
             self._play_back()
         elif self.state == "playing" and self.performance.song_time >= self.stopped_at:
             self.performance.song_time = self.stopped_at

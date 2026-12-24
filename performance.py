@@ -31,6 +31,7 @@ def _prepare_click():
             raise ValueError("Move the existing StageRig-sync-48k.wav before using the guide.")
 
 
+_BOOK_TAPS = {"openTake": "open", "renameTake": "rename", "deleteTake": "delete", "undoTake": "undelete"}
 _TAKE_TAPS = ("recordTake", "retake", "stopTake", "keepTake", "replayTake")
 FILM_WAIT = 5  # Seconds the camera phone has for its first picture.
 FADE = 1.0     # Seconds that a take of only a part goes on after its last bar. The video fades out there.
@@ -63,9 +64,14 @@ class Performance:
         self._film = None             # The film of the running take: [film, take id, take has begun]
         self._filmed = None, None     # The last film that was kept, and its take.
         self._sounds = {}             # Takes whose sound we still ask Live for: id: [film, times asked]
+        self.book = None              # The takes that Live's set remembers, newest first. None: not told yet.
+        self._deleted = 0             # The take that was deleted last. Only that one can come back from the phone.
+        self._opening = 0             # An older take that Live was asked to open.
+        self._away = {}               # Videos that have to follow their takes: number: deleted or not
         self.film_failed = ""         # Why the camera didn't start. The player decides how to go on.
         self.reset()
         if demo:
+            self.book = []
             self.root, self.scale = 2, "Minor"
             self.transpose = 0
             self.can_shift = True
@@ -90,7 +96,8 @@ class Performance:
         self.numerator = self.denominator = 4
         self.locators = []
         self.set_clips([])
-        self._clip_parts = (0, {})
+        self._clip_parts = self._book_parts = (0, {})
+        self.book = None
         self.song_time = 0.0
         self.recording = False
         self.metronome = False
@@ -277,6 +284,7 @@ class Performance:
             "take": "countIn" if self._film_wait else self.take,
             "film_failed": self.film_failed,
             "take_step": self.take_step,
+            "takes": self._takes_view(),
             "take_info": None if self.take == "idle" else
             {"playing": self.playing, "song": song, "start": start, "end": None if end < 0 else end},
             "plan": plan and {"song": plan["name"], "start": plan["start"],
@@ -295,8 +303,9 @@ class Performance:
     # --- Messages from Live ---
 
     def sync(self):
-        self._clip_parts = (0, {})  # A restarted Live counts its readings from the start again.
+        self._clip_parts = self._book_parts = (0, {})  # A restarted Live counts its readings from the start again.
         self._send("/stagerig/stat*")
+        self._send("/stagerig/t*kes")  # Not "takes": an older bridge would answer that with an error.
         self._send("/stagerig/clips")
         self._send("/stagerig/return*")
         self._send("/stagerig/soun*")
@@ -318,10 +327,13 @@ class Performance:
         if self._film_wait and now >= self._film_wait[3]:
             self._no_film("The camera did not start.")
             changed = True
+        self._move_videos()
         if self.demo:
             return changed
 
         send = self._send
+        if self.book is None and self._has_takes and self._query_tick % 3 == 0:
+            send("/stagerig/t*kes")
         send("/live/song/get/current_song_time")
         send("/live/song/get/record_mode")
         send("/live/song/get/is_playing")
@@ -409,6 +421,8 @@ class Performance:
             return self._read_take(args)
         if address == "/stagerig/clips":
             return self._read_clips(args)
+        if address == "/stagerig/takes":
+            return self._read_book(args)
         if address == "/stagerig/sound":
             return self._read_sound(args)
         if address == "/stagerig/set":
@@ -485,6 +499,69 @@ class Performance:
         self.set_clips(rows)
         return True
 
+    def _read_book(self, args):
+        if args[0] != 1:
+            return False
+        data = json.loads(args[1])
+        key, got = self._book_parts
+        if data["key"] < key:
+            return False
+        got = dict(got) if data["key"] == key else {}
+        got[data["part"]] = [
+            {"id": int(t["id"]), "name": str(t["name"])[:60], "at": int(t["at"]), "song": str(t["song"]), "gone": bool(t["gone"]),
+             "start": float(t["start"]), "end": float(t["end"]), "on": bool(t["on"])} for t in data["takes"]]
+        self._book_parts = data["key"], got
+        if len(got) < data["parts"]:
+            return False
+        book = [take for part in sorted(got) for take in got[part]]
+        before, self.book = self.book, book
+        was = {take["id"]: take["gone"] for take in before or ()}
+        for take in book:
+            if was.get(take["id"], False) != take["gone"]:
+                self._away[take["id"]] = take["gone"]
+        self._move_videos()
+        return book != before
+
+    def _move_videos(self):
+        camera = self.rig.camera
+        for number, gone in list(self._away.items()) if camera else ():
+            if camera.put_away(number, gone):
+                del self._away[number]
+
+    def _takes_view(self):
+        """The takes of the song that is on, newest first. A take that was just deleted stays for Undo."""
+        if self.book is None:
+            return None
+        span, camera = self._prepared(), self.rig.camera
+        song = span["song"] if span else ""
+        return [{**{key: take[key] for key in ("id", "name", "at", "start", "end", "on", "gone")},
+                 "open": take["id"] == self._take_id and self.take == "review",
+                 "video": bool(camera and camera.has_video(take["id"]))}
+                for take in self.book if take["song"] == song and (not take["gone"] or take["id"] == self._deleted)]
+
+    def _book_tap(self, kind, intent):
+        number = intent.get("id")
+        take = next((t for t in self.book or () if t["id"] == number), None)
+        if take is None or type(number) is not int:
+            raise ValueError("This take isn't in the list any more.")
+        if self._busy():
+            raise ValueError("Finish the take first.")
+        more = ()
+        if kind == "openTake":
+            if self.rig.is_playing and not self.playing:
+                raise ValueError("Stop playback first.")
+            self._move_on()
+            self._opening = number
+            self._over.discard(number)
+        elif kind == "renameTake":
+            name = intent.get("name")
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError("Type a name for the take.")
+            more = (name.strip()[:60],)
+        elif kind == "deleteTake":
+            self._deleted = number
+        self._tap_once(_BOOK_TAPS[kind], number, *more)
+
     def _read_take(self, args):
         """The bridge says where the take stands. Its word counts, unless it is older than what we know."""
         ok, take_id, state, start, end, wait, message = args[:7]
@@ -509,7 +586,8 @@ class Performance:
         elif take_id:
             now = "playing" if self.playing else self.take
             late = take_id == self._take_id and _TAKE_RANK[state] < _TAKE_RANK[now]
-            if state != "idle" and (late or take_id in self._over):
+            opened = take_id == self._opening and state == "playing"  # It was over, and now it is open again.
+            if state != "idle" and not opened and (late or take_id in self._over):
                 return changed
 
         previous = (self.take, self.playing, self._take_id, self._span)
@@ -521,8 +599,8 @@ class Performance:
         self._span = (start, end, song)
         if state == "idle":
             self._over.update(i for i in (take_id, self._take_id) if i)
-        elif self.take == "countIn" and self._take_id and take_id != self._take_id and not waiting:
-            self._over.add(self._take_id)  # A cancelled Redo went back to the take before.
+        elif self.take in ("countIn", "recording") and self._take_id and take_id != self._take_id and not waiting:
+            self._over.add(self._take_id)  # A cancelled or empty Redo went back to the take before.
         if state == "countIn":
             until = time.monotonic() + wait
             again = previous[0] == "countIn" and previous[2] == take_id and self._count_end
@@ -531,6 +609,10 @@ class Performance:
         if entered and self._choices.get(take_id, (False,))[0]:
             self.clap_id += 1
         self._set_take("review" if state == "playing" else state, state == "playing", take_id)
+        if self._opening and take_id == self._opening and state in ("playing", "review"):
+            self._opening = 0
+            if self.rig.camera:
+                self._filmed = self.rig.camera.show_take(take_id), take_id
         if message and (take_id, state) not in self._told:
             self._told.add((take_id, state))
             self.error = message
@@ -548,6 +630,7 @@ class Performance:
             if take not in ("countIn", "recording"):
                 film, number, begun = self._film
                 self._film = None
+                begun = begun and (take == "idle" or take_id == number)  # An empty Redo fell back to the take before.
                 self.rig.camera.cut(film, begun)  # A take that was cancelled while counting in leaves no video.
                 if begun:
                     self._filmed = film, number
@@ -594,7 +677,7 @@ class Performance:
             return True
         song = self._span[2] if kind == "retake" else self._plan("start")["name"]
         film, number = self._filmed
-        again = {"instead": film} if kind == "retake" and number == self._take_id else {}
+        again = {"instead": film} if film and kind == "retake" and number == self._take_id else {}
         self._film_wait = (kind, intent, camera.roll(song, **again), time.monotonic() + FILM_WAIT)
         self.take_step += 1
         return True
@@ -709,6 +792,9 @@ class Performance:
         self._choices[self._request + 1] = choices
         self.take, self.playing, self._span = "countIn", False, span
         self.take_step += 1
+        self._opening = 0
+        if film:
+            self.rig.camera.belongs(film, self._request + 1)
         self._ask("/stagerig/take", action, *values)
 
     def _tap_once(self, action, *values):
@@ -855,6 +941,8 @@ class Performance:
             self._play_id = self._ask("/stagerig/play", beat)
         elif kind == "stop":
             self._stop()
+        elif kind in _BOOK_TAPS:
+            self._book_tap(kind, intent)
         elif kind in _TAKE_TAPS:
             self._take_tap(kind, intent)
         elif kind in ("transpose", "octave"):

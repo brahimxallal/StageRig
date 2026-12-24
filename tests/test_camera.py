@@ -322,11 +322,104 @@ class FinishedTests(Phone):
         self.assertEqual(self.offered(), [again])
 
 
+class ShelfTests(Phone):
+    """The videos of older takes: open again, deleted, and back."""
+
+    def take(self, number, sound=True, arrive=True, **more):
+        key = self.film(**more)
+        self.camera.belongs(key, number)
+        self.camera.wants_sound(key)
+        self.camera.cut(key)
+        if arrive:
+            self.arrive(key, sound)
+        return key
+
+    def arrive(self, key, sound=True):
+        self.camera.piece(key, 0, b"film", 3.5)
+        film = self.camera.films[key]
+        if sound:
+            film.sound_file = film.part.with_suffix(".wav")
+            film.sound_file.write_bytes(b"wave")
+            film.sound, film.sound_facts = "here", {"began": 900.0, "rate": 1.0, "unsure": .001}
+        self.finish(key, 4)
+
+    def make(self, key):
+        """What the maker does, without FFmpeg."""
+        made = self.camera.covers.known[key]
+        made.out.write_bytes(b"cover")
+        with self.camera.covers.cond:
+            self.camera.covers.line = [c for c in self.camera.covers.line if c is not made]
+            made.state = "ready"
+            self.camera.covers.done[key] = made
+        self.camera.covers._keep(made)
+
+    def test_a_late_upload_does_not_push_aside_the_newer_take(self):
+        old = self.take(7, arrive=False)
+        self.now += 60
+        new = self.take(8)
+        self.make(new)
+        self.now += 60
+        self.arrive(old)
+        self.assertEqual((self.camera.last.key, self.camera.view()["take"]), (new, 8))
+        self.assertEqual(self.camera.view()["cover"]["state"], "ready")
+        self.assertIsNotNone(self.camera.covers.file(new, "video"))
+        self.make(old)
+        self.assertEqual([v["key"] for v in self.camera.finished()["videos"]], [new, old])
+
+    def test_a_cancelled_redo_leaves_the_video_of_the_take_before(self):
+        first = self.take(7)
+        again = self.film(instead=first)
+        self.camera.cut(again, False)
+        self.assertEqual(self.camera.last.key, first)
+
+    def test_an_older_take_opens_with_its_video_even_after_a_restart(self):
+        first, second = self.take(7), self.take(8)
+        self.make(first)
+        for restart in (False, True):
+            with self.subTest(restart=restart):
+                if restart:
+                    self.camera = self.start()
+                self.assertTrue(self.camera.has_video(7))
+                key = self.camera.show_take(7)
+                self.assertEqual((self.camera.view()["take"], self.camera.view()["cover"]["key"]), (7, key))
+                self.assertEqual(self.camera.view()["cover"]["state"], "ready")
+                self.assertEqual(self.camera.covers.file(key, "video").read_bytes(), b"cover")
+                self.assertIsNone(self.camera.show_take(99))  # Not filmed, so no other video is shown for it.
+                self.assertIsNone(self.camera.last)
+        self.assertNotEqual(first, second)
+
+    def test_a_deleted_take_takes_its_files_along_and_undo_brings_them_back(self):
+        self.make(self.take(7))
+        kept = self.take(8)
+        files = self.videos()
+        self.assertTrue(self.camera.put_away(7, True))
+        away = self.folder / "videos" / "Deleted takes"
+        self.assertEqual(len(list(away.iterdir())), 4)
+        self.assertEqual(self.camera.last.key, kept)
+        self.camera = self.start()  # Undo works after a restart too.
+        self.assertTrue(self.camera.put_away(7, True))
+        self.assertTrue(self.camera.put_away(7, False))
+        away.rmdir()
+        self.assertEqual(self.videos(), files)
+
+    def test_files_that_are_in_use_are_moved_later(self):
+        key = self.take(7, arrive=False)
+        self.assertFalse(self.camera.put_away(7, True))
+        self.arrive(key)
+        self.camera.covers.now = self.camera.covers.known[key]
+        self.assertFalse(self.camera.put_away(7, True))
+        self.camera.covers.now = None
+        with patch.object(Path, "replace", side_effect=PermissionError):
+            self.assertFalse(self.camera.put_away(7, True))
+        self.assertTrue(self.camera.put_away(7, True))
+        self.assertFalse(self.camera.has_video(7) and self.camera.shelf[7].parent.name != camera.AWAY)
+
+
 class TroubleTests(Phone):
     def test_nothing_is_said_about_a_camera_nobody_uses(self):
         self.assertIsNone(self.camera.view())
         self.say(hello=True)
-        self.assertEqual(self.camera.view(), {"ready": True, "text": "", "film": "", "state": "", "cover": None})
+        self.assertEqual(self.camera.view(), {"ready": True, "text": "", "film": "", "state": "", "take": 0, "cover": None})
         self.say(state="left")
         self.assertIsNone(self.camera.view())
         self.assertFalse(self.camera.expected())
@@ -542,6 +635,42 @@ class TakeWithCamera(Take):
         self.p.film_started("film1")
         self.assertEqual((self.sent, self.p.error), ([], "Stop playback first."))
         self.camera.cut.assert_called_once_with("film1", False)
+
+    def test_an_empty_redo_leaves_no_video_and_goes_back_to_the_first(self):
+        self.tap("recordTake", film=True)
+        self.p.film_started("film1")
+        first = self.number()
+        for state in ("recording", "playing", "review"):
+            self.stat(state, first)
+        self.tap("retake", film=True)
+        self.p.film_started("film2")
+        again = self.number()
+        self.camera.belongs.assert_called_with("film2", again)
+        self.stat("recording", again)
+        self.stat("review", first, message="Nothing was recorded. The take before is back.")
+        self.camera.cut.assert_called_with("film2", False)
+        self.assertEqual((self.p.take, self.p._take_id), ("review", first))
+        self.stat("recording", again)  # A late report.
+        self.assertEqual(self.p.take, "review")
+        self.camera.roll.side_effect = ["film3"]
+        self.tap("retake", film=True)
+        self.camera.roll.assert_called_with("Blue Moon", instead="film1")
+
+    def test_an_open_take_brings_its_video_and_redo_replaces_that_one(self):
+        self.camera.show_take.return_value = "old"
+        self.camera.put_away.return_value = False
+        self.review()
+        self.p.receive("/stagerig/takes", [1, json.dumps({"key": 1, "part": 1, "parts": 1, "takes": [
+            dict(id=5, name="Take 1", at=1, song="", start=0, end=8, on=False, gone=False)]})])
+        self.tap("openTake", id=5)
+        self.assertEqual(self.asked(), ("open", 5))
+        self.camera.show_take.assert_not_called()
+        for state in ("playing", "review"):
+            self.stat(state, 5)
+        self.camera.show_take.assert_called_once_with(5)
+        self.assertTrue(self.p.snapshot()["takes"][0]["open"])
+        self.tap("retake", film=True)
+        self.camera.roll.assert_called_with("Blue Moon", instead="old")
 
     def test_panic_keeps_what_was_filmed(self):
         self.tap("recordTake", film=True)

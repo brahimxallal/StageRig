@@ -153,6 +153,61 @@ class Take(Clock):
         return number
 
 
+class BookTests(Take):
+    """The list of takes on the phone."""
+
+    def book(self, *takes, key=1, part=1, parts=1):
+        rows = [dict(dict(name="Take", at=1, song="", start=0, end=8, on=True, gone=False), **t) for t in takes]
+        return self.p.receive("/stagerig/takes", [1, json.dumps(dict(key=key, part=part, parts=parts, takes=rows))])
+
+    def shown(self):
+        return [(t["id"], t["gone"]) for t in self.p.snapshot()["takes"]]
+
+    def test_only_the_takes_of_the_song_that_is_on_are_listed(self):
+        self.assertIsNone(self.p.snapshot()["takes"])
+        self.assertFalse(self.book(dict(id=3), parts=2))
+        self.assertIsNone(self.p.book)
+        self.assertTrue(self.book(dict(id=2, song="f.wav"), dict(id=1, gone=True), part=2, parts=2))
+        self.assertEqual(self.shown(), [(3, False)])
+        self.assertFalse(self.book(dict(id=9), key=0))  # Late.
+
+    def test_a_deleted_take_stays_for_undo_until_another_goes(self):
+        self.book(dict(id=2), dict(id=1))
+        self.tap("deleteTake", id=1)
+        self.assertEqual(self.asked(), ("delete", 1))
+        self.book(dict(id=2), dict(id=1, gone=True), key=2)
+        self.assertEqual(self.shown(), [(2, False), (1, True)])
+        self.now += 5
+        self.tap("undoTake", id=1)
+        self.assertEqual(self.asked(), ("undelete", 1))
+        self.now += 5
+        self.tap("deleteTake", id=2)
+        self.assertEqual(self.shown(), [(2, False)])
+
+    def test_what_cannot_be_done_is_refused_in_words(self):
+        self.book(dict(id=2))
+        for kind, more, text in (("openTake", {"id": 9}, "isn't in the list"), ("renameTake", {"id": 2, "name": " "}, "Type a name"),
+                                 ("renameTake", {"id": 2}, "Type a name")):
+            with self.subTest(kind=kind), self.assertRaisesRegex(ValueError, text):
+                self.p.perform({"type": kind, **more})
+        self.record()
+        with self.assertRaisesRegex(ValueError, "Finish the take first"):
+            self.p.perform({"type": "deleteTake", "id": 2})
+        self.p.panic()
+        self.rig.is_playing = True
+        with self.assertRaisesRegex(ValueError, "Stop playback first"):
+            self.p.perform({"type": "openTake", "id": 2})
+
+    def test_a_take_that_was_moved_on_from_can_be_opened_again(self):
+        number = self.review()
+        self.tap("keepTake")
+        self.stat("idle", number)
+        self.book(dict(id=number))
+        self.tap("openTake", id=number)
+        self.stat("playing", number)
+        self.assertEqual((self.p.take, self.p.playing), ("review", True))
+
+
 class PartTests(Take):
     """Only a part of a prepared song, picked on its chart."""
 
@@ -514,6 +569,30 @@ class DemoTests(Clock):
         self.tap("stopTake")
         self.tap("keepTake")
         self.assertEqual((self.p.take, self.p.song_time), ("idle", 0.0))
+
+    def test_the_list_of_takes_without_live(self):
+        self.assertEqual(self.p.snapshot()["takes"], [])
+        for kind in ("recordTake", "retake"):
+            self.tap(kind, bars=0)
+            self.wait(0)
+            self.wait(5)
+            self.tap("stopTake")
+            self.tap("stopTake")
+            self.now += 5
+        takes = self.p.snapshot()["takes"]
+        self.assertEqual([(t["name"], t["on"], t["open"]) for t in takes], [("Take 2", True, True), ("Take 1", False, False)])
+        self.tap("openTake", id=takes[1]["id"])
+        self.assertTrue(self.p.playing)
+        self.tap("stopTake")
+        self.assertEqual([t["on"] for t in self.p.snapshot()["takes"]], [False, True])
+        self.now += 5
+        self.tap("renameTake", id=takes[1]["id"], name="Best")
+        self.now += 5
+        self.tap("deleteTake", id=takes[1]["id"])
+        self.assertEqual((self.p.take, self.p.snapshot()["takes"][1]["gone"]), ("idle", True))
+        self.now += 5
+        self.tap("undoTake", id=takes[1]["id"])
+        self.assertEqual([(t["name"], t["gone"]) for t in self.p.snapshot()["takes"]], [("Take 2", False), ("Best", False)])
 
     def test_cancel_goes_back_and_play_and_stop_work(self):
         self.tap("jumpLocator", index=2)

@@ -150,9 +150,12 @@ class Cover:
         self.round = 0            # Goes up with every new preview.
         self.first = True         # The player waits for it.
         self.tries = 0
-        self.taken = 0.0          # When the take ended. The camera's video was complete then.
+        self.taken = facts.get("rolled") or 0.0  # When it was filmed. A video can arrive long after a newer one.
         with suppress(OSError):
-            self.taken = self.video.stat().st_mtime
+            self.taken = self.taken or self.video.stat().st_mtime
+        made = facts.get("cover")
+        if isinstance(made, dict) and made.get("file") == self.out.name and self.out.is_file():
+            self.state = "ready"  # From an earlier run.
 
     @property
     def out(self):
@@ -224,6 +227,8 @@ class Covers:
                     self._clean(old)
                     del self.known[old.key]
             self.known[key] = cover
+            if cover.state == "ready":
+                self.done[key] = cover
             if cover.state == "wait":
                 self.line.insert(0 if first else len(self.line), cover)
                 self._start()
@@ -235,6 +240,19 @@ class Covers:
         if not self.thread and not self.closed:
             self.thread = threading.Thread(target=self._work, name="covers", daemon=True)
             self.thread.start()
+
+    def forget(self, key):
+        """The video goes away with its take. False while it is being made."""
+        with self.cond:
+            cover = self.known.get(key)
+            if cover is None or cover is self.now:
+                return cover is None
+            if cover in self.line:
+                self.line.remove(cover)
+            self._clean(cover)
+            del self.known[key]
+            self.done.pop(key, None)
+        return True
 
     def move_sound(self, key, by):
         """The player hears the sound too early or too late. That is the same for every take of this rig."""
