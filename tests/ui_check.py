@@ -1083,7 +1083,9 @@ def in_sight(page, base):
     page.keyboard.press("Enter")
     page.keyboard.press("Enter")
     page.wait_for_selector(".stage-panel")
-    page.evaluate("app.state.buses.forEach(b => perform({type: 'octave', bus: b.id, step: 1}))")
+    for bus in page.evaluate("app.state.buses.map(b => [b.id, b.octave || 0])"):
+        for _ in range(abs(bus[1] - 1)):  # Whatever an earlier check left.
+            rig.perform({"type": "octave", "bus": bus[0], "step": 1 if bus[1] < 1 else -1})
     page.wait_for_function("app.state.buses.every(b => b.octave === 1)")
     page.evaluate("document.querySelector('.stage-panel').scrollTop = 999")
     top = page.evaluate("document.querySelector('.stage-panel').scrollTop")
