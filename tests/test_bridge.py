@@ -466,7 +466,8 @@ class BridgeTests(StageCase):
                 stage.until("recording").until("review").run(.5)
                 kept = [t for t in stage.song.tracks if t.name == "Third Hand kept"]
                 self.assertEqual([[(c.name, c.start_time, c.end_time) for c in t.arrangement_clips] for t in kept],
-                                 [[("old", 0.0, 16.0)]])  # Once, whole, and not what lies behind the take.
+                                 [[("old", 0.0, 16.0)],  # Once, whole, and not what lies behind the take.
+                                  [(track.name, 4.0, kept[1].arrangement_clips[0].end_time)]])  # The first take.
                 self.assertTrue(kept[0].mute)
                 self.assertEqual([t.name for t in stage.song.tracks if t.can_be_armed and t.arm], [track.name])
                 self.assertTidy(stage)

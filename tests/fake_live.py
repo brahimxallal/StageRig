@@ -115,6 +115,7 @@ class Clip(Thing):
         super().__init__(live)
         self.track, self.start_time, self.end_time, self.name, self.file = track, start, end, name, file
         self.notes = list(notes)  # (beat in the Arrangement, length, pitch)
+        self.hidden = []          # What a cut left outside of the clip. Live still has these notes and lists them.
         self.muted = self.is_recording = self.is_take_lane_clip = False
         self.is_audio_clip = track.has_audio_input
         self.is_midi_clip = not self.is_audio_clip
@@ -146,7 +147,8 @@ class Clip(Thing):
     def get_notes_extended(self, from_pitch, pitch_span, from_time, time_span):
         if self.is_audio_clip:
             raise RuntimeError("An audio clip has no notes.")
-        return tuple(Note(pitch, beat - self.start_time, length, 100, False) for beat, length, pitch in self.notes)
+        origin = self.start_time - self.start_marker
+        return tuple(Note(pitch, beat - origin, length, 100, False) for beat, length, pitch in self.notes + self.hidden)
 
     def copy(self, track, start, end):
         shift = start - self.start_time if track is not self.track else 0.0
@@ -212,9 +214,9 @@ class Track(Thing):
     READ = ("name", "arm", "mute", "can_be_armed", "implicit_arm", "is_foldable", "has_midi_input", "has_audio_input",
             "output_meter_level", "current_monitoring_state", "arrangement_clips", "take_lanes", "devices", "solo",
             "color", "group_track", "mixer_device", "input_routing_type", "input_routing_channel",
-            "available_input_routing_types", "clip_slots")
+            "available_input_routing_types", "clip_slots")  # get_data and set_data below, as Live has them
     WRITE = ("name", "arm", "mute", "solo", "current_monitoring_state", "input_routing_type")
-    CALL = ("duplicate_clip_to_arrangement", "create_audio_clip", "delete_clip")
+    CALL = ("duplicate_clip_to_arrangement", "create_audio_clip", "delete_clip", "get_data", "set_data")
     WATCH = ("name", "arm", "mute", "solo", "color", "arrangement_clips", "devices", "input_routing_type",
              "input_routing_channel")
 
@@ -229,7 +231,7 @@ class Track(Thing):
         self.mixer_device = Mixer(live, len(live.song.return_tracks) if hasattr(live, "song") else 0)
         self.input_routing_type, self.input_routing_channel = Routing(live, "All Ins"), Routing(live, "All Channels")
         self.writing, self.covered, self.loud_at = None, [], -9.0
-        self.clip_slots = []
+        self.clip_slots, self.data = [], {}
         self.born = live.steps if hasattr(live, "steps") else 0
 
     @property
@@ -260,6 +262,12 @@ class Track(Thing):
     def clip_at(self, beat):
         return next((c for c in self.arrangement_clips if c.start_time <= beat < c.end_time), None)
 
+    def get_data(self, key, default):
+        return self.data.get(key, default)
+
+    def set_data(self, key, value):
+        self.data[key] = value
+
     def cut(self, start, end, spare=None):
         """Make room on the main lane. What reaches out at either side stays, the rest is gone."""
         clips = []
@@ -267,14 +275,16 @@ class Track(Thing):
             if clip is spare or clip.end_time <= start or clip.start_time >= end:
                 clips.append(clip)
                 continue
-            left, right = clip.start_time < start, clip.end_time > end
+            left, right, was, notes = clip.start_time < start, clip.end_time > end, clip.start_time, list(clip.notes)
             if left and right:
                 clips.append(clip.copy(self, end, clip.end_time))
             elif not left and not right:
                 clip.alive = False
                 continue
             clip.start_time, clip.end_time = (clip.start_time, start) if left else (end, clip.end_time)
-            clip.notes = [n for n in clip.notes if clip.start_time <= n[0] < clip.end_time]
+            clip.notes = [n for n in notes if clip.start_time <= n[0] < clip.end_time]
+            clip.hidden += [n for n in notes if n not in clip.notes]
+            clip.start_marker += clip.start_time - was
             clips.append(clip)
         self.arrangement_clips = sorted(clips, key=lambda c: c.start_time)
 

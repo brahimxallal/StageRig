@@ -10,11 +10,13 @@ import time
 import zlib
 
 try:
-    from .stagerig_songs import clip_mark, music_folder, show_takes
+    from .stagerig_songs import clip_mark, main_clips, music_folder, show_takes
     from .stagerig_sound import SOUNDS, Sound, arm_only, armed_tracks
+    from .stagerig_takes import Book, close as _close, same_content
 except ImportError:
-    from stagerig_songs import clip_mark, music_folder, show_takes
+    from stagerig_songs import clip_mark, main_clips, music_folder, show_takes
     from stagerig_sound import SOUNDS, Sound, arm_only, armed_tracks
+    from stagerig_takes import Book, close as _close, same_content
 
 
 # Tracks we make ourselves, and their names in sets of version 2.0 and older.
@@ -56,10 +58,6 @@ def add_audio(song, path, beat, name, tempo=None):
         raise
 
 
-def _close(a, b):
-    return abs(a - b) < NEAR
-
-
 def _source(clip):
     text = clip.file_path if clip.is_audio_clip else clip.name
     return zlib.crc32(str(text).encode("utf-8", "replace")) & 0x7fffffff if text else 0
@@ -84,6 +82,9 @@ class Tape:
         self.before = []     # (track, its clips) from before the recording.
         self.song = ""       # The file of the prepared song it was played to.
         self.filmed = False
+        self.first = None    # The take that this one redoes.
+        self.over = []       # The takes that this one replaces, and what is heard of them: (id, samples)
+        self.saved = []      # Copies of what lies in the way: (track, copy, start)
 
 
 class Take:
@@ -93,6 +94,8 @@ class Take:
         self.tape = Tape(0, 0.0)
         self.rehearsal = None
         self.sound = Sound(self._song)
+        self.book = Book(self._song)
+        self.listed = None       # The takes as Third Hand knows them
         self.song_file = lambda: ""
         self.owns = lambda track: False
         self.first = None        # The take that a Redo is about to replace.
@@ -115,7 +118,8 @@ class Take:
 
     def handlers(self):
         return {"/stagerig/stat_take": self._stat, "/stagerig/take": self._take, "/stagerig/locate": self._locate,
-                "/stagerig/play": self._play, "/stagerig/clips": self._clips, **self.sound.handlers()}
+                "/stagerig/play": self._play, "/stagerig/clips": self._clips, "/stagerig/takes": self._takes_asked,
+                **self.sound.handlers()}
 
     def step(self):
         try:
@@ -189,6 +193,20 @@ class Take:
                 if song.is_playing:
                     raise ValueError("Stop playback first.")
                 self._then(self._play_back())
+        elif action in ("open", "delete", "undelete", "rename"):
+            if self.state in ("countIn", "recording") or self.ending or self.jobs and self.state != "playing":
+                raise ValueError("Finish the take first.")
+            takes = self.book.read()
+            take = self.book.find(args[2], takes)
+            if action == "open":
+                self._check_open(song, take)
+                self._end_playback(self._open(take))
+            elif action == "rename":
+                take["name"] = " ".join(str(args[3]).split())[:60] or take["name"]
+                self.book.write(takes)
+            else:
+                self._delete_take(song, take, takes, action == "delete")
+            self._tell_takes()
         else:
             raise ValueError("Update Third Hand on this PC.")
         return (1, number)
@@ -472,7 +490,10 @@ class Take:
         song = self._song()
         self._check(song)
         tracks = self._recording_tracks(song)
-        yield from self._save_old_clips(song, tracks)
+        tape.song = self.song_file()
+        first = self.first and self.first.id
+        tape.over = [(take["id"], self.book.heard(take)) for take in self.book.replaced(tape, tracks, first)]
+        yield from self._save_old_clips(song, tracks, tape)
         if tape.filmed:
             yield from self.sound.prepare(tape.id)
         for name in ("loop", "punch_in", "punch_out", "arrangement_overdub"):
@@ -501,7 +522,8 @@ class Take:
             yield
 
         self._check(song)
-        tape.song = self.song_file()
+        if self.song_file() != tape.song:
+            raise ValueError("The song changed. Tap Record again.")
         tape.tracks = tracks
         tape.before = [(t, tuple(t.arrangement_clips)) for t in song.tracks
                        if t.can_be_armed and not self.owns(t) and t.name not in SOUNDS]
@@ -523,7 +545,7 @@ class Take:
                     return
         if not -NEAR <= song.current_song_time - tape.start <= beats:
             raise ValueError("Live started at another place, so Third Hand stopped the recording.")
-        self.first = None
+        tape.first, self.first = self.first, None
         self._show("recording")
         yield from self._listen()
 
@@ -582,13 +604,25 @@ class Take:
             self.sound.finish([c for _, c in full])
         else:
             self.sound.drop()
+            whole = not song.is_playing and (yield from self._undo_empty(found))
             if not song.is_playing:
                 yield from self._place(tape.start)
-            self._show("idle", message or ("Nothing was recorded." if tape.id else ""))
+            if tape.first and whole:
+                self.tape = tape.first
+                self.rest = song.current_song_time
+                self._show("review", message or "Nothing was recorded. The take before is back.")
+            else:
+                self._show("idle", message or ("Nothing was recorded." if tape.id else ""))
             return
         tape.stop = max(c.end_time for _, c in full)
         tape.tracks = [t for t, _ in full]
+        self._silence(tape.over, [c for _, c in full])
         self._remember(song, [c for _, c in full])
+        try:
+            self.book.add(tape, full, [number for number, _ in tape.over])
+            self._tell_takes()
+        except Exception:
+            pass  # Then it isn't in the list of takes. The recording itself is safe.
         if tape.song:
             try:
                 notes = self.takes()
@@ -683,53 +717,39 @@ class Take:
 
     # --- Older clips ---
 
-    def _save_old_clips(self, song, tracks):
-        """Recording replaces what lies on the main lane. Live keeps takes in lanes, but not every other clip."""
-        tape = self.tape
-        copies = [c for t in song.tracks if t.name in KEPT
-                  for c in t.arrangement_clips]
+    def _save_old_clips(self, song, tracks, tape, lane=True):
+        """Recording replaces what lies on the main lane. Live keeps takes in lanes, but a script can't get them back.
+
+        So everything in the way is copied to a muted track. If Live has no room for that, its own lane has to do for a
+        recording. Without a recording (`lane` is False) nothing is worth losing sight of a take."""
+        copies = [c for t in song.tracks if t.name in KEPT for c in t.arrangement_clips]
         for track in tracks:
             for clip in tuple(track.arrangement_clips):
                 if clip.end_time <= tape.start + NEAR or 0 <= tape.limit <= clip.start_time + NEAR:
                     continue
                 # A previous take's name/start is not proof that its MIDI still exists.
-                if self._in_a_lane(track, clip):
-                    continue
-                if any(other.is_audio_clip == clip.is_audio_clip and other.name == clip.name
-                       and other.start_time <= clip.start_time + NEAR and other.end_time >= clip.end_time - NEAR
-                       and self._same_content(other, clip) for other in copies):
-                    continue  # What an earlier take left over of a clip we have.
-                try:
-                    self._copy(song, track, clip)
-                except Exception:
-                    raise ValueError("Couldn't keep a copy of the old clip on %s. Nothing was recorded." % track.name)
+                copy = next((other for other in copies if other.start_time <= clip.start_time + NEAR
+                             and other.end_time >= clip.end_time - NEAR and same_content(other, clip)), None)
+                if copy is None:
+                    try:
+                        copy = self._copy(song, track, clip)
+                    except Exception:
+                        if lane and self._in_a_lane(track, clip):
+                            continue
+                        raise ValueError("Couldn't keep a copy of the old clip on %s. Nothing was %s."
+                                         % (track.name, "recorded" if lane else "changed"))
+                    copies.append(copy)
+                if _close(copy.start_time, clip.start_time) and _close(copy.end_time, clip.end_time):
+                    tape.saved.append((track, copy, bool(clip.muted)))
                 yield
 
     def _in_a_lane(self, track, clip):
         for lane in getattr(track, "take_lanes", ()):
             for other in lane.arrangement_clips:
                 if (_close(other.start_time, clip.start_time) and _close(other.end_time, clip.end_time)
-                        and other.name == clip.name and self._same_content(other, clip)):
+                        and same_content(other, clip)):
                     return True
         return False
-
-    @staticmethod
-    def _same_content(one, two):
-        if one.is_audio_clip:
-            return one.file_path == two.file_path
-
-        def events(clip):
-            origin = clip.start_time
-            return sorted((n.pitch, round(origin + n.start_time, 6), n.duration, n.velocity, n.mute,
-                           getattr(n, "probability", 1), getattr(n, "velocity_deviation", 0),
-                           getattr(n, "release_velocity", 64))
-                          for n in clip.get_notes_extended(0, 128, -8192.0, 16384.0))
-
-        saved = events(one)
-        if one.start_time < two.start_time or one.end_time > two.end_time:
-            # A cut can leave the tail of a clip that is already saved whole.
-            saved = [n for n in saved if two.start_time <= n[1] < two.end_time]
-        return saved == events(two)
 
     def _copy(self, song, track, clip):
         start, end, made = clip.start_time, clip.end_time, False
@@ -748,13 +768,149 @@ class Take:
                 kept.name, kept.mute = KEPT[0], True
                 self._rearm()
             kept.duplicate_clip_to_arrangement(clip, start)
-            if not any(_close(c.start_time, start) and _close(c.end_time, end) and self._same_content(c, clip)
-                       for c in kept.arrangement_clips):
+            copy = next((c for c in kept.arrangement_clips if _close(c.start_time, start) and _close(c.end_time, end)
+                         and same_content(c, clip)), None)
+            if copy is None:
                 raise RuntimeError("no copy")
+            return copy
         except Exception:
             if made and not kept.arrangement_clips:
                 song.delete_track(len(song.tracks) - 1)
             raise
+
+    # --- Which take counts ---
+
+    @staticmethod
+    def _silence(over, new):
+        """Only one take of a place is heard. A longer one would go on after the end of the new one."""
+        for _, samples in over:
+            for sample in samples:
+                for clip in tuple(sample.left(new)):
+                    clip.muted = True
+
+    def _undo_empty(self, found):
+        """Nothing was played, but the empty clips lie over what was there before. True if all of that is back."""
+        saved = self.tape.saved
+        for track, clip in found:
+            if hasattr(track, "delete_clip") and not getattr(clip, "has_envelopes", False):
+                track.delete_clip(clip)
+        yield
+        for track, copy, muted in saved:
+            yield from self._lay(track, copy, muted)
+        return all(self._lies(track, copy) for track, copy, _ in saved)
+
+    @staticmethod
+    def _lies(track, copy):
+        return next((c for c in track.arrangement_clips if _close(c.start_time, copy.start_time)
+                     and _close(c.end_time, copy.end_time) and same_content(copy, c)), None)
+
+    def _lay(self, track, copy, muted=False):
+        """Put a copy back on the main lane of its track."""
+        clip = self._lies(track, copy)
+        if clip is None:
+            track.duplicate_clip_to_arrangement(copy, copy.start_time)
+            yield
+            clip = self._lies(track, copy)
+            if clip is None:
+                raise ValueError("Live couldn't bring the take back. It is safe on the track %s." % KEPT[0])
+        if clip.muted != muted:
+            clip.muted = muted
+
+    def _check_open(self, song, take):
+        if take.get("gone"):
+            raise ValueError("Tap Undo first.")
+        if song.is_playing and not self.moved:
+            raise ValueError("Stop playback first.")
+        if take["song"] != self.song_file():
+            raise ValueError("Play the song of this take first.")
+
+    def _open(self, take):
+        """Make an older take the one that counts, and play it back for Keep or Redo."""
+        song = self._song()
+        if song.is_playing or song.record_mode:
+            return
+        there, back = [], []
+        for clip in take["clips"]:
+            track = self.book.track(clip)
+            found = self.book.match(main_clips(track), clip)
+            if found is None:
+                copy = next((c for c in (self.book.match(t.arrangement_clips, clip) for t in song.tracks
+                                         if t.name in KEPT) if c is not None), None)
+                if copy is None:
+                    raise ValueError("Live has this take only in the take lanes of the track %s." % track.name)
+                back.append((track, copy))
+            there.append(track)
+        tape = Tape(take["id"], take["start"], *take["plan"])
+        tape.song, tape.stop = take["song"], take["end"]
+        tape.tracks = [t for n, t in enumerate(there) if t not in there[:n]]
+        others = [t for t in self.book.read() if t["group"] == take["group"] and t["id"] != take["id"]
+                  and not t.get("out") and not t.get("gone")]
+        over = [(other["id"], self.book.heard(other)) for other in others]
+        way = Tape(0, min(clip[2] for clip in take["clips"]), limit=max(clip[3] for clip in take["clips"]))
+        yield from self._save_old_clips(song, [track for track, _ in back], way, lane=False)
+        for track, copy in back:
+            yield from self._lay(track, copy)
+        clips = []
+        for clip in take["clips"]:
+            found = self.book.match(main_clips(self.book.track(clip)), clip)
+            if found.muted:
+                found.muted = False
+            clips.append(found)
+        self._silence(over, clips)
+        takes = self.book.read()
+        for other in takes:
+            if other["id"] == take["id"]:
+                other.pop("out", None)
+            elif other["id"] in [number for number, _ in over]:
+                other["out"] = 1
+        self.book.write(takes)
+        self._tell_takes()
+        self.tape, self.first, self.home = tape, None, None
+        self.faults = 0
+        yield from self._play_back()
+
+    def _delete_take(self, song, take, takes, gone):
+        """Only muted and out of the list, so that Undo brings it back. Its tracks and clips stay."""
+        if gone and self.tape.id == take["id"] and self.state in ("playing", "review"):
+            self._end_playback(self._halt())
+            self._show("idle")
+        off = []
+        for clip in take["clips"]:
+            try:
+                found = self.book.match(main_clips(self.book.track(clip)), clip)
+            except ValueError:
+                continue
+            place = [clip[1], clip[2], clip[4]]
+            if found is not None and gone and not found.muted:
+                found.muted = True
+                off.append(place)
+            elif found is not None and not gone and place in take.get("gone", ()):
+                found.muted = False
+        if gone:
+            take["gone"] = take.get("gone") or off or [0]
+        else:
+            take.pop("gone", None)
+        self.book.write(takes)
+
+    def _takes_asked(self, song, args):
+        self.listed = None
+        self._tell_takes()
+
+    def _tell_takes(self):
+        takes = self.book.list()
+        if takes == self.listed:
+            return
+        parts, size = [[]], 0
+        for take in reversed(takes):
+            size += len(json.dumps(take).encode()) + 1
+            if size > PART - 200:
+                parts.append([])
+                size = 0
+            parts[-1].append(take)
+        self.key += 1
+        for number, part in enumerate(parts, 1):
+            self.say("/stagerig/takes", 1, json.dumps({"key": self.key, "part": number, "parts": len(parts), "takes": part}))
+        self.listed = takes
 
     # --- What Third Hand knows about the clips ---
 
