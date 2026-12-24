@@ -2109,7 +2109,7 @@ function updateTakeBar() {
   // While the take plays, Listen's place holds Stop, so Keep and Redo don't move under a finger.
   var listen = phase === 'playing' ? 'Stop' : Cover.there() ? 'Watch' : 'Listen';
   $('takeListen').hidden = !waiting || lost;
-  if ($('takeListen').textContent !== listen) app.listenSince = Date.now();
+  if ($('takeListen').textContent === 'Stop' && listen !== 'Stop') app.listenSince = Date.now();  // A late tap on Stop.
   setText('takeListen', listen);
   $('takeListen').classList.toggle('record', phase === 'playing');
   // A take that was filmed is watched right above, once there is something to see.
