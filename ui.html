@@ -558,6 +558,16 @@
     #coverShift { max-height:100%; overflow-y:auto }
   }
   .shell.on-cover > .workspace,.shell.on-cover > .dock,.shell.on-cover > .plan-line,.shell.on-cover > .rec-panel { display:none }
+  /* The takes of the song, newest first. */
+  .takes { list-style:none; margin:0; padding:0; display:flex; flex-direction:column }
+  .takes li { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:8px; padding:8px 0; border-top:1px solid var(--hairline) }
+  .takes li:first-child { border-top:0 }
+  .takes b { display:block; font-size:16px; overflow-wrap:anywhere }
+  .takes small { display:block; font-size:13px; line-height:1.35; color:var(--ink-2) }
+  .takes .heard { color:var(--ink-1); font-weight:700 }
+  .takes .cta { min-height:48px; min-width:64px }
+  .takes .more { grid-column:1 / -1; display:grid; gap:8px }
+  .takes-none { margin:0; font-size:15px; line-height:1.4; color:var(--ink-2) }
   /* The bottom row of the Songs tab: what a tap on Record will do, and the transport. */
   .plan-line { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-shrink:0; min-height:44px; padding:4px 12px; border:0; border-top:1px solid var(--hairline); background:var(--surface); color:var(--ink-2); font:500 13px/1.3 var(--font-ui); text-align:left; cursor:pointer }
   .plan-line b { color:var(--ink-1); font-size:14px; flex-shrink:0 }
@@ -704,7 +714,7 @@
     <div class="field"><label for="bars">Count-in</label><select id="bars"><option value="0">Off</option><option value="1">1 bar</option><option value="2">2 bars</option><option value="4">4 bars</option></select></div>
     <label id="filmLabel" class="check" hidden><input type="checkbox" id="film">Film the take with the camera phone</label>
     <label id="clapLabel" class="check"><input type="checkbox" id="clapper">Flash screen and add a muted sync click on Keep</label>
-    <button id="camera" class="cta" type="button">Camera phone</button><button id="toStart" class="cta" type="button">Back to start</button><button id="metro" class="cta" type="button" aria-pressed="false">Metronome</button>
+    <button id="takesOpen" class="cta" type="button" hidden>Takes</button><button id="camera" class="cta" type="button">Camera phone</button><button id="toStart" class="cta" type="button">Back to start</button><button id="metro" class="cta" type="button" aria-pressed="false">Metronome</button>
   </div>
   <div id="dock" class="dock" role="group" aria-label="Transport" hidden><div id="nextLine" class="next" hidden></div><button id="options" type="button" aria-expanded="false">Options</button><button id="play" type="button"><span id="playText">Play</span><small id="playWhat"></small></button><button id="record" class="record" type="button">Record<small id="recordFilm" hidden>with the camera</small></button></div>
   <div id="takeBar" class="take-bar" hidden>
@@ -2301,12 +2311,99 @@ $('soundEarlier').onclick = function() { perform({type:'coverSound', ms:-10}); }
 $('soundLater').onclick = function() { perform({type:'coverSound', ms:10}); };
 $('coverAgain').onclick = function() { perform({type:'coverSound', ms:0}); };
 
+// The takes of this song that Live's set remembers. Play brings one back into the song, with its video if it has one.
+var Takes = {
+  more: 0,  // The take whose name and Delete are open.
+  list: function() { return app.state.takes || []; },
+  is: function() { return $('backdrop').classList.contains('open') && Boolean($('takesList')); },
+  open: function() {
+    this.more = 0;
+    openDialog('Takes', '<ul id="takesList" class="takes"></ul><p id="takesNone" class="takes-none">No takes of this song yet. Tap Record to make one.</p><span id="takesSay" class="sr" role="status"></span>');
+    this.draw(true);
+  },
+  when: function(at) {
+    var day = new Date(at * 1000), time = day.toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+    return day.toDateString() === new Date().toDateString() ? time : day.toLocaleDateString('en', {day:'numeric', month:'short'}) + ', ' + time;
+  },
+  bars: function(take) {
+    var a = barOf(take.start), b = Math.max(a, lastBar(take.end));
+    return a === b ? 'Bar ' + a : 'Bars ' + a + ' to ' + b;
+  },
+  row: function(take) {
+    var id = ' data-id="' + take.id + '"', name = escAttr(take.name);
+    if (take.gone) return '<li><div><b>' + name + '</b><small>Deleted</small></div><button type="button" class="cta" data-do="undo"' + id +
+      ' aria-label="Undo, bring ' + name + ' back">Undo</button></li>';
+    var open = this.more === take.id;
+    return '<li><div><b>' + name + '</b><small>' + this.when(take.at) + ', ' + this.bars(take) + '</small>' +
+      (take.on || take.video ? '<small>' + (take.on ? '<span class="heard">In the song</span>' : '') + (take.on && take.video ? ', ' : '') + (take.video ? 'with video' : '') + '</small>' : '') + '</div>' +
+      '<button type="button" class="cta" data-do="play"' + id + ' aria-label="' + (take.video ? 'Watch ' : 'Play ') + name + '">' + (take.video ? 'Watch' : 'Play') + '</button>' +
+      '<button type="button" class="cta" data-do="more"' + id + ' aria-expanded="' + open + '" aria-label="' + (open ? 'Close ' : 'Rename or delete ') + name + '">' + (open ? 'Close' : 'More') + '</button>' +
+      (open ? '<form class="more"><div class="field"><label for="takeName">Name</label><input id="takeName" maxlength="60" autocomplete="off" value="' + name + '"></div>' +
+        '<div class="btn-row"><button type="button" class="cta" data-do="delete"' + id + '>Delete take</button><button class="cta primary">Save name</button></div></form>' : '') + '</li>';
+  },
+  // Drawn again only when something changed, so a name that is being typed and the focus stay.
+  draw: function(fresh) {
+    var self = this, takes = this.list(), count = takes.filter(function(t) { return !t.gone; }).length;
+    $('takesOpen').hidden = !count && !takes.length;
+    setText('takesOpen', 'Takes (' + count + ')');
+    if (!this.is()) return;
+    if (takePhase() !== 'idle' && takePhase() !== 'review') return closeDialog();
+    var html = takes.map(function(t) { return self.row(t); }).join(''), box = $('takesList');
+    $('takesNone').hidden = Boolean(takes.length);
+    if (!fresh && this.html === html) return;
+    this.html = html;
+    var had = box.contains(document.activeElement) && document.activeElement, typed = $('takeName') && $('takeName').value;
+    var key = had && (had.id ? '#' + had.id : had.dataset.do ? '[data-do="' + had.dataset.do + '"][data-id="' + had.dataset.id + '"]' : '');
+    box.innerHTML = html;
+    if (typed && $('takeName') && this.typing === this.more) $('takeName').value = typed;
+    this.typing = this.more;
+    // Delete becomes Undo at the same take, so a keyboard stays there.
+    var next = key && (box.querySelector(key) || box.querySelector('[data-id="' + had.dataset.id + '"]'));
+    if (next) next.focus({preventScroll:true}); else if (had) $('dlgClose').focus();
+  },
+  tap: function(what, id) {
+    var self = this, take = this.list().filter(function(t) { return t.id === id; })[0];
+    if (!take) return;
+    if (what === 'more') { this.more = this.more === id ? 0 : id; return this.draw(); }
+    if (this.busy) return;
+    var name = $('takeName') ? $('takeName').value.trim() : '';
+    if (what === 'rename' && !name) return notify('Type a name for the take.');
+    haptic(12);
+    this.busy = true;
+    if (what === 'play') {  // Its video opens on the phone that asked for it, also when it was watched before.
+      var camera = app.state.camera, now = Cover.now();
+      Cover.mine = true;
+      Cover.seen = now && camera.take !== id ? now.key : '';  // The video of another take is still there for a moment.
+      app.takeSince = Date.now();
+    }
+    perform({play:{type:'openTake', id:id}, 'delete':{type:'deleteTake', id:id}, undo:{type:'undoTake', id:id}, rename:{type:'renameTake', id:id, name:name}}[what]).then(function(ok) {
+      self.busy = false;
+      if (!ok) return;
+      if (what === 'rename' || what === 'delete') self.more = 0;
+      if (what === 'play' && self.is()) closeDialog();
+      if ($('takesSay')) setText('takesSay', {'delete':take.name + ' deleted. Undo brings it back.', undo:take.name + ' is back.', rename:'Name saved.'}[what] || '');
+      self.draw();
+    });
+  }
+};
+$('takesOpen').onclick = function() { haptic(8); Takes.open(); };
+$('dialog').addEventListener('click', function(e) {
+  var b = Takes.is() && e.target.closest('[data-do]');
+  if (b) Takes.tap(b.dataset.do, Number(b.dataset.id));
+});
+$('dialog').addEventListener('submit', function(e) {
+  if (!Takes.is()) return;
+  e.preventDefault();
+  Takes.tap('rename', Takes.more);
+});
+
 // The take bar, and on the Songs tab the bottom row and the recording options.
 function updateTake() {
   var s = app.state, phase = takePhase(), idle = phase === 'idle', song = app.tab === 'song';
   var chart = song && Song.onChart(), playing = Clock.playing();
   document.querySelector('.shell').classList.toggle('on-chart', chart);
   Cover.update(phase, song);
+  Takes.draw();
   updateTakeBar();
   // While a take runs, its bar has the controls.
   $('dock').hidden = !(song || app.tab === 'setlist' || app.tab === 'mix' && playing) || !idle;

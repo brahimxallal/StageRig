@@ -253,6 +253,62 @@ def takes(page):
     idle(page)
     page.wait_for_function("Math.abs(app.state.song_time - 128) < 1")  # The next part records from the end.
     page.select_option("#from", "start")
+    take_list(page)
+
+
+def take_list(page):
+    """The kept takes: play, rename, delete and undo, by touch and by keyboard, on every size."""
+    rows = page.locator("#takesList li")
+    names = "Array.from(document.querySelectorAll('#takesList b')).map(b => b.textContent)"
+    assert page.locator("#takesOpen").inner_text() == "Takes (3)"
+    page.click("#takesOpen")
+    rows.first.wait_for()
+    assert page.evaluate(names) == ["Take 3", "Take 2", "Take 1"], page.evaluate(names)
+    # The Redo is heard instead of the first take. The third is of another place.
+    assert ["In the song" in rows.nth(i).inner_text() for i in range(3)] == [True, True, False]
+
+    page.locator("#takesList [data-do=more]").nth(2).click()
+    for name, width, height in (("small", 320, 568), ("land", 740, 300), ("tablet", 820, 1180), ("wide", 1280, 800), ("phone", 390, 844)):
+        check(page, f"takes-{name}", width, height)
+        small = page.evaluate("""Array.from(document.querySelectorAll('#dialog button, #dialog input')).filter(b => {
+            const r = b.getBoundingClientRect(); return r.height < 44 || r.width < 44 || r.right > innerWidth; }).map(b => b.textContent)""")
+        assert not small, f"{small} are too small or cut off at {width}x{height}"
+    page.evaluate("document.documentElement.style.zoom = 1.6")  # Large text.
+    check(page, "takes-large", 390, 844)
+    page.evaluate("document.documentElement.style.zoom = ''")
+
+    # A name that is being typed survives a change from another phone.
+    page.fill("#takeName", "Slow <one>")
+    page.evaluate("perform({type: 'renameTake', id: app.state.takes[0].id, name: 'Outro'})")
+    page.wait_for_function(f"({names})[0] === 'Outro'")
+    assert page.input_value("#takeName") == "Slow <one>"
+    page.press("#takeName", "Enter")
+    page.wait_for_function(f"({names})[2] === 'Slow <one>'")
+    assert page.locator("#takeName").count() == 0
+
+    page.locator("#takesList [data-do=more]").nth(2).focus()
+    page.keyboard.press("Enter")
+    page.locator("[data-do=delete]").focus()
+    page.keyboard.press("Enter")
+    page.get_by_text("Deleted", exact=True).wait_for()
+    assert page.evaluate("document.activeElement.dataset.do") == "undo", "The keyboard lost its place."
+    assert page.locator("#takesOpen").text_content() == "Takes (2)"
+    check(page, "takes-deleted")
+    page.wait_for_function("!Takes.busy")
+    page.keyboard.press("Enter")
+    page.wait_for_function("$('takesOpen').textContent === 'Takes (3)'")
+
+    page.wait_for_function("!Takes.busy")
+    page.locator("#takesList [data-do=play]").nth(2).click()
+    title(page, "Your take")
+    assert page.locator("#backdrop.open").count() == 0
+    tap(page, "#takeKeep")
+    idle(page)
+    page.click("#takesOpen")
+    rows.first.wait_for()
+    assert ["In the song" in rows.nth(i).inner_text() for i in range(3)] == [True, False, True], "The old take is not heard."
+    page.keyboard.press("Escape")
+    page.wait_for_function("document.activeElement.id === 'takesOpen'")
 
 
 def sliders(page):
