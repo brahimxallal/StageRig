@@ -362,6 +362,14 @@ class FollowTests(unittest.TestCase):
         self.assertIn("send_l", rows["Synthesizer number 59"])
         self.assertTrue(live.rig.picture.complete)
 
+    def test_the_tracks_of_the_app_never_show_in_the_mixer(self):
+        live = self.set("Piano")
+        live.song.tracks = [*live.song.tracks, *[live.track(name, midi=False) for name in (
+            "Third Hand sync", "Third Hand kept", "Third Hand sound", "StageRig sound")]]
+        live.song.changed("tracks")
+        live.run(2)
+        self.assertEqual(sorted(self.channels(live)), ["A-Reverb", "B-Delay", "Main", "Piano"])
+
     def test_a_long_random_walk(self):
         """The set changes, phones tap, packets get lost. In the end both sides agree, and every tap hit its target."""
         for seed in range(12):
