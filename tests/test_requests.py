@@ -791,8 +791,9 @@ class WalkTests(Case):
                     time.sleep(r.random() * 0.02)
                 w.live.slow = w.live.deaf = False
                 w.rig.connected, w.rig.performance.recording = True, False
+                # A late Play still starts Live. While Live plays, a song waits for a tap, so Live stops after that.
+                w.until(lambda: not w.songs.live._out and (not w.next or w.next["phase"] != "loading"))
                 w.stop()
-                w.until(lambda: not w.next or w.next["phase"] != "loading")
                 w.load("Zulu")
                 w.until(lambda: w.active == "Zulu", 20)
                 w.settle()
