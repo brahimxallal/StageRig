@@ -184,6 +184,15 @@ class BookTests(Take):
         self.tap("deleteTake", id=2)
         self.assertEqual(self.shown(), [(2, False)])
 
+    def test_two_takes_can_be_deleted_quickly_one_after_the_other(self):
+        self.book(dict(id=2), dict(id=1))
+        self.tap("deleteTake", id=1)
+        self.tap("deleteTake", id=2)
+        self.assertEqual(self.asked(), ("delete", 2))
+        before = self.p.take_step
+        self.tap("deleteTake", id=2)  # The same one again: a double tap.
+        self.assertEqual(self.p.take_step, before)
+
     def test_what_cannot_be_done_is_refused_in_words(self):
         self.book(dict(id=2))
         for kind, more, text in (("openTake", {"id": 9}, "isn't in the list"), ("renameTake", {"id": 2, "name": " "}, "Type a name"),

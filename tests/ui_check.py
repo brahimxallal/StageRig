@@ -273,9 +273,9 @@ def take_list(page):
         small = page.evaluate("""Array.from(document.querySelectorAll('#dialog button, #dialog input')).filter(b => {
             const r = b.getBoundingClientRect(); return r.height < 44 || r.width < 44 || r.right > innerWidth; }).map(b => b.textContent)""")
         assert not small, f"{small} are too small or cut off at {width}x{height}"
-    page.evaluate("document.documentElement.style.zoom = 1.6")  # Large text.
+    page.evaluate("$('dialog').style.zoom = 1.6")  # Large text.
     check(page, "takes-large", 390, 844)
-    page.evaluate("document.documentElement.style.zoom = ''")
+    page.evaluate("$('dialog').style.zoom = ''")
 
     # A name that is being typed survives a change from another phone.
     page.fill("#takeName", "Slow <one>")

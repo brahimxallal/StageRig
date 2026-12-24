@@ -495,6 +495,7 @@
   .workspace>.scene-strip { flex:none }
   .scene-del,.part-del,.q-btn,.ch-btn,.pane-action,.h-bar { min-width:40px; min-height:40px }
   .pane-head { height:auto; min-height:48px; gap:8px; padding:4px 12px }
+  .takes .field input,.dialog-head .pane-action { min-height:44px }
   .pane-title { overflow-wrap:anywhere; min-width:0; flex:1 }
   .pane-action { flex-shrink:0 }
   .ch-strip { min-width:144px; min-height:412px }
@@ -2395,7 +2396,7 @@ var Takes = {
   },
   bars: function(take) {
     var a = barOf(take.start), b = Math.max(a, lastBar(take.end));
-    return a === b ? 'Bar ' + a : 'Bars ' + a + ' to ' + b;
+    return (a === b ? 'Bar ' + a : 'Bars ' + a + ' to ' + b).replace(/ /g, '\u00a0');  // Stays on one line.
   },
   row: function(take) {
     var id = ' data-id="' + take.id + '"', name = escAttr(take.name);

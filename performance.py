@@ -799,10 +799,11 @@ class Performance:
 
     def _tap_once(self, action, *values):
         """A repeated tap, or one from a second phone, is sent only once until Live reacts."""
-        if self._tapped and self._tapped[0] == action and time.monotonic() < self._tapped[2]:
+        what = (action, *values) if action in _BOOK_TAPS.values() else action  # In the list, each take is on its own.
+        if self._tapped and self._tapped[0] == what and time.monotonic() < self._tapped[2]:
             return
         self.error = ""
-        self._tapped = (action, self._request + 1, time.monotonic() + 3)
+        self._tapped = (what, self._request + 1, time.monotonic() + 3)
         self.take_step += 1
         self._ask("/stagerig/take", action, *values)
 

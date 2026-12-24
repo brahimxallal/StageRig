@@ -363,6 +363,26 @@ def main():
         until(lambda: rig.camera.trouble(), "the phone to say that it is hidden")
         player.click("#takeKeep")
         player.wait_for_selector("#record")
+
+        # A kept take opens from the list with its video, and gets another edit.
+        if not player.locator("#takesOpen").is_visible():
+            player.click("#options")
+        player.click("#takesOpen")
+        player.wait_for_selector("#takesList li")
+        assert "with video" in player.inner_text("#takesList li:first-child"), player.inner_text("#takesList")
+        shot(player, "player-takes")
+        player.click("#takesList li:first-child [data-do=play]")
+        player.wait_for_selector("#cover")
+        assert player.evaluate("app.state.camera.cover.key") == film.key
+        assert player.evaluate("app.state.camera.take === app.state.takes[0].id")
+        player.click("#coverStyles button:has-text('Normal')")
+        until(lambda: rig.camera.covers.style == "normal", "another edit of the old take")
+        until(lambda: rig.camera.covers.view(film.key)["state"] == "ready", "the video of the old take", 60)
+        shot(player, "player-old-take")
+        player.click("#coverClose")
+        time.sleep(0.5)
+        player.click("#takeKeep")
+        player.wait_for_selector("#record")
         time.sleep(0.5)  # A tap right after another one doesn't count.
         player.click("#record")
         player.wait_for_selector("#takeSound")

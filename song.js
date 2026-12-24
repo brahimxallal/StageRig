@@ -414,8 +414,8 @@ var Song = (function() {
       var acts = document.createElement('div');
       acts.className = 'lv-acts';
       if (t.role === 'main' && fader) acts.appendChild(mainLock(fader));
-      if (t.mute !== undefined) acts.appendChild(channelButton(t, 'mute', 'Mute', 'mute-on'));
       if (t.solo !== undefined) acts.appendChild(channelButton(t, 'solo', 'Solo', 'arm-on'));
+      if (t.mute !== undefined) acts.appendChild(channelButton(t, 'mute', 'Mute', 'mute-on'));
       row.appendChild(acts);
       var keys = sendKeys(t);
       if (!keys.length) return;
