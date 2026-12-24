@@ -15,10 +15,11 @@ To install Third Hand, see the [README](../README.md).
 
 - **Stage:** pads are grouped by the keyboard that plays them. A new patch is armed before the old one is disarmed. Layer stacks instruments, and Queue holds a patch until you tap Go, press Space or use a pedal on CC 66.
 - **Snapshots:** save the armed instruments with their levels, sends and rack macros. Tracks are matched by name, so reordering them in Live is fine.
-- **Mixer** shows the active backing track, instruments, audio tracks, groups, returns and Main. Scroll sideways for more channels. Tap **Unlock Main** before changing the output level. Tap **Parameters** to open an instrument's controls. A fader moves only after your finger crosses its current position, so levels don't jump. What you change in Live shows on the phone at once.
+- **Mixer** shows the active backing track, instruments, audio tracks, groups, returns and Main. Scroll sideways for more channels. Every channel has the controls it has in Live, with Live's own dB values. Tap **Unlock Main** before changing the output level. It locks again after 10 seconds without a touch. Tap **Parameters** to open an instrument's controls. A fader moves only after your finger crosses its current position, so levels don't jump. What you change in Live shows on the phone at once.
 - **Transpose:** one key for every keyboard, up to 11 semitones up or down, always in the top bar.
 - **Octave:** each keyboard has its own, up to 4 octaves up or down. Third Hand finds the keyboards from your Live set.
-- **Record:** one tap. The take starts at the beginning of the song, or at the playhead if you choose, and stops at the end of the song or when you press Stop. It then plays back, with **Keep** or **Redo**. Redo can replace the MIDI on the main lane. Check the take lanes or the muted **Third Hand kept** track for the previous version. If Third Hand cannot verify or save a copy, it stops before recording. An optional screen flash and sync click help you line up video.
+- **Record:** one tap. The take starts at the beginning of the song, or at the playhead if you choose, and stops at the end of the song or when you press Stop. It then plays back, with **Keep** or **Redo**. After Redo you hear only the new take. The old one is kept on a muted track named **Third Hand kept**. Redo several times and you get several of those tracks. If Third Hand cannot save a copy, it stops before recording. An optional screen flash and sync click help you line up video.
+- **Takes:** open **Songs**, **Options** and **Takes** for every take of the song. **Play** or **Watch** brings one back into the song, and you choose Keep or Redo again. Under **More** you change its name or delete it. A deleted take is only muted in Live, and **Undo** brings it back.
 - **Band view:** a second QR code gives your band a read-only page with the current section, chords and beat.
 - **Songs:** type a title. The recording downloads by itself, joins your open Live set and shows its chords.
 - **Sections:** jump between the locators in your Live set, change their order and add chords or notes. Open them from the menu next to the search field on **Songs**.
@@ -38,12 +39,12 @@ The phone screen stays on while Third Hand is open. On a normal `http` connectio
 
 Open **Songs**, type a title and tap **Get**. Typing mistakes are fine, and a link works too. Third Hand finds the recording, downloads it, lines up its bars and puts it into your open Live set. The row shows how far it is, and a thin line on the **Songs** tab shows it from everywhere else.
 
-- **Your set keeps playing.** A new song joins on Third Hand's own track, muted, with one silent bar in front. When you tap **Play**, Live takes the song's tempo and bars and starts it.
+- **Your set keeps playing.** A new song joins on Third Hand's own track, muted, with one silent bar in front. When you tap **Play**, Live takes the song's tempo and bars and starts it. Once the new song is on, Third Hand removes its own track of the song before. It keeps the track if you changed something on it, if you recorded takes to it, or if the song is on your open list.
 - **Newest on top.** Every song you type is in one list. Tap a title to read its chords, also while another song plays.
 - **Wrong recording?** Open the chart, then **More** and **Wrong song?** to choose another one.
 - You can mute instruments, change the key or the tempo, and type your own chord over a wrong one.
 - **Choose a part.** Tap a section under the waveform or drag across the waveform. The handles snap to bars. For an exact range, tap **Choose part** or the current bar range, then tap the first and last bars in the chart. Tap **All** to reset.
-- **Rehearse and record.** Check the bars and times above the waveform. Use **Play once** or **Loop**, then stop and tap **Record**. The take uses the same range. Tap **Levels** to balance the backing and your instruments while the chart stays open.
+- **Rehearse and record.** Check the bars and times above the waveform. Use **Play once** or **Loop**, then stop and tap **Record**. The take uses the same range. Tap **Levels** for the same channels and controls as in the Mixer while the chart stays open.
 - **If a new song takes a while**, watch the progress label. Open **More** after preparation to see the time spent downloading, finding beats and working out chords.
 - Chords, key, tempo and sections are estimates, so check them before a gig.
 - A saved song opens again without internet.
@@ -77,7 +78,7 @@ All moves are slow and go to the middle of the picture, never closer than 1.2 ti
 
 Meanwhile the PC makes the finished video, 1080 x 1920 for a phone screen. A phone that can't show 4K opens that one instead. **Save video** loads it onto the phone you play with, and the phone that filmed gets it by itself: keep its page open, tap **Save video** there, and choose Save Video or the app you post with. If you hear the sound too early or too late, tap **Sound not in time?** and move it. Third Hand remembers that for the next takes.
 
-Everything lands in `Videos\Third Hand`: the camera's video, Live's sound, and the finished video with `cover` in its name. Five minutes in 4K take about 1 GB. Third Hand never changes or deletes the first two, so clear the folder yourself now and then. The Third Hand window shows how much is in it, and filming needs 4 GB free. The finished video is made by the download tools, so only Windows makes it. While you record another take it waits, and after a restart it goes on.
+Everything lands in `Videos\Third Hand`: the camera's video, Live's sound, and the finished video with `cover` in its name. Five minutes in 4K take about 1 GB. Third Hand never changes or deletes the first two, so clear the folder yourself now and then. If you delete a take, its videos move to the folder **Deleted takes** next to the others. The Third Hand window shows how much is in it, and filming needs 4 GB free. The finished video is made by the download tools, so only Windows makes it. While you record another take it waits, and after a restart it goes on.
 
 To get Live's sound, Third Hand records Live's output on an extra track named Third Hand sound, and removes that track once the file is copied. If Live has no room for the track, you still get the camera's video.
 
