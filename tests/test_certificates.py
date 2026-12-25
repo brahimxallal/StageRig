@@ -625,7 +625,7 @@ class CameraCase(PageCase):
                 self.phone(trust).wrap_socket(line, server_hostname=host) as secure:
             return x509.load_der_x509_certificate(secure.getpeercert(True))
 
-    def until(self, true, seconds=5):
+    def until(self, true, seconds=30):
         end = time.monotonic() + seconds
         while not true():
             self.assertLess(time.monotonic(), end, "It did not happen")

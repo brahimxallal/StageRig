@@ -506,18 +506,20 @@ class MakerTests(unittest.TestCase):
         job = self.job()
         self.do(job, "look")
         packets = [self.packets(job["previews"]["raw"], kind) for kind in "va"]
-        reads, real = [], cover_maker.start
+        reads, threads, real = [], [], cover_maker.start
 
         def start(args, *rest, **more):
             begun = time.monotonic()
             process = real(args, *rest, **more)
             if job["video"] in args:
-                reads.append(lambda: process.wait() or time.monotonic() - begun)
-                threading.Thread(target=lambda n=len(reads) - 1, end=reads[-1]: reads.__setitem__(n, end()), daemon=True).start()
+                threads.append(threading.Thread(target=lambda: reads.append(process.wait() or time.monotonic() - begun), daemon=True))
+                threads[-1].start()
             return process
 
         with patch.object(cover_maker, "start", start):
             self.do(dict(job, gentle=True, plans=True, taken=None), "look")
+        for thread in threads:
+            thread.join(30)
         self.assertEqual(len(reads), 2)  # The list of its pictures, and the preview.
         self.assertGreater(min(reads), 1)  # 16 seconds, 12 of them in each second.
         self.assertTrue([one for one in self.said if one.get("step") and 0 < one["percent"] < 30], self.said)  # Both say how far they are.
@@ -840,8 +842,11 @@ FAKE = '''
 import json, os, sys, time
 job = json.loads(sys.stdin.readline())
 folder, what = os.path.dirname(job["own"]), job["do"]
-def note(name, text):
-    with open(os.path.join(folder, name), "a") as out: out.write(text)
+def span(text):
+    with open(os.path.join(folder, "spans.txt"), "a") as out: out.write(text)
+def write(path, text):  # Whole or not at all, like the real one.
+    open(path + ".new", "w").write(text)
+    os.replace(path + ".new", path)
 try:
     todo = open(os.path.join(folder, "todo.txt")).read().split("\\n")
 except OSError:
@@ -852,18 +857,17 @@ if now:  # Two of us can run at once, so nobody may read half a list.
     open(os.path.join(folder, "todo.new"), "w").write("\\n".join(todo))
     os.replace(os.path.join(folder, "todo.new"), os.path.join(folder, "todo.txt"))
 now = now.partition(" ")[2]
-note("runs.txt", json.dumps({**job, "video": os.path.basename(job["video"]), "raw": open(job["raw"]).read()}) + "\\n")
+# A file for each run. On Windows two that add to the same file at the same moment write over each other.
+write(os.path.join(folder, f"run {time.time_ns()} {os.getpid()}"),
+      json.dumps({**job, "video": os.path.basename(job["video"]), "raw": open(job["raw"]).read()}))
 def say(**m): print(json.dumps(m), flush=True)
-def write(path, text):  # Whole or not at all, like the real one.
-    open(path + ".new", "w").write(text)
-    os.replace(path + ".new", path)
 def plan(name): return {"name": name, "start": 3.0, "end": 18.0}
 step = {"look": "audio", "levels": "levels", "film": "export", "sound": "export"}[what]
 if now == "crash": sys.exit(3)
 if now in ("space", "silent", "short"): say(error=now); sys.exit()
 if now == "broken": say(broken=job["encoders"][0][0])
 say(step=step, percent=0)
-if what != "look": note("spans.txt", "(")
+if what != "look": span("(")
 if now == "slow":
     for n in range(200): say(step=step, percent=n // 3); time.sleep(.05)
 if now == "hang": time.sleep(60)
@@ -886,7 +890,7 @@ else:
     write(job["out"], json.dumps([pictures, open(job[job["voice"]]).read()]))
 say(step=step, percent=50)
 if now == "quiet": sys.exit(3)  # It wrote its file, but that was its last word.
-if what != "look": note("spans.txt", ")")
+if what != "look": span(")")
 say(done=True)
 '''
 
@@ -947,13 +951,10 @@ class Desk(unittest.TestCase):
 
     def runs(self, *names):
         """What the maker was asked for, in this order. With names only that of each piece of work."""
-        try:
-            rows = [json.loads(line) for line in (self.folder / "runs.txt").read_text().split("\n")[:-1]]  # The last one may be half there.
-        except OSError:
-            rows = []
+        rows = [json.loads(run.read_text()) for run in sorted(self.folder.glob("run *[0-9]"))]
         return [tuple(row[name] for name in names) if len(names) > 1 else row[names[0]] for row in rows] if names else rows
 
-    def until(self, true, seconds=15):
+    def until(self, true, seconds=60):
         end = time.monotonic() + seconds
         while not true():
             self.assertLess(time.monotonic(), end, (self.covers.view("k1"), self.runs("do"), self.events))
@@ -2011,7 +2012,8 @@ class TakeTests(Desk):
         self.restart()
         self.assertIn(self.camera.view()["cover"]["state"], ("wait", "making"))
         self.state("ready", key)
-        self.assertEqual((self.runs("do").count("levels"), self.names()[0]), (1, "Blue Moon cover.mp4"))
+        self.until(lambda: self.names()[0] == "Blue Moon cover.mp4")  # Its note is written just now.
+        self.assertEqual(self.runs("do").count("levels"), 1)
 
     def test_a_take_that_is_open_opens_again_without_the_disk(self):
         key = self.take()

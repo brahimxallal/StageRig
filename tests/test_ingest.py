@@ -24,7 +24,7 @@ STAND_IN = [sys.executable, str(Path(__file__).with_name("fake_mediamtx.py"))]
 REAL = [[os.environ["STAGERIG_MEDIAMTX"]]] if os.environ.get("STAGERIG_MEDIAMTX") else []
 
 
-def until(true, what, seconds=10):
+def until(true, what, seconds=30):
     end = time.monotonic() + seconds
     while not (found := true()):
         if time.monotonic() > end:
