@@ -596,7 +596,7 @@ class GrabTests(Case):
             self.assertEqual(w.songs.home()["set"]["work"], dict(kind="take", title="Alpha", state="running"))
 
     def test_songs_queue_up_and_the_newest_is_on_top(self):
-        w = self.world(step=0.02)
+        w = self.world(step=0.02, stay=["*", "downloading"])
         w.tap("grab", text="Alpha")
         w.until(lambda: self.row(w)["state"] == "working")  # Before that it has no head start.
         for title in ("Beta", "Gamma"):
@@ -605,6 +605,7 @@ class GrabTests(Case):
         self.assertEqual([r["title"] for r in rows], ["Gamma", "Beta", "Alpha"])
         self.assertEqual([self.row(w, n)["state"] for n in (0, 1)], ["waiting", "waiting"])
         self.assertEqual([job["title"] for job in w.now["jobs"]], ["Alpha"])
+        behave(w.studio, seconds=8, step=0.02)
         w.settle()
         self.assertEqual([name[3:].strip("0") for name in w.fetched()], ["alpha", "gamma", "beta"])  # The newest wish goes first.
         self.assertEqual((set(w.live.loads), w.active), ({"Alpha"}, "Alpha"))  # The first one lines up the set, the others wait in it.
@@ -667,10 +668,11 @@ class GrabTests(Case):
                          ("Alpine", ["Alpine Two"]))
 
     def test_a_full_disk_does_not_end_the_queue(self):
-        w = self.world(step=0.02)
+        w = self.world(step=0.02, stay=["*", "downloading"])
         w.tap("grab", text="Alpha")
         w.until(w.fetched)
         with patch.object(lib, "write_file", side_effect=OSError(28, "No space left on device")):
+            behave(w.studio, seconds=8, step=0.02)
             w.until(lambda: self.row(w)["state"] == "failed")
             w.settle()
             self.assertEqual((len(w.fetched()), self.row(w)["offer"]), (1, "retry"))

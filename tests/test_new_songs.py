@@ -657,7 +657,8 @@ class NeverBehindTests(Case):
 
 class JobTests(Case):
     def test_a_phone_can_follow_a_song_from_its_words_to_its_chords(self):
-        w = self.world(step=0.01, steps=8)
+        plan = dict(seconds=8, step=0.03, steps=8)
+        w = self.world(stay=["*", "finding"], **plan)
         answer = w.tap("grab", text="Alpha")
         said, seen, heard = [], [], set()
 
@@ -674,6 +675,7 @@ class JobTests(Case):
                 seen.append((job["kind"], job["stage"], job["percent"]))
             return not w.row()["draft"] and w.row()["state"] == "offline"
 
+        behave(w.studio, **plan)
         w.until(look)
         w.settle()
         order = [("download", "searching"), ("download", "downloading"), ("download", "downloaded"), ("analysis", "analyzing")]
@@ -1129,9 +1131,11 @@ class ServerTests(Case):
         self.assertFalse(w.songs.at_work())
 
     def test_a_failed_request_is_no_work(self):
-        w = self.world(error={ALPHA: "slow"})
+        plan = dict(seconds=8, error={ALPHA: "slow"})
+        w = self.world(stay=[ALPHA, "finding"], **plan)
         w.load("Alpha")
         self.assertTrue(w.songs.at_work())
+        behave(w.studio, **plan)
         w.until(lambda: w.next["phase"] == "failed")
         w.settle()
         self.assertFalse(w.songs.at_work())

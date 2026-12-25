@@ -568,15 +568,18 @@ class WatchTests(unittest.TestCase):
         net._log.assert_called_once_with("network-changed", reason="Windows has other rules", ways=["wifi"])
 
     def test_the_router_of_a_new_network_is_seen_a_moment_later(self):
-        found = [wifi("192.168.1.20", gateway=False), cable("10.0.0.5", gateway=False)]
-        net = monitor(look=lambda: list(found))
+        changed, looks = threading.Event(), []
+
+        def look():
+            looks.extend([1] if changed.is_set() else [])
+            return [wifi("192.168.1.20", gateway=len(looks) > 1), cable("10.0.0.5", gateway=False)]  # The first look is too early.
+        net = monitor(look=look)
         net.QUIET, net.SETTLE = 30, (.01, .01)
         net.start(internet=False)
         self.addCleanup(net.close)
         self.assertTrue(until(lambda: net._ways))
+        changed.set()
         net._moved.set()
-        time.sleep(.005)
-        found[0] = wifi("192.168.1.20")
         self.assertTrue(until(lambda: net.endpoints(1)[0]["kind"] == "wifi"))
 
     def test_a_failure_leaves_the_last_list_and_the_thread(self):
@@ -750,7 +753,7 @@ class InternetTests(unittest.TestCase):
         begun = time.monotonic()
         net.ask_again()
         self.assertEqual(net.status, "ok")  # The last answer counts until there is a new one.
-        self.assertLess(time.monotonic() - begun, .1)
+        self.assertLess(time.monotonic() - begun, 2)  # The answer would come after five.
         net.BAD = (.01,)
         go_on.set()
         self.assertTrue(until(lambda: ask.call_count == 3))  # It comes back by itself.

@@ -53,7 +53,7 @@ def ready_studio(root, **plan):
 def behave(value, **plan):
     part = value.plan.with_suffix(".new")
     part.write_text(json.dumps(plan), encoding="utf-8")
-    os.replace(part, value.plan)
+    studio._replace(part, value.plan)  # The stand-in may read it right now, and Windows refuses for that moment.
 
 
 def log(value):

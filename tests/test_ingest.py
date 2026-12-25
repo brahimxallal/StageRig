@@ -184,12 +184,14 @@ class FilmTests(LiveCase):
 
     def test_a_film_whose_connection_just_ended_comes_in_pieces_at_once(self):
         self.send()
-        with patch.object(self.camera.whip, "_look"):  # The last look still saw the picture.
+        by_pieces, before = self.camera.by_pieces, []
+        with patch.object(self.camera.whip, "_look"), \
+                patch.object(self.camera, "by_pieces", lambda film: (before.append(film.way.name), by_pieces(film))):
             time.sleep(.05)
-            self.tell(session="")
+            self.tell(session="")  # The last look still saw the picture.
             key = self.camera.roll("Blue Moon")
-            self.assertEqual(self.camera.films[key].way.name, "whip")
-            until(lambda: self.camera.films[key].way.name == "pieces", "the other way", 1)
+            until(lambda: self.camera.films[key].way.name == "pieces", "the other way", camera_ingest.FIRST - 1)
+        self.assertEqual(before, ["whip"])
 
     def test_a_film_whose_connection_breaks_is_saved_as_far_as_it_came(self):
         for trouble in ({"session": ""}, {"quiet": True}, {"exit": 3}):
@@ -431,8 +433,8 @@ class CareTests(LiveCase):
     def test_a_film_that_was_cut_off_with_third_hand_is_found_at_the_next_start(self):
         self.send()
         key = self.roll()
-        self.camera.whip.program.process.kill()
         note = next((self.folder / "videos").glob("*.part.json")).read_bytes()
+        self.camera.whip.program.process.kill()
         self.camera.close()
         for path in (self.folder / "videos").iterdir():
             if path.is_file():

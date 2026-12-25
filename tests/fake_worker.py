@@ -3,7 +3,8 @@
 As the real one, it counts percent only where it can, and reports "gpu" only while it works on the graphics card.
 
 start: seconds before it answers, protocol: number in hello, search: seconds, entries: {typed text: results},
-made: what was done other than asked, steps, step: work per phase (step may be {source: seconds}), die: [source, phase],
+made: what was done other than asked, steps, step: work per phase (step may be {source: seconds}),
+die: [source, phase], while separating only on the graphics card,
 stay: [source, phase] that it doesn't leave until the plan changes, hang: phase or "ping", deaf: ignores cancel and pace,
 error: {source: code}, seconds: length of the recording,
 chart: fields that differ, pro: fields that differ after the chords were heard again, big: {source: other content},
@@ -153,7 +154,7 @@ def work(message):
                 time.sleep(0.01)
             if number in cancelled:
                 raise Cancelled
-            if conf("die") in ([source, phase], ["*", phase]):
+            if conf("die") in ([source, phase], ["*", phase]) and not (phase == "separating" and state["provider"] == "cpu"):
                 sys.exit(71)
             if conf("hang") == phase:
                 time.sleep(30)

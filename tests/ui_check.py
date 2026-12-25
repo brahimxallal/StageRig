@@ -4702,15 +4702,16 @@ def whole(browser, base):
     import library
     import studio
     from test_requests import Live
-    from test_worker import WorkerFolder, ready_studio
+    from test_worker import WorkerFolder, behave, ready_studio
     rig, live, demo = server.rig, Live(), server.rig.songs
     found = [dict(id=c * 11, title=t, channel=a, duration=s) for c, t, a, s in (
         ("a", "Fan cover of Mirrors", "Somebody", 300), ("b", "Mirrors (Official Video)", "Justin Timberlake", 484))]
-    sent, over = rig.send_osc, threading.Event()
+    sent, place, over = rig.send_osc, rig.performance.song_time, threading.Event()
     with WorkerFolder() as folder, patch.object(studio, "WINDOWS", True), \
             patch.object(studio, "STEM", None):
         root = Path(folder)
-        tools = ready_studio(root / "app", seconds=8, step=0.15, entries={"mirors justin timberlak": found})
+        plan = dict(seconds=8, step=0.15, entries={"mirors justin timberlak": found})
+        tools = ready_studio(root / "app", stay=["*", "downloading"], **plan)  # A slow computer shows a step late, so each one waits for it.
         rig.perform({"type": "stop"})
         rig.send_osc = live.send  # Before Songs, which keeps it.
         songs = server.Songs(rig, library.Library(root / "app" / "library", root / "Music"), tools)
@@ -4729,6 +4730,8 @@ def whole(browser, base):
                         songs.receive(address, args)
                     if count % 10 == 0:
                         songs.poll()
+                    if rig.is_playing:  # A Live that stands still while it plays is one that the page waits for.
+                        rig.performance.song_time += .06
                 rig._changed.set()
 
         rig.use_songs(songs)
@@ -4745,6 +4748,7 @@ def whole(browser, base):
             page.fill("#songInput", "mirors justin timberlak")
             page.keyboard.press("Enter")
             page.locator("#lists .state", has_text="Downloading").wait_for()
+            behave(tools, stay=["*", "beat"], **plan)
             page.wait_for_function("$('songState') && $('songState').textContent === 'Ready in Live'")
             assert page.inner_text("#songTitle") == "Mirrors", page.inner_text("#songTitle")
             assert live.active["bpm"] == 120 and live.active["meter"] == [4, 4] and not live.playing
@@ -4757,6 +4761,7 @@ def whole(browser, base):
             row.locator(".do", has_text="Play").wait_for()
             page.wait_for_function("!document.querySelector('#lists').textContent.includes('Adding')")
             assert live.playing and live.active["title"] == "Mirrors" and len(live.files) == 2, "A new song disturbed Live."
+            behave(tools, **plan)  # From here on the finished versions come, each as a muted track more.
             row.locator(".do").click()
             row.locator(".do", has_text="Switch?").wait_for()
             page.wait_for_timeout(420)  # Longer than a double tap.
@@ -4768,7 +4773,7 @@ def whole(browser, base):
             page.close()
             over.set()
             thread.join()
-            rig.send_osc, rig.is_playing = sent, False
+            rig.send_osc, rig.is_playing, rig.performance.song_time = sent, False, place
             rig.use_songs(demo)
             songs.close()
 

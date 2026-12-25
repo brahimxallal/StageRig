@@ -198,6 +198,7 @@ class World:
     def play(self):
         self.live.playing, self.live.plays = True, self.live.plays + 1
         self.hear(("/live/song/get/is_playing", (1,)), self.live.state())
+        self.step(poll=True)  # Third Hand looks all the time, so the songs know at once that they have to be gentle.
 
     def stop(self):
         self.live.playing = False
@@ -395,7 +396,7 @@ class DeleteTests(Case):
 
 class NewSongTests(Case):
     def test_a_new_title_is_found_prepared_and_loaded_by_itself(self):
-        w = self.world(step=0.02)
+        w = self.world(step=0.02, steps=20)
         seen = []
         w.songs.changed = lambda what: seen.append(what)
         number = w.load("Alpha")
@@ -448,6 +449,7 @@ class GateTests(Case):
         w.load("Alpha")
         w.until(lambda: w.active == "Alpha")
         w.play()
+        behave(w.studio, seconds=8, step=0.03, stay=["*", "downloading"])
         w.load("Beta")
         w.until(lambda: w.next["phase"] == "downloading")
         band = w.songs.now("band")
@@ -456,6 +458,7 @@ class GateTests(Case):
         w.until(lambda: w.next["phase"] == "downloading")
         w.studio.ears.proc.kill()
         w.songs.forget()
+        behave(w.studio, seconds=8, step=0.03)
         w.until(lambda: w.next["phase"] == "prepared")
         self.assertEqual((w.next["title"], w.next["button"], w.active), ("Gamma", "Play", "Alpha"))
         w.stop()
@@ -475,8 +478,6 @@ class GateTests(Case):
                     save_device(w.studio.tools, "dml", "test", w.studio._parts())
                     behave(w.studio, seconds=8, **failure)
                     w.load(title, want={"mute": ["bass"]})
-                    w.until(lambda: w.studio.processor()["provider"] == "cpu")
-                    behave(w.studio, seconds=8)
                     w.until(lambda: w.active == title)
                     self.assertEqual((w.studio.ears.provider, w.now["studio"]["provider"]), ("cpu", "CPU"))
                     self.assertTrue(w.studio.processor()["reason"].startswith("The graphics card can't separate instruments."))
