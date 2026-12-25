@@ -110,7 +110,7 @@ class Case(test_pages.PageCase):
 
     def camera(self, camera):
         """The camera's server without its certificate. Who may do what there doesn't depend on that."""
-        web = http.server.ThreadingHTTPServer(("127.0.0.1", 0), server.CameraHandler)
+        web = server.PlainServer(("127.0.0.1", 0), server.CameraHandler)
         web.camera, web.daemon_threads = camera, False
         threading.Thread(target=web.serve_forever, args=(0.02,), daemon=True).start()
         self.addCleanup(web.server_close)

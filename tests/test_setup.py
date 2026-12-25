@@ -263,7 +263,8 @@ class FindTests(unittest.TestCase):
     def test_the_usual_place_without_any_live(self):
         found = ableton_setup.discover()
         self.assertEqual((found["configured"], found["version"], found["others"]), (False, "", []))
-        self.assertIn(self.scripts("Documents", "Ableton", "User Library"), found["directories"])
+        usual = "Music" if sys.platform == "darwin" else "Documents"
+        self.assertIn(self.scripts(usual, "Ableton", "User Library"), found["directories"])
 
     def test_live_11_12_and_13_share_one_library(self):
         for version in ("Live 11.3.43", "Live 12.3.1", "Live 13.0b7"):
