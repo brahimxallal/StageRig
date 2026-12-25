@@ -483,7 +483,7 @@ def _bars(page):
     def name(row):
         root, bass, quality = row[2], row[3], row[4]
         if root < 0:
-            return "N.C." if root == -1 else "?"
+            return "N.C."
         slash = "/" + notes[bass] if bass >= 0 and bass != root else ""
         return notes[root] + QUAL[quality] + slash
 

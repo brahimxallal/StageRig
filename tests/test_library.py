@@ -231,6 +231,13 @@ class PureTests(unittest.TestCase):
         six = lib.page_chart(version, record, chart(meter=[6, 8]), {})
         self.assertEqual((six["bar"], six["pulse"]), (3.0, 6))
 
+    def test_a_bar_without_a_chord_reads_nc_in_every_sheet(self):
+        version = {"id": "r_d35370a6612e", "made": made(), "charts": {"fast": "0" * 12 + ".json", "pro": ""}}
+        silent = chart(chords=[[4.0, 8.0, -1, -1, "maj", 0.9], [8.0, 12.0, -2, -2, "maj", 0.9], [12.0, 24.0, 7, 7, "min7", 0.9]])
+        page = lib.page_chart(version, {"title": "Northbound", "artist": ""}, lib.check_chart(silent), {"edits": [], "key": None})
+        self.assertIn("| N.C.     | N.C.     |", lib.sheet(page, "text"))
+        self.assertIn("| N.C. . . . | N.C. . . . |", lib.sheet(page, "chordpro"))
+
     def test_chart_and_wav_checks(self):
         for bad in (chart(beats=True), chart(chords=[[5.0, 8.0, 0, 0, "maj", 1]]), chart(map=[]),
                     chart(chords=[[4.0, 8.0, 0, 0, "huge", 1]]), chart(bpm=float("inf")), chart(meter=[4, 3])):

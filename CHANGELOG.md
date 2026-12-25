@@ -28,6 +28,7 @@
 - Before a song plays, its chart shows the chord it starts with.
 - Deleting a saved song from the PC asks first.
 - An empty list can be renamed and deleted.
+- Chords have real signs, B♭, F♯, C° and Bø, drawn by a small font of Third Hand, so they look the same on every phone.
 - The Mixer writes long names on two lines, so sounds with similar names can be told apart.
 - A saved set of sounds with a long name takes two lines and hides nothing behind it.
 - Messages use everyday words, and say what to do.
@@ -56,6 +57,7 @@
 - Reading another chart while a song plays can no longer stop that song with Record.
 - A tap beside a dialog keeps the notes you typed. Panic takes one tap there too.
 - On a small phone every button of the video is in reach.
+- A question mark no longer stands for a chord. A bar without one shows a long dash, and N.C. in the exported sheets.
 - The count-in names the first chord and section of the part you record.
 - Without a connection the Mixer says so, and Panic says when it did not reach the PC.
 - While you hold a fader, a tap with another finger works: Mute, Stop and Panic too.

@@ -685,6 +685,50 @@ def panels(page):
         page.click(tool)
 
 
+SIGNS = "♯♭°ø"
+
+
+def signs(page, where):
+    """The signs that names on the page have. Each one is drawn by a font of the app, not by one of the phone."""
+    found = page.evaluate("""([where, signs]) => { const own = e => Array.from(e.childNodes).filter(n => n.nodeType === 3).map(n => n.data).join('');
+        document.querySelectorAll('[data-sign]').forEach(e => e.removeAttribute('data-sign'));
+        const all = Array.from(document.querySelectorAll(where)).filter(e => e.offsetParent && Array.from(own(e)).some(c => signs.includes(c)));
+        all.forEach(e => { e.dataset.sign = ''; }); return Array.from(new Set(all.map(own).join(''))).filter(c => signs.includes(c)); }""", [where, SIGNS])
+    page.evaluate("document.fonts.ready")
+    tools = page.context.new_cdp_session(page)
+    tools.send("DOM.enable")
+    tools.send("CSS.enable")
+    document = tools.send("DOM.getDocument", {"depth": 0})["root"]["nodeId"]
+    for node in tools.send("DOM.querySelectorAll", {"nodeId": document, "selector": "[data-sign]"})["nodeIds"]:
+        fonts = tools.send("CSS.getPlatformFontsForNode", {"nodeId": node})["fonts"]
+        assert fonts and all(f["isCustomFont"] for f in fonts), f"A font of the phone draws a name in {where}: {fonts}"
+    tools.detach()
+    return set(found)
+
+
+def names(page):
+    """What a chart shows for chords: a dash where there is none, never a question mark, and real signs."""
+    shown = page.locator("#map .in, #nowChord, #nextChord").all_inner_texts()
+    assert not [t for t in shown if "?" in t], f"A question mark stands for a chord: {shown}"
+    assert "—" in shown, "No bar of the demo shows how a break looks."
+    plain = [t for t in shown if re.search(r"#|[A-G]b|dim|m7b5", t)]
+    assert not plain, f"Letters stand for signs: {plain}"
+    # A screen reader calls the signs "o with a stroke" and "degrees" and skips a dash, so it gets words.
+    for said in ("3 A♯ half dim 7/G♯", "10 No chord"):
+        assert page.get_by_role("button", name=said, exact=True).count() == 1, page.locator("#map").aria_snapshot()[:600]
+    assert page.locator("#nextBox").get_by_role("img", name="A♯ half dim 7/G♯", exact=True).count() == 1
+    seen = signs(page, "#songChart *")
+    page.click("#tSound")
+    page.click("#panel [data-act=editing]")
+    page.click("#bar2")
+    page.click("#panel [data-act=quality][data-value=dim7]")
+    assert page.inner_text("#panel .pick-head b") == "C♯°7/B"
+    seen |= signs(page, "#panel *")
+    assert seen == set(SIGNS), f"Only {seen} were on the page."
+    page.click("#panel [data-act=cancelEdit]")
+    page.click("#tEdit")
+
+
 def rail(page, bar):
     """The point of the timeline that stands for a bar of the chart, counted from its first bar."""
     beats = page.locator(".map .bar").evaluate_all("cells => cells.map(c => Number(c.dataset.beat))")
@@ -908,6 +952,7 @@ def songs(browser, base):
 
     page.click("#tabSong")
     page.wait_for_selector(".pick")
+    assert signs(page, "#lists *") == {"♭", "♯"}  # The keys of the songs.
     look(page, "songs")
     # What is typed stays when news arrives.
     page.fill("#songInput", "north")
@@ -932,6 +977,7 @@ def songs(browser, base):
     cut = """Array.from(document.querySelectorAll('#nowChord, #nextChord, .map .bar .in'))
         .filter(e => e.scrollWidth > e.clientWidth + 1 && e.clientWidth).map(e => e.textContent)"""
     assert not page.evaluate(cut), f"Chord names are cut off: {page.evaluate(cut)}"
+    names(page)
     panels(page)
     before = page.locator("#nowChord").bounding_box()
     band = browser.new_page(viewport={"width": 390, "height": 844})
@@ -953,7 +999,7 @@ def songs(browser, base):
     for _ in range(2):
         server.rig.perform({"type": "transpose", "step": 1})
     page.wait_for_function("app.state.transpose === 2")
-    page.wait_for_function("$('tShift').textContent.includes('In Bb')")
+    page.wait_for_function("$('tShift').textContent.includes('In B♭')")
     assert page.locator("#bar1 .in").inner_text() != concert
     assert band.locator("#bar1 .in").inner_text() == concert, "The band reads the keyboards' transpose."
     for _ in range(2):

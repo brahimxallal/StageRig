@@ -207,8 +207,7 @@ class DemoSongs:
                     chords.append([at + n * size, at + (n + 1) * size, (base + root) % 12, (base + bass) % 12, quality,
                                    int((b + n) % 7 == 5)])
                 at += bar
-        chords[10][2:4] = -2, -2
-        chords[-1][2:4] = -1, -1
+        chords[10][2:4] = chords[-1][2:4] = -1, -1  # A break, and the last bar.
         if i == 6:  # The longest names a chart can have.
             chords[1][2:5] = 10, 8, "hdim7"
             chords[2][2:5] = 1, 11, "minmaj7"

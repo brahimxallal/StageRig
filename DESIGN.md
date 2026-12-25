@@ -16,6 +16,7 @@ zero decorative gradients, and zero all-caps micro-label spam.
 ## Typography & Copy
 - Display & Controls: `Space Grotesk` (served offline from `/fonts/`).
 - Numeric Telemetry (BPM, dB, channel numbers): `IBM Plex Mono` with `font-variant-numeric: tabular-nums`.
+- Chords and keys: ♭ and ♯ from `Third Hand Signs` (`scripts/signs_font.py`), ° for diminished, ø for half-diminished, a long dash for a bar without a chord. Never a question mark, and never a font of the phone. Files keep plain letters.
 - Sentence-case, plain active verbs. Zero middle-dot metadata chains. Zero placeholder marketing copy.
 
 ## Spatial Rhythm & Ergonomics

@@ -1,4 +1,8 @@
 /* Songs on the controller and the band page. Colours come from the tokens each page defines. */
+/* ♭ and ♯, drawn by scripts/signs_font.py. The other fonts lack them, and a phone's own look thin and foreign. They stand
+   here because a phone keeps fonts.css for a day. */
+@font-face { font-family:"Third Hand Signs"; font-weight:500; font-display:swap; src:url("/fonts/signs_500.woff2") format("woff2") }
+@font-face { font-family:"Third Hand Signs"; font-weight:700; font-display:swap; src:url("/fonts/signs_700.woff2") format("woff2") }
 .song { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; background:var(--canvas); color:var(--ink-1); font-size:14px; --edge:1px solid var(--hairline) }
 .song [hidden], .next [hidden] { display:none !important }
 .song button, .song input, .next button { font:600 14px/1.25 var(--font-ui); min-height:44px; min-width:44px; margin:0; padding:4px 12px; border:0; border-radius:0; background:var(--surface); color:inherit; text-align:left; cursor:pointer; overflow-wrap:anywhere }

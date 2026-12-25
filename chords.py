@@ -72,9 +72,9 @@ def key_name(tonic, mode):
 
 
 def label(root, bass, quality, tonic, mode, style="Pro"):
-    """A chord as the player reads it. Root -1 is a rest and -2 a chord nobody could make out."""
+    """A chord as the player reads it. A root below 0 is a bar without a chord."""
     if root < 0:
-        return "–" if root == -1 else "?"
+        return "—"
     first, letter = _home(tonic, mode)
     dim = "dim" in quality
     step = (RAISED if dim else STEPS)[(root - first) % 12]

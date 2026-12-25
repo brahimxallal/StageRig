@@ -58,11 +58,13 @@ var Song = (function() {
     var first = mod(tonic + (mode === 'minor' ? 3 : 0));
     return {first:first, letter:LETTERS.indexOf(FLAT[first][0])};
   }
-  function degree(pitch, tonic, mode) { var h = home(tonic, mode); return note((h.letter + STEPS[mod(pitch - h.first)]) % 7, pitch); }
+  function degree(pitch, tonic, mode) { var h = home(tonic, mode); return pretty(note((h.letter + STEPS[mod(pitch - h.first)]) % 7, pitch)); }
   function keyName(tonic, mode) { return degree(tonic, tonic, mode) + (mode === 'minor' ? 'm' : ''); }
-  // Root -1 is a rest and -2 a chord nobody could make out.
+  // The signs of music, for the screen only. Names in files and in the library keep plain letters.
+  function pretty(name) { return name.replace('m7b5', 'ø7').replace('dim', '°').replace(/b/g, '♭').replace(/#/g, '♯'); }
+  // A root below 0 is a bar without a chord.
   function chordName(root, bass, quality, tonic, mode, style) {
-    if (root < 0) return root === -1 ? '–' : '?';
+    if (root < 0) return '—';
     var h = home(tonic, mode), dim = quality.indexOf('dim') >= 0, step = (dim ? RAISED : STEPS)[mod(root - h.first)];
     var up = mod(bass - root), third = (up === 6 && dim) || (up === 8 && quality === 'aug') ? 4 : STEPS[up], name, low;
     if (style === 'Nashville') {
@@ -77,7 +79,7 @@ var Song = (function() {
     return bass === root ? name : name + '/' + low;
   }
 
-  var STYLES = ['Pro', 'Clean', 'Nashville'], INSTRUMENTS = [['Concert', 0], ['Bb', 2], ['Eb', 9], ['F', 7]];
+  var STYLES = ['Pro', 'Clean', 'Nashville'], INSTRUMENTS = [['Concert', 0], ['B♭', 2], ['E♭', 9], ['F', 7]];
   var STEMS = ['Vocals', 'Guitar', 'Keys', 'Bass', 'Drums'];
   var PHASES = {tools:'Getting the download tools', finding:'Finding it', downloading:'Downloading', separating:'Separating the instruments',
     decoding:'Decoding audio', beat:'Finding the beat', bars:'Lining up the bars', rendering:'Preparing the WAV',
@@ -120,9 +122,9 @@ var Song = (function() {
   function readKey(by) { return keyName(mod(chart.tonic + by), chart.mode); }
   function pitchName(p) { return degree(mod(p + shift()), mod(chart.tonic + shift()), chart.mode); }
   function label(c) {
-    if (!c) return '–';
+    if (!c) return '—';
     var by = mine.style === 'Nashville' ? 0 : shift();
-    return chordName(c[2] < 0 ? c[2] : mod(c[2] + by), c[3] < 0 ? c[3] : mod(c[3] + by), c[4], mod(chart.tonic + by), chart.mode, mine.style);
+    return pretty(chordName(c[2] < 0 ? c[2] : mod(c[2] + by), c[3] < 0 ? c[3] : mod(c[3] + by), c[4], mod(chart.tonic + by), chart.mode, mine.style));
   }
   function unsure(c) { return Boolean(c && c[5] & 5); }
 
@@ -232,7 +234,12 @@ var Song = (function() {
   function barAt(beat, lines) { var i = 0; lines = lines || drawn.lines; while (i + 1 < lines.length && lines[i + 1] <= beat + .001) i++; return i; }
   function barNumber(i) { return i + 1 + Math.round(chart.start / chart.bar); }
   function chordsIn(from, to) { return chart.chords.filter(function(c) { return c[0] < to - .01 && c[1] > from + .01; }); }
-  function chordHtml(c) { return '<span class="ch' + (unsure(c) ? ' maybe' : '') + '">' + esc(label(c)).replace('/', '<wbr>/') + '</span>'; }
+  // A name on the page. A screen reader would call its signs "o with a stroke" and "degrees" and skip a dash, so it gets words.
+  function nameHtml(name) {
+    var words = name.replace('—', 'No chord').replace('ø', ' half dim ').replace('°', ' dim '), text = esc(name).replace('/', '<wbr>/');
+    return words === name ? text : '<span role="img" aria-label="' + esc(words) + '">' + text + '</span>';
+  }
+  function chordHtml(c) { return '<span class="ch' + (unsure(c) ? ' maybe' : '') + '">' + nameHtml(label(c)) + '</span>'; }
   function build() {
     if (!chart || !root || id('songChart').hidden) return;
     drawn = {lines:barLines(), by:shift()};
@@ -589,13 +596,13 @@ var Song = (function() {
       var before = countIn ? Math.max(0, (app.countEnd - Date.now()) / 1000 * app.state.tempo / 60) : 0;
       left = Math.ceil(before + Math.max(0, chart.start - t) / pulse - .05);
     }
-    var big = counting && !waits ? left > 0 ? String(left) : label(current) : over ? '–' : label(current);
-    setText('nowChord', big);
+    var big = counting && !waits ? left > 0 ? String(left) : label(current) : over ? '—' : label(current);
+    put('nowChord', nameHtml(big));
     var dotted = (waits || !counting && !over) && unsure(current);
     var style = (waits ? 'quiet' : '') + (dotted ? ' maybe' : '');
     if (drawn.style !== style) { drawn.style = style; id('nowChord').className = style; }
     setText('where', waits ? 'Starts with' : counting ? 'Count-in' : over ? 'End' : (part ? part[2] + ' / ' : '') + 'Bar ' + barNumber(m));
-    setText('nextChord', next ? label(next) : '–');
+    put('nextChord', nameHtml(label(next)));
     var maybe = unsure(next);
     if (drawn.maybe !== maybe) { drawn.maybe = maybe; id('nextChord').className = maybe ? 'maybe' : ''; }
     var bars = after ? Math.ceil((after[0] - t) / chart.bar - .001) : 0;
@@ -726,7 +733,7 @@ var Song = (function() {
     } else if (panel === 'edit') {
       var made = [0, 0, edit.root, edit.bass, edit.quality, 0], pulse = chart.bar / chart.pulse;
       html = '<div class="pick-head"><span><small>Bar ' + barNumber(barAt(edit.bar)) + ', beat ' + (Math.round((edit.from - edit.bar) / pulse) + 1) +
-        '</small><b>' + esc(label(made)) + '</b></span><button data-act="cancelEdit">Cancel</button><button data-act="saveEdit" class="primary">Save</button></div>';
+        '</small><b>' + nameHtml(label(made)) + '</b></span><button data-act="cancelEdit">Cancel</button><button data-act="saveEdit" class="primary">Save</button></div>';
       var beats = '', roots = '', basses = '';
       for (k = 0; k < chart.pulse; k++) beats += choice(k + 1, Math.abs(edit.from - edit.bar - k * pulse) < .01, 'data-act="from" data-value="' + (edit.bar + k * pulse) + '"');
       for (k = 0; k < 12; k++) {
@@ -734,7 +741,7 @@ var Song = (function() {
         basses += choice(pitchName(k), edit.bass === k, 'data-act="bass" data-value="' + k + '"');
       }
       html += group('Starts on beat', 'four', beats) + group('Chord', 'six', roots) +
-        group('', 'five', TYPES.map(function(q) { return choice(SUFFIX[q] || 'major', edit.quality === q, 'data-act="quality" data-value="' + q + '"'); }).join('')) +
+        group('', 'five', TYPES.map(function(q) { return choice(SUFFIX[q].replace('b', '♭') || 'major', edit.quality === q, 'data-act="quality" data-value="' + q + '"'); }).join('')) +
         group('Bass note', 'six', basses) +
         group('', 'two', '<button data-act="root" data-value="-1">No chord</button><button data-act="undo">Undo my edits here</button>');
     } else if (panel === 'key') {
@@ -1083,7 +1090,7 @@ var Song = (function() {
   function row(s) {
     var work = now.work && now.work.item === s.id, ready = s.state === 'offline';
     var on = Boolean(now.active && s.rendition && now.active.rendition === s.rendition), text = work ? '' : status(s, on), act = '';
-    var meta = [s.artist, s.key, s.bpm ? Math.round(s.bpm) + '\u00a0BPM' : ''].filter(Boolean).join(', ');
+    var meta = [s.artist, pretty(s.key || ''), s.bpm ? Math.round(s.bpm) + '\u00a0BPM' : ''].filter(Boolean).join(', ');
     if (work) act = '<span class="num percent" id="workPercent"></span>';
     else if (ready) act = on && plays() ? button('stop', 'Stop', s.id, 'do', s.title) : button('play', plays() && sure === s.id ? 'Switch?' : 'Play', s.id, 'do', s.title);
     else if (s.offer === 'online') act = library.local ? button('offer', 'Turn on', 'online', 'do') : '';
@@ -1194,7 +1201,7 @@ var Song = (function() {
       (lead ? '<span>' + lead + '</span>' : '') + '<small>' + hint + '</small></span>' + (act || '') + '</div></div>';
   }
   function pickRow(s, nr, act, cls, cell) {
-    var meta = [s.artist, s.key, s.bpm ? Math.round(s.bpm) + '\u00a0BPM' : ''].filter(Boolean).join(', ');
+    var meta = [s.artist, pretty(s.key || ''), s.bpm ? Math.round(s.bpm) + '\u00a0BPM' : ''].filter(Boolean).join(', ');
     return '<div class="row ' + cls + '"><button class="pick" data-act="' + act + '" data-value="' + esc(s.id) + '"' + (act === 'pickSong' ? ' aria-pressed="' + (s.id === picked) + '"' : '') +
       '><span class="nr num">' + nr + '</span><b>' + esc(s.title) + '</b><small>' + esc(meta) + '</small></button>' + cell + '</div>';
   }
@@ -1314,7 +1321,7 @@ var Song = (function() {
     var box = !band && root && id('nextLine'), next = now.next, html = '';
     if (!box) return;
     if (next && next.phase !== 'loading') {
-      var meta = [next.key, next.bpm ? Math.round(next.bpm) + ' BPM' : ''].filter(Boolean).join(', ');
+      var meta = [pretty(next.key || ''), next.bpm ? Math.round(next.bpm) + ' BPM' : ''].filter(Boolean).join(', ');
       var state = next.button ? '' : (PHASES[next.phase] || (next.phase === 'failed' ? 'Failed' : '')) + (next.percent ? ' ' + next.percent + '%' : '');
       html = '<button class="open" data-act="back"><small>Next' + (meta ? ', <span class="num">' + esc(meta) + '</span>' : '') + (state ? ', ' + esc(state) : '') + '</small><b>' +
         esc(next.title) + '</b></button>' + (next.button ? button('activate', esc(onward(next)), undefined, 'act primary') :
