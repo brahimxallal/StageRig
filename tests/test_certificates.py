@@ -24,6 +24,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import camera_ingest
 import server
 from connectivity import Adapter
 from tests.test_pages import PageCase
@@ -738,6 +739,15 @@ class ServerTests(CameraCase):
             self.until(lambda: server.camera_srv.free._value == 2)
             self.shown()
 
+    @unittest.skipIf(sys.platform == "darwin", "It has only one address of its own")
+    def test_one_device_that_holds_many_connections_keeps_no_phone_out(self):
+        with patch.multiple(server.CameraServer, MOST=6, EACH=3):
+            self.turn_on()
+            for _ in range(8):
+                greedy = socket.create_connection(("127.0.0.1", self.port), 5, ("127.0.0.2", 0))
+                self.addCleanup(greedy.close)
+            self.shown()
+
     def test_turned_off_it_leaves_nothing_behind(self):
         threads = threading.active_count()
         self.turn_on()
@@ -750,11 +760,15 @@ class ServerTests(CameraCase):
 
     def test_why_it_could_not_start(self):
         self.addCleanup(server.camera_off)
+        patcher = patch.object(camera_ingest, "WINDOWS", True)  # There it looks after the program for the live picture.
+        patcher.start()
+        self.addCleanup(patcher.stop)
         with patch.dict(sys.modules, certificates=None):
             self.assertEqual(server.camera_on(), {"ok": False, "error": "This copy of Third Hand can't film, because a part of it is "
                                                                          "missing. Install Third Hand again."})
         with socket.create_server(("127.0.0.1", self.port)):
             answer = server.camera_on()
+        self.assertTrue(json.loads(Path(self.files, "camera.json").read_text("ascii"))["on"])  # The next start tries again.
         self.assertEqual(answer, {"ok": False, "error": "Another program is using the connection that the camera needs. Close other "
                                                         "programs or restart the PC, then turn on the camera again."})
         for error in (OSError(errno.ENOSPC, "No space left on device"), PermissionError(errno.EACCES, "Access denied", "root.pem")):
@@ -762,6 +776,7 @@ class ServerTests(CameraCase):
                 self.assertEqual(server.camera_on(), {"ok": False, "error": "This PC did not let Third Hand save what the camera needs. "
                                                                              "Make room on its disk, then turn on the camera again."})
         self.assertEqual([call.args[0] for call in server.obs.record_error.call_args_list], ["camera-on"] * 4)
+        self.assertEqual([thread.name for thread in threading.enumerate() if thread.name.startswith("camera")], [])
         self.assertEqual(server.camera_on(), {"ok": True})
 
 

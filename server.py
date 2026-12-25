@@ -264,7 +264,8 @@ def check_firewall_ok(port: int) -> bool:
 def ensure_firewall(program="", by_hand=False) -> bool:
     """Let phones in: to the Stage, to the camera's page, and to its video, which MediaMTX takes over UDP. program is the path of
     mediamtx.exe, and it may not start before this. Windows asks the user once for all of it, see Firewall.ask()."""
-    ok = DEMO or network.firewall.ask(((HTTP_PORT, 6, ""), (camera_port(), 6, ""), (camera_port(), 17, program)), by_hand)
+    ok = DEMO or network.firewall.ask(((HTTP_PORT, 6, ""), (camera_port(), 6, ""), (camera_port(), 17, program)), by_hand,
+                                      rig.is_playing or rig.is_recording())
     open_to_phones()
     return ok
 
@@ -3097,12 +3098,12 @@ def from_home(ip: str) -> bool:
 
 class CameraServer(PlainServer):
     request_queue_size = 16
-    MOST = 24  # Connections at once. One phone uses about four.
+    MOST, EACH = 24, 12  # Connections at once, and of those from one device. A phone uses about four.
     LOOK, AGAIN = 3600, 60  # Seconds between two looks at the certificates, and after one that failed.
 
     def __init__(self, address, camera, certificates):
         self.camera, self.certificates = camera, certificates
-        self.free = threading.BoundedSemaphore(self.MOST)
+        self.free, self.held, self.counting = threading.BoundedSemaphore(self.MOST), collections.Counter(), threading.Lock()
         self.wake, self.closed, self.strangers, self.looked = threading.Event(), False, False, 0.0
         self.fit_certificates()
         super().__init__(address, CameraHandler)
@@ -3170,14 +3171,29 @@ class CameraServer(PlainServer):
         return False
 
     def process_request(self, request, client_address):
-        if not self.free.acquire(blocking=False):
+        if not self.take(client_address[0]):
             self.shutdown_request(request)
             return
         try:
             super().process_request(request, client_address)
         except BaseException:
-            self.free.release()
+            self.give_back(client_address[0])
             raise
+
+    def take(self, device):
+        """Whether one more connection fits. A device that keeps many open may not keep the camera phone out."""
+        with self.counting:
+            if self.held[device] >= self.EACH or not self.free.acquire(blocking=False):
+                return False
+            self.held[device] += 1
+            return True
+
+    def give_back(self, device):
+        with self.counting:
+            self.held[device] -= 1
+            if not self.held[device]:
+                del self.held[device]
+        self.free.release()
 
     def process_request_thread(self, request, client_address):
         try:
@@ -3190,7 +3206,7 @@ class CameraServer(PlainServer):
                 return
             super().process_request_thread(request, client_address)
         finally:
-            self.free.release()
+            self.give_back(client_address[0])
 
 
 NO_CODE = "Scan the code in the Third Hand window on the PC."
@@ -3373,6 +3389,8 @@ def _camera_on() -> dict:
         return {"ok": False, "error": "This copy of Third Hand can't film, because a part of it is missing. Install Third Hand again."}
     except OSError as e:
         obs.record_error("camera-on", e)
+        for part in (camera.whip, camera.covers):
+            part.close()  # They have begun to look after their work. That the player wants the camera on stays as it is saved.
         if e.errno in (errno.EADDRINUSE, errno.EACCES) and not e.filename:
             return {"ok": False, "error": "Another program is using the connection that the camera needs. Close other programs or restart "
                                           "the PC, then turn on the camera again."}

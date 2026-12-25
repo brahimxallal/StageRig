@@ -660,8 +660,9 @@ class Watch:
                 self._hear(control, "automation_state")
 
     def _hear(self, thing, what):
-        getattr(thing, "add_%s_listener" % what)(self.changed)
-        self.ears.append((thing, what))
+        if not getattr(thing, what + "_has_listener")(self.changed):  # Two takes can share a track, and Live refuses a second one.
+            getattr(thing, "add_%s_listener" % what)(self.changed)
+            self.ears.append((thing, what))
 
     def deaf(self):
         for thing, what in self.ears:

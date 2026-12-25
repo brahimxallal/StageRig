@@ -90,6 +90,17 @@ class PlaysAtOnceTests(Case):
         w.settle()
         self.assertEqual((w.live.files, w.active, list(w.library.output.glob("*.wav"))), ({}, None, []))
 
+    def test_nothing_of_a_song_is_gone_before_the_question_about_it_is_answered(self):
+        w = self.world(stay=["*", "beat"])
+        draft = self.draft(w)
+        w.play()
+        final = self.heard(w, draft)
+        w.stop()
+        w.live.worked = w.library.version(final)["file"]
+        question = self.later(w, rendition=final)
+        self.assertEqual((question.code, question.details), ("refused", {"agree": "changed"}))
+        self.assertEqual((w.library.version(draft)["id"], w.library.version(final)["id"], w.now["active"]["rendition"]), (draft, final, draft))
+
     def test_what_live_refuses_is_not_asked_every_second(self):
         w = self.world(stay=["*", "beat"])
         draft = self.draft(w)

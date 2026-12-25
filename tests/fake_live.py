@@ -127,6 +127,8 @@ class Thing:
     def listen(self, kind, event, callback):
         callbacks = self.watchers.setdefault(event, [])
         if kind == "add":
+            if callback in callbacks:
+                raise RuntimeError("The listener was connected already.")
             callbacks.append(callback)
         elif callback in callbacks:
             callbacks.remove(callback)

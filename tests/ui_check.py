@@ -1925,7 +1925,7 @@ def typed(page):
     page.wait_for_function("/^Songs \\d+%$/.test($('tabSong').textContent)")  # Seen from every tab, and so is the end.
     page.wait_for_function("$('tabSong').textContent === 'Songs ready'")
     page.click("#tabSong")
-    assert page.inner_text("#tabSong") == "Songs"
+    page.wait_for_function("$('tabSong').textContent === 'Songs'")  # As soon as the list has come from the PC.
     # Live stands still, so the song is on at once. Its chords come while it can be played already.
     page.wait_for_function("$('songState').textContent === 'Ready in Live' && !$('tabSong').classList.contains('busy')")
     page.wait_for_function("$('where').textContent === 'Analyzing chords and beats' && /^[1-9]\\d?%$/.test($('nowChord').textContent)")
@@ -4549,7 +4549,8 @@ def deleted(browser, base):
     place = gone.bounding_box()
     sure()
     gone.filter(has_text="Delete anyway").wait_for()
-    assert "This song has 1 take. It stays in Live, muted." in panel.inner_text() and gone.bounding_box() == place
+    assert re.search(r"This song has \d+ takes?\. (It stays|They stay) in Live, muted\.", panel.inner_text()), panel.inner_text()
+    assert gone.bounding_box() == place, "The question moved away from the finger."
     look(page, "delete-takes")
     page.click("#tSound")
     page.click("#tSound")

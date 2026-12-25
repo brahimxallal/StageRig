@@ -322,16 +322,16 @@ class Firewall:
         except OSError:
             return ""
 
-    def ask(self, doors, by_hand):
+    def ask(self, doors, by_hand, busy=False):
         """Windows asks the user once for everything here that is closed: [(port, protocol, program)]. True when phones get in.
-        A question that comes by itself comes only once. After that somebody has to click for it."""
+        A question that comes by itself comes only once, and never while Live is busy. After that somebody has to click for it."""
         def closed():
             self.look()
             return [door for door in doors if self.state(*door) in ("closed", "partly")]
 
         with self._asking:  # Two clicks are one question.
             shut = closed()
-            if not shut or not by_hand and self.refused():
+            if not shut or not by_hand and (busy or self.refused()):
                 return not shut
             error = self._change([command for door in shut for command in self._commands(*door)])
             for pause in (0, .2, .5, 1) if not error else ():  # netsh has ended, and the rules are read out of the registry.

@@ -47,5 +47,5 @@ GitHub Actions runs these on every change. On Windows it also builds the two fil
 | `awake.js` | Keeps phone screens on |
 | `camera.py`, `camera_ingest.py`, `camera.html`, `camera.js` | The camera phone: its videos on the PC, how they come here, and its page |
 | `certificates.py`, `camera_setup.html` | The certificates of the camera's page, and the steps with which an iPhone trusts them |
-| `cover.py`, `scripts/cover_*.py` | Get Live's sound of a filmed take, line it up with the video, choose where the picture moves in, and make the finished video |
+| `cover.py`, `scripts/cover_*.py`, `scripts/mastering.py` | Get Live's sound of a filmed take, line it up with the video, choose where the picture moves in, make the sound as loud as other videos, and make the finished video |
 | `scripts/ThirdHand.iss` | Windows installer |

@@ -93,9 +93,13 @@ def ask(path, body=None):
     data = None if body is None else json.dumps(body).encode()
     request = urllib.request.Request(BASE + path, data, {"Content-Type": "application/json"})
     try:
-        with urllib.request.urlopen(request, timeout=20) as answer:
+        try:
+            answer = urllib.request.urlopen(request, timeout=20)
+        except urllib.error.HTTPError as refusal:
+            answer = refusal  # It says why.
+        with answer:
             return json.load(answer)
-    except (OSError, ValueError, urllib.error.URLError):
+    except (OSError, ValueError):
         return {}
 
 
@@ -214,10 +218,10 @@ def check(older, newer, broken, new):
     live.playing = 0
     wait(state, "ready", 60)
     stays(12, release=old, state="ready", setup_ran=False)
-    assert "Close Ableton Live" in ask("local/versions-now", {})["error"]
+    assert "Close Ableton Live" in ask("local/versions-now", {})["error"]["message"]
     live.take = "review"
     time.sleep(1)
-    assert "busy" in ask("local/versions-now", {})["error"]
+    assert "busy" in ask("local/versions-now", {})["error"]["message"]
     stays(12, release=old, state="ready", setup_ran=False)
 
     print("With Live closed it updates itself and comes back", flush=True)

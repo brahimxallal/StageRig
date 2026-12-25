@@ -833,6 +833,16 @@ class ServerTests(test_pages.PageCase):
             self.assertTrue(server.ensure_firewall())
         self.assertEqual(wall.asked, [])
 
+    def test_windows_never_asks_by_itself_in_the_middle_of_a_song(self):
+        """Its question darkens the screen of the PC and takes the keyboard away from Live."""
+        for busy in ({"is_playing": True}, {"is_recording": lambda: True}):
+            with self.subTest(list(busy)), self.pc(wall := Wall()):
+                with patch.multiple(server.rig, **busy):
+                    self.assertFalse(server.ensure_firewall(MEDIA))
+                    self.assertEqual(wall.asked, [])
+                    self.assertTrue(server.ensure_firewall(MEDIA, by_hand=True))  # He sits there and wants it.
+                self.assertEqual(len(wall.asked), 1)
+
     def test_the_camera_waits_for_the_answer_in_the_window_and_comes_on_after_a_no_too(self):
         for says in (0, SAID_NO):
             wall, on = Wall(says=says), Mock(return_value={"ok": True})

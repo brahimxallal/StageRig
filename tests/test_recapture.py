@@ -194,6 +194,16 @@ class EditedTests(FilmCase):
                 self.assertEqual((stage.edited(first), stage.edited(second)), (change == "first", change != "first"))
 
     @patch("stagerig_take.log")
+    def test_a_verse_and_a_chorus_on_the_same_track_are_both_watched(self, log):
+        stage = self.stage()
+        first, second = stage.film(), stage.film(start=32.0, end=40.0)
+        self.assertFalse(stage.edited(first) or stage.edited(second))
+        turn(stage.keys.mixer_device.volume, .5)
+        stage.run(1)
+        self.assertEqual((stage.edited(first), stage.edited(second)), (True, True))
+        log.warning.assert_not_called()  # Live refuses a second listener of the same kind.
+
+    @patch("stagerig_take.log")
     def test_a_take_is_not_called_edited_because_live_did_not_answer(self, log):
         stage = self.stage()
         number = stage.film()
