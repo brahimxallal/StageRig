@@ -23,7 +23,7 @@ To install Third Hand, see the [README](../README.md).
 - **Band view:** a second QR code gives your band a read-only page with the current section, chords and beat.
 - **Songs:** type a title. The recording downloads by itself, joins your open Live set and shows its chords.
 - **Sections:** jump between the locators in your Live set, change their order and add chords or notes. Open them from the menu next to the search field on **Songs**. **Saved parts** keeps the sounds for each part of a song, so one tap brings the next part.
-- **Panic:** stops playback, disarms MIDI tracks and sends sustain off and all notes off to the MIDI output chosen for AbletonOSC.
+- **Panic:** tap it twice, or hold it for a moment. It stops playback, disarms MIDI tracks and sends sustain off and all notes off to the MIDI output chosen for AbletonOSC.
 
 ### How transpose works
 

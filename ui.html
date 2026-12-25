@@ -151,10 +151,22 @@
   .rail-spacer { flex: 1; min-width: var(--sp-2); border-right: 1px solid var(--hairline); }
 
   .rail-btn.kill {
+    display: inline-grid; position: relative; isolation: isolate;
     border-right: 0; background: var(--kill); color: var(--kill-ink);
     font-weight: 700; padding: 0 var(--sp-5);
+    touch-action: none;  /* A trembling finger is no swipe. */
   }
   .rail-btn.kill:hover { background: #B71C1C; color: var(--kill-ink); }
+  .rail-btn.kill.asking { background: var(--kill-ink); color: var(--kill); box-shadow: inset 0 0 0 2px var(--kill); }
+  /* Both words and the sign share one place, so the question never moves the button. */
+  .kill > * { grid-area: 1 / 1; }
+  .kill > svg, .kill > .again, .kill.asking > .word { visibility: hidden; }
+  .kill.asking > .again { visibility: visible; }
+  .kill::before {  /* Fills while a finger holds it. */
+    content: ""; position: absolute; left: 0; right: 0; top: 0; bottom: 0; z-index: -1;
+    background: rgba(0, 0, 0, .35); transform: scaleX(0); transform-origin: left;
+  }
+  .kill.held:not(.asking)::before { transform: scaleX(1); transition: transform 400ms linear; }
   .rail-btn svg {
     width: 16px; height: 16px; stroke: currentColor; fill: none;
     stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
@@ -470,6 +482,11 @@
   .stepper .value small { display:block; font-size:11px; font-weight:500; color:var(--ink-2) }
   .stepper .value.on { color:var(--accent) }
   .rail .stepper { border-right:1px solid var(--hairline) }
+  /* Too little room for one row, see fitRail(). */
+  .rail.tight #bpmUnit,.rail.tighter .kill > span { display:none }
+  .rail.tighter .kill > svg { visibility:visible }
+  .rail.tight .value.ask { font-size:12px }
+  .rail.tightest .value.ask { font-size:10px }
   .rail-btn svg { width:18px; height:18px }
   .shell,.workspace,.bus-col,.buses,.pad-grid,.pad-head,.pad,.part-pane,.song-pane,.channels { min-width:0 }
   .buses,.buses.cols-2,.buses.cols-3 { overflow:auto; grid-auto-rows:minmax(min-content,1fr) }
@@ -651,7 +668,9 @@
   @media(max-width:780px) {
     .rail-btn { min-width:44px; padding:0 4px; gap:4px; font-size:13px }
     .rail-spacer { order:1; flex:0 0 100%; height:0; border:0 }  /* Starts the second row. */
-    .tempo-btn,.rail-btn.kill { flex:1 1 0; min-width:-webkit-min-content; min-width:min-content; padding:0 4px }  /* Large text wraps the row. */
+    .tempo-btn { flex:1 1 0; min-width:-webkit-min-content; min-width:min-content; padding:0 4px }
+    .rail-btn.kill { padding:0 8px }
+    .rail.tightest #fsBtn { order:3; border-top:1px solid var(--hairline) }
     .rail .tab { order:2; flex:1 0 25%; min-width:0; border-top:1px solid var(--hairline) }
     .rail .stepper .value { min-width:48px }
     .rail-btn svg { width:20px;height:20px }
@@ -675,9 +694,12 @@
   @media(max-height:480px) and (min-width:560px) {
     .rail { flex-wrap:nowrap }
     .rail-btn { padding:0 6px; flex:1 1 auto; min-width:44px }
-    .rail .tab { order:0; flex:1 1 auto; border-top:0 }
+    .rail-btn.tab,.rail-btn.tempo-btn { min-width:-webkit-min-content; min-width:min-content }
+    .rail.tightest .rail-btn { min-width:44px; padding:0 2px }
+    .rail .tab,.rail.tightest #fsBtn { order:0; flex:1 1 auto; border-top:0 }
     .rail-spacer { display:none }
-    .tempo-btn,.rail-btn.kill { flex:1 1 auto }
+    .tempo-btn { flex:1 1 auto }
+    .rail-btn.kill { flex:0 0 auto; padding:0 16px }
     .pad-grid { grid-auto-rows:minmax(82px,1fr) }
     .pad { padding:8px 10px; min-height:82px }
     .pad-name { font-size:19px; margin:4px 0 0 }
@@ -703,7 +725,6 @@
   @media(max-height:360px) { .plan-line.tip { display:none } }
   @media(max-width:359px) {
     .dock > button { font-size:13px }
-    #bpmUnit { display:none }
     .rail .stepper .value { min-width:40px }
   }
 </style>
@@ -729,7 +750,10 @@
     <button id="cfgBtn" class="rail-btn" type="button" aria-label="Settings">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
     </button>
-    <button id="panicBtn" class="rail-btn kill" type="button">Panic</button>
+    <button id="panicBtn" class="rail-btn kill" type="button" aria-label="Panic">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="7.86 2 16.14 2 22 7.86 22 16.14 16.14 22 7.86 22 2 16.14 2 7.86 7.86 2"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+      <span class="word">Panic</span><span class="again">Again</span>
+    </button>
   </header>
 
   <div id="installBar" class="install-bar"><span>Install Third Hand full-screen on this phone</span><span style="display:flex;gap:8px;"><button type="button" id="doInstallBtn">Install</button><button type="button" id="skipInstallBtn">Later</button></span></div>
@@ -943,16 +967,32 @@ function renderRail() {
   document.getElementById('tabMix').setAttribute('aria-pressed', String(app.tab === 'mix'));
   $('tabSong').setAttribute('aria-pressed', String(app.tab === 'song' || app.tab === 'setlist'));
   $('keyStep').show(app.state.transpose);
+  var words = $('bpmVal').textContent + $('bpmUnit').textContent + $('keyStep').textContent;
+  if (app.railWords !== words) { app.railWords = words; fitRail(); }
   // A solo silences sounds that Stage shows as on, so every tab says it.
   $('soloChip').hidden = !mixerTracks().some(function(t) { return t.solo; });
   updateCues();
   updateTake();
 }
 
+// Tempo, key, settings and Panic always stand in one row. When a large text leaves no room for that, the word beside the
+// tempo goes first, then Panic shows its sign instead of its word, then full screen stands beside the tabs. On a phone held
+// sideways the tabs share that row, and the last step is less air.
+function fitRail() {
+  var rail = document.querySelector('.rail'), steps = ['tight', 'tighter', 'tightest'];
+  steps.forEach(function(step) { rail.classList.remove(step); });
+  steps.forEach(function(step) {
+    if ($('panicBtn').offsetTop > $('tempoBtn').offsetTop || rail.scrollWidth > rail.clientWidth) rail.classList.add(step);
+  });
+}
+window.addEventListener('resize', fitRail);
+// The number grows with the phone's text size and when the fonts arrive, and no step above changes it.
+if (window.ResizeObserver) new ResizeObserver(fitRail).observe($('bpmVal'));
+
 // One tap on a value asks, a second one resets it. A single stray tap never changes the key mid-song.
 function showStep(el, id, value, label) {
   var known = typeof value === 'number', asking = app.asking === id;
-  el.className = 'value' + (value || asking ? ' on' : '');
+  el.className = 'value' + (value || asking ? ' on' : '') + (asking ? ' ask' : '');
   var text = asking ? 'Reset?' : known ? signed(value).replace('-', '−') : '–';
   if (el.dataset.text === text) return;
   el.dataset.text = text;
@@ -2878,10 +2918,36 @@ document.getElementById('tabMix').onclick = function() {
 };
 bindTap(document.getElementById('tempoBtn'), function() { haptic(10); perform({ type: 'tapTempo' }); });
 document.getElementById('cfgBtn').onclick = function() { haptic(10); openSettingsDialog(); };
-bindTap(document.getElementById('panicBtn'), function() { haptic(35); Song.leave(); app.queued=null; app.queueMode=false; perform({type:'panic'}).then(function(ok){
-  if (ok) notify(app.state.connected ? 'Stopped. All sounds are off.' : 'Live is not answering. Stop it on the PC.');
-  else if (ok === undefined) notify('Panic did not reach the PC. Stop Live there.');
-}); });
+// Panic ends everything, so one slip never does it: it takes a second tap within 2.5 seconds, or a hold of 0.4 seconds.
+(function(button) {
+  var again, hold, held;
+  function ask(on) {
+    clearTimeout(again);
+    again = on && setTimeout(function() { ask(false); }, 2500);  // As long as its message stays.
+    button.classList.toggle('asking', on);
+    button.setAttribute('aria-label', on ? 'Again, to stop everything' : 'Panic');
+  }
+  function stop() {
+    haptic(35); ask(false); Song.leave(); app.queued=null; app.queueMode=false; perform({type:'panic'}).then(function(ok){
+      if (ok) notify(app.state.connected ? 'Stopped. All sounds are off.' : 'Live is not answering. Stop it on the PC.');
+      else if (ok === undefined) notify('Panic did not reach the PC. Stop Live there.');
+    });
+  }
+  function release() { clearTimeout(hold); button.classList.remove('held'); }
+  button.onclick = function() {
+    if (held) held = false;  // The finger that held it lets go.
+    else if (again) stop();
+    else { haptic(10); ask(true); notify('Tap Panic again to stop everything.'); }
+  };
+  button.onpointerdown = function(e) {
+    if (e.button) return;
+    held = false;
+    if (e.target.hasPointerCapture(e.pointerId)) e.target.releasePointerCapture(e.pointerId);  // Sliding off it takes it back.
+    button.classList.add('held');
+    hold = setTimeout(function() { held = true; release(); stop(); }, 400);
+  };
+  button.onpointerup = button.onpointerleave = button.onpointercancel = release;
+})($('panicBtn'));
 function isFull() { return Boolean(document.fullscreenElement || document.webkitFullscreenElement); }
 function showFull() {
   $('fsBtn').setAttribute('aria-pressed', String(isFull()));

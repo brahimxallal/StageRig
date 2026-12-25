@@ -31,6 +31,8 @@ AbletonOSC, commit 0ca68214bd62c9b5cb641ca34006cfd70ba94430
   MIT License, Copyright (c) Daniel John Jones and contributors.
   https://github.com/ideoforms/AbletonOSC
   Its license file is copied into Live's folder with it.
+Feather icons, the signs for full screen, settings and Panic
+  MIT License, Copyright (c) 2013-2023 Cole Bemis. https://github.com/feathericons/feather
 Space Grotesk font
   SIL Open Font License 1.1, Copyright 2020 The Space Grotesk Project Authors.
   https://github.com/floriankarsten/space-grotesk

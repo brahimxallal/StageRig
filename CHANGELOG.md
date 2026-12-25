@@ -20,6 +20,8 @@
   and nothing else on the page moves away.
 - The parts of a song stand above its chords. Tap one, and its bars open right below it to change them: drag on the waveform,
   or take one bar more or less. **All** plays the whole song again.
+- Panic is one small button on every screen. It takes a second tap, or holding it for a moment, so a slip never stops the
+  music.
 - Main in the Mixer locks again after 10 seconds without a touch.
 - While a song plays, another song asks "Switch?", a bar "Jump?" and To start or Back to start "Restart?", so neither a
   stray tap nor a double tap can cut it off.
@@ -55,7 +57,7 @@
 - The chart keeps its place when you close Song settings, Levels or a chord you corrected.
 - A mute that is cancelled or fails is no longer shown as done.
 - Reading another chart while a song plays can no longer stop that song with Record.
-- A tap beside a dialog keeps the notes you typed. Panic takes one tap there too.
+- A tap beside a dialog keeps the notes you typed, and Panic works there too.
 - On a small phone every button of the video is in reach.
 - A question mark no longer stands for a chord. A bar without one shows a long dash, and N.C. in the exported sheets.
 - The count-in names the first chord and section of the part you record.

@@ -68,6 +68,12 @@ def opened(page, button, inside):
         page.locator(inside).first.wait_for()
 
 
+def panic(page):
+    """The first tap asks, the second one stops everything."""
+    page.click("#panicBtn")
+    page.click("#panicBtn")
+
+
 # What of these is not under the finger at once: hidden, too small, off the screen or below something else.
 AWAY = """names => names.filter(name => !Array.from(document.querySelectorAll(name)).some(b => { const r = b.getBoundingClientRect();
     return r.width >= 40 && r.height >= 44 && b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); }))"""
@@ -193,7 +199,7 @@ def stage(page, base):
     status(page)
 
     # Panic disarms everything, and the saved layer brings its three tracks back.
-    page.click("#panicBtn")
+    panic(page)
     page.wait_for_function("app.state.tracks.every(t => !t.arm)")
     page.get_by_text("Test layer", exact=True).click()
     page.wait_for_function("app.state.tracks.filter(t => t.arm).length === 3")
@@ -240,7 +246,7 @@ NAMELESS = re.compile(r"^\s*- (button|slider|textbox|combobox|checkbox|link)(?! 
 
 
 def reachable(page, state):
-    """While something runs, Stop and Panic are one tap away on every tab."""
+    """While something runs, Stop and Panic are in reach on every tab."""
     for tab in ("#tabPerform", "#tabMix", "#tabSong"):
         page.click(tab)
         for width, height in ((390, 844), (320, 568), (667, 375)):
@@ -253,16 +259,64 @@ def reachable(page, state):
     page.set_viewport_size({"width": 390, "height": 844})
 
 
-# A phone's larger text enlarges every font. The big chord opts out, as on the phone.
-ENLARGE = """() => { document.querySelectorAll('[data-was]').forEach(e => { e.style.fontSize = e.dataset.was; });
-    const all = Array.from(document.querySelectorAll('body *')).filter(e => !e.matches('.own, .hero strong'));
-    const sizes = all.map(e => parseFloat(getComputedStyle(e).fontSize));
-    all.forEach((e, i) => { e.dataset.was = e.style.fontSize; e.style.fontSize = 2 * sizes[i] + 'px'; });
-    window.dispatchEvent(new Event('resize')); }"""
+# A phone's larger text enlarges every font, also of what is drawn later. The big chord opts out, as on the phone.
+ENLARGE = """() => { const twice = rules => { for (const r of rules) {
+        if (r.cssRules && r.cssRules.length) twice(r.cssRules);
+        if (r.style && r.style.fontSize && !/\\.own|\\.hero (strong|#)/.test(r.selectorText))
+            r.style.setProperty('font-size', r.style.fontSize.replace(/[\\d.]+(?=px|vw|vh)/g, n => 2 * n), r.style.getPropertyPriority('font-size')); } };
+    for (const sheet of document.styleSheets) twice(sheet.cssRules); }"""
+# What is wrong with the top row: its rows, texts that are cut or touch the next button, and a Panic that spreads.
+RAIL = """() => { const box = e => e.getBoundingClientRect(), bad = [], all = Array.from(document.querySelectorAll('.rail button')).filter(b => b.offsetParent);
+    const rows = new Set(all.map(b => Math.round(box(b).top))).size, sideways = innerHeight <= 480 && innerWidth >= 560;
+    if (rows > (sideways || innerWidth > 780 ? 1 : 2)) bad.push(rows + ' rows');
+    for (const b of all) {
+        const outer = box(b), texts = document.createTreeWalker(b, NodeFilter.SHOW_TEXT);
+        const air = b.classList.contains('value') ? 0 : 2;  // Between − and + there is room enough.
+        if (outer.left < 0 || outer.right > innerWidth + 1) bad.push(b.id + ' is off the screen');
+        if (b.scrollHeight > b.clientHeight + 4) bad.push(b.id + ' is too low');
+        while (texts.nextNode()) {
+            const range = document.createRange(); range.selectNodeContents(texts.currentNode);
+            const r = range.getBoundingClientRect();
+            if (r.width && (r.left < outer.left + air || r.right > outer.right - air))
+                bad.push((b.id || b.className) + ' cuts "' + texts.currentNode.data + '"');
+        }
+    }
+    const panic = box($('panicBtn')), tempo = box($('tempoBtn'));
+    if (panic.top !== tempo.top || panic.width < 44 || panic.width > 120) bad.push('Panic is ' + Math.round(panic.width) + ' wide at ' + panic.top);
+    return bad; }"""
+
+
+def top_row(page):
+    """Panic is one small button in the top row at every size, also with a phone's larger text."""
+    for large in ("", "-large"):
+        if large:
+            page.set_viewport_size({"width": 320, "height": 568})
+            drawn(page)
+            page.evaluate(ENLARGE)  # A phone does not tell the page about it, with a resize event for example.
+            drawn(page)
+            assert not page.evaluate(RAIL), f"The top row did not follow the size of the text: {page.evaluate(RAIL)}"
+        for width, height in ((320, 568), (360, 740), (390, 844), (640, 320), (667, 375), (844, 390), (768, 1024), (1280, 800)):
+            page.set_viewport_size({"width": width, "height": height})
+            for unit, key, asking in (("BPM", 0, None), ("Offline", -11, None), ("BPM", 3, "key")):
+                page.evaluate("""([unit, key, asking]) => { app.state.connected = unit === 'BPM'; app.state.demo = false;
+                    app.state.transpose = key; app.asking = asking; renderRail(); }""", [unit, key, asking])
+                drawn(page)
+                name = f"{width}x{height}{large}-{unit}-{asking or key}"
+                if SHOTS:
+                    page.screenshot(path=SHOTS / f"top-{name}.png", clip={"x": 0, "y": 0, "width": width, "height": 160})
+                bad = page.evaluate(RAIL)
+                assert not bad, f"{name}: {bad}"
+                rail = page.evaluate("document.querySelector('.rail').offsetHeight")
+                assert large or rail <= (48 if width > 780 or height <= 480 else 89), f"{name}: the top row is {rail} px high."
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.reload()
+    page.wait_for_selector(".pad")
 
 
 def every_size(page, state, large=False):
     """Every tab fits, keeps Panic in reach and names its controls."""
+    if large:
+        page.evaluate(ENLARGE)
     for tab in ("#tabPerform", "#tabMix", "#tabSong"):
         page.set_viewport_size({"width": 390, "height": 844})
         page.click(tab)
@@ -270,13 +324,9 @@ def every_size(page, state, large=False):
         assert not NAMELESS.search(tree), f"{state} {tab}: a control without a name in\n{tree}"
         if SHOTS:
             (SHOTS / f"{state}-{tab[4:].lower()}.aria.txt").write_text(tree, encoding="utf-8")
-        for width, height in ((320, 568), (390, 844), (667, 375), (844, 390), (768, 1024), (1280, 800)):
+        for width, height in ((320, 568), (390, 844), (568, 320), (667, 375), (844, 390), (768, 1024), (1280, 800)):
             name = f"{state}-{tab[4:].lower()}-{width}x{height}" + ("-large" if large else "")
             page.set_viewport_size({"width": width, "height": height})
-            if large:
-                page.click(tab)  # Drawn again, at the normal size.
-                drawn(page)
-                page.evaluate(ENLARGE)
             drawn(page)
             if SHOTS:
                 page.screenshot(path=SHOTS / f"{name}.png")
@@ -298,7 +348,7 @@ def status(page):
     """One line names the one thing to fix, and the video of a kept take is followed to the end."""
     page.click("#tabSong")
     assert page.locator("#planLine").is_hidden(), page.inner_text("#takeHelp")
-    page.click("#panicBtn")
+    panic(page)
     page.wait_for_function("$('takeHelp').textContent.startsWith('No sound is on') && !$('planLine').hidden")
     page.click("#tabPerform")
     assert page.locator("#planLine").is_hidden()
@@ -324,6 +374,7 @@ def status(page):
 
 
 def names_and_sizes(page):
+    top_row(page)
     every_size(page, "idle")
     every_size(page, "text200", large=True)
 
@@ -1162,7 +1213,7 @@ def in_sight(page, base):
     page.evaluate("app.linkDown = true; updateTake()")
     assert "Phone offline" in page.inner_text("#planLine")
     page.route("**/api/perform", lambda route: route.abort(), times=1)
-    page.click("#panicBtn")
+    panic(page)
     page.wait_for_function("$('toast').textContent.startsWith('Panic did not reach the PC')")
     page.evaluate("app.linkDown = false; updateTake()")
     page.click("#tabPerform")
@@ -1310,9 +1361,10 @@ def same_song(browser, base):
     page.close()
 
 
-def sounds_on(page):
+def sounds_on(page, off=True):
     """Panic switched the sounds off, and later checks play them."""
-    page.wait_for_function("!app.state.tracks.some(t => t.arm)")
+    if off:
+        page.wait_for_function("!app.state.tracks.some(t => t.arm)")
     for track in page.evaluate("app.state.buses.map(b => app.state.tracks.filter(t => t.bus === b.id)[0].index)"):
         server.rig.perform({"type": "setParam", "track": track, "param": "arm", "value": True})
     page.wait_for_function("app.state.tracks.some(t => t.arm)")
@@ -1324,20 +1376,20 @@ def slips(browser, base):
     page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
     page.set_default_timeout(5000)
     page.goto(base + "/")
-    # A tap beside a dialog keeps what was typed, and Panic beside it takes one tap.
+    # A tap beside a dialog keeps what was typed, and Panic beside it works as ever.
     page.evaluate("openNotes({name: 'Verse', time: 0})")
     page.fill("#chart", "Dm7 G7")
     page.mouse.click(200, 820)
+    at = page.locator("#panicBtn").bounding_box()
+    for _ in range(2):
+        page.mouse.click(at["x"] + at["width"] / 2, at["y"] + at["height"] / 2)
+    sounds_on(page)
     assert page.locator("#backdrop.open").count() and page.input_value("#chart") == "Dm7 G7", "A slip lost what was typed."
     page.keyboard.press("Escape")
     page.click("#cfgBtn")
-    stops = []
-    page.on("request", lambda r: stops.append(r.post_data) if r.url.endswith("/api/perform") else None)
-    at = page.locator("#panicBtn").bounding_box()
     page.mouse.click(at["x"] + at["width"] / 2, at["y"] + at["height"] / 2)
     page.wait_for_function("!$('backdrop').classList.contains('open')")
-    page.wait_for_timeout(100)
-    assert len([s for s in stops if "panic" in s]) == 1, "Panic beside a dialog did not work with one tap."
+    page.click("#panicBtn")  # The first tap closed the dialog and asked.
     sounds_on(page)
     # A long name stays inside its channel.
     page.click("#tabMix")
@@ -1560,7 +1612,7 @@ def stays_true(browser, base):
     tap(page, "#play")
     page.wait_for_function("!Clock.playing() && !justTurned()")
     page.evaluate("app.state.connected = false")
-    page.click("#panicBtn")
+    panic(page)
     page.wait_for_function("$('toast').textContent === 'Live is not answering. Stop it on the PC.'")
     page.evaluate("app.state.connected = true")
     sounds_on(page)
@@ -1636,18 +1688,19 @@ def two_fingers(browser, base):
 
     page.evaluate("window.clicks = 0; document.addEventListener('click', () => clicks++, true)")
     x, y = middle(".ch-strip:nth-child(3) .v-fader")
-    for target, done in ((".ch-strip:nth-child(2) .mute", "app.state.tracks[1].mute"),
-                         ("#panicBtn", "app.state.tracks.every(t => !t.arm)")):
+    for target, taps, done in ((".ch-strip:nth-child(2) .mute", 1, "app.state.tracks[1].mute"),
+                               ("#panicBtn", 2, "app.state.tracks.every(t => !t.arm)")):
         tap = middle(target)
         touch("touchStart", hold=(x, y))
         for step in range(5):
             touch("touchMove", hold=(x, y + 4 * step))
         page.wait_for_function("app.dragging === 1")
         page.evaluate("window.clicks = 0")
-        touch("touchStart", hold=(x, y + 16), tap=tap)
-        touch("touchEnd", tap=tap)
+        for _ in range(taps):
+            touch("touchStart", hold=(x, y + 16), tap=tap)
+            touch("touchEnd", tap=tap)
         page.wait_for_function(done)
-        assert page.evaluate("[app.dragging, clicks]") == [1, 1], f"{target}: the fader was let go, or the tap counted twice."
+        assert page.evaluate("[app.dragging, clicks]") == [1, taps], f"{target}: the fader was let go, or a tap counted twice."
         touch("touchEnd")
         page.wait_for_function("app.dragging === 0")
         page.wait_for_timeout(100)
@@ -1656,6 +1709,71 @@ def two_fingers(browser, base):
     page.wait_for_function("!app.state.tracks[1].mute")
     assert page.evaluate("clicks") == 1, "One tap counted twice."
     sounds_on(page)
+    page.close()
+
+
+def deliberate(browser, base):
+    """Panic ends everything, so one slip never does it. A second tap does, and so does holding it for a moment."""
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True))
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+    page.wait_for_selector(".pad")
+    button, sent = page.locator("#panicBtn"), []
+    page.on("request", lambda r: sent.append(r.post_data_json["type"]) if r.url.endswith("/api/perform") else None)
+    fingers = page.context.new_cdp_session(page)
+    box = button.bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+    def finger(kind, *at):
+        fingers.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [{"x": at[0], "y": at[1]}] if at else []})
+
+    def quiet(times):
+        """Everything is off, by that many commands, and the button is back to its word."""
+        page.wait_for_function("app.state.tracks.every(t => !t.arm)")
+        assert sent.count("panic") == times and button.inner_text().strip() == "Panic", f"{sent}, {button.inner_text()}"
+        sounds_on(page)
+
+    sounds_on(page, off=False)
+    # One tap asks, in words for a screen reader too. The question ends by itself, and nothing happened.
+    button.tap()
+    assert button.inner_text().strip() == "Again" and "again" in button.get_attribute("aria-label").lower()
+    assert "again" in page.text_content("#toast").lower()
+    assert button.bounding_box() == box, "The question moves the button away from the finger."
+    page.wait_for_function("$('panicBtn').innerText.trim() === 'Panic'")
+    assert not page.evaluate("$('toast').classList.contains('show')"), "The message still asks for a second tap, but Panic forgot the first."
+    assert "panic" not in sent and page.evaluate("app.state.tracks.some(t => t.arm)"), "One tap stopped everything."
+    button.tap()
+    button.tap()
+    quiet(1)
+    # Held: it works while the finger is still down, and letting go asks nothing.
+    finger("touchStart", x, y)
+    page.wait_for_function("app.state.tracks.every(t => !t.arm)")
+    page.evaluate("window.clicks = 0; document.addEventListener('click', () => clicks++, true)")
+    finger("touchEnd")
+    page.wait_for_function("clicks === 1")
+    quiet(2)
+    # A finger that trembles holds it too.
+    finger("touchStart", x, y)
+    finger("touchMove", x + 6, y + 9)
+    finger("touchMove", x + 6, y + 18)
+    page.wait_for_function("app.state.tracks.every(t => !t.arm)")
+    finger("touchEnd")
+    quiet(3)
+    # A finger that slides away takes it back.
+    finger("touchStart", x, y)
+    finger("touchMove", x - 60, y + 60)
+    page.wait_for_timeout(600)  # Longer than a hold takes.
+    finger("touchEnd")
+    assert sent.count("panic") == 3 and button.inner_text().strip() == "Panic", "Sliding away from Panic did not take it back."
+    # By keyboard: a key that is held down is one tap.
+    button.focus()
+    page.keyboard.down("Enter")
+    page.keyboard.down("Enter")
+    page.keyboard.down("Enter")
+    assert sent.count("panic") == 3 and button.inner_text().strip() == "Again"
+    page.keyboard.up("Enter")
+    page.keyboard.press("Enter")
+    quiet(4)
     page.close()
 
 
@@ -1753,7 +1871,7 @@ def first_taps(browser, base):
             read(name)
             page.click("#record")
             page.wait_for_function("$('songState').textContent.indexOf('Opening') === 0")
-            page.click(away)
+            (panic(page) if away == "#panicBtn" else page.click(away))
             until(lambda: (songs.active or {}).get("title") == name, 8)  # It opens, and that is all.
             page.wait_for_timeout(700)
             assert rig.performance.take == "idle" and not rig.is_playing, f"{away} did not take Record back."
@@ -2222,7 +2340,7 @@ def late_answer(browser, base):
     page.set_default_timeout(5000)
     page.goto(base + "/")
     page.wait_for_selector(".pad")
-    page.click("#panicBtn")
+    panic(page)
     page.wait_for_function("app.state.tracks.every(t => !t.arm)")
     held = []
     page.route("**/api/perform", lambda route: held.append((route, route.fetch())), times=1)
@@ -2620,6 +2738,7 @@ def main():
         stays_true(browser, base)
         by_keyboard(browser, base)
         two_fingers(browser, base)
+        deliberate(browser, base)
         first_taps(browser, base)
         heard(browser, base)
         setlists(browser, base)
