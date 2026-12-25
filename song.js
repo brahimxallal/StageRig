@@ -254,7 +254,7 @@ var Song = (function() {
     var html = editing ? '<p class="note hint">Tap a bar to change its chord. Dotted chords are uncertain.</p>' : '';
     var tag = band ? 'div' : 'button';
     chart.sections.forEach(function(s, n) {
-      html += '<h3>' + esc(s[2]) + '</h3>';
+      html += '<h2>' + esc(s[2]) + '</h2>';
       drawn.lines.forEach(function(from, i) {
         if (from < s[0] - .01 || from >= s[1] - .01) return;
         var to = i + 1 < drawn.lines.length ? drawn.lines[i + 1] : chart.end;
@@ -624,7 +624,7 @@ var Song = (function() {
     } else if (cell) {
       var head = cell.previousElementSibling, top = cell.offsetTop;
       while (head && head.offsetTop === cell.offsetTop) head = head.previousElementSibling;
-      box.scrollTop = head && head.tagName === 'H3' ? head.offsetTop : top;
+      box.scrollTop = head && head.tagName === 'H2' ? head.offsetTop : top;
     } else if (!plays()) box.scrollTop = 0;
     want = box.scrollTop;
   }
@@ -707,7 +707,7 @@ var Song = (function() {
 
   // --- The panels: my view, more, one chord, the key ---
   function choice(name, on, data, off) { return '<button ' + data + ' aria-pressed="' + on + '"' + (off ? ' disabled' : '') + '>' + name + '</button>'; }
-  function group(title, columns, buttons) { return (title ? '<h3>' + title + '</h3>' : '') + '<div class="acts ' + columns + '">' + buttons + '</div>'; }
+  function group(title, columns, buttons) { return (title ? '<h2>' + title + '</h2>' : '') + '<div class="acts ' + columns + '">' + buttons + '</div>'; }
   function stepper(title, value, act) {
     return group(title, '', '<button data-act="' + act + '" data-step="-1" aria-label="Lower">−</button><output class="num">' + value +
       '</output><button data-act="' + act + '" data-step="1" aria-label="Higher">+</button>');
@@ -769,7 +769,7 @@ var Song = (function() {
           (chart.tier === 'fast' ? '<button data-act="refine">Refine to Pro chords</button>' : '') +
           (active ? choice('Follow Live’s tempo', Boolean(active.follows), 'data-act="followTempo"') : ''));
       var file = '/api/songs/file?r=' + chart.rendition + '&as=';
-      html += '<h3>Export</h3><div class="acts"><a href="' + file + 'wav" download>Audio (WAV)</a><a href="' + file + 'chordpro" download>Chords (ChordPro)</a>' +
+      html += '<h2>Export</h2><div class="acts"><a href="' + file + 'wav" download>Audio (WAV)</a><a href="' + file + 'chordpro" download>Chords (ChordPro)</a>' +
         '<a href="' + file + 'text" download>Chords (text)</a></div>';
       if (library && library.local) html += group('', 'one', '<button data-act="reveal">Show file on this PC</button>');
     }
@@ -890,8 +890,8 @@ var Song = (function() {
   }
   // Another song, or this one from the start, would cut off what plays, so that takes a second tap, and not the
   // second one of a double tap.
-  function agreed(v) {
-    if (plays() && sure !== v) {
+  function agreed(v, always) {
+    if ((always || plays()) && sure !== v) {
       sure = v; sureAt = Date.now(); list(); paint();
       clearTimeout(sureTimer); sureTimer = setTimeout(function() { sure = ''; list(); }, 2500);
       return false;
@@ -1050,13 +1050,13 @@ var Song = (function() {
     keepName: function() { naming = false; empty(); go('edit'); if (root) land(root.querySelector('#lists button')); },
     deleteSet: function() { changeSet('delete').then(function(r) { if (r && view === 'edit') go('sets'); }); },
     pcPanel: function() { pc = null; go('pc'); loadPc(); },
-    pc: function(v) {
+    pc: function(v, b) {
       var i = v.indexOf(':'), what = i < 0 ? v : v.slice(0, i), body = {do:what};
       if (what === 'online') body.on = !pc.studio.online;
       if (what === 'remove') {
         body.rendition = v.slice(i + 1); body.wav = true;
-        var song = pc.songs.filter(function(s) { return (s.rendition || s.id) === body.rendition; })[0];
-        if (!confirm('Delete ' + (song ? song.title : 'this song') + ' from this PC? To play it again, you have to download it again.')) return;
+        var words = sure === v ? '' : b.getAttribute('aria-label') + '? ' + AGAIN;
+        if (!agreed(v, true)) return say(words);
       }
       send('/api/songs/pc', body).then(loadPc);
     }
@@ -1107,7 +1107,7 @@ var Song = (function() {
   function question() { var next = now.next; return next && next.source === 'player' && next.phase !== 'loading' ? next : null; }
   function asks(s) { var next = question(); return Boolean(next && next.rendition && next.rendition === s.rendition); }
   function otherRows() {
-    return others.length ? '<h3>Other versions</h3>' + others.map(function(c) {
+    return others.length ? '<h2>Other versions</h2>' + others.map(function(c) {
       return '<div class="row"><button class="pick" data-act="choice" data-value="' + esc(c.id) + '"><b>' + esc(c.title) + '</b><small>' +
         esc([c.artist, time(c.seconds)].filter(Boolean).join(', ')) + '</small></button></div>';
     }).join('') : '<p class="note">Nothing else was found. Type it again with the artist, or paste a link.</p>';
@@ -1134,12 +1134,12 @@ var Song = (function() {
       setText('tabSong', 'Songs' + (w && w.item && percent ? ' ' + percent + '%' : result ? ' ' + result : ''));
       tab.classList.toggle('failed', result === 'failed');
       tab.classList.toggle('busy', Boolean(w && w.item));
-      tab.style.setProperty('--work', percent + '%');
+      tab.style.setProperty('--work', percent / 100);
     }
     if (!w || !root || !id('workText')) return;
     id('workText').textContent = w.text || PHASES[w.phase] || '';
     id('workPercent').textContent = percent ? percent + '%' : '';
-    id('workBar').style.setProperty('--work', percent + '%');
+    id('workBar').style.setProperty('--work', percent / 100);
     id('workBar').setAttribute('aria-valuenow', percent);
   }
   function line(text, buttons, cls) { return '<div class="line' + (cls ? ' ' + cls : '') + '"><span>' + text + '</span>' + (buttons || '') + '</div>'; }
@@ -1245,7 +1245,7 @@ var Song = (function() {
     html += p.missing.length ? '<p class="note bad">Stays behind: ' + p.missing.map(function(m) { return esc(m.title) + ' (' + esc(m.why) + ')'; }).join(', ') + '</p>' :
       '<p class="note">All ' + p.total + ' songs are ready to copy.</p>';
     html += group('What to take', 'two', choice('Songs and charts<small>' + p.size + ' MB</small>', !charts_only, 'data-act="chartsOnly" data-value=""') +
-      choice('Charts only<small>' + p.small + ' MB</small>', charts_only, 'data-act="chartsOnly" data-value="1"')) + '<h3>Where to put it, on the PC</h3>';
+      choice('Charts only<small>' + p.small + ' MB</small>', charts_only, 'data-act="chartsOnly" data-value="1"')) + '<h2>Where to put it, on the PC</h2>';
     var need = charts_only ? p.small : p.size;
     return html + p.drives.map(function(d) {
       var full = d.free < need;
@@ -1263,6 +1263,7 @@ var Song = (function() {
     return html + (places.found.map(function(f) { return found(f, ''); }).join('') || '<p class="note">No list found. Plug the USB drive into the PC.</p>');
   }
   // Only on the PC itself: the download tools, online search and the songs on disk.
+  var AGAIN = 'To play it again, you have to download it again.';
   function pcSheet() {
     var html = sheetHead('This PC');
     if (!pc) return html + '<p class="note">Looking…</p>';
@@ -1275,9 +1276,10 @@ var Song = (function() {
     actions += choice('Online search', s.online, 'data-act="pc" data-value="online"');
     html += group('', s.state === 'ready' || s.state === 'broken' ? 'three' : 'one', actions) + '<p class="note">With online search on, searches go to YouTube.</p>';
     html += line('<span class="num">' + (pc.space.free / 1000).toFixed(1) + '</span> GB free', button('pc', 'Clear temporary files', 'free_space'));
-    return html + '<h3>Saved songs</h3>' + pc.songs.map(function(song) {
-      var version = song.rendition || song.id;
-      return line(esc(song.title) + '<br><small>' + esc(facts(song)) + '</small>', button('reveal', 'Show file', version, '', song.title) + button('pc', 'Delete', 'remove:' + version, '', song.title));
+    return html + '<h2>Saved songs</h2>' + pc.songs.map(function(song) {
+      var version = song.rendition || song.id, asks = sure === 'remove:' + version;
+      return line(esc(song.title) + '<br><small>' + (asks ? AGAIN : esc(facts(song))) + '</small>', button('reveal', 'Show file', version, '', song.title) +
+        button('pc', asks ? 'Delete?' : 'Delete', 'remove:' + version, asks ? 'ask' : '', song.title));
     }).join('');
   }
   function list() {
@@ -1300,7 +1302,7 @@ var Song = (function() {
     var html = hits.map(function(s) {
       return '<div class="row"><button class="pick" data-act="get" data-value="' + esc(s.id) + '"><b class="name">' + esc(s.title) + '</b><small>' + esc(facts(s)) + '</small></button></div>';
     }).join('');
-    if (ideas.length) html += (html ? '<h3>Online</h3>' : '') + ideas.map(function(text) {
+    if (ideas.length) html += (html ? '<h2>Online</h2>' : '') + ideas.map(function(text) {
       return '<div class="row"><button class="pick" data-act="idea" data-value="' + esc(text) + '"><b>' + esc(text) + '</b></button></div>';
     }).join('');
     return html || '<p class="note">Tap Get. Third Hand finds it, also with typing mistakes.</p>';
@@ -1319,7 +1321,9 @@ var Song = (function() {
   function nextLine() {
     var box = !band && root && id('nextLine'), next = now.next, html = '';
     if (!box) return;
-    if (next && next.phase !== 'loading') {
+    // With its chart open, Play below starts it.
+    var open = next && next.source === 'setlist' && view === 'chart' && viewing && viewing.rendition === next.rendition;
+    if (next && next.phase !== 'loading' && !open) {
       var meta = [pretty(next.key || ''), next.bpm ? Math.round(next.bpm) + ' BPM' : ''].filter(Boolean).join(', ');
       var state = next.button ? '' : (PHASES[next.phase] || (next.phase === 'failed' ? 'Failed' : '')) + (next.percent ? ' ' + next.percent + '%' : '');
       html = '<button class="open" data-act="back"><small>Next' + (meta ? ', <span class="num">' + esc(meta) + '</span>' : '') + (next.kind ? ', ' + esc(recording(next)) : '') + (state ? ', ' + esc(state) : '') + '</small><b>' +

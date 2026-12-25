@@ -32,7 +32,8 @@
 - Before a song plays, its chart shows the chord it starts with.
 - Song titles are short and stay in one line. What uploaders add to them, like "(Official Music Video)" or "[Lyrics]", is left
   out, and a live or acoustic recording says so in the line below. Song settings shows the whole title, and files keep it.
-- Deleting a saved song from the PC asks first.
+- Whatever deletes something asks in its own place: "Delete?", and a second tap does it. No question stops the page any more,
+  so Panic and Stop always work.
 - An empty list can be renamed and deleted.
 - Chords have real signs, B♭, F♯, C° and Bø, drawn by a small font of Third Hand, so they look the same on every phone.
 - The Mixer writes long names on two lines, so sounds with similar names can be told apart.
@@ -73,6 +74,11 @@
 - The count-in names the first chord and section of the part you record.
 - Without a connection the Mixer says so, and Panic says when it did not reach the PC.
 - While you hold a fader, a tap with another finger works: Mute, Stop and Panic too.
+- Settings opens at once. It waited for Live's answer before, and could open late over what you did next.
+- On a phone a button no longer looks pressed after you let it go.
+- Pulling down on the pads or the chords no longer loads the page again.
+- The phone's keyboard no longer corrects the chords and keys you type.
+- In the light colours Play and Get in the list and the song's track in the Mixer are easier to read.
 - Panic, or opening another tab, also takes back a Record or Play that still waits for its song to open.
 - A tap that can't do anything yet says why: a sound that is already on, a bar of a song that isn't playing, and the
   practice tempo while a take waits.

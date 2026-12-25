@@ -42,9 +42,43 @@ def until(ready, seconds=5):
         time.sleep(0.02)
 
 
+# Every button, field and slider that shows and is smaller than a fingertip.
+SMALL = """() => Array.from(document.querySelectorAll('button,a[href],input,select,textarea,[role=slider]')).filter(e => {
+    const box = (e.closest('label') || e).getBoundingClientRect();
+    return e.offsetParent && box.width && (Math.round(box.width) < 44 || Math.round(box.height) < 44);
+}).map(e => e.id || e.getAttribute('aria-label') || e.textContent)"""
+# Text with less contrast than 4.5 to 1, or 3 to 1 where it is large. What is off may be fainter.
+FAINT = """() => { const out = new Set(), walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    const rgb = c => { const m = c.match(/[\\d.]+/g).map(Number); return m.length > 3 ? m : [...m, 1]; };
+    const over = (top, below) => top.slice(0, 3).map((v, i) => v * top[3] + below[i] * (1 - top[3]));
+    const light = c => { const [r, g, b] = c.map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+    while (walk.nextNode()) {
+        const e = walk.currentNode.parentElement, s = getComputedStyle(e), stack = [];
+        if (!walk.currentNode.data.trim() || !e.getClientRects().length || s.visibility === 'hidden' || e.closest('.sr,.say,.probes,button:disabled,[aria-disabled=true]')) continue;
+        let seen = 1, back = [0, 0, 0];
+        for (let n = e; n; n = n.parentElement) { seen *= getComputedStyle(n).opacity; stack.unshift(rgb(getComputedStyle(n).backgroundColor)); }
+        for (const c of stack) back = over(c, back);
+        const ink = rgb(s.color), pair = [light(over([...ink.slice(0, 3), ink[3] * seen], back)), light(back)].sort((a, b) => b - a);
+        const ratio = (pair[0] + .05) / (pair[1] + .05), size = parseFloat(s.fontSize);
+        if (seen < 1 && e.closest('.toast')) continue;  // On its way in or out.
+        if (seen && ratio < (size >= 24 || size >= 18.66 && s.fontWeight >= 700 ? 3 : 4.5)) out.add(walk.currentNode.data.trim() + ' ' + ratio.toFixed(2));
+    }
+    return Array.from(out); }"""
+# What moves by anything else than its place, its size as a picture or its opacity makes the phone lay out or paint every frame.
+HEAVY = """() => { const out = new Set();
+    for (const e of document.querySelectorAll('*')) for (const part of [null, '::before', '::after']) {
+        const s = getComputedStyle(e, part), times = s.transitionDuration.split(', ').map(parseFloat);
+        s.transitionProperty.split(', ').forEach((p, i) => { if (times[i % times.length] && !/^(transform|opacity)$/.test(p)) out.add((e.id || e.className) + (part || '') + ': ' + p); });
+    }
+    return Array.from(out); }"""
+
+
 def check(page, name, width=390, height=844):
     page.set_viewport_size({"width": width, "height": height})
     drawn(page)
+    for what, rule in (("too small to tap", SMALL), ("hard to read", FAINT), ("animates layout or colour", HEAVY)):
+        found = page.evaluate(rule)
+        assert not found, f"{name} {width}x{height}: {what}: {found}"
     if SHOTS:
         page.screenshot(path=SHOTS / f"{name}.png")
     if page.locator("#keyUp").count() and not page.locator("#backdrop.open").count():
@@ -53,7 +87,7 @@ def check(page, name, width=390, height=844):
             box = page.locator(button).bounding_box()
             assert box["x"] >= 0 and box["x"] + box["width"] <= width + 1, f"{name}: {button} is off the screen"
         squashed = page.evaluate("""Array.from(document.querySelectorAll('.rail button'))
-            .filter(b => b.offsetParent && (b.scrollWidth > b.clientWidth + 1 || b.clientWidth < 38)).map(b => b.id)""")
+            .filter(b => b.offsetParent && (b.scrollWidth > b.clientWidth + 1 || b.clientWidth < 43)).map(b => b.id)""")
         assert not squashed, f"{name}: {squashed} are too narrow"
         rows = page.evaluate("new Set(Array.from(document.querySelectorAll('.rail .tab')).map(b => b.offsetTop)).size")
         assert rows == 1, f"{name}: the tabs are split over two rows"
@@ -128,7 +162,11 @@ def stage(page, base):
         hidden = page.evaluate("""() => { const end = document.querySelector('.buses').getBoundingClientRect().bottom;
             return Array.from(document.querySelectorAll('.pad-name')).filter(n => n.getBoundingClientRect().bottom > end + 1).length; }""")
         assert not hidden, f"{name}: {hidden} pad names are cut off"
-    page.set_viewport_size({"width": 390, "height": 844})
+    page.evaluate("applyTheme('light')")
+    for tab, name in (("#tabMix", "mixer-light"), ("#tabPerform", "stage-light")):
+        page.click(tab)
+        check(page, name)
+    page.evaluate("applyTheme('dark')")
 
     direct(page)
 
@@ -618,6 +656,8 @@ def steps(page):
     assert "Reset?" in page.locator("#keyValue").inner_text()
     page.click("#keyValue")
     page.wait_for_function("app.state.transpose === 0")
+    page.click("#keyValue")
+    assert page.inner_text("#keyValue").split() == ["0", "Key"], "The key asks although there is nothing to reset."
     assert page.evaluate("app.tab") == "mix", "The key led away from the Mixer."
     page.click("#tabPerform")
 
@@ -691,9 +731,6 @@ def mixer(page):
 
 
 # Targets a finger can miss, and words that are cut off.
-SMALL = """Array.from(document.querySelectorAll('.song button, .song input, .song a, .next button'))
-    .filter(e => { const r = e.getBoundingClientRect(); return r.width && (r.height < 44 || r.width < 44); })
-    .map(e => e.id || e.textContent)"""
 # The same rows as tests/test_chords.py writes from chords.py: tonic, mode, root, bass, quality and the three spellings.
 NAMES = """rows => rows.flatMap(r => ['Pro', 'Clean', 'Nashville'].map((style, i) => {
     const got = Song.name(r[2], r[3], r[4], r[0], r[1], style);
@@ -715,8 +752,6 @@ CLOCK = """() => { const real = performance.now; let t = 10000; performance.now 
 def look(page, name):
     for width, height in ((390, 844), (320, 568), (844, 390), (1050, 640)):
         check(page, f"{name}-{width}x{height}", width, height)
-        small = page.evaluate(SMALL)
-        assert not small, f"{name} {width}x{height}: too small to tap: {small}"
     page.set_viewport_size({"width": 390, "height": 844})
     page.evaluate("applyTheme('light')")
     check(page, f"{name}-light")
@@ -830,12 +865,19 @@ def timeline(page):
     page.mouse.move(**rail(page, 6), steps=4)
     page.mouse.up()
     assert chosen(page) == [2, 3, 4, 5, 6]
+    page.wait_for_timeout(420)  # A part that just opened ignores a double tap here.
     for step, wanted in (("-1", [2, 3, 4, 5]), ("-1", [2, 3, 4])):
         page.click(f'[data-act=nudge][data-step="{step}"]')
         assert chosen(page) == wanted, chosen(page)
     assert page.evaluate("document.activeElement.dataset.step") == "-1", "The focus left the bar button."
     page.click('[data-act=nudge][data-step="-1"]')
     assert chosen(page) == [2, 3]
+    # A part that opens shows its name above its first bar.
+    part = page.locator("#sectionStrip [data-act=section]", has_text="Chorus 1")
+    part.click()
+    name = page.locator("#map").get_by_role("heading", name="Chorus 1").bounding_box()
+    box = page.locator("#map").bounding_box()
+    assert box["y"] - 1 <= name["y"] <= box["y"] + 8, f"Its name is {name['y'] - box['y']:.0f} px below the top of the bars."
     page.click('[data-act="whole"]')
     assert not chosen(page) and not page.locator("[data-act=nudge]").count() and not page.locator("#railWave").is_visible()
 
@@ -1150,10 +1192,20 @@ def titles(browser, base):
     assert page.inner_text("#panel").startswith(full), page.inner_text("#panel")[:80]
     songs._seek(songs.chart(songs.active["rendition"])["end"])
     songs._tell()
+    page.click("#songBack")
+    page.wait_for_timeout(420)  # The second tap of a double tap opens nothing.
+    page.locator(".row .pick", has_text="Cold Coffee").click()
     page.wait_for_selector("#nextLine .open")
     assert page.inner_text("#nextLine .open").split("\n") == ["Next, C, 70 BPM, Live version", "Harbour Lights"]
     page.evaluate("notify('Not sent. Try again.')")
     assert page.evaluate("$('toast').getBoundingClientRect().bottom <= $('nextLine').getBoundingClientRect().top"), "A message hides the next song."
+    # It stands above any other chart that is read, too. With its own chart open, Play below starts it.
+    for other, name, there in ((long, LONG, True), (row, "Harbour Lights", False)):
+        page.click("#songBack")
+        page.wait_for_timeout(420)
+        other.click()
+        page.wait_for_function("name => $('playWhat').textContent === name", arg=name)
+        assert page.is_visible("#nextLine .open") == there, f"{name}: the line of the next song shows: {not there}"
     page.click("#songBack")
 
     # With the phone's larger text the names in the list take more lines, but no name fills the screen, and the chart
@@ -1406,6 +1458,7 @@ def balance_use(browser, base):
     assert page.evaluate("""() => { const e = document.activeElement, r = e.getBoundingClientRect(); return e.getAttribute('role') === 'slider' &&
         Boolean(e.closest('[data-role=backing]')) && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; }"""), "Open Mixer lost the track."
     rig.perform({"type": "setParam", "track": 7, "param": "solo", "value": False})
+    look(page, "mixer-song")
     rig.perform({"type": "stop"})
     songs.do({"do": "close"})
     page.close()
@@ -1541,6 +1594,10 @@ def typed(page):
     look(page, "work")
     page.wait_for_function("parseInt($('workPercent').textContent, 10) >= 40")
     assert page.evaluate("row => row.isConnected", row), "Every percent drew the list again."
+    page.wait_for_function("""() => { const percent = parseInt($('workPercent').textContent, 10);
+        return percent < 90 && [$('workBar'), $('tabSong')].every(e => {
+            const line = getComputedStyle(e, '::before');
+            return Math.abs(new DOMMatrix(line.transform).a * parseFloat(line.width) / e.offsetWidth * 100 - percent) < 4; }); }""")
     page.click("#tabPerform")
     page.wait_for_function("/^Songs \\d+%$/.test($('tabSong').textContent)")  # Seen from every tab, and so is the end.
     page.wait_for_function("$('tabSong').textContent === 'Songs ready'")
@@ -1809,7 +1866,21 @@ def slips(browser, base):
     sounds_on(page)
     assert page.locator("#backdrop.open").count() and page.input_value("#chart") == "Dm7 G7", "A slip lost what was typed."
     page.keyboard.press("Escape")
+    # Settings open at once, however slow the PC is, and its late answer never opens them again.
+    held = []
+    page.route("**/api/health", held.append)
     page.click("#cfgBtn")
+    assert page.locator("#backdrop.open").count(), "Settings wait for the PC."
+    page.keyboard.press("Escape")
+    until(lambda: held or page.evaluate("0"))
+    with page.expect_response("**/api/health"):
+        held.pop().continue_()
+    drawn(page)
+    assert not page.locator("#backdrop.open").count(), "Settings came back by themselves."
+    page.unroute("**/api/health")
+    page.click("#cfgBtn")
+    page.locator("summary", has_text="More settings").click()
+    page.get_by_text(re.compile("Ableton OSC: (healthy|degraded)")).wait_for()
     page.mouse.click(at["x"] + at["width"] / 2, at["y"] + at["height"] / 2)
     page.wait_for_function("!$('backdrop').classList.contains('open')")
     page.click("#panicBtn")  # The first tap closed the dialog and asked.
@@ -1858,15 +1929,128 @@ def slips(browser, base):
     page.locator("[data-act=openList]").last.click()
     page.wait_for_function("document.querySelector('#songInput').placeholder === 'Type a song'")
     page.wait_for_timeout(420)
-    # A saved song goes only after a question.
-    asked, sent = [], []
-    page.on("dialog", lambda d: (asked.append(d.message), d.dismiss()))
-    page.on("request", lambda r: sent.append(r.post_data) if r.url.endswith("/api/songs/pc") and r.method == "POST" else None)
+    rig.perform({"type": "stop"})
+    page.close()
+
+
+def asks_first(browser, base):
+    """What can't be undone asks where it was tapped. A box of the browser would stop the page, its clock and Panic."""
+    rig = server.rig
+    before = {key: rig.data[key] for key in ("combos", "songs")}
+    rig.perform({"type": "configure", "songs": [{"id": "s1", "name": "Old Town", "key": "", "bpm": 100, "sections": [
+        {"id": "p1", "name": "Verse", "summary": "Suitcase", "armedNames": ["Suitcase"], "armedIndices": [0]}]}]})
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
+    page.set_default_timeout(5000)
+    boxes, sent = [], []
+    page.on("dialog", lambda d: (boxes.append(d.message), d.dismiss()))
+    page.goto(base + "/")
+
+    def keep(route):  # The PC of this check loses nothing.
+        if route.request.method != "POST":
+            return route.continue_()
+        sent.append(route.request.post_data_json)
+        route.fulfill(json={"ok": True})
+
+    def question(button, name):
+        sent.clear()
+        page.locator(button).first.dblclick()
+        assert not boxes, f"A box of the browser stopped the page: {boxes}"
+        assert not sent, f"{button} deletes without a question, or a double tap answers it: {sent}"
+        assert page.locator(button).all_inner_texts().count("Delete?") == 1 and page.locator(button).first.inner_text() == "Delete?"
+        said = page.text_content("#newsSay") + page.evaluate("$('say') ? $('say').textContent : ''")
+        assert f"Delete {name}" in said, f"Nobody hears the question about {name}: {said!r}"
+        check(page, "asks-" + name)
+        page.wait_for_function("button => document.querySelector(button).textContent !== 'Delete?'", arg=button)  # No answer is a no.
+        assert not sent
+        page.locator(button).first.click()
+        page.wait_for_timeout(450)  # An answer counts from 0.4 s on.
+        page.locator(button).first.click()
+        until(lambda: sent or page.evaluate("0"))
+        return sent[0]
+
+    page.click("#cfgBtn")
+    page.click("#rename")
+    page.route("**/api/perform", keep)
+    page.route("**/api/songs/pc", keep)
+    names = [c["name"] for c in rig.data["combos"]]
+    assert [c["name"] for c in question(".scene-del", names[0])["combos"]] == names[1:]
+    sections(page)
+    page.click("#partsTab")
+    assert question(".part-del", "Verse")["songs"][0]["sections"] == []
+    assert question(".song-row .scene-del", "Old Town") == {"type": "configure", "songs": []}
+    page.click("#partsBack")
     page.click("#songMenu")
     page.click("[data-act=pcPanel]")
+    row = page.locator("#lists .line", has=page.locator('[data-value^="remove:"]')).first
+    assert "download it again" not in row.inner_text()
     page.locator('[data-value^="remove:"]').first.click()
-    assert asked and asked[0].startswith("Delete ") and not sent, "A saved song was deleted without a question."
-    rig.perform({"type": "stop"})
+    assert "download it again" in row.inner_text(), "Nobody says what Delete costs."
+    page.wait_for_function("!document.querySelector('#lists').textContent.includes('Delete?')")
+    gone = question('[data-value^="remove:"]', row.inner_text().split("\n")[0])
+    assert (gone["do"], gone["wav"]) == ("remove", True) and gone["rendition"]
+
+    # A file that replaces everything asks in a window of the page.
+    sent.clear()
+    page.click("#cfgBtn")
+    page.locator("summary", has_text="More settings").click()
+    rig_file = {"format": "stagerig-1", "combos": [], "songs": []}
+    page.set_input_files("#rigFile", files=[{"name": "My rig.thirdhand.json", "mimeType": "application/json", "buffer": json.dumps(rig_file).encode()}])
+    page.get_by_role("heading", name="Import rig").wait_for()
+    assert not sent and not boxes, "The file replaced everything without a question."
+    page.click("#importRig")
+    until(lambda: sent or page.evaluate("0"))
+    assert (sent[0]["type"], sent[0]["combos"], sent[0]["songs"]) == ("configure", [], [])
+    page.wait_for_function("!$('backdrop').classList.contains('open')")
+    rig.perform({"type": "configure", **before})
+    page.close()
+
+
+def by_finger(browser, base):
+    """A tap on a phone leaves nothing behind: no button that still looks pressed, no page that loads again, no chord that the keyboard changed."""
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True))
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+    page.wait_for_selector(".pad")
+    look = "button => { const s = getComputedStyle(document.querySelector(button)); return [s.backgroundColor, s.color, s.textDecorationLine].join(); }"
+
+    def same(button, done):
+        before = page.evaluate(look, button)
+        page.tap(button)
+        done()
+        assert page.evaluate(look, button) == before, f"{button} still looks pressed after the tap."
+
+    def closed():
+        page.tap("#dlgClose")
+        page.wait_for_function("!$('backdrop').classList.contains('open')")
+
+    same("#cfgBtn", closed)
+    same("#panicBtn", lambda: page.wait_for_function("!$('panicBtn').classList.contains('asking')"))
+    same(".scene-item .scene-btn", lambda: page.wait_for_timeout(300))
+    same("#camBtn", closed)
+    band = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True))
+    band.goto(base + "/band")
+    for phone in (page, band):
+        assert phone.evaluate("getComputedStyle(document.documentElement).overscrollBehaviorY") == "none", "Pulling down loads the page again."
+    band.close()
+    # The keyboard of a phone takes Dm7 for a word.
+    plain = "field => { const f = document.querySelector(field); return [f.autocomplete, f.autocapitalize, f.getAttribute('autocorrect'), f.spellcheck]; }"
+    for opens, field in (("openNotes({name: 'Verse', time: 0})", "#chart"), ("openNewSongDialog()", "#sKey")):
+        page.evaluate(opens)
+        assert page.evaluate(plain, field) == ["off", "none", "off", False], f"{field}: {page.evaluate(plain, field)}"
+        closed()
+    page.close()
+    # With a mouse the button under it stands out, and it changes once more while it is held down.
+    page = watch(browser.new_page(viewport={"width": 1366, "height": 768}))
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+    page.wait_for_selector(".pad")
+    looks = [page.evaluate(look, "#tabMix")]
+    page.hover("#tabMix")
+    looks.append(page.evaluate(look, "#tabMix"))
+    page.mouse.down()
+    looks.append(page.evaluate(look, "#tabMix"))
+    page.mouse.up()
+    assert len(set(looks)) == 3, f"Rest, mouse and press look like this: {looks}"
     page.close()
 
 
@@ -1894,10 +2078,7 @@ def kept(browser, base):
     page.click("#panel [data-act=mute][data-value=keys]")
     page.click("#songBack")  # Back in the list before it is made.
     until(lambda: songs.active and songs.active["rendition"] != old)
-    page.wait_for_timeout(300)
-    if page.locator("#songList").is_visible():
-        page.locator(".row", has_text="Northbound").locator(".pick").click()
-    page.wait_for_function("$('songState').textContent === 'Ready in Live'")
+    page.wait_for_function("$('songChart').offsetParent && $('songState').textContent === 'Ready in Live'")  # It opens by itself.
     now = page.evaluate("Song.part()")
     assert now and (now["start"], now["end"], now["song"]) == (part["start"], part["end"], songs.active["rendition"]), "The part is gone."
     assert page.inner_text("#bar1 .in") == reading, "The capo is gone."
@@ -1933,9 +2114,7 @@ def kept(browser, base):
     page.click("#songBack")
     page.locator(".row", has_text="Borrowed Time").locator(".do").click()
     page.locator("[data-act=activate]").first.click()
-    until(lambda: songs.active and songs.active["title"] == "Borrowed Time")
-    if page.locator("#songList").is_visible():
-        page.locator(".row", has_text="Borrowed Time").locator(".pick").click()
+    page.wait_for_function("$('songChart').offsetParent && $('songTitle').textContent === 'Borrowed Time'")  # It opens by itself.
     page.click("#tSound")
     drums = page.locator("#panel [data-act=mute][data-value=drums]")
     drums.click()
@@ -2094,7 +2273,8 @@ def stage_transport(browser, base):
     page.wait_for_function("$('songState') && $('songState').textContent === 'Ready in Live'")
     page.locator('#sectionStrip [data-act="section"]', has_text="Chorus").first.click()
     page.click("#options")
-    assert page.inner_text("#playText") == "Play once" and page.is_visible("#recPanel")
+    assert page.inner_text("#playText") == "Play once"
+    assert page.get_by_role("region", name="Record settings").get_by_role("button", name="Metronome").is_visible()
 
     page.click("#tabPerform")
     assert page.locator("#dock button:visible").all_inner_texts() == ["Camera", "Play\nNorthbound", "Record"]
@@ -2107,12 +2287,17 @@ def stage_transport(browser, base):
     tap(page, "#play")
     page.wait_for_function("!Clock.playing()")
 
+    assert page.is_visible(".tip")
     tap(page, "#record")
     title(page, "Recording", 15000)
     assert (sent[-1]["type"], sent[-1]["part"]) == ("recordTake", None), "Stage records the part that is chosen on Songs."
     assert page.is_hidden("#dock")
+    assert page.get_by_role("region", name="Your take").get_by_role("button", name="Stop").is_visible()
     tap(page, "#takeStop")
     title(page, "Keep this take?", 20000)
+    # The question about the take needs the room that the first hint has.
+    assert page.is_hidden(".tip")
+    assert not page.evaluate(SMALL_PADS), f"While a take waits: {page.evaluate(SMALL_PADS)}"
     tap(page, "#takeRedo")
     title(page, "Recording", 15000)
     tap(page, "#takeStop")
@@ -2447,6 +2632,10 @@ def heard(browser, base):
     page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
     page.set_default_timeout(5000)
     page.goto(base + "/")
+    # A screen reader jumps from heading to heading and from landmark to landmark.
+    assert page.get_by_role("heading", level=1).all_inner_texts() == ["Third Hand"]
+    assert page.get_by_role("banner").get_by_role("button", name="Settings").is_visible()
+    assert page.get_by_role("region", name="Transport").get_by_role("button", name="Record").is_visible()
     page.click("#tabMix")
     for number in range(page.locator(".ch-open").count()):
         page.locator(".ch-open").nth(number).click()
@@ -3268,6 +3457,8 @@ def main():
         whole(browser, base)
         same_song(browser, base)
         slips(browser, base)
+        asks_first(browser, base)
+        by_finger(browser, base)
         kept(browser, base)
         stays_true(browser, base)
         by_keyboard(browser, base)
