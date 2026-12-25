@@ -109,9 +109,12 @@ class FindSongTests(unittest.TestCase):
         rows = [[t, 40.0 * k + t % 3, 40.0 * k + 38, 1000 * t + k, 0] for t in range(40) for k in range(25)]
         marks = [(f"Title {chr(65 + i % 26)}{chr(97 + i // 26)}", 16.0 * i) for i in range(60)]
         for locators in (marks, []):
-            began = time.perf_counter()
-            find_songs(locators, rows)
-            self.assertLess(time.perf_counter() - began, .05)
+            took = []
+            for _ in range(5):  # The best of them is the code, the others can hold a pause of a busy test machine.
+                began = time.perf_counter()
+                find_songs(locators, rows)
+                took.append(time.perf_counter() - began)
+            self.assertLess(min(took), .05)
 
 
 class TakePlanTests(unittest.TestCase):

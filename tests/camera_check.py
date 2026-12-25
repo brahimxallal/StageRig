@@ -493,7 +493,11 @@ def main():
         stopped = time.monotonic()
         rig.camera.take_sound(film.key, live_plays(folder, film.facts["began"] - film.wall + .4, film.seconds - 1), 0,
                               lambda: None)
-        player.wait_for_selector("#cover", timeout=20000)
+        try:
+            player.wait_for_selector("#cover", timeout=60000)  # A few seconds on a PC. The test machines have no card and film beside it.
+        except Exception:
+            print("The take did not open:", rig.camera.view()["cover"], rig.performance.take, flush=True)
+            raise
         player.wait_for_function("document.getElementById('coverVideo').readyState > 1")
         opened = time.monotonic() - stopped
         shot(player, "player-watch")
@@ -671,7 +675,7 @@ def main():
         assert not errors, errors
         print(json.dumps({"size": size, "codec": film.facts["codec"], "opened": round(opened, 1), "ready": round(ready, 1), "frames": film.facts["frames"], "missing": film.facts["missing"],
                           "pause": round(film.facts["pause"], 3), "unsure": film.facts["unsure"], "live": proven}))
-        print("camera check passed")
+        print("camera check passed", flush=True)  # What still waits to be written is lost below.
         server.camera_off()
     os._exit(0)
 
