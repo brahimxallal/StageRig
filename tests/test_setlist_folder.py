@@ -153,6 +153,20 @@ class TakeTests(FolderCase):
         self.assertEqual(second.chart(self.vids[0]), self.library.chart(self.vids[0]))
         self.assertEqual([i["version"] for i in second.items(lid)], self.vids)
 
+    def test_a_song_without_chords_goes_along_and_nothing_is_made_up_about_it(self):
+        draft = self.draft(source="yt:ccccccccccc")
+        self.library.list_add(self.lid, {"title": "Northbound", "version": draft,
+                                         "recording": self.library.about(draft)["recording"]})
+        self.assertEqual(self.take()["state"], "done")
+        order = (self.folder / "Running order.txt").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(order[-1], " 3. Northbound - The Halden Trio (no chords yet)")
+        self.assertEqual(sorted(p.name for p in (self.folder / "sheets").iterdir()),
+                         ["01 Northbound.txt", "02 Open Water.txt"])
+        second = self.other()
+        carrier, _ = self.opened(second)
+        self.assertEqual(carrier.work["text"], "All 3 songs work offline.")
+        self.assertEqual(second.drafts(), [draft])  # So the other PC looks for its chords.
+
     def test_places_first_when_something_stays_behind(self):
         self.library.list_add(self.lid, {"title": "After Hours (Live at the Old Mill)"})
         carrier = self.carrier()

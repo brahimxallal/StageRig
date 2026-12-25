@@ -49,4 +49,5 @@ zero decorative gradients, and zero all-caps micro-label spam.
 - A song has a short name in one line, and in the line below stands which recording it is, like Live version. What an uploader adds to a title is left out, what belongs to the name stays, and Song settings and files have it whole. A phone's larger text gives a name more lines, but never the place of the chord.
 - What happens now, like Playing or Ready in Live, has a line of its own below the facts of the song. Sideways it stands first, and facts that don't fit are left out. So the chord below never moves.
 - One line per song and one button: Play, Stop, Get or Try again. While a song downloads, its line shows the step, the percent and a thin bar, and only those change.
+- A song plays as soon as it is downloaded. Until its chords are there its line keeps Play, the percent stands in the place of the chord, and what needs bars is left out. When they come, the bars appear below and everything else stays where it is. If nobody can find them, the reason and Try again stand there.
 - The band page reads the song only: its own instrument and capo, never the keyboards' transpose.

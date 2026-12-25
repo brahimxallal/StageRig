@@ -32,13 +32,15 @@ GitHub Actions runs these on every change. On Windows it also builds the two fil
 | File | Purpose |
 | :--- | :--- |
 | `server.py` | Rig state, AbletonOSC link and web server |
+| `api.py`, `openapi.json` | The one shape of every answer, taps that count once, and the description of the API |
+| `connectivity.py` | The way to the phones and the way to the internet, looked at separately |
 | `performance.py` | Locators, recording, transpose and demo timeline |
 | `stagerig_bridge.py`, `stagerig_take.py`, `stagerig_takes.py`, `stagerig_sound.py`, `stagerig_follow.py` | Run inside Live next to AbletonOSC: the bridge, recording, the book of takes, Live's sound for a video, and following the set |
 | `set_songs.py`, `live_picture.py`, `demo_take.py` | Song starts and ends, the set as the phones see it, and recording in the demo |
 | `new_version.py`, `self_update.py` | Look for a newer Third Hand, and download, check and install it when nobody needs Third Hand |
 | `ableton_setup.py`, `osc_bundle.py` | Find Live and install a verified AbletonOSC |
-| `song.py`, `library.py`, `setlist_folder.py`, `live_songs.py`, `stagerig_songs.py` | Songs: the work, what is saved, lists on a drive, and loading into Live |
-| `studio.py`, `studio_device.py`, `scripts/studio_*.py`, `scripts/song_audio.py`, `chords.py` | The download tools and the chord analysis |
+| `song.py`, `jobs.py`, `library.py`, `setlist_folder.py`, `live_songs.py`, `stagerig_songs.py` | Songs: the work, its list, what is saved, lists on a drive, and loading into Live |
+| `studio.py`, `studio_device.py`, `hardware.py`, `scripts/studio_*.py`, `scripts/song_*.py`, `chords.py` | The download tools, what the PC can do, and finding beats and chords |
 | `ui.html`, `song.js`, `song.css`, `band.html`, `connect.html`, `pair.html` | Controller, band view, pairing window and PIN page |
 | `awake.js` | Keeps phone screens on |
 | `camera.py`, `camera.html`, `camera.js`, `mediabunny.mjs` | The camera phone: its videos on the PC, its page, and the library that writes them |

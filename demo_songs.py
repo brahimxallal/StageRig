@@ -1,7 +1,8 @@
 """Invented songs for --demo: the public methods of song.Songs, so the pages can be tried and checked without Studio.
 
-Nothing is read, downloaded or written. The lists are the real ones, in memory only. A title starting with "fail" fails, any other
-title goes through the steps of a new song, "Open Water" isn't there yet, and "Borrowed Time" asks before it plays.
+Nothing is read, downloaded or written. The lists are the real ones, in memory only. A title starting with "fail" fails, one
+starting with "talk" has no beat, any other title goes through the steps of a new song, "Open Water" isn't there yet, and
+"Borrowed Time" asks before it plays.
 """
 import re
 import threading
@@ -27,6 +28,7 @@ SONGS = (
 )
 UNSAVED = {1: "new", 2: "missing"}  # Every other song is saved and offline.
 TRACK = 100  # The track of the song that is on, far from the player's own.
+DRAFT = "d4af70"  # In the name of a version whose chords aren't there yet.
 ASKS, FREE, THREE = 13, 12, 3       # "Borrowed Time" asks, "Mercy Lane" has no steady tempo, "Paper Lanterns" is in 6/8.
 # One row of bars: (semitones above the tonic, bass, quality) for each chord in the bar.
 ROWS = (
@@ -67,6 +69,7 @@ class DemoSongs:
         self.online_on, self.advance, self.studio_state = True, False, "ready"
         self.work, self.count, self.timers = None, 0, []  # work: what the copy thread says about the list.
         self.job, self.failed, self.joining, self.inside = None, {}, set(), {0, 1, 2}  # job: the song that is on its way.
+        self.drafts, self.hearing, self.unheard = [], None, {}  # Songs without chords, the one that is heard now, and why not.
         self.play_next = ""
         self.taps = {}  # The answers to taps that were already taken.
         self.library = Shelf("", "")
@@ -82,9 +85,40 @@ class DemoSongs:
         return False
 
     def poll(self):
+        """Once a second. The songs without chords are heard one after the other, while nothing plays."""
+        with self.lock:
+            if self.rig.is_playing or self.joining or self.next:
+                return
+            on = self._song_of(self.active) if self.active and self.active["draft"] else None
+            if on is not None and on not in self.drafts:
+                self.active = self._as_active(on)
+                self._tell()
+            i = next((i for i in self.drafts if i not in self.unheard), None)
+            if i is None or self.hearing:
+                return
+            self.count += 1
+            self.hearing = dict(id=f"j_{self.count}", song=i, stage="analyzing", percent=0)
+            for at, percent in ((0.5, 12), (1.0, 34), (1.5, 58), (2.0, 81)):
+                self._soon(at, self.hearing.update, dict(percent=percent))
+            self._soon(2.5, self._heard, i)
+            self._tell()
+
+    def _heard(self, i):
+        """The list has the finished song now. Live plays its draft until it stands still, see poll, with the chords of the song."""
+        self.hearing = None
+        if self._name(i)[0].lower().startswith("talk"):
+            self.unheard[i] = ("No beat found, so this song has no chords.", "")
+        else:
+            draft = self._rendition(i)
+            self.drafts.remove(i)
+            if self.active and self.active["rendition"] == draft:
+                self.active = dict(self.active, rev=self._rev(i), key=keyname(*self._key(i)))
+        self._news()
+
+    def sync(self):
         pass
 
-    sync = reset = forget = poll
+    reset = forget = sync
 
     def close(self):
         for timer in self.timers:
@@ -112,11 +146,13 @@ class DemoSongs:
         return float(self.songs[i][4] * self.mixes.get(i, {}).get("factor", 1.0))
 
     def _rendition(self, i):
+        if i in self.drafts:
+            return f"r_{DRAFT}{i:06x}"
         mix = self.mixes.get(i)
         return f"r_{(zlib.crc32(repr(sorted(mix.items())).encode()) & 0xffffff if mix else 0):06x}{i:06x}"
 
     def _rev(self, i):
-        return f"{zlib.crc32(repr((self.keys.get(i), self.edits.get(i))).encode()):010x}"
+        return f"{zlib.crc32(repr((self.keys.get(i), self.edits.get(i), i in self.drafts)).encode()):010x}"
 
     def _meter(self, i):
         return self.mixes.get(i, {}).get("meter") or ([6, 8] if i == THREE else [4, 4])
@@ -124,10 +160,12 @@ class DemoSongs:
     def row(self, i):
         title, artist = self._name(i)
         state = "offline" if self.state.get(i) is None else "missing"
-        saved = state == "offline"
-        return dict(short(title), id=self._rendition(i) if saved else f"i_{i}", artist=artist, key=keyname(*self._key(i)) if saved else "",
-                    bpm=self._bpm(i) if saved else None, seconds=200 + 7 * i, state=state, rendition=self._rendition(i) if saved else None,
-                    live=saved and i in self.inside, joining=i in self.joining, check=False, why="", offer="")
+        saved, draft = state == "offline", i in self.drafts
+        why, offer = self.unheard.get(i, ("", ""))
+        return dict(short(title), id=self._rendition(i) if saved else f"i_{i}", artist=artist, seconds=200 + 7 * i, state=state,
+                    key=keyname(*self._key(i)) if saved and not draft else "", bpm=self._bpm(i) if saved and not draft else None,
+                    rendition=self._rendition(i) if saved else None, draft=draft, live=saved and i in self.inside,
+                    joining=i in self.joining, check=False, why=why, offer=offer)
 
     def _number(self, title):
         """Which song a row means, or None for a title that isn't on the list above."""
@@ -139,7 +177,7 @@ class DemoSongs:
         for item in self.library.items(self.library.current()):
             i = self._number(item["title"])
             row = dict(short(item["title"]), artist=item["artist"], key="", bpm=None, seconds=None, state="missing", rendition=None,
-                       live=False, joining=False, check=False, why="", offer="") if i is None else self.row(i)
+                       draft=False, live=False, joining=False, check=False, why="", offer="") if i is None else self.row(i)
             if self.job and self.job["item"] == item["id"]:
                 row["state"] = "working"
             elif item["get"]:
@@ -155,8 +193,14 @@ class DemoSongs:
             out = dict(seq=self.seq, active=self.active)
             if role != "control":
                 return out
-            return dict(out, next=self.next or self._following(), work=self.job and dict(self.job),
-                        live=dict(text="", prepare=None, check=False),
+            jobs = []
+            if self.job:
+                jobs.append(dict(self.job, kind="download", rendition=None))
+            if self.hearing:
+                i = self.hearing["song"]
+                jobs.append(dict(id=self.hearing["id"], kind="analysis", item="", rendition=self._rendition(i),
+                                 title=short(self._name(i)[0])["title"], stage="analyzing", percent=self.hearing["percent"]))
+            return dict(out, next=self.next or self._following(), jobs=jobs, live=dict(text="", prepare=None, check=False),
                         studio=dict(state=self.studio_state, online=self.online_on, size=0 if self.studio_state == "ready" else 170,
                                     provider="GPU", stems=True, busy=""))
 
@@ -195,6 +239,11 @@ class DemoSongs:
             self.songs[i]
         except (ValueError, IndexError, TypeError):
             return None
+        if i in self.drafts:
+            return dict(short(self.songs[i][0]), full=self.songs[i][0], format=2, rendition=rendition, recording=f"k_{i:012x}",
+                        rev=self._rev(i), artist=self.songs[i][1], tier="fast", bpm=120.0, meter=[4, 4], bar=4.0, pulse=4, start=0.0,
+                        end=2.0 * (200 + 7 * i), lock=False, tonic=0, mode="major", shift=0, sections=[], chords=[], check=0,
+                        mute=[], factor=1.0, draft=True, map=[[0.0, 0.0]])
         tonic, mode = self._key(i)
         meter, shift = self._meter(i), self.mixes.get(i, {}).get("pitch", 0)
         num, den = meter
@@ -220,8 +269,8 @@ class DemoSongs:
                 if c[0] <= edit["beat"] < c[1]:
                     c[2:] = (edit["root"] + shift) % 12 if edit["root"] >= 0 else edit["root"], \
                             (edit["bass"] + shift) % 12 if edit["bass"] >= 0 else edit["bass"], edit["quality"], 2
-        out = dict(short(self.songs[i][0]), full=self.songs[i][0], format=1, rendition=rendition, recording=f"k_{i:012x}",
-                   rev=self._rev(i), artist=self.songs[i][1], tier="pro",
+        out = dict(short(self.songs[i][0]), full=self.songs[i][0], format=2, rendition=rendition, recording=f"k_{i:012x}",
+                   rev=self._rev(i), artist=self.songs[i][1], tier="pro", draft=False,
                    bpm=self._bpm(i), meter=meter, bar=bar, pulse=pulse, start=bar, end=at, lock=True, tonic=tonic,
                    mode=mode, shift=shift, sections=sections, chords=chords, check=0,
                    mute=self.mixes.get(i, {}).get("mute", []), factor=self.mixes.get(i, {}).get("factor", 1.0))
@@ -232,11 +281,17 @@ class DemoSongs:
                 beats.append([round(line, 2), round(line * 60 / out["bpm"], 3)])
                 line += bar + (0.5 if len(beats) % 5 == 2 else -0.5 if len(beats) % 5 == 4 else 0)
             out.update(lock=False, map=beats)
+        if rendition[2:8] == DRAFT:  # Live still plays the first recording, at 120 BPM.
+            times = 120 / out["bpm"]
+            out.update(tier="pro", bpm=120.0, lock=False, draft=True, bar=bar * times, start=bar * times, end=at * times,
+                       sections=[[a * times, b * times, name] for a, b, name in sections],
+                       chords=[[c[0] * times, c[1] * times, *c[2:]] for c in chords],
+                       map=[[n * bar * times, n * bar * times / 2] for n in range(1, round(at / bar))])
         return out
 
     def file(self, rendition, kind):
         chart = self.chart(rendition)
-        if not chart or kind == "wav":
+        if not chart or chart["draft"] or kind == "wav":
             return None  # The demo has no audio.
         return f"{chart['full']} - {chart['artist']}\nKey {keyname(chart['tonic'], chart['mode'])}, {chart['bpm']:g} BPM\n"
 
@@ -301,10 +356,10 @@ class DemoSongs:
         return i
 
     def _request(self, i, **more):
-        saved = self.state.get(i) is None
+        saved, heard = self.state.get(i) is None, self.state.get(i) is None and i not in self.drafts
         title, artist = self._name(i)
         out = dict(short(title), id="", item="", rendition=self._rendition(i) if saved else None, rev=self._rev(i) if saved else None,
-                   artist=artist, key=keyname(*self._key(i)) if saved else "", bpm=self._bpm(i) if saved else None,
+                   artist=artist, key=keyname(*self._key(i)) if heard else "", bpm=self._bpm(i) if heard else None,
                    meter=self._meter(i) if saved else None, seconds=200 + 7 * i, phase="finding", percent=None, text="",
                    text_no=0, button="", code="", can_cancel=True, show=False, source="player", offer="")
         out.update(more)
@@ -341,20 +396,21 @@ class DemoSongs:
         if self.job or not wanted:
             return
         row = wanted[0]
-        self.job = dict(item=row["id"], title=row["title"], phase="finding", percent=2, text="")
-        steps = [(0.5, "downloading", 8), (1.0, "downloading", 22), (1.5, "downloading", 40), (2.0, "beat", 55), (2.6, "beat", 80),
-                 (3.0, "bars", 92)]
+        self.count += 1
+        self.job = dict(id=f"j_{self.count}", item=row["id"], title=short(row["title"])["title"], stage="searching", percent=0)
+        steps = [(0.5, "downloading", 8), (1.0, "downloading", 22), (1.5, "downloading", 40), (2.0, "downloading", 75),
+                 (2.5, "downloaded", 100)]
         if row["title"].lower().startswith("fail"):
             self._soon(1.0, self._ended, row["id"], "This recording can't be downloaded. Choose another version.", "")
             steps = steps[:1]
         else:
-            self._soon(3.6, self._ended, row["id"])
-        for at, phase, percent in steps:
-            self._soon(at, self._step, row["id"], phase, percent)
+            self._soon(2.8, self._ended, row["id"])
+        for at, stage, percent in steps:
+            self._soon(at, self._step, row["id"], stage, percent)
 
-    def _step(self, item, phase, percent):
+    def _step(self, item, stage, percent):
         if self.job and self.job["item"] == item:
-            self.job.update(phase=phase, percent=percent)
+            self.job.update(stage=stage, percent=percent)
 
     def _ended(self, item, why=None, offer=""):
         if not self.job or self.job["item"] != item:
@@ -371,6 +427,8 @@ class DemoSongs:
                 self.songs.append((row["title"].title(), "Demo artist", 7, "major", 104))
                 self.library.set_rows({item}, title=self.songs[i][0], artist=self.songs[i][1])
             self.state.pop(i, None)
+            if i not in self.drafts:
+                self.drafts.append(i)
             self._bring(i)
         self._start()
         self._news()
@@ -433,14 +491,19 @@ class DemoSongs:
         if self.next and self.next["id"] == number:  # Else it was replaced meanwhile.
             self._make_active(i)
 
-    def _make_active(self, i):
+    def _as_active(self, i):
         keep = ("rendition", "rev", "title", "kind", "artist", "key", "bpm", "meter")
         song = self._request(i)
-        self.active = dict({k: song[k] for k in keep}, by_hand=False, follows=False, why="", coming=None)
+        self.rig.tempo = song["bpm"] or 120.0
+        rows = self.library.items(self.library.current())
+        return dict({k: song[k] for k in keep}, draft=i in self.drafts, by_hand=False, follows=False, why="", coming=None,
+                    item=next((row["id"] for row in rows if self._number(row["title"]) == i), ""))
+
+    def _make_active(self, i):
+        self.active = self._as_active(i)
         self.next = None
         self.inside.add(i)
         self.track.update(raw_name=self.active["title"], role="backing", volume=.85)
-        self.rig.tempo = self.active["bpm"]
         if self.play_next:
             self.rig.performance._demo._run(self.play_next == "play")
         self.play_next = ""
@@ -487,6 +550,8 @@ class DemoSongs:
 
     def _do_change(self, body):
         i = self._song_of(body)
+        if i in self.drafts:  # Another mix is made as a whole.
+            self.drafts.remove(i)
         want = dict(body.get("want") or {})
         move = want.pop("move", 0)
         now = self.mixes.get(i, {})
@@ -498,6 +563,8 @@ class DemoSongs:
         return self._do_load(dict(item=f"i_{i}"))
 
     def _do_refine(self, body):
+        self.unheard.pop(self._song_of(body), None)
+        self._news()
         return self._reply()
 
     def _corrected(self, i):

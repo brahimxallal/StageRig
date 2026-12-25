@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import cover
+import hardware
 
 sys.path.append(str(Path(__file__).resolve().parent.parent / "scripts"))
 try:
@@ -262,7 +263,8 @@ class MakerTests(unittest.TestCase):
         return {"video": str(video), "sound": str(sound), "ahead": self.BEGAN - self.SOUND_BEGAN,
                 "video_rate": self.VIDEO_RATE, "sound_rate": self.SOUND_RATE, "video_seconds": seconds,
                 "width": size[0], "height": size[1], "notes": sorted(notes), "bars": BARS, "preview": str(self.folder / "k.preview.mp4"), "style": "studied", "mix": 0,
-                "part": str(self.folder / "k.cover"), "out": str(self.folder / "take cover.mp4"), **more}
+                "part": str(self.folder / "k.cover"), "out": str(self.folder / "take cover.mp4"),
+                "encoders": hardware.ENCODERS[-1:], "threads": 2, **more}
 
     def pictures(self, path):
         words = self.ffmpeg("-i", path, "-vf", "format=gray,showinfo", "-fps_mode", "passthrough", "-f", "rawvideo", "-")
@@ -367,7 +369,7 @@ class MakerTests(unittest.TestCase):
         job["taken"] = cover_maker.taken(job)
         cover_maker.preview(job)
         cover_maker.render(job, {"start": .5, "end": 11, "fade_in": .1, "fade_out": .1, "cut": False, "aim": [.5, .5],
-                                 "keyframes": [[0, 1.0], [10.5, 1.0]]}, .5)  # A move would move the bar as well.
+                                 "keyframes": [[0, 1.0], [10.5, 1.0]]}, .5, job["encoders"][0])  # A move would move the bar as well.
         for path, scale in ((job["preview"], 1), (job["out"], 3.375)):
             times, pictures = self.pictures(path)
             middle = pictures.shape[1] // 2
@@ -391,7 +393,7 @@ class MakerTests(unittest.TestCase):
         for n in range(300):
             keys += [[n + .3, 1.0], [n + .4, 1.4], [n + .8, 1.4], [n + .9, 1.0]]
         plan = {"start": 0, "end": 3, "fade_in": .1, "fade_out": .1, "cut": False, "aim": [.5, .5], "keyframes": keys + [[300, 1.0]]}
-        cover_maker.render(job, plan, .5)
+        cover_maker.render(job, plan, .5, job["encoders"][0])
         _, pictures = self.pictures(job["out"])
         lines = [int(np.argmax(pictures[int(s * 30), 710])) for s in (1.1, 1.6, 2.1, 2.6)]
         self.assertTrue(lines[0] == lines[2] and lines[1] == lines[3] and lines[0] - lines[1] > 60, lines)
@@ -403,7 +405,7 @@ class MakerTests(unittest.TestCase):
                     "-c:v", "libx264", "-preset", "ultrafast", "-g", 30, "-pix_fmt", "yuv420p", job["video"])
         plan = {"start": 0, "end": 2, "fade_in": .1, "fade_out": .1, "cut": False, "aim": [.5, .5],
                 "keyframes": [[0, 1.0], [.5, 1.16], [1.5, 1.16], [2, 1.0]]}
-        cover_maker.render(job, plan, .5)
+        cover_maker.render(job, plan, .5, job["encoders"][0])
         times, pictures = self.pictures(job["out"])
         self.assertEqual((pictures.shape[1:], len(times)), ((1920, 1080), 60))
         self.assertGreater(pictures[30, 900:1000, 100:900].astype(float).std(), 82)  # 59 at the size of the video.
@@ -453,9 +455,9 @@ class MakerTests(unittest.TestCase):
         job, ways = self.job(notes=[]), []
         real = cover_maker.render
 
-        def render(job, plan, peak, way=(), card=None):
+        def render(job, plan, peak, encoder, way=(), card=None):
             ways.append(list(way))
-            return real(job, plan, peak, ["-hwaccel", "nonsense"] if way else [])
+            return real(job, plan, peak, encoder, ["-hwaccel", "nonsense"] if way else [])
 
         with patch.object(cover_maker, "decoder", lambda job: ["-hwaccel", "any"]), \
                 patch.object(cover_maker, "card", lambda job: None), patch.object(cover_maker, "render", render):
@@ -463,6 +465,36 @@ class MakerTests(unittest.TestCase):
         self.assertEqual(ways, [["-hwaccel", "any"], []])
         self.assertEqual(self.said[-1], {"done": True})
         self.assertTrue(Path(job["out"]).exists())
+
+    def test_an_encoder_that_breaks_halfway_costs_only_time(self):
+        """A driver update, a second program at the card or a sleep can end an encoder in the middle of a video."""
+        job = self.job(notes=[], encoders=[["mpeg4", ["-q:v", "5"]], *hardware.ENCODERS[-1:]])
+
+        def say(**message):
+            self.said.append(message)
+            if message.get("percent", 0) >= 30 and len(cover_maker.running) == before[0]:
+                cover_maker.running[-1].kill()
+
+        before = []
+        real = cover_maker.render
+
+        def render(job, plan, peak, encoder, *rest):
+            before[:] = [len(cover_maker.running) + 1] if encoder[0] == "mpeg4" else [0]
+            return real(job, plan, peak, encoder, *rest)
+
+        with patch.object(cover_maker, "say", say), patch.object(cover_maker, "render", render):
+            cover_maker.make(job)
+        self.assertEqual(self.said[-2:], [{"broken": "mpeg4"}, {"done": True}])
+        self.assertIn(b"Video: h264 (High)", self.ffmpeg("-i", job["out"], "-f", "null", "-").stderr)
+        self.assertGreater(len(self.pictures(job["out"])[0]), 300)
+        self.assertFalse(Path(job["part"]).exists())
+
+    def test_an_encoder_is_not_blamed_for_a_broken_film(self):
+        job = self.job(notes=[], encoders=[["mpeg4", ["-q:v", "5"]], *hardware.ENCODERS[-1:]])
+        with patch.object(cover_maker, "decoder", lambda job: ["-hwaccel", "nonsense"]):
+            cover_maker.make(job)  # The way to read the film was wrong, with both encoders.
+        self.assertNotIn({"broken": "mpeg4"}, self.said)
+        self.assertEqual(self.said[-1], {"done": True})
 
     def test_what_went_wrong_has_a_name_and_no_half_video_stays(self):
         job = self.job()
@@ -492,6 +524,8 @@ with open(os.path.join(folder, "runs.txt"), "a") as out:
     out.write(json.dumps([os.path.basename(job["video"]), round(job["ahead"], 3), job["style"], job["plan"]]) + "\\n")
 with open(os.path.join(folder, "careful.txt"), "a") as out:
     out.write(str(job["careful"]) + " ")
+with open(os.path.join(folder, "encoders.txt"), "a") as out:
+    out.write(" ".join(name for name, _ in job["encoders"]) + "\\n")
 try:
     todo = open(os.path.join(folder, "todo.txt")).read().split("\\n")
 except OSError:
@@ -501,6 +535,7 @@ open(os.path.join(folder, "todo.txt"), "w").write("\\n".join(todo))
 def say(**m): print(json.dumps(m), flush=True)
 if now == "crash": sys.exit(3)
 if now in ("space", "silent"): say(error=now); sys.exit()
+if now == "broken": say(broken=job["encoders"][0][0])
 if not job["plan"]:
     open(job["preview"], "w").write("preview")
     say(preview={"plans": {"normal": ["n"], "downbeats": ["a", "b", "c"], "studied": ["s"]}, "late": 2.5})
@@ -528,11 +563,12 @@ class CoversTests(unittest.TestCase):
         target = patch.object(cover, "SCRIPTS", scripts)
         target.start()
         self.addCleanup(target.stop)
-        self.python, self.recording = [sys.executable], False
+        self.python, self.recording, self.playing, self.events, self.hardware = [sys.executable], False, False, [], None
         self.covers = self.made()
 
     def made(self):
-        covers = cover.Covers(self.folder, lambda: self.python, lambda: self.recording)
+        covers = cover.Covers(self.folder, lambda: self.python, lambda: self.recording, playing=lambda: self.playing,
+                              log=lambda event, **more: self.events.append((event, more)), hardware=self.hardware)
         self.addCleanup(self.stop, covers)
         return covers
 
@@ -647,6 +683,48 @@ class CoversTests(unittest.TestCase):
         self.assertEqual(self.state("ready")["text"], "Video ready")
         self.assertEqual(len(self.runs()), 4)
 
+    def test_a_new_video_waits_while_live_plays_and_one_in_the_making_goes_on(self):
+        self.playing = True
+        self.add()
+        self.until(lambda: self.events)
+        time.sleep(.3)
+        self.assertEqual((self.covers.view("k1")["text"], self.runs()), ("The video goes on when Live stops", []))
+        self.assertEqual(self.events, [("audio-guard-deferred", {"job": "video", "reason": "playing", "waiting": 1})])
+        self.todo("slow")
+        self.playing = False
+        self.until(lambda: "%" in self.covers.view("k1")["text"])
+        self.playing = True  # The player goes on. Nothing is thrown away or frozen for that.
+        self.state("ready")
+        self.assertEqual(len(self.runs()), 1)
+
+    def test_a_card_that_broke_is_not_asked_again(self):
+        class Hardware:
+            asked, distrusted = [], []
+
+            def encoders(self, ffmpeg):
+                self.asked.append(ffmpeg)
+                return [["h264_nvenc", ["-cq", "21"]], ["libx264", []]][len(self.distrusted):]
+
+            def distrust(self, name):
+                self.distrusted.append(name)
+
+        self.stop(self.covers)
+        self.hardware = Hardware()
+        self.covers = self.made()
+        self.todo("broken", "")  # In the middle of the video, and x264 took over.
+        self.add()
+        self.state("ready")
+        self.assertEqual(self.hardware.distrusted, ["h264_nvenc"])
+        self.add("k2")
+        self.state("ready", "k2")
+        self.hardware.distrusted.clear()
+        self.todo("crash")  # Without a word. The second try takes no risk, and the next video neither.
+        self.add("k3")
+        self.state("ready", "k3")
+        self.assertEqual(self.hardware.distrusted, ["h264_nvenc"])
+        self.assertEqual((self.folder / "encoders.txt").read_text().split("\n")[:-1],
+                         ["h264_nvenc libx264", "libx264", "h264_nvenc libx264", "libx264"])
+
     def test_without_studio_it_waits_and_says_so(self):
         self.python = None
         self.add()
@@ -703,7 +781,7 @@ class CoversTests(unittest.TestCase):
                 ({"pause": 2.24}, "Check the picture. It stands still for 2.2 seconds."),
                 ({"frames": 540, "missing": 60}, "Check the picture. 10 % of its pictures are missing."),
                 ({"frames": 595, "missing": 5, "sharp": .5}, "Video ready"),
-                ({"frames": 600, "sharp": .3}, "Check the picture. The Wi-Fi was slow, so it may be less sharp."))):
+                ({"frames": 600, "sharp": .3}, "Check the picture. The connection was slow, so it may be less sharp."))):
             self.add(f"k{n}", **more)
             self.assertEqual(self.state("ready", f"k{n}")["text"], words)
         self.add("k9", began=None)

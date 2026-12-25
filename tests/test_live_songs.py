@@ -1,13 +1,9 @@
 """A phone, a memory library and a script that may answer late."""
 
 import json
-from pathlib import Path
-import threading
-from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-import song
 import stagerig_songs
 from live_songs import LiveSongs
 
@@ -362,32 +358,3 @@ class Decisions(unittest.TestCase):
         self.read(active=dict(self.active("two"), why=[], ok=False))
         self.read(active=None, songs=[[{}, "ready"]])
         self.assertEqual(self.pc.active_id(), "one")
-
-    @unittest.skipUnless(hasattr(song.Songs, "now"), "Needs the song coordinator")
-    def test_play_with_the_song_coordinator(self):
-        self.library.current = lambda: None
-        self.library.items = lambda key: [dict(id="row", version="three"), dict(id="new", version="")]
-        self.library.about = self.library.version
-        self.library.opened = True
-        self.library.setting = lambda name: False
-        rig = SimpleNamespace(connected=True, lock=threading.RLock(), is_playing=True,
-                              send_osc=lambda *args: self.sent.append(args),
-                              performance=SimpleNamespace(recording=False, take="idle", perform=self.sent.append))
-        studio = SimpleNamespace(base=Path(), state=lambda: "off", size=lambda: 0, stems=lambda: False)
-        self.pc = songs = song.Songs(rig, library=self.library, studio=studio, clock=lambda: self.now)
-        self.assertEqual(songs.live.listed(), ["three"])                  # the open list, as it is now
-        with rig.lock:
-            self.read(active=self.active(), plays=1, free=False)
-            songs._ends["one"] = 50
-            songs.receive("/stagerig/position", [49, 120, 1])
-            songs._request(song.Ask("two", version="two"))
-            self.assertEqual(songs.now("band")["active"]["rendition"], "one")
-            line = songs.now()["next"]
-            self.assertEqual(line["button"], "Play")
-            self.assertFalse(self.orders())
-            songs.do(dict(do="activate", id=line["id"], agree=line["code"]))
-            order = json.loads(self.sent[-1][2])
-            self.assertEqual((order["do"], order["play"]), ("load", True))
-            self.read(active=self.active("two"), done=[[self.sent[-1][1], "", ""]])
-            self.assertEqual(songs.now("band")["active"]["rendition"], "two")
-            self.assertIsNone(songs.now()["next"])

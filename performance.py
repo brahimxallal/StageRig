@@ -750,9 +750,10 @@ class Performance:
         return True
 
     def _bar_lines(self, song):
-        """The bars of a prepared song that keeps its own free timing. This may read the disk."""
+        """The bars of a song that keeps its own free timing, as soon as it was heard. None: they are those of Live. This may read
+        the disk."""
         chart = song and self.rig.songs.chart(song["id"])
-        return [beat for beat, _ in chart["map"]] if chart and not chart["lock"] else None
+        return [beat for beat, _ in chart["map"]] if chart and not chart["lock"] and len(chart["map"]) > 1 else None
 
     # --- Taps ---
 

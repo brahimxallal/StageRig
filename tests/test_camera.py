@@ -617,7 +617,7 @@ class TroubleTests(Phone):
         lines = tested(recording(3840, 2160, 150, 149))
         self.assertIn("Picture 3840 × 2160 (4K), 29.9 pictures a second, HEVC.", lines)
         self.assertIn("No picture is missing.", lines)  # Two less in ten seconds is only the camera's own clock.
-        self.assertNotIn("Wi-Fi", lines)
+        self.assertNotIn("too slow", lines)
         # The phone says that all is well, and the file says something else.
         lines = tested(recording(1920, 1080, 150, 75), pause=.4)
         self.assertIn("Picture 1920 × 1080 (Full HD), 22.5 pictures a second, HEVC.", lines)
@@ -625,7 +625,7 @@ class TroubleTests(Phone):
         self.assertNotIn("Low Power Mode", lines)  # Nobody knows whether the phone was too slow.
         lines = tested(recording(3840, 2160, 225), skipped=76, sharp=.42)
         self.assertIn("switch off Low Power Mode", lines)
-        self.assertIn("The Wi-Fi was too slow, so the video has 42 % of the best quality.", lines)
+        self.assertIn("The connection was too slow, so the video has 42 % of the best quality.", lines)
         # An upright video lies on its side in the file.
         self.assertIn("Picture 2160 × 3840 (4K)", tested(recording(3840, 2160, 301), width=2160, height=3840))
         self.assertIn("Picture 3840 × 2160 (4K), 30.1", tested(b"no video"))
@@ -825,7 +825,7 @@ class SecureTests(PageCase):
             self.assertEqual(self.phone("GET", path)[0], 404, path)
         self.assertEqual(self.phone("POST", "/api/perform", {"type": "panic"})[0], 410)
         # Its cookie is worth nothing on the pages for playing, and theirs nothing here.
-        self.assertEqual(self.request("GET", "/api/state", who="x", headers={"Cookie": "stagerig=" + camera_.code}).status, 403)
+        self.assertEqual(self.request("GET", "/api/state", who="x", headers={"Cookie": "stagerig=" + camera_.code}).status, 401)
         self.assertEqual(self.phone("GET", "/api/clock", Cookie="stagerig_camera=" + self.http.pairing["control"])[0], 404)
 
     def test_other_websites_and_wrong_pieces_are_turned_away(self):
@@ -852,7 +852,7 @@ class SecureTests(PageCase):
         self.assertEqual(self.answer("GET", "/api/camera"), (200, {"on": False}))
         self.assertEqual(self.request("GET", "/api/camera/code.svg").status, 404)
         asked = threading.Event()  # Only somebody at the PC can let the phone through its firewall.
-        with patch.object(server, "ensure_firewall_rule_elevated", lambda *a, **k: asked.set()), \
+        with patch.object(server, "ensure_firewall", lambda *a, **k: asked.set()), \
                 patch.object(server, "check_firewall_ok", lambda port: False):
             self.assertEqual(self.answer("POST", "/api/camera", {"do": "on"}), (200, {"ok": True}))
             self.assertTrue(asked.wait(5))
@@ -862,11 +862,11 @@ class SecureTests(PageCase):
         with patch.object(server, "qr_svg", side_effect=lambda text: "<svg/>") as drawn:
             self.assertEqual(self.request("GET", "/api/camera/code.svg").status, 200)
         drawn.assert_called_once_with(f"https://127.0.0.1:{self.port}/pair/{self.rig.camera.code}")
-        for who in ("band", "stranger"):
+        for who, status in (("band", 403), ("stranger", 401)):
             for method, path, body in (("GET", "/api/camera", None), ("GET", "/api/camera/code.svg", None), ("POST", "/api/camera", {"do": "off"})):
-                self.assertEqual(self.request(method, path, body, who=who).status, 403, (who, path))
-        self.assertEqual(self.answer("POST", "/api/camera", {"do": "test"}),
-                         (200, {"ok": False, "error": "Scan the code with the camera phone first."}))
+                self.assertEqual(self.request(method, path, body, who=who).status, status, (who, path))
+        status, said = self.answer("POST", "/api/camera", {"do": "test"})
+        self.assertEqual((status, said["ok"], said["error"]["message"]), (409, False, "Scan the code with the camera phone first."))
         self.assertEqual(self.answer("POST", "/api/camera", {"do": "forget"})[0], 400)
         self.assertEqual(self.answer("POST", "/api/camera", {"do": "off"}), (200, {"ok": True}))
         self.assertIsNone(self.rig.camera)
@@ -895,7 +895,7 @@ class SecureTests(PageCase):
         camera_.covers.known["k1"] = made
         made.out.write_bytes(b"0123456789")
         (self.data / "camera" / "k1.preview.mp4").write_bytes(b"abc")
-        for who, status in (("control", 200), ("band", 403), ("stranger", 403)):
+        for who, status in (("control", 200), ("band", 403), ("stranger", 401)):
             for kind in ("plan", "preview", "video"):
                 self.assertEqual(self.request("GET", "/api/cover/k1/" + kind, who=who).status, status, (who, kind))
         self.assertEqual(self.answer("GET", "/api/cover/k1/plan")[1], made.shown)
@@ -959,7 +959,7 @@ class SecureTests(PageCase):
 
     def test_a_missing_package_is_named(self):
         with patch.object(camera, "make_certificate", side_effect=ImportError):
-            self.assertIn("pip install cryptography", server.camera_on()["error"])
+            self.assertIn("a part of it is missing", server.camera_on()["error"])
         self.assertIsNone(self.rig.camera)
 
 

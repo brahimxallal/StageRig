@@ -1,12 +1,11 @@
-"""The beat network and the chords on a drifting song. Run with the installed studio-2 interpreter.
+"""The beat network and the chord networks on a drifting song. Run with the installed studio-2 interpreter.
 
 --seed    also put the song into the cache as abcdefghijk, so it can be prepared without the internet
---stems   also separate it with the real network and read the chords from the parts
+--stems   also separate it with the real network
 --cost    only print what a separation with the real network needs: memory and seconds per part, on the processor
           (--small: as on a PC with little free memory)
 """
 
-import re
 import sys
 import time
 from pathlib import Path
@@ -20,8 +19,9 @@ sys.path += [
 import numpy as np
 import studio_audio
 from chords import label
-from song_audio import RATE, chart_of, decide, harmony, hear, listen, measure, render, tuning_of
-from studio_audio import SEPARATOR, Mix, Networks, separate
+from song_audio import RATE, chart_of, decide, hear, measure, render
+from song_chords import harmony, listen
+from studio_audio import CHORDS, SEPARATOR, STEMS, Mix, Networks, separate
 
 WISH = {"offset": 0.0, "downbeat": None, "bpm": None, "factor": 1.0, "lock": True, "meter": None, "pitch": 0, "mute": []}
 
@@ -78,11 +78,6 @@ def fixture():
     return stereo(data + chords + bass), stereo(chords), stereo(bass), np.array(bars)
 
 
-def triad(name):
-    """The chord without its seventh: Fmaj7 is F, and Am7/G is Am/G."""
-    return re.sub(r"(maj7|7)(?=/|$)", "", name)
-
-
 def names(chart):
     """The chord on every quarter note of the first eight bars."""
     rows = [(row, label(row[2], row[3], row[4], chart["tonic"], chart["mode"])) for row in chart["chords"]]
@@ -94,7 +89,7 @@ def used_memory():
     if sys.platform != "win32":
         with open("/proc/self/status", encoding="utf-8") as f:
             rows = dict(line.split(":", 1) for line in f)
-        return tuple(int(rows[name].split()[0]) // 1000 for name in ("VmHWM", "VmRSS"))
+        return tuple(int(rows[name].split()[0]) * 1024 // 1_000_000 for name in ("VmHWM", "VmRSS"))
     import ctypes
 
     class Counters(ctypes.Structure):
@@ -114,6 +109,12 @@ def cost(seconds=30):
     """Run in a process of its own, so that the highest memory is the separation's."""
     import tempfile
 
+    if sys.platform == "linux":
+        import ctypes
+
+        # The C library of Linux gives a big block back at once, but raises what counts as big while it works, up to 32 MB. In the
+        # end it holds 500 MB that nobody uses. It doesn't do that as soon as this number (M_TRIM_THRESHOLD) is set.
+        ctypes.CDLL(None).mallopt(-1, 128 << 10)
     small = "--small" in sys.argv
     studio_audio.free_memory = lambda: 0 if small else studio_audio.FAST
     data = np.tile(fixture()[0], (1 + seconds // 62, 1))[: RATE * seconds]
@@ -130,6 +131,7 @@ def cost(seconds=30):
     print("separation on the processor, 2 threads: before %d MB, highest %d MB, between parts %s MB" % (
         before, used_memory()[0], [m for _, m in marks[1:]]))
     print("seconds per part of 7.8 s (the first one loads the network): %s" % [round(t, 1) for t in took])
+    # Python for Windows needs 1250 MB (measured under Wine) and Python for Linux 1010, against 4900 and 4800 the fast way.
     assert not small or used_memory()[0] < 1400, "The separation needs too much for a small PC."
 
 
@@ -161,7 +163,19 @@ if __name__ == "__main__":
     print("found again:", again["bpm"], "drift", round(again["drift"] * 1000, 1), "ms")
     assert abs(again["bpm"] - song["bpm"]) <= 0.1 and again["drift"] <= 0.015
 
-    chart, tuning, parts = chart_of(song), tuning_of(data), [chords, bass]
+    expected = "C C/E Fmaj7 G/B Am7 Dm7 G7 C".split()
+    roots, chart = [0, 0, 5, 7, 9, 2, 7, 0], chart_of(song)
+    for title, sound, steps in (("the band", data, []), ("without the bass", data - bass, [])):
+        chart.update(harmony(chart, listen(sound, networks(CHORDS), steps.append)))
+        got = names(chart)
+        root = np.mean([row[2] == roots[k // 4] for k in range(32) for row in chart["chords"] if row[0] <= k + 4 < row[1]])
+        exact = np.mean([a == expected[k // 4] for k, a in enumerate(got)])
+        print(title, chart["tonic"], chart["mode"], f"roots {root:.0%} names {exact:.0%}", got[::4], len(steps), "steps")
+        assert "?" not in got and steps == sorted(steps)
+        # Without the bass nobody can hear that a chord stands on another note, and Am7 is C over A.
+        assert root >= (0.95 if sound is data else 0.7)
+    assert (chart["tonic"], chart["mode"]) == (0, "major")
+
     if "--stems" in sys.argv:
         import tempfile
 
@@ -169,16 +183,10 @@ if __name__ == "__main__":
             path = Path(folder) / "stems.npy"
             separate(data, path, networks(SEPARATOR))
             stems = np.load(path)
-        parts = [Mix(stems, ["other", "guitar", "keys", "bass"])[:], stems[1]]
-    full = listen(data, tuning)
-    expected = [name for name in "C C/E Fmaj7 G/B Am7 Dm7 G7 C".split() for _ in range(4)]
-    for title, found in (("full mix", None), ("parts", [listen(part, tuning) for part in parts])):
-        result = harmony(chart, full, found)
-        got = names(result)
-        share = np.mean([a == b for a, b in zip(got, expected)])
-        plain = np.mean([triad(a) == triad(b) for a, b in zip(got, expected)])
-        print(title, result["tonic"], result["mode"], f"{share:.0%}", f"without sevenths {plain:.0%}", got[::4])
-        assert (result["tonic"], result["mode"]) == (0, "major")
-        # The instruments alone must give every chord with its seventh. A separated part is less clean: measured on
-        # Windows with the real network, it gave every root and bass note and missed two of the four sevenths.
-        assert found is None or (plain if "--stems" in sys.argv else share) >= 0.95
+
+        def level(x):
+            return 10 * np.log10(np.square(x.astype("f")).mean() + 1)
+
+        less = Mix(stems, [name for name in STEMS if name != "bass"])[:]
+        print("the bass alone %.1f dB, what is left of it when it is muted %.1f dB" % (level(bass), level(less - (data - bass))))
+        assert level(less - (data - bass)) < level(bass) - 6

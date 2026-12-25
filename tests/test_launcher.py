@@ -1,22 +1,29 @@
 import ast
+import contextlib
 import hashlib
+import http.server
 import io
 import json
 import os
 from pathlib import Path
 import re
+import socket
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import Mock, patch
 import zipfile
 
 import osc_bundle
+import setup
 import stagerig_app as app
 import studio
 
 
 class LauncherTests(unittest.TestCase):
+    @patch.object(app, "unused", lambda port: False)
     @patch("stagerig_app.http.client.HTTPConnection")
     def test_reuse_only_same_app_version_and_mode(self, connection):
         response = connection.return_value.getresponse.return_value
@@ -37,6 +44,90 @@ class LauncherTests(unittest.TestCase):
             app.matching_server(8765, False)
         connection.return_value.connect.side_effect = ConnectionRefusedError()
         self.assertFalse(app.matching_server(8765, False))
+
+    def start(self, *options, health=None, **server):
+        """What somebody sees who opens Third Hand while something is in the way: sentences and windows, in this order."""
+        shown = []
+        with (patch("sys.argv", ["ThirdHand.exe", *options]), patch("stagerig_app.http.client.HTTPConnection") as connection,
+              patch.object(app, "say", lambda text: shown.append(text)), patch.object(app, "open_desktop_window", shown.append),
+              patch.object(app.server, "DEMO", False), patch.object(app, "preload"), patch.object(app, "unused", lambda port: False),
+              patch.object(app.threading, "Thread"), patch.object(app.time, "sleep"), patch.object(app.server, "run_server", **server),
+              self.assertRaises(SystemExit) as end):
+            if server:
+                connection.return_value.connect.side_effect = ConnectionRefusedError()
+            response = connection.return_value.getresponse.return_value
+            response.status, response.read.return_value = 200, json.dumps(health).encode()
+            app.main()
+        self.assertTrue(end.exception.code)
+        return shown
+
+    def test_another_third_hand_in_the_way_shows_the_button_that_ends_it(self):
+        old = {"osc_install": {}, "osc_connected": False, "frozen_exe": True, "sse_clients": 0}
+        for health, button in ((old, "Quit server"), ({"app": "StageRig", "release": "2.0.0 beta 2", "demo": False}, "Quit Third Hand")):
+            told, window = self.start(health=health)
+            self.assertIn(button, told)
+            self.assertNotRegex(told, r"\d{4}")
+            self.assertEqual(window, "http://127.0.0.1:8765/connect")
+
+    def test_a_stranger_in_the_way_is_a_sentence_without_a_number(self):
+        told, = self.start(health={"name": "something else"})
+        self.assertEqual(told, app.server.TAKEN)
+        self.assertNotRegex(told, r"\d|(?i:port)")
+
+    def test_a_start_that_fails_is_said_on_the_screen(self):
+        self.assertEqual(self.start(side_effect=SystemExit("Something is in the way.")), ["Something is in the way."])
+
+    def test_a_start_that_nobody_expected_to_fail_is_no_wall_of_code(self):
+        with patch.object(app.server, "obs") as obs:
+            with patch.object(app.server, "IS_FROZEN", True):
+                told, = self.start(side_effect=FileNotFoundError("ui.html"))
+            self.assertRegex(told, "could not start.*Your saved rig stays")
+            self.assertNotIn("ui.html", told)
+            self.assertEqual(obs.mock_calls[-2][:2], ("record_error", ("start", obs.record_error.call_args[0][1])))
+            self.assertEqual(obs.mock_calls[-1][0], "flush")
+            with self.assertRaises(FileNotFoundError):  # Who works on Third Hand wants to see where.
+                self.start(side_effect=FileNotFoundError("ui.html"))
+
+    def test_a_port_that_nobody_uses_is_known_without_a_connection(self):
+        """Windows may try a refused connection again and again before it says so, at every start."""
+        with contextlib.closing(socket.socket()) as other, patch("stagerig_app.http.client.HTTPConnection") as connection:
+            other.bind(("127.0.0.1", 0))
+            other.listen()
+            port = other.getsockname()[1]
+            connection.return_value.connect.side_effect = ConnectionRefusedError()
+            self.assertFalse(app.matching_server(port, False))
+            connection.assert_called_once()
+            other.close()
+            self.assertFalse(app.matching_server(port, False))
+            connection.assert_called_once()
+
+    def test_the_window_comes_before_every_question(self):
+        order = []
+        with (patch("sys.argv", ["ThirdHand.exe"]), patch.object(app, "matching_server", return_value=False), patch.object(app.server, "DEMO", False),
+              patch.object(app, "preload"), patch.object(app, "open_desktop_window", order.append), patch.object(app.server, "http_srv", None),
+              patch.object(app.server, "ensure_firewall", side_effect=lambda *a, **k: order.append("question")),
+              patch.object(app.server, "run_server", side_effect=lambda port: setattr(app.server, "http_srv", Mock()))):
+            app.main()
+            for _ in range(500):
+                if order:
+                    break
+                time.sleep(.01)
+        self.assertEqual(order, ["http://127.0.0.1:8765/connect"])
+
+    def test_a_second_click_on_the_icon_is_no_stranger(self):
+        """Both look before either listens. The first one opens the window, and the second one goes without a word."""
+        with (patch("sys.argv", ["ThirdHand.exe"]), patch.object(app.server, "DEMO", False), patch.object(app, "preload"), patch.object(app.threading, "Thread"),
+              patch.object(app, "matching_server", side_effect=[False, False, False, True]), patch.object(app.time, "sleep") as wait,
+              patch.object(app, "say") as say, patch.object(app, "open_desktop_window") as window,
+              patch.object(app.server, "run_server", side_effect=SystemExit(app.server.TAKEN))):
+            app.main()
+            say.assert_not_called()
+            window.assert_not_called()
+            self.assertEqual(wait.call_count, 2)
+
+    def test_nothing_shows_when_nobody_is_there(self):
+        self.assertEqual(self.start("--background", health={"name": "something else"}), [])
+        self.assertEqual(self.start("--background", side_effect=SystemExit("Something is in the way.")), [])
 
     def test_demo_skips_firewall_and_uses_separate_port(self):
         with (
@@ -101,6 +192,49 @@ class QuitTests(unittest.TestCase):
             load.side_effect = [None, ImportError(), None]
             app.preload()
         self.assertEqual([c.args[0] for c in load.call_args_list], ["wave", "no_such_module", "zipfile"])
+
+
+class DoctorTests(unittest.TestCase):
+    """What setup.py says about a PC."""
+
+    def told(self, firewall="open", listening=False, health=None):
+        wall, out = Mock(), io.StringIO()
+        wall.return_value.state.return_value = firewall
+        with (patch.object(setup, "_probe_http_health", return_value=health), patch.object(setup, "_is_tcp_listening", return_value=listening),
+              patch.object(setup, "_is_udp_in_use", return_value=False), patch.object(setup, "find_remote_scripts_dirs", return_value=[]),
+              patch.object(setup, "Firewall", wall), patch("studio_device.doctor", return_value=["Studio: not installed"]),
+              contextlib.redirect_stdout(out)):
+            setup.run_doctor()
+        wall.return_value.look.assert_called_once_with()
+        wall.return_value.state.assert_called_once_with(8765)
+        return out.getvalue()
+
+    def test_it_says_what_is_wrong_and_gives_nobody_a_chore(self):
+        for more, words in (({}, "STOPPED"), ({"listening": True}, "ANOTHER PROGRAM"), ({"firewall": "closed"}, "CLOSED"),
+                            ({"firewall": "partly"}, "SOME NETWORKS"), ({"firewall": "unknown"}, "NOT KNOWN"),
+                            ({"health": {"status": "healthy", "osc_connected": True}}, "RUNNING")):
+            with self.subTest(more):
+                text = self.told(**more)
+                self.assertIn(words, text)
+                self.assertIn("Studio: not installed", text)
+                self.assertNotRegex(text, r"(?i)run[ :]|python \w+\.py|\.ps1|start with")
+
+    def test_it_asks_third_hand_itself_and_no_proxy(self):
+        """Some PCs send everything through a proxy. What comes from one is never taken for this PC, so it would hear nothing."""
+        class Answers(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b'{"app": "StageRig"}')
+
+            def log_message(self, *_):
+                pass
+
+        with (http.server.HTTPServer(("127.0.0.1", 0), Answers) as web,
+              patch.dict(os.environ, {"http_proxy": "http://127.0.0.1:9", "no_proxy": ""})):
+            web.timeout = 5
+            threading.Thread(target=web.handle_request, daemon=True).start()
+            self.assertEqual(setup._probe_http_health(web.server_port), {"app": "StageRig"})
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -195,7 +329,7 @@ class PortableFixtureTests(unittest.TestCase):
 class NoticeTests(unittest.TestCase):
     def test_every_download_is_named_with_its_version(self):
         notices = (ROOT / "THIRD-PARTY-NOTICES.txt").read_text(encoding="utf-8").lower()
-        for item in studio.PACK + ([studio.STEM] if studio.STEM else []):
+        for item in [studio.CHORD, *studio.PACK] + ([studio.STEM] if studio.STEM else []):
             name = item[0].rsplit("/", 1)[-1]
             if name.endswith(".whl"):
                 wanted = name.split("-")[1]

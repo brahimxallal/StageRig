@@ -7,11 +7,10 @@ on:
     paths:
       - studio.py
       - studio_device.py
-      - song.py
+      - hardware.py
       - chords.py
-      - scripts/studio_audio.py
-      - scripts/studio_daemon.py
-      - scripts/song_audio.py
+      - scripts/studio_*.py
+      - scripts/song_*.py
       - tests/studio_check.py
       - tests/song_check.py
       - .github/workflows/studio.yml

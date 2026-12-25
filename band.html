@@ -59,7 +59,7 @@ function request(url, options, ms) {
   var limit = setTimeout(function() { if (ctl) ctl.abort(); }, ms || 4000);
   return fetch(url, ctl ? {cache: 'no-store', signal: ctl.signal} : {cache: 'no-store'}).then(function(r) {
     clearTimeout(limit);
-    if (r.status === 403) location.reload();  // Pairing was reset.
+    if (r.status === 401 || r.status === 403) location.reload();  // Pairing was reset.
     return r.json();
   });
 }

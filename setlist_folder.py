@@ -545,7 +545,7 @@ class Carrier:
                     except (lib.Bad, Away):
                         self.library.verify(body["songs"][n]["version"]["id"])
                         raise ValueError("%s is damaged on this PC. Tap Get on that song, then copy the list again." % title) from None
-            sheets = self._sheets(body)
+            sheets = [(name, n) for name, n in self._sheets(body) if not pages[n]["draft"]]
             for name, n in sheets:
                 lib.write_file(folder / "sheets" / name, lib.sheet(pages[n], "text").encode("utf-8"))
             lib.write_file(folder / "Running order.txt", self._running_order(body).encode("utf-8"))
@@ -582,10 +582,12 @@ class Carrier:
             line = "%2d. %s" % (number, row["title"])
             if row["artist"]:
                 line += " - " + row["artist"]
-            if "song" in o:
-                line += " (%s, %g BPM)" % (row["version"]["key"], round(row["version"]["made"]["bpm"]))
-            else:
+            if "song" not in o:
                 line += " (%s)" % row["why"]
+            elif lib.is_draft(row["version"]):
+                line += " (no chords yet)"
+            else:
+                line += " (%s, %g BPM)" % (row["version"]["key"], round(row["version"]["made"]["bpm"]))
             lines.append(line)
         return "\n".join(lines) + "\n"
 

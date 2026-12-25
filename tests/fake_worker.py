@@ -4,8 +4,10 @@ As the real one, it counts percent only where it can, and reports "gpu" only whi
 
 start: seconds before it answers, protocol: number in hello, search: seconds, entries: {typed text: results},
 made: what was done other than asked, steps, step: work per phase (step may be {source: seconds}), die: [source, phase],
-hang: phase, deaf: ignores cancel and pace, error: {source: code}, seconds: length of the recording,
-chart: fields that differ, big: {source: other content}.
+stay: [source, phase] that it doesn't leave until the plan changes, hang: phase or "ping", deaf: ignores cancel and pace,
+error: {source: code}, seconds: length of the recording,
+chart: fields that differ, pro: fields that differ after the chords were heard again, big: {source: other content},
+nonsense: lines before each answer, with the number of the question in place of "ID".
 """
 
 import json
@@ -71,7 +73,8 @@ def read():
             if not conf("deaf"):
                 state["pace"] = message["pace"]
         elif message["op"] == "ping":
-            send(id=message["id"], ok=True)
+            if conf("hang") != "ping":
+                send(id=message["id"], ok=True)
         else:
             jobs.put(message)
     jobs.put(None)
@@ -89,24 +92,36 @@ def answer(message):
     music = conf("seconds", 60)
     bars = int(music * made["bpm"] / 240)
     frames = round((bars + 1) * 240 / made["bpm"] * RATE)
+    write(message, frames)
+    return dict(recording=recording(message), made=made, wav=dict(frames=frames), chart=chart(made, bars), unsure=[])
+
+
+def write(message, frames):
     with wave.open(message["out"], "wb") as w:
         w.setparams((2, 2, RATE, 0, "NONE", "NONE"))
         w.writeframes(bytes([len(message["source"]) % 251, 0, 0, 0]) * frames)
-    recording = dict(frames=music * RATE, print=[int(conf("big", {}).get(message["source"], 50))] * 64,
-                     title="Band - " + message["source"][3:].strip("0").title(), channel="Band")
-    return dict(recording=recording, made=made, wav=dict(frames=frames), chart=chart(made, bars, "fast"), unsure=[])
 
 
-def chart(made, bars, tier):
+def recording(message):
+    return dict(frames=conf("seconds", 60) * RATE, print=[int(conf("big", {}).get(message["source"], 50))] * 64,
+                title="Band - " + message["source"][3:].strip("0").title(), channel="Band")
+
+
+def cached(message):
+    """Where the real one keeps a recording that it has downloaded."""
+    return os.path.join(message.get("folder") or os.devnull, "source.npy")
+
+
+def chart(made, bars, key=""):
     end = 4.0 * (bars + 1)
     second = 60 / made["bpm"]
     value = dict(
-        tier=tier, analysis=3, bpm=made["bpm"], meter=made["meter"], beats=end, start=4.0, lock=made["lock"],
+        tier="pro", analysis=4, bpm=made["bpm"], meter=made["meter"], beats=end, start=4.0, lock=made["lock"],
         drift_ms=3.0, tonic=0, mode="major", sections=[[4.0, end, "A"]],
         map=[[4.0 * (b + 1), round(made["downbeat"] + 4 * b * second, 4)] for b in range(bars + 1)],
         chords=[[4.0 * (b + 1), 4.0 * (b + 2), (0, 5, 7, 9)[b % 4], (0, 5, 7, 9)[b % 4],
-                 "maj" if tier == "fast" else "maj7", 0.9] for b in range(bars)])
-    value.update(conf("chart", {}) if tier == "fast" else conf("pro", {}))
+                 "maj7" if key else "maj", 0.9] for b in range(bars)])
+    value.update(conf(key or "chart", {}))
     return value
 
 
@@ -115,18 +130,23 @@ def work(message):
     code = conf("error", {}).get(source)
     if code == "gpu" and state["provider"] != "dml":
         code = None
-    phases = ["finding", "downloading", "beat", "bars"]
-    if message["op"] == "refine":
-        phases = ["separating"]
-    elif message["want"]["mute"]:
-        phases.insert(2, "separating")
+    phases = [] if os.path.exists(cached(message)) else ["finding", "downloading"]
+    if message["op"] == "fetch":
+        phases.append("decoding")
+    elif message["op"] == "refine":
+        phases.append("chords")
+    else:
+        phases += ["separating"] * bool(message["want"]["mute"]) + ["beat", "bars", "chords"]
     for phase in phases:
         steps = conf("steps", 3)
         send(id=number, phase=phase)
         for step in range(steps):
             told = False
-            while state["pace"] == "hold" or state["pace"] == "gentle" and phase == "separating":
-                if not told:
+            while True:
+                held = state["pace"] == "hold" or state["pace"] == "gentle" and phase == "separating"
+                if not held and conf("stay") not in ([source, phase], ["*", phase]):
+                    break
+                if held and not told:
                     told = send(id=number, held=True) is None
                 if number in cancelled:
                     raise Cancelled
@@ -139,12 +159,21 @@ def work(message):
                 time.sleep(30)
             seconds = conf("step", 0.01)
             time.sleep(seconds.get(source, 0.01) if isinstance(seconds, dict) else seconds)
-            if phase in ("downloading", "separating", "beat"):
+            if phase in ("downloading", "separating", "beat", "chords"):
                 send(id=number, phase=phase, percent=round(100 * (step + 1) / steps))
             else:
                 send(id=number, phase=phase)
-        if code and phase == ("separating" if code == "gpu" else "finding"):
+        if code and phase == {"gpu": "separating", "beat": "beat", "failed": "bars"}.get(code, "finding"):
             return send(id=number, error=code)
+        if phase == "downloading" and message.get("folder"):
+            os.makedirs(message["folder"], exist_ok=True)
+            with open(cached(message), "wb") as f:
+                f.write(b"sound")
+    if message["op"] == "fetch":
+        frames = round((conf("seconds", 60) - message["offset"]) * RATE)
+        if message.get("out"):
+            write(message, frames)
+        return send(id=number, ok=dict(recording=recording(message), wav=dict(frames=frames)))
     if message["op"] == "refine":
         made = message["made"]
         bars = round(message["chart"]["beats"] / 4) - 1
@@ -160,11 +189,16 @@ while True:
     if question is None:
         break
     op = question["op"]
-    note(op, question.get("text") or question.get("source") or question.get("provider"))
     if op == "hello":
+        note(op, question["provider"], question["role"], question["threads"])
         state["provider"] = question["provider"]
-        send(id=question["id"], ok=dict(protocol=conf("protocol", 2), analysis=3, renderer=2))
-    elif op == "search":
+        send(id=question["id"], ok=dict(protocol=conf("protocol", 3), analysis=4, renderer=2))
+        continue
+    note(op, question.get("text") or question.get("source"))
+    for line in conf("nonsense", []):
+        with out:
+            print(line.replace("ID", str(question["id"])), flush=True)
+    if op == "search":
         time.sleep(conf("search", 0))
         name = question["text"]
         if conf("offline"):

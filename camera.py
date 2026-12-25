@@ -44,7 +44,7 @@ TROUBLE = {
     "old": "The camera phone needs iOS 16.4 or newer.",
     "hidden": "Open the Third Hand page on the camera phone again.",
     "broken": "The camera stopped working. Reload the page on the camera phone.",
-    "away": "The camera phone does not answer. Check its Wi-Fi and its Third Hand page.",
+    "away": "The camera phone does not answer. Its Third Hand page has to be open, and the phone in the same network as the PC.",
     "full": f"The disk of the PC is almost full. Free {ROOM / 1e9:.0f} GB to film.",
     "blocked": "The PC may not save videos. The Third Hand window shows the folder.",
 }
@@ -53,7 +53,7 @@ CODECS = {"hevc": "HEVC", "avc": "H.264", "vp9": "VP9", "av1": "AV1"}
 WHY = {
     "hidden": "The camera phone left the page.",
     "ended": "The phone took its camera away.",
-    "memory": "The Wi-Fi was too slow, and the phone ran out of room.",
+    "memory": "The connection was too slow, and the phone ran out of room.",
     "error": "The phone could not go on filming.",
     "closed": "The page on the camera phone was closed.",
     "lost": "The camera phone did not come back.",
@@ -265,12 +265,13 @@ class Camera:
     """What the camera phone should do, what it says, and the videos it sends. server.py speaks HTTPS for it."""
 
     def __init__(self, folder, places, changed=lambda: None, started=lambda key: None,
-                 log=lambda *a, **more: None, studio=lambda: None, recording=lambda: False):
+                 log=lambda *a, **more: None, studio=lambda: None, recording=lambda: False, playing=lambda: False,
+                 hardware=None):
         self.folder = Path(folder)
         self.places = [Path(p) for p in places]  # Where videos may go, best first.
         self.videos = self.places[0]
         self.changed, self.started, self.log = changed, started, log
-        self.covers = cover.Covers(self.folder, studio, recording, self._made, log)
+        self.covers = cover.Covers(self.folder, studio, recording, self._made, log, playing, hardware)
         self.replaced = set()  # Films of takes that were recorded again.
         self._offered = None
         self.cond = threading.Condition()
@@ -988,7 +989,7 @@ class Camera:
             if missing > frames / 50 and facts["skipped"] > missing / 2:
                 lines.append("The phone could not keep up. Let it cool down and switch off Low Power Mode, then test again.")
             if facts["sharp"] < .9:
-                lines.append(f"The Wi-Fi was too slow, so the video has {100 * facts['sharp']:.0f} % of the best quality. "
+                lines.append(f"The connection was too slow, so the video has {100 * facts['sharp']:.0f} % of the best quality. "
                              "Put the phone nearer to the router, or use its 5 GHz network.")
         browser = self.told.get("browser", "")
         # Safari no longer tells the version of iOS, but its own number is the same.

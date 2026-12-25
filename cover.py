@@ -16,6 +16,7 @@ import subprocess
 import threading
 import time
 
+from hardware import ENCODERS, thread_cap
 from library import atomic_write_json  # Whole or not at all, so a full disk leaves the old note.
 from studio import SCRIPTS, _close, _group
 from studio_device import FLAGS, child_env
@@ -177,7 +178,7 @@ class Cover:
             share = facts["missing"] / (facts["missing"] + facts["frames"])
             return f"Check the picture. {100 * share:.0f} % of its pictures are missing."
         if facts.get("sharp", 1) < .4:
-            return "Check the picture. The Wi-Fi was slow, so it may be less sharp."
+            return "Check the picture. The connection was slow, so it may be less sharp."
         return ""
 
     def plan(self, style):
@@ -205,11 +206,13 @@ def cover_key(video):
 
 
 class Covers:
-    """Makes one finished video after the other, in a process of its own, and never while Live records."""
+    """Makes one finished video after the other, in a process of its own. Live's sound comes first: none begins while Live
+    plays, and none goes on while it records."""
 
-    def __init__(self, folder, studio, recording, changed=lambda: None, log=lambda *a, **more: None):
-        self.folder, self.studio, self.recording = Path(folder), studio, recording
-        self.changed, self.log = changed, log
+    def __init__(self, folder, studio, recording, changed=lambda: None, log=lambda *a, **more: None, playing=lambda: False,
+                 hardware=None):
+        self.folder, self.studio, self.recording, self.playing = Path(folder), studio, recording, playing
+        self.changed, self.log, self.hardware = changed, log, hardware
         self.cond = threading.Condition()
         self.line, self.known, self.now = [], {}, None
         self.done = {}            # What was finished in this run, by its key.
@@ -307,10 +310,19 @@ class Covers:
 
     # --- One after the other ---
 
+    def _guard(self):
+        """What Live does that a new video has to wait for, or an empty text."""
+        return "recording" if self.recording() else "playing" if self.playing() else ""
+
     def _work(self):
         while True:
+            told = ""
             with self.cond:
-                while not self.closed and (not self.line or self.recording() or self.studio() is None):
+                while not self.closed and (not self.line or self._guard() or self.studio() is None):
+                    why = self.line and self._guard()
+                    if why and why != told:
+                        told = why
+                        self.log("audio-guard-deferred", job="video", reason=why, waiting=len(self.line))
                     self.cond.wait(1)
                 if self.closed:
                     return
@@ -342,7 +354,12 @@ class Covers:
         command, scratch = self.studio(), self.folder / "scratch"
         cover.tries += 1
         cover.why = ""
-        job = cover.job(self.folder, self.shift, self.style)
+        careful, encoders = cover.tries > 1, ENCODERS[-1:]
+        if self.hardware:
+            ffmpeg = Path(command[0]).with_name("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
+            encoders = self.hardware.encoders(ffmpeg if ffmpeg.is_file() else "ffmpeg")
+        job = dict(cover.job(self.folder, self.shift, self.style), encoders=encoders[-1:] if careful else encoders,
+                   threads=thread_cap())
         proc = subprocess.Popen(
             [*command, SCRIPTS / "cover_maker.py"], env=child_env(scratch), creationflags=FLAGS, stdin=subprocess.PIPE,
             stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace")
@@ -374,6 +391,8 @@ class Covers:
             if group:
                 _close(group)
         if done:
+            if careful and self.hardware:  # The first try crashed or hung, and that must not cost every video the same time.
+                self.hardware.distrust(encoders[0][0])
             self._keep(cover)
             if not cover.first:
                 self._clean(cover)
@@ -381,6 +400,7 @@ class Covers:
         with suppress(OSError):
             Path(job["part"]).unlink()
         if heard[1]:  # That was us, so it doesn't count as a try.
+            self.log("job-preempted", job="video", reason=self._guard() or "tools", percent=cover.percent)
             cover.tries -= 1
             return True
         if cover.why in ("", "failed") and cover.tries < 2 and not self.closed:
@@ -400,6 +420,8 @@ class Covers:
             if message["percent"] == cover.percent:
                 return False
             cover.percent = int(message["percent"])
+        elif "broken" in message:
+            self.hardware.distrust(message["broken"])
         elif "error" in message:
             cover.why = message["error"] if message["error"] in WHY else "failed"
         self.changed()
@@ -464,8 +486,8 @@ class Covers:
             text = check or "Video ready"
         elif cover.state == "wait" and self.studio() is None:
             text = WHY["studio" if os.name == "nt" else "none"]
-        elif cover.state == "wait" and self.recording():
-            text = "The video goes on after this take"
+        elif cover.state == "wait" and self._guard():
+            text = "The video goes on after this take" if self.recording() else "The video goes on when Live stops"
         else:
             text = f"Making the video, {cover.percent} %" if cover.percent else "Making the video"
         return {"key": key, "state": cover.state, "text": text, "preview": cover.round if cover.shown else 0,

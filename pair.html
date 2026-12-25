@@ -37,20 +37,27 @@ input:focus-visible,button:focus-visible { outline:3px solid #4ba3fb; outline-of
 </main>
 <script>
 var $ = function(id) { return document.getElementById(id); };
+// What a refusal says to the player. A Third Hand from before this page sends the sentence alone.
+function errorText(data, fallback) {
+  var error = data && data.error;
+  return error && error.message || (typeof error === 'string' && error) || fallback;
+}
 $('form').onsubmit = function(e) {
   e.preventDefault();
   var pin = $('pin').value.replace(/\D/g, '');
   if (pin.length !== 6) { $('error').textContent = 'Enter all 6 digits.'; return; }
   $('go').disabled = true;
   $('error').textContent = '';
-  fetch('/api/pair', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({pin:pin})})
-    .then(function(r) { return r.json(); }).then(function(result) {
+  Promise.race([
+    fetch('/api/pair', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({pin:pin})}),
+    new Promise(function(_, late) { setTimeout(late, 8000); })  // iOS alone would wait a minute for a PC that is gone.
+  ]).then(function(r) { return r.json(); }).then(function(result) {
       if (result.ok) { location.replace(result.next); return; }
-      $('error').textContent = result.error;
+      $('error').textContent = errorText(result, 'That did not work. Try again.');
       $('go').disabled = false;
       $('pin').select();
     }).catch(function() {
-      $('error').textContent = 'Check that this phone is on the same network as the PC.';
+      $('error').textContent = 'The PC doesn’t answer. Third Hand has to be open there, and this phone in the same network.';
       $('go').disabled = false;
     });
 };

@@ -254,7 +254,7 @@ def decoder(job):
     return CARD if card == right and took < other + 1 else []  # Both are measured in the same rush.
 
 
-def render(job, plan, peak, way=(), card=None):
+def render(job, plan, peak, encoder, way=(), card=None):
     long, quiet = plan["end"] - plan["start"], plan["fade_out"] if plan["cut"] else .03
     sound = ["atrim=%.6f:%.6f" % (plan["start"], plan["end"]), "asetpts=PTS-STARTPTS", "aresample=48000",
              "afade=d=0.01", "afade=t=out:st=%.3f:d=%.2f" % (long - quiet, quiet)]
@@ -263,18 +263,19 @@ def render(job, plan, peak, way=(), card=None):
     script, part = Path(job["preview"]).with_suffix(".filter"), Path(job["part"])
     picture = ",".join(framed(plan)) if card else picture_filter(job, plan)
     script.write_text("[0:v:0]%s[v];[1:a:0]%s[a]" % (picture, ",".join(sound)), "utf-8")
-    threads = max(2, (os.cpu_count() or 2) // 2)
-    film = ["-f", "yuv4mpegpipe", "-i", "pipe:0"] if card else [*way, "-i", job["video"]]
+    name, settings = encoder
+    threads = job["threads"]
+    film = ["-f", "yuv4mpegpipe", "-i", "pipe:0"] if card else ["-threads", threads, *way, "-i", job["video"]]
     process = start([
         "-v", "error", "-progress", "pipe:1", *film, "-i", job["sound"], "-/filter_complex", script,
-        "-map", "[v]", "-map", "[a]", "-filter_threads", threads, "-threads", threads, "-c:v", "libx264",
-        "-preset", "veryfast", "-crf", 19, "-maxrate", "20M", "-bufsize", "40M", "-profile:v", "high", "-g", 2 * FPS,
+        "-map", "[v]", "-map", "[a]", "-filter_threads", threads, "-threads", threads, "-c:v", name, *settings, "-g", 2 * FPS,
         "-c:a", "aac", "-b:a", "256k", "-ac", 2, "-movflags", "+faststart", "-f", "mp4", part],
         stdin=subprocess.PIPE if card else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if card:
         after = max(0.0, (plan["start"] * job["sound_rate"] - job["ahead"]) / job["video_rate"] - 1)  # Nothing before is needed.
         through(card, plan, start([
-            "-v", "error", *way, "-ss", "%.6f" % after, "-i", job["video"], "-map", "0:v:0", "-vf", ",".join(kept(job, plan, after)),
+            "-v", "error", "-threads", threads, *way, "-ss", "%.6f" % after, "-i", job["video"], "-map", "0:v:0",
+            "-filter_threads", threads, "-vf", ",".join(kept(job, plan, after)),
             "-pix_fmt", "yuv420p", "-f", "yuv4mpegpipe", "pipe:1"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL), process)
     words, told = [], -1
     reader = threading.Thread(target=lambda: words.append(process.stderr.read()), daemon=True)
@@ -339,15 +340,18 @@ def make(job):
         plan = plans[job["style"]][job["mix"] % len(plans[job["style"]])]
     for one in cards:
         one.join()
-    way = tuple(results["way"])
-    tries = list(dict.fromkeys([(way, results["card"]), (way, None), ((), None)]))
+    way, mover, best, sure = tuple(results["way"]), results["card"], 0, len(job["encoders"]) - 1
+    tries = list(dict.fromkeys([(best, way, mover), (sure, way, mover), (sure, way, None), (sure, (), None)]))
     for one in tries:
+        encoder, *rest = one
         try:
-            render(job, plan, peak, *one)
+            render(job, plan, peak, job["encoders"][encoder], *rest)
             break
         except Failed:  # The same again, but with less trust in the card.
             if one is tries[-1]:
                 raise
+    if best != sure and one is tries[1]:  # Only the encoder was another one, so it is the one to blame.
+        say(broken=job["encoders"][best][0])
     say(done=True)
 
 

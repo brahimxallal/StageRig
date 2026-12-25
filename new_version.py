@@ -131,7 +131,8 @@ class NewVersion:
                 self.tried = self._read(saved["tried"], tag=str, sha=str, times=int, at=float, refused=bool)
         except FileNotFoundError:
             pass
-        except (OSError, ValueError, TypeError, KeyError, OverflowError):
+        except (OSError, ValueError, TypeError, KeyError, OverflowError) as error:
+            self.log("update-notes-lost", level="warn", reason=repr(error))
             self.on, self.latest, self.tried = False, None, None  # The player may have turned it off.
         if self.tried and self.tried["tag"] == self.own:
             self.updated, self.tried = True, None

@@ -903,6 +903,7 @@ function escAttr(s) {
 }
 
 function perform(intent) {
+  var tapped = Date.now();
   return request('/api/perform', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -910,7 +911,7 @@ function perform(intent) {
     body: JSON.stringify(app.sseOk ? intent : Object.assign({full: true}, intent))
   }).then(function(data) {
     if (data && data.error) {
-      notify(data.error);
+      notify(errorText(data));
       app.viewSignature = null;  // The screen may already show what was refused.
       resync();
       return null;
@@ -918,7 +919,7 @@ function perform(intent) {
     if (data && Array.isArray(data.tracks)) applyIncomingState(data);
     return data;
   }).catch(function() {
-    notify(NOT_SENT);
+    notify(unanswered(tapped));
   });
 }
 
@@ -1023,7 +1024,7 @@ stepper($('keyStep'), 'key', 'Key', { type: 'transpose' });
 
 function renderPerform(ws) {
   if (app.linkDown) {
-    ws.innerHTML = '<div class="empty-state"><h2>Reconnecting to Third Hand…</h2><p>Check that this phone is still on the same network as the PC. Your pads return automatically.</p></div>';
+    ws.innerHTML = '<div class="empty-state"><h2>Reconnecting to Third Hand…</h2><p>' + GONE + ' Your pads return automatically.</p></div>';
     return;
   }
   if (!app.state.connected) {
@@ -2178,7 +2179,7 @@ function lastBar(end) { return Math.ceil(end / (app.state.beats_per_bar || 4) - 
 // What stands in the way of the next take, one thing at a time. Empty while all is well.
 function problem() {
   var s = app.state, camera = takePrefs.film && s.camera;
-  if (app.linkDown) return 'Phone offline. Check the Wi-Fi.';
+  if (app.linkDown) return GONE;
   if (!s.connected) return 'Open Ableton Live to record.';
   if (s.storage_error) return s.storage_error;
   if (!s.can_record) return 'Close and reopen Ableton Live once, then record. If this stays, open Third Hand on the PC.';
@@ -2228,7 +2229,7 @@ function updateTakeBar() {
   $('takeBar').hidden = phase === 'idle';
   var title = '', song = info.song || '', line = '', count = '', number = false, say = '', film = s.camera;
   if (phase !== 'idle' && lost) {
-    title = app.linkDown ? 'Phone offline' : 'Live is not answering';
+    title = app.linkDown ? GONE.split('.')[0] : 'Live is not answering';
     song = '';
     line = phase === 'review' ? 'Your take is waiting in Live.' : phase === 'noFilm' ? '' :
       phase === 'playing' ? 'Playback goes on in Live by itself.' : 'Recording goes on in Live by itself.';
@@ -2743,9 +2744,10 @@ function openCameraDialog() {
   function ask(what) {
     if (waiting) return;
     waiting = true;
+    var tapped = Date.now();
     request('/api/camera', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({do:what})}).then(function(r) {
-      if (!r.ok) notify(r.error || 'That didn’t work. Try again.');
-    }).catch(function() { notify('Connection lost. Try again.'); }).then(function() { waiting = false; look(); });
+      if (!r.ok) notify(errorText(r));
+    }).catch(function() { notify(unanswered(tapped)); }).then(function() { waiting = false; look(); });
   }
   function look() {
     clearTimeout(timer);
@@ -2757,7 +2759,7 @@ function openCameraDialog() {
     var test = c.test, running = Boolean(test && test.state === 'running'), scan = c.on && c.firewall_ok && !c.here;
     setText('camText', !c.on ? 'Put a second phone on a stand. It films every take by itself, and the video comes to the PC. Nothing goes online.' :
       !c.firewall_ok ? 'Windows asks on the PC whether the camera phone may connect. Click Yes there.' :
-      scan ? 'Scan this with the phone that films. It must be in the same Wi-Fi. Safari warns once: tap Show Details, then visit this website.' :
+      scan ? 'Scan this with the phone that films. It has to be in the same network as the PC. Safari warns once: tap Show Details, then visit this website.' :
       [c.text, c.ready && c.picture, c.disk, c.note].filter(Boolean).join(' '));
     $('camCode').hidden = !scan;
     if (scan && !$('camCode').getAttribute('src')) $('camCode').src = '/api/camera/code.svg?' + Date.now();
@@ -2950,7 +2952,7 @@ function toggleFull() {
 function applyIncomingState(next) {
   if (next && next.pair) return location.reload();  // Pairing was reset. The PIN page opens.
   if (!next || !next.tracks) {
-    if (next && next.error) notify(next.error);
+    if (next && next.error) notify(errorText(next));
     return;
   }
   var previous=app.state;
@@ -3110,7 +3112,7 @@ function linkLost() {
   app.viewSignature = null;
   Song.link(false);
   render();
-  if ($('planLine').hidden && $('takeBar').hidden) setText('newsSay', 'Phone offline. Check the Wi-Fi.');  // Else one of them says it.
+  if ($('planLine').hidden && $('takeBar').hidden) setText('newsSay', GONE);  // Else one of them says it.
   startPollingFallback();
 }
 

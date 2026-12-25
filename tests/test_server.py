@@ -172,7 +172,7 @@ class PinTests(unittest.TestCase):
         return self.post(json.dumps({"pin": value}), **headers)
 
     def test_pin_gives_the_same_session_as_the_qr_code(self):
-        self.assertIn("Open the Third Hand window", self.pin(self.http.pins["control"])[1]["error"])
+        self.assertIn("Open the Third Hand window", self.pin(self.http.pins["control"])[1]["error"]["message"])
         pins = self.http.show_pins()
         self.assertNotEqual(pins["control"], pins["band"])
         for role, page in (("control", "/"), ("band", "/band")):
@@ -218,7 +218,7 @@ class PinTests(unittest.TestCase):
     def test_guessing_is_paused_for_longer_each_time(self):
         good = self.http.show_pins()["control"]
         clock = [server.time.monotonic()]
-        with patch.object(server, "time", Mock(monotonic=lambda: clock[0])):
+        with patch.object(server, "time", Mock(monotonic=lambda: clock[0])), patch.object(server, "obs"):
             for pause in (60, 120, 240):
                 self.http.show_pins()
                 for _ in range(self.http.PIN_TRIES):

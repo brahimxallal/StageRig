@@ -74,6 +74,17 @@ class Case(unittest.TestCase):
         self.time += 1
         return library.add(answer, part, lib.want({"mute": ["bass"]} if wish is None else wish), query, name)
 
+    def draft(self, offset=0.0, source=YT, wish=None):
+        """6 s of the recording as it came: 12 beats of 120 BPM."""
+        part = self.library.temp()
+        write_wav(part, level=1)
+        plan, sheet = lib.draft(offset, 6)
+        answer = {"recording": {"source": source, "frames": FRAMES, "print": [50] * 64, "channel": "HaldenTrioVEVO",
+                                "title": "The Halden Trio - Northbound (Official Audio)"},
+                  "made": plan, "wav": {"frames": FRAMES}, "chart": sheet}
+        self.time += 1
+        return self.library.add(answer, part, lib.want({"offset": offset} if wish is None else wish), "northbound")
+
 
 class PureTests(unittest.TestCase):
     def test_a_folder_from_version_2_0_stays_in_use(self):
@@ -444,6 +455,11 @@ class LibraryTests(Case):
         page = self.reopen().chart(vid)
         self.assertEqual((page["tier"], page["tonic"]), ("pro", 3))
 
+    def test_the_list_shows_the_key_of_the_better_chart(self):
+        vid = self.add()
+        self.library.better(vid, chart(tier="pro", tonic=3))
+        self.assertEqual([look(vid)["key"] for look in (self.library.version, self.library.about)], ["Eb", "Eb"])
+
     def test_second_stagerig_only_reads(self):
         vid = self.add()
         second = self.open()
@@ -631,6 +647,147 @@ OLD = {
     },
     "overrides.json": {"8.0": {"root_pc": 7, "bass_pc": 11, "quality": "7", "edited": True}},
 }
+
+
+class DraftTests(Case):
+    """A song that was downloaded, but that nobody has listened to yet."""
+
+    def finished(self, **change):
+        return self.add(wish={}, made={"mute": []}, tier="pro", **change)
+
+    def row(self, version, library=None):
+        library = library or self.library
+        return library.list_add(library.current(), {"title": "Northbound", "version": version,
+                                                    "recording": library.about(version)["recording"]})
+
+    def test_it_can_be_played_and_says_that_nothing_is_known_about_it(self):
+        vid = self.draft()
+        for _ in range(2):  # Also after a restart.
+            library = self.reopen()
+            song, about, page = library.version(vid), library.about(vid), library.chart(vid)
+            self.assertEqual([song[k] for k in ("bpm", "beats", "seconds", "meter", "key")], [120.0, 12.0, 6.0, [4, 4], ""])
+            self.assertEqual((about["draft"], about["bpm"], about["key"]), (True, None, ""))
+            self.assertEqual((page["draft"], page["chords"], page["start"], page["end"]), (True, [], 0.0, 12.0))
+            self.assertEqual((library.find("northbound"), library.drafts(), library.finished(vid)), ([vid], [vid], ""))
+        done = self.finished()
+        self.assertEqual((library.about(done)["draft"], library.chart(done)["draft"]), (False, False))
+
+    def test_the_finished_song_takes_its_place(self):
+        other, draft, library = self.draft(source="yt:bbbbbbbbbbb"), self.draft(), self.library
+        rows, before = [self.row(other), self.row(draft)], library.undo_line()
+        self.assertEqual(library.finish(draft), "")
+        self.assertEqual(library.items(library.current())[1]["version"], draft)
+        done = self.finished()
+        library.used(draft)  # The one that Live played last.
+        self.assertEqual((library.finished(draft), library.drafts()), (done, [draft, other]))  # A row still means the draft.
+        self.assertEqual((library.find("northbound"), library.recent()), ([done, other], [done, other]))
+        self.assertEqual((library.match("northbound")["version"], library.match("northbound", lib.want({}))["version"]), (done, done))
+        self.assertEqual(library.finish(draft), done)
+        for library in (library, self.reopen()):
+            self.assertEqual([(i["id"], i["version"]) for i in library.items(library.current())], list(zip(rows, [other, done])))
+            self.assertEqual(library.drafts(), [other])
+        self.assertEqual(before["text"], "Added Northbound.")
+
+    def test_taking_its_place_is_no_step_to_undo(self):
+        draft = self.draft()
+        self.row(draft)
+        self.finished()
+        before = self.library.undo_line()
+        self.library.finish(draft)
+        self.assertEqual(self.library.undo_line(), before)
+
+    def test_another_mix_or_another_start_is_not_the_finished_song(self):
+        draft, later = self.draft(), self.draft(offset=2.5)
+        self.add()  # Without bass.
+        self.assertEqual((self.library.finished(draft), self.library.drafts()), ("", [later, draft]))
+        done = self.finished()
+        self.assertEqual((self.library.finished(draft), self.library.finished(later)), (done, ""))
+
+    def test_a_draft_stands_in_while_the_finished_song_is_missing(self):
+        library, draft, done = self.library, self.draft(), self.finished()
+        self.assertEqual((library.find("northbound"), library.recent()), ([done], [done]))
+        (library.output / library.version(done)["file"]).unlink()
+        self.assertEqual(library.fresh(done), "missing")
+        self.assertEqual((library.finished(draft), library.drafts(), library.match("northbound", lib.want({}))["version"]),
+                         ("", [draft], done))
+        self.assertEqual((library.find("northbound"), library.recent()), ([done, draft], [done, draft]))
+        (library.output / library.version(draft)["file"]).unlink()
+        library.fresh(draft)
+        self.assertEqual(library.drafts(), [])  # Nothing is left to listen to.
+
+    def test_the_finished_chords_show_while_the_draft_still_plays(self):
+        draft = self.draft()
+        rev = self.library.version(draft)["revision"]
+        self.assertFalse(self.library.better(draft, chart()))  # Only what the networks have heard.
+        self.assertTrue(self.library.better(draft, chart(tier="pro")))
+        for library in (self.library, self.reopen()):
+            page = library.chart(draft)
+            self.assertNotEqual(page["rev"], rev)
+            # The music begins after 0.417 s, a bar of 240 BPM lasts 1 s, and every second has two beats.
+            self.assertEqual([row[:5] for row in page["chords"]],
+                             [[.834, 2.834, 10, 10, "maj"], [2.834, 4.834, 3, 7, "maj"], [4.834, 10.834, 7, 7, "min7"]])
+            self.assertEqual(page["sections"], [[.834, 4.834, "A"], [4.834, 10.834, "B"]])
+            self.assertEqual(page["map"], [[.834, .417], [2.834, 1.417], [4.834, 2.417], [6.834, 3.417], [8.834, 4.417]])
+            self.assertEqual([page[k] for k in ("bpm", "bar", "pulse", "start", "end", "lock")], [120.0, 2.0, 4, .834, 12.0, False])
+            song = library.version(draft)
+            self.assertEqual((song["key"], song["bpm"], song["beats"], library.about(draft)["bpm"]), ("Bb", 120.0, 12.0, None))
+
+    def test_chords_that_begin_before_the_recording_or_end_after_it_are_cut(self):
+        draft = self.draft()
+        rows = [[4.0, 4.5, 0, 0, "maj", .9], [4.5, 8.0, 5, 5, "maj", .9], [8.0, 29.0, 7, 7, "maj", .9], [29.0, 32.0, 9, 9, "min", .9]]
+        # The first bar line lies before the first sample, so the map begins with that sample.
+        self.assertTrue(self.library.better(draft, chart(
+            tier="pro", beats=32.0, chords=rows, map=[[4.5, 0.0], [8.0, .875], [12.0, 1.875], [32.0, 6.875]],
+            sections=[[4.0, 30.0, "A"], [30.0, 32.0, "B"]])))
+        page = self.library.chart(draft)
+        self.assertEqual([row[:3] for row in page["chords"]], [[0.0, 1.75, 5], [1.75, 12.0, 7]])
+        self.assertEqual((page["start"], page["end"], page["sections"]), (0.0, 12.0, [[0.0, 12.0, "A"]]))
+        self.assertEqual(page["map"], [[0.0, 0.0], [1.75, .875], [3.75, 1.875]])
+
+    def test_a_long_way_to_the_first_bar_line_is_counted_in_seconds(self):
+        # 40 s of silence before the music, or a first beat the player has set there.
+        song = chart(tier="pro", map=[[4.0 * (i + 1), 40.0 + i] for i in range(5)])
+        page = lib.check_chart(lib.laid(song, lib.draft(0, 60)[1]["beats"]))
+        self.assertEqual((page["start"], page["beats"], page["chords"][0][:2], page["chords"][-1][1]), (80.0, 120.0, [80.0, 82.0], 90.0))
+
+    def test_corrections_wait_for_the_finished_song(self):
+        done = self.finished()
+        self.library.edit(done, None, 8, 0, 0, "maj")
+        draft = self.draft()
+        self.library.better(draft, chart(tier="pro"))
+        page = self.library.chart(draft)
+        self.assertEqual(([row[5] for row in page["chords"]], page["check"]), ([0, 1, 0], 0))  # None of the player's own.
+        for tap in (lambda: self.library.edit(draft, "old", 8, 0, 0, "maj"), lambda: self.library.undo(draft, None, 8),
+                    lambda: self.library.set_key(draft, None, 3, "major")):
+            with self.assertRaisesRegex(ValueError, "still being analyzed"):
+                tap()
+
+    def test_what_was_asked_for_is_known_also_after_the_list_was_lost(self):
+        wish = lib.want({"offset": 2.5, "bpm": 90, "meter": [3, 4]})
+        self.draft(2.5)  # The same recording was asked for twice. The second time counts.
+        draft, plain, mixed = self.draft(2.5, wish=wish), self.draft(1.5, "yt:bbbbbbbbbbb"), self.add()
+        self.assertEqual(self.library.wish(draft), wish)
+        self.assertEqual(self.library.wish(mixed), lib.want({"mute": ["bass"]}))
+        for name in ("library.json", "library.json.bak"):
+            (self.library.root / name).write_text("{")
+        library = self.reopen()
+        self.assertEqual(library.trouble, lib.REBUILT)
+        self.assertEqual((library.wish(plain), library.wish(draft)), (lib.want({"offset": 1.5}), lib.want({"offset": 2.5})))
+        self.assertEqual(library.wish(mixed), lib.want({"mute": ["bass"], "downbeat": .417, "meter": [4, 4]}))
+        self.assertEqual((library.version(plain)["key"], sorted(library.drafts())), ("", sorted([draft, plain])))
+
+    def test_the_newest_wish_is_first_and_a_whole_list_keeps_its_order(self):
+        library, lid = self.library, self.library.current()
+        for title, get in (("Alpha", 5), ("Beta", 7), ("Gamma", 9), ("Delta", 9), ("Here", 0)):
+            library.list_add(lid, {"title": title, "text": title, "get": get})
+
+        def wanted():
+            return [row["title"] for _, row in library.wanted()]
+
+        self.assertEqual(wanted(), ["Gamma", "Delta", "Beta", "Alpha"])
+        old = library.items(lid)[0]["id"]
+        self.assertEqual(library.list_top(lid, {"title": "alpha", "text": "alpha", "get": 20}), old)  # Asked for once more.
+        self.assertEqual(wanted(), ["Alpha", "Gamma", "Delta", "Beta"])
 
 
 class OldCacheTests(Case):

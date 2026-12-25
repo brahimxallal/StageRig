@@ -605,11 +605,11 @@ function render() {
     title = 'Recording';
     time = clock(rolling.last);
     text = link === 'off' ? 'The PC does not answer. This phone films on and sends the video later.' :
-      rolling.bits < rolling.full / 2 ? 'The Wi-Fi is slow. The picture gets less sharp for now, so that all of it arrives.' : '';
+      rolling.bits < rolling.full / 2 ? 'The connection is slow. The picture gets less sharp for now, so that all of it arrives.' : '';
   } else if (link === 'off') {
     body = 'waiting';
     title = 'Looking for the PC';
-    text = 'Check that Third Hand runs there and that both are in the same Wi-Fi.' + (left ? ' Keep this page open. A video is still on this phone.' : '');
+    text = 'Third Hand has to be open there, and this phone in the same network.' + (left ? ' Keep this page open. A video is still on this phone.' : '');
   } else if (films.length) {
     body = 'waiting';
     title = 'Saving the video';

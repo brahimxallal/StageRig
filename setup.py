@@ -1,8 +1,8 @@
 import argparse
+import http.client
 import json
 import os
 import socket
-import subprocess
 import sys
 import tempfile
 import urllib.request
@@ -10,6 +10,7 @@ import urllib.request
 from pathlib import Path
 
 import ableton_setup
+from connectivity import Firewall
 from osc_bundle import prepare_bundle
 
 
@@ -30,10 +31,11 @@ def install_ableton_osc(force: bool = False) -> str:
 
 
 def _probe_http_health(port: int):
+    direct = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # Whoever asks through a proxy is a stranger to Third Hand.
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/health", timeout=1.5) as r:
+        with direct.open(f"http://127.0.0.1:{port}/api/health", timeout=1.5) as r:
             return json.loads(r.read().decode("utf-8"))
-    except Exception:
+    except (OSError, ValueError, http.client.HTTPException):  # Nobody answers there, or somebody else.
         return None
 
 
@@ -60,39 +62,22 @@ def _is_udp_in_use(port: int) -> bool:
     return False
 
 
-def _windows_firewall_status(port: int) -> str:
-    if sys.platform != "win32":
-        return "N/A (non-Windows)"
-    try:
-        r = subprocess.run(
-            ["netsh", "advfirewall", "firewall", "show", "rule", f"name=StageRig-HTTP-{port}"],
-            capture_output=True,
-            timeout=3,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        if r.returncode == 0:
-            return f"OK (StageRig-HTTP-{port} allows inbound TCP {port})"
-        return "MISSING"
-    except Exception as e:
-        return f"CHECK_FAILED ({type(e).__name__})"
-
-
 def run_doctor(port: int = 8765):
     from studio_device import doctor
-    doctor()
+    print(*doctor(), sep="\n")
     print(f"OS        : {sys.platform} | Python {sys.version.split()[0]}")
     print(f"Host      : {socket.gethostname()}")
     rs_dirs = find_remote_scripts_dirs()
     osc_found = [os.path.join(d, "AbletonOSC") for d in rs_dirs if os.path.isfile(os.path.join(d, "AbletonOSC", "__init__.py"))]
-    print(f"OSC Script: {osc_found[0] if osc_found else 'NOT INSTALLED (run: python setup.py --install)'}")
+    print(f"OSC Script: {osc_found[0] if osc_found else 'NOT INSTALLED (Third Hand puts it in when it starts)'}")
 
     health = _probe_http_health(port)
     if health:
         print(f"TCP {port:<5} : RUNNING (Third Hand {health.get('status')}, {health.get('buses')} buses, {health.get('tracks')} tracks, {health.get('sse_clients')} phone(s))")
     elif _is_tcp_listening(port):
-        print(f"TCP {port:<5} : IN-USE BY ANOTHER APP (start with: python server.py --port 8766)")
+        print(f"TCP {port:<5} : USED BY ANOTHER PROGRAM")
     else:
-        print(f"TCP {port:<5} : STOPPED (run: python server.py)")
+        print(f"TCP {port:<5} : STOPPED")
 
     osc_live = bool(health and health.get("osc_connected"))
     udp_11000 = _is_udp_in_use(11000)
@@ -100,11 +85,10 @@ def run_doctor(port: int = 8765):
     print(f"UDP 11000 : {'ACTIVE (AbletonOSC responding)' if osc_live else ('IN-USE (Ableton Live listening)' if udp_11000 else 'FREE (open Live & select AbletonOSC)')}")
     print(f"UDP 11001 : {'ACTIVE (Third Hand OSC listener)' if udp_11001 else 'FREE'}")
 
-    fw = _windows_firewall_status(port)
-    if fw == "MISSING":
-        print(f"Firewall  : MISSING RULE FOR TCP {port} -> Hotspot/Bluetooth PAN phones may be blocked! Run scripts\\Allow-Firewall.ps1.")
-    else:
-        print(f"Firewall  : {fw}")
+    firewall = Firewall()
+    firewall.look()
+    print("Firewall  : " + {"open": "OPEN", "partly": "OPEN IN SOME NETWORKS ONLY (Third Hand's window lets Windows ask)",
+                            "closed": "CLOSED (Third Hand's window lets Windows ask)", "unknown": "NOT KNOWN"}[firewall.state(port)])
 
 
 def main():

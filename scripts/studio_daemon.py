@@ -5,7 +5,7 @@ A thread reads stdin, so ping, cancel and pace work while a job runs. A job runs
 """
 
 import concurrent.futures
-import contextlib
+from contextlib import suppress
 import errno
 import json
 import os
@@ -18,6 +18,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 import urllib.request
@@ -29,14 +30,18 @@ sys.path += [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().
 import numpy as np
 
 import song_audio
-from studio_audio import BEATS, RATE, SEPARATOR, STEMS, TOOLS, Mix, Networks, Trouble, ffmpeg, pitched, separate
+import song_chords
+from studio_audio import BEATS, CHORDS, RATE, SEPARATOR, STEMS, TOOLS, Mix, Networks, Trouble, ffmpeg, pitched, separate
 
-PROTOCOL = 2
+PROTOCOL = 3
 LONGEST = 900  # seconds of a linked recording. The host already drops longer search results.
 LARGEST = 120_000_000
 FAR = 15.0, 10.0  # ms that a bar and the first bar of the finished file may be off
 SILENT = 8  # seconds until the last progress is said again
 STUCK = 60  # seconds without a real step. Then silence tells the host that something hangs.
+DEAD, LITTLE = 10, 20_000  # A download that brings fewer bytes in so many seconds goes another way.
+# In the messages of yt-dlp 2026.12.12 when the site refuses this PC for a while, and not this recording.
+LIMITED = "not a bot", "rate-limited", "captcha"
 
 
 class Cancelled(Exception):
@@ -89,21 +94,33 @@ class Job:
     def run(self):
         try:
             self.answer = {"ok": getattr(self.worker, "do_" + self.message["op"])(self, self.message)}
-        except Cancelled:
-            self.answer = {"error": "cancelled"}
         except Exception as error:
-            self.answer = {"error": reason(error)}
+            self.answer = {"error": reason(error), "why": place(error)}
         self.done.set()
 
 
-def reason(error):
-    """The code of a failure. Looks through the wrappers that yt-dlp and urllib put around it."""
+def chain(error):
+    """An error and what is in the wrappers that yt-dlp and urllib put around it, from the outside to the inside."""
     seen = []
-    while error is not None and error not in seen:
+    while error is not None:
         seen.append(error)
         inner = getattr(error, "exc_info", None) or (None, None)
         inner = [inner[1], getattr(error, "cause", None), getattr(error, "reason", None), error.__cause__, error.__context__]
         error = next((e for e in inner if isinstance(e, BaseException) and e not in seen), None)
+    return seen
+
+
+def place(error):
+    """What kind of failure it was and where it began, for the log. Its words stay here: they can hold an address or a path."""
+    seen = chain(error)
+    kinds = [" ".join(str(word) for word in (type(e).__name__, getattr(e, "status", None)) if word) for e in seen]
+    last = traceback.extract_tb(next(e.__traceback__ for e in seen[::-1] if e.__traceback__), -1)[0]
+    return "%s, %s line %d" % (" < ".join(kinds), Path(last.filename).name, last.lineno)
+
+
+def reason(error):
+    """The code of a failure."""
+    seen = chain(error)
     kinds = {kind.__name__ for e in seen for kind in type(e).__mro__}
     for e in seen:
         if isinstance(e, Trouble):
@@ -112,7 +129,7 @@ def reason(error):
         return "memory"
     if any(isinstance(e, OSError) and e.errno == errno.ENOSPC for e in seen):
         return "space"
-    if any("not a bot" in str(e) for e in seen):  # The site refuses this PC for now, not this recording.
+    if any(getattr(e, "status", 0) == 429 or any(word in str(e) for word in LIMITED) for e in seen):
         return "blocked"
     if "HTTPError" in kinds:
         return "refused"
@@ -163,19 +180,21 @@ class Worker:
         elif op == "hello":
             self.networks = Networks(message.get("provider"), message.get("threads", 2))
             self.send(id=message["id"], ok={
-                "protocol": PROTOCOL, "analysis": song_audio.ANALYSIS, "renderer": song_audio.RENDERER})
-            threading.Thread(target=self.warm, daemon=True).start()
-        elif op in ("search", "prepare", "refine"):
+                "protocol": PROTOCOL, "analysis": song_chords.ANALYSIS, "renderer": song_audio.RENDERER})
+            threading.Thread(target=self.warm, args=(message.get("role"),), daemon=True).start()
+        elif op in ("search", "fetch", "prepare", "refine"):
             self.jobs.put(message)
         else:
             self.send(id=message["id"], error="failed")
 
-    def warm(self):
-        """Load what the first song needs, while the player still types."""
+    def warm(self, role):
+        """Load what the first song needs, while the player still types. One process gets the songs, one listens to them."""
         try:
-            for name in BEATS:
-                self.networks.load(name)
-            import yt_dlp  # noqa: F401
+            if role == "hear":
+                for name in (*BEATS, CHORDS):
+                    self.networks.load(name)
+            else:
+                import yt_dlp  # noqa: F401
         except Exception:
             pass  # The job that needs it reports it.
 
@@ -200,7 +219,10 @@ class Worker:
             answer = {"error": "cancelled"} if job.cancelled else job.answer
             job.over = True
             self.job = None
-            self.send(id=job.id, **answer)
+            try:
+                self.send(id=job.id, **answer)
+            except (TypeError, ValueError) as error:  # No JSON, for example NaN. Silence would cost the host a minute.
+                self.send(id=job.id, error="failed", why=place(error))
             self.cancelled.discard(job.id)
 
     # --- Questions ---
@@ -213,14 +235,13 @@ class Worker:
         if not message.get("quick"):
             music.start()
         with youtube(extract_flat=True) as client:
-            found = client.extract_info("ytsearch8:" + message["text"], download=False)
+            found = [entry for entry in client.extract_info("ytsearch8:" + message["text"], download=False)["entries"] if entry]
         if not message.get("quick"):
             # A useful primary result should not wait seconds for optional metadata.
             budget = max(0.0, until - time.monotonic())
-            if any(row and row.get("duration") for row in found.get("entries") or ()):
+            if any(entry.get("duration") for entry in found):
                 budget = min(.45, budget)
             music.join(budget)
-        found = [entry for entry in found.get("entries") or () if entry]
         for song in songs[:1]:
             there = [entry for entry in found if entry.get("id") == song["id"]]
             if song.get("duration") or there:  # Without its length only the mark is worth something.
@@ -240,67 +261,57 @@ class Worker:
         except Exception:
             pass
 
+    def do_fetch(self, job, message):
+        """The recording alone, so that the song can be played while nobody has listened to it yet."""
+        source, about = self.recording(job, message["source"], Path(message["folder"]), message.get("known"))
+        data = source[round(message["offset"] * RATE):]
+        if len(data) < 10 * RATE:
+            raise Trouble("audio")
+        if message.get("out"):  # Without it the recording is only wanted in the cache.
+            with wave.open(message["out"], "wb") as file:
+                file.setparams((2, 2, RATE, 0, "NONE", "NONE"))
+                for a in range(0, len(data), 1 << 18):
+                    job.step("decoding")
+                    file.writeframes(memoryview(np.ascontiguousarray(data[a : a + (1 << 18)])).cast("B"))
+        return {"recording": about, "wav": {"frames": len(data)}}
+
     def do_prepare(self, job, message):
         want, folder = message["want"], Path(message["folder"])
         source, about = self.recording(job, message["source"], folder, message.get("known"))
         begin = round(want["offset"] * RATE)
         if len(source) - begin < 10 * RATE:
             raise Trouble("audio")
-        stems = None
-        if want["mute"] or (folder / "stems.npy").exists():
-            stems = self.stems(job, source, folder)
-        with self.listen_ahead(job, source, stems, folder) as ahead:
-            heard = kept(folder / f"beat-{song_audio.ANALYSIS}.npy", lambda: song_audio.hear(
-                source, lambda name: self.networks(name, job.wait), lambda percent: job.step("beat", percent)))
-            x = np.arange(len(heard[0])) + want["offset"] * song_audio.FPS
-            heard = np.stack([np.interp(x[x < len(row)], np.arange(len(row)), row) for row in heard])
-            job.step("bars")
-            data = source[begin:]
-            song = song_audio.decide(data, heard, want, lambda: job.step("bars"))
-            sound = Mix(stems[:, begin:], [name for name in STEMS if name not in want["mute"]]) if want["mute"] else data
-            song, frames = self.write(job, sound, song, want["pitch"], message["out"])
-            made = {"offset": want["offset"], "downbeat": round(song["downbeat"], 3), "meter": song["meter"],
-                    "factor": song["factor"], "bpm": song["bpm"], "lock": song["lock"], "pitch": want["pitch"],
-                    "mute": want["mute"], "renderer": song_audio.RENDERER}
-            chart = song_audio.chart_of(song)
-            while ahead.is_alive():
-                job.step("chords")
-                ahead.join(0.1)
-            chart.update(self.harmony(job, source, stems, folder, chart, want["offset"]))
-            return {"recording": about, "made": made, "wav": {"frames": frames}, "chart": chart, "unsure": song["unsure"]}
+        stems = self.stems(job, source, folder) if want["mute"] else None
+        heard = kept(folder / f"beat-{song_audio.HEARD}.npy", lambda: song_audio.hear(
+            source, lambda name: self.networks(name, job.wait), lambda percent: job.step("beat", percent)))
+        x = np.arange(len(heard[0])) + want["offset"] * song_audio.FPS
+        heard = np.stack([np.interp(x[x < len(row)], np.arange(len(row)), row) for row in heard])
+        job.step("bars")
+        data = source[begin:]
+        song = song_audio.decide(data, heard, want, lambda: job.step("bars"))
+        sound = Mix(stems[:, begin:], [name for name in STEMS if name not in want["mute"]]) if want["mute"] else data
+        song, frames = self.write(job, sound, song, want["pitch"], message["out"])
+        made = {"offset": want["offset"], "downbeat": round(song["downbeat"], 3), "meter": song["meter"],
+                "factor": song["factor"], "bpm": song["bpm"], "lock": song["lock"], "pitch": want["pitch"],
+                "mute": want["mute"], "renderer": song_audio.RENDERER}
+        chart = song_audio.chart_of(song)
+        chart.update(self.chords(job, source, folder, chart, want["offset"]))
+        return {"recording": about, "made": made, "wav": {"frames": frames}, "chart": chart, "unsure": song["unsure"]}
 
     def do_refine(self, job, message):
+        """New chords for a song that was made before these networks. Its bars stay as they are."""
         folder, chart = Path(message["folder"]), message["chart"]
         source, _ = self.recording(job, message["source"], folder, message.get("known"))
-        stems = self.stems(job, source, folder)
-        return {"chart": dict(chart, **self.harmony(job, source, stems, folder, chart, message["made"]["offset"]))}
+        return {"chart": dict(chart, **self.chords(job, source, folder, chart, message["made"]["offset"]))}
 
-    @contextlib.contextmanager
-    def listen_ahead(self, job, source, stems, folder):
-        """Work out the notes for the chords while the beat is looked for, on a processor core that is free then.
-
-        Only while Live stands still. Otherwise, and after any failure, harmony() does it in its turn.
-        """
-        over = threading.Event()
-
-        def go_on():
-            if over.is_set() or job.cancelled or self.pace != "full":
-                raise Cancelled
-
-        def work():
-            try:
-                go_on()
-                notes(source, stems, folder, go_on)
-            except Exception:
-                pass
-
-        thread = threading.Thread(target=work, daemon=True)
-        thread.start()
-        try:
-            yield thread
-        finally:
-            over.set()  # No use after a failure, and a new recording can't replace files that are still read.
-            thread.join()
+    def chords(self, job, source, folder, chart, offset):
+        """Sections, key and chords. Always from the whole band, whatever the player muted."""
+        job.step("chords", 0)
+        heard = kept(folder / f"chords-{song_chords.ANALYSIS}.npy", lambda: song_chords.listen(
+            source, self.networks(CHORDS, job.wait), lambda percent: job.step("chords", percent)))
+        found = song_chords.harmony(chart, heard, offset)
+        job.step("sections")
+        return dict(found, sections=song_audio.sections(source[round(offset * RATE):], chart))
 
     # --- The recording and its parts ---
 
@@ -318,7 +329,7 @@ class Worker:
             pass
         data = None  # Windows can't replace a file that is still mapped.
         for old in [*folder.glob("*.npy"), *folder.glob("stems.npy.*")]:  # Parts of another recording.
-            old.unlink()
+            patient(old.unlink)
         if not re.fullmatch(r"yt:[\w-]{11}", source):
             raise Trouble("failed")
         job.step("finding")
@@ -356,10 +367,11 @@ class Worker:
         for way in (in_parts, in_one):
             try:
                 return way(job, info)
-            except (Cancelled, MemoryError):
+            except MemoryError:
                 raise
-            except Exception:
-                job.step("downloading", 0)
+            except Exception as error:
+                job.step("downloading", 0)  # This is where a cancelled job ends. The way did nothing wrong then.
+                job.say(note="%s: %s" % (way.__name__, place(error)))
         return with_client(job, info)
 
     def stems(self, job, source, folder):
@@ -367,8 +379,10 @@ class Worker:
         if not path.exists():
             job.step("separating", 0)
             self.networks.forget()
-            separate(source, path, self.networks(SEPARATOR, job.wait), lambda percent: job.step("separating", percent))
-            self.networks.forget()
+            try:
+                separate(source, path, self.networks(SEPARATOR, job.wait), lambda percent: job.step("separating", percent))
+            finally:
+                self.networks.forget()
         return np.load(path, mmap_mode="r", allow_pickle=False)
 
     # --- Results ---
@@ -396,31 +410,8 @@ class Worker:
                 break
         return song, frames
 
-    def harmony(self, job, source, stems, folder, chart, offset):
-        """Sections, key and chords. Always from the whole band, whatever the player muted."""
-        def step():
-            job.step("chords")
-
-        step()
-        full, parts = notes(source, stems, folder, step)
-        found = song_audio.harmony(chart, full, parts, offset, step)
-        job.step("sections")
-        return dict(found, sections=song_audio.sections(source[round(offset * RATE) :], chart))
-
 
 # --- Files ---
-
-
-def notes(source, stems, folder, step):
-    """What sounds when: of the whole recording, and of the instruments that carry the chords if they are separated."""
-    def listened(name, *sounds):
-        path = folder / f"{name}-{song_audio.ANALYSIS}.npy"
-        return kept(path, lambda: np.stack([song_audio.listen(x, song_audio.tuning_of(source), step) for x in sounds]))
-
-    full = listened("notes", source)[0]
-    if stems is None:
-        return full, None
-    return full, listened("parts", Mix(stems, ["other", "guitar", "keys", "bass"]), Mix(stems, ["bass"]))
 
 
 class open_new:
@@ -437,20 +428,29 @@ class open_new:
         self.file.close()
         try:
             if kind is None:
-                os.replace(self.part, self.path)
+                patient(lambda: os.replace(self.part, self.path))
         finally:
             self.part.unlink(missing_ok=True)
 
 
+def patient(step):
+    """Windows renames and deletes no file that a virus scanner reads at that moment."""
+    for wait in (0.05, 0.1, 0.2, 0.3, 0.5, 0.5, 0.5):
+        try:
+            return step()
+        except PermissionError:
+            time.sleep(wait)
+    return step()
+
+
 def kept(path, make):
     """An array from the cache, or made now and kept."""
-    try:
+    with suppress(OSError, ValueError):
         return np.load(path, allow_pickle=False)
-    except (OSError, ValueError):
-        value = make()
-        with open_new(path) as file:
-            np.save(file, value)
-        return value
+    value = make()
+    with open_new(path) as file:
+        np.save(file, value)
+    return value
 
 
 def header(count):
@@ -479,7 +479,7 @@ def youtube(**options):
 
     deno = TOOLS / "deno.exe"
     return YoutubeDL(dict(
-        dict(quiet=True, no_warnings=True, noprogress=True, noplaylist=True, cachedir=False, socket_timeout=8, retries=1,
+        dict(quiet=True, no_warnings=True, noprogress=True, cachedir=False, socket_timeout=8, retries=1,
              extractor_retries=1, js_runtimes={"deno": {"path": str(deno)} if deno.exists() else {}},
              format="bestaudio[ext=m4a]/bestaudio[acodec=opus]/bestaudio"),
         **options))
@@ -502,6 +502,22 @@ def read_from(info, extra, timeout=8):
     return answer
 
 
+class Line:
+    """The progress of one way to download. Ends it when next to nothing comes any more."""
+
+    def __init__(self, job):
+        self.job, self.got, self.since = job, 0, None
+
+    def step(self, got, size):
+        now = time.monotonic()
+        if self.since is None or got - self.got >= LITTLE:
+            self.got, self.since = got, now
+        elif now - self.since > DEAD:
+            raise TimeoutError
+        self.job.step("downloading", min(99, 100 * got / size) if size else None)
+        self.since += time.monotonic() - now  # The time in which it had to wait for Live.
+
+
 def in_parts(job, info, count=8):
     """Eight byte ranges at once, because the server slows down single long downloads."""
     size = info.get("filesize")
@@ -522,7 +538,7 @@ def in_parts(job, info, count=8):
                     while a + got[k] < b:
                         if failed.is_set() or job.cancelled:
                             return
-                        block = answer.read(min(1 << 16, b - a - got[k]))
+                        block = answer.read1(min(1 << 16, b - a - got[k]))
                         if not block:
                             raise ValueError("cut off")
                         sound[a + got[k] : a + got[k] + len(block)] = block
@@ -539,8 +555,9 @@ def in_parts(job, info, count=8):
     pool = concurrent.futures.ThreadPoolExecutor(count)
     try:
         parts = [pool.submit(part, k) for k in range(count)]
+        line = Line(job)
         while concurrent.futures.wait(parts, 0.1, concurrent.futures.FIRST_EXCEPTION).not_done and not failed.is_set():
-            job.step("downloading", 100 * sum(got) / size)
+            line.step(sum(got), size)
         for one in parts:
             if one.done():
                 one.result()
@@ -555,10 +572,10 @@ def in_parts(job, info, count=8):
 def in_one(job, info):
     with read_from(info, {}) as answer:
         size = int(answer.headers.get("Content-Length") or 0)
-        sound = bytearray()
+        sound, line = bytearray(), Line(job)
         while len(sound) <= LARGEST:
-            job.step("downloading", 100 * len(sound) / size if size else None)
-            block = answer.read(1 << 16)
+            line.step(len(sound), size)
+            block = answer.read1(1 << 16)
             if not block:
                 if not sound or size and len(sound) != size:
                     raise ValueError("cut off")
@@ -570,11 +587,10 @@ def in_one(job, info):
 def with_client(job, info):
     """Some recordings exist only in fragments, which yt-dlp puts together."""
     with tempfile.TemporaryDirectory() as folder:
-        path = Path(folder) / "sound"
+        path, line = Path(folder) / "sound", Line(job)
 
         def progress(state):
-            size = state.get("total_bytes") or state.get("total_bytes_estimate")
-            job.step("downloading", min(99, 100 * state.get("downloaded_bytes", 0) / size) if size else None)
+            line.step(state.get("downloaded_bytes", 0), state.get("total_bytes") or state.get("total_bytes_estimate"))
 
         with youtube(outtmpl={"default": str(path)}, max_filesize=LARGEST, concurrent_fragment_downloads=8, fixup="never",
                      progress_hooks=[progress]) as client:

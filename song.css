@@ -178,6 +178,9 @@
 .hero .maybe { text-decoration-thickness:4px; text-underline-offset:8px }
 .map.editing .bar { background:var(--surface) }
 .map .hint { grid-column:1/-1; padding:8px 12px }
+.map .line { grid-column:1/-1 }
+/* A song can play before its chords are there. Until then nothing stands here that nobody knows. */
+.chart.bare .passage,.chart.bare .beats,.chart.bare #nextBox { display:none }
 .map.editing .bar { outline:1px dashed var(--ink-2); outline-offset:-4px }
 .song .map .bar:focus-visible { outline:3px solid currentColor; outline-offset:-4px }  /* Over the marks of editing and of the playhead. */
 /* The chosen bars keep their mark while playing. */

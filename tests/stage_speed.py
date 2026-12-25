@@ -2,9 +2,9 @@
 
     python tests/stage_speed.py [seconds] [folder]
 
-Needs numpy and FFmpeg. With a folder that holds logmel.onnx and beat_this_small0.onnx (and onnxruntime) the beat
-step is real. Without one the beat network is left out and only the program around it is timed. Nothing is fetched
-from the internet, so searching and downloading are not in it.
+Needs numpy and FFmpeg. With onnxruntime and a folder that holds logmel.onnx, beat_this_small0.onnx and lv_chordia.onnx
+the networks are real. Without them only the program around them is timed. Nothing is fetched from the internet, so
+searching and downloading are not in it.
 """
 
 import io
@@ -31,7 +31,7 @@ from studio_audio import RATE
 
 
 class Answers:
-    """Stands in for both beat networks: a bump on every beat of the generated song."""
+    """Stands in for the networks: a bump on every beat of the generated song, and chords that nobody is sure of."""
 
     def __init__(self, beats):
         self.beats, self.at = beats, 0
@@ -39,6 +39,8 @@ class Answers:
     def run(self, _, feed):
         if "audio" in feed:
             return [np.zeros((1501, 128), "f")]
+        if "cqt" in feed:
+            return [np.full((len(feed["cqt"]), many), 1 / many, "f") for many in (73, 13, 4, 4, 3, 3)]
         frames = (np.arange(1500) + self.at) / 50
         self.at += 1350
         bump = 11 * np.exp(-0.5 * ((frames[:, None] - self.beats) / 0.016) ** 2).max(1) - 7
@@ -98,7 +100,7 @@ def main():
     for (phase, a), (_, b) in zip(marks, marks[1:]):
         took[phase] = took.get(phase, 0) + b - a
     took.pop("start", None)
-    print("A new song of %d s, %s:" % (seconds, "real beat networks" if models else "without the beat network"))
+    print("A new song of %d s, %s:" % (seconds, "with the networks" if models else "without the networks"))
     for phase, value in sorted(took.items(), key=lambda row: -row[1]):
         print("  %-12s %6.2f s" % (phase, value))
     print("  %-12s %6.2f s" % ("together", sum(took.values())))

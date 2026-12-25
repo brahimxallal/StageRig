@@ -38,7 +38,7 @@ The phone screen stays on while Third Hand is open. On a normal `http` connectio
 
 ## Songs
 
-Open **Songs**, type a title and tap **Get**. Typing mistakes are fine, and a link works too. Third Hand finds the recording, downloads it, lines up its bars and puts it into your open Live set. The row shows how far it is, and a thin line on the **Songs** tab shows it from everywhere else.
+Open **Songs**, type a title and tap **Get**. Typing mistakes are fine, and a link works too. Third Hand finds the recording, downloads it and puts it into your open Live set. You can play it right away. Its beats and chords follow while Live stands still, and the chart fills by itself. The row shows how far a song is, and a thin line on the **Songs** tab shows a download from everywhere else.
 
 - **Your set keeps playing.** A new song joins on Third Hand's own track, muted, with one silent bar in front. When you tap **Play**, Live takes the song's tempo and bars and starts it. Once the new song is on, Third Hand removes its own track of the song before. It keeps the track if you changed something on it, if you recorded takes to it, if the song is on your open list, or if version 2.1.0 or older put it there.
 - **Newest on top.** Every song you type is in one list. Tap a title to read its chords, also while another song plays.
@@ -48,7 +48,7 @@ Open **Songs**, type a title and tap **Get**. Typing mistakes are fine, and a li
 - **Choose a part.** Tap its name above the chords. Its bars open right below: drag across the waveform, or tap where the part starts and where it ends. **−1 bar** and **+1 bar** move the end you touched last. Tap **All** for the whole song again.
 - **My view** writes the chords for your instrument or for a capo. It changes nothing in Live.
 - **Rehearse and record.** Check the bars and times above the waveform. Tap **Play once**, or **Loop** to hear it again and again, then **Record**. You don't have to stop first. The take uses the same range. Tap **Balance** to make the song louder or quieter while its chart stays open. **Open Mixer** in it leads to all other levels.
-- **If a new song takes a while**, watch the progress label. Open **Song settings** after preparation to see the time spent downloading, finding beats and working out chords.
+- **If a new song takes a while**, watch the progress label. When its chords are there, **Song settings** shows how long each step took.
 - Chords, key, tempo and sections are estimates, so check them before a gig.
 - A saved song opens again without internet.
 - Songs can be up to 12 minutes long, 15 minutes from a link.
@@ -57,14 +57,14 @@ The menu next to the search field has the rest: edit the list, make more lists, 
 
 ### What gets downloaded
 
-New songs need a Windows x64 PC. The first time a phone opens **Songs**, Third Hand gets its download tools by itself, about 150 MB. Muting instruments needs one more file of 136 MB. `THIRD-PARTY-NOTICES.txt` lists each part and its license.
+New songs need a Windows x64 PC. The first time a phone opens **Songs**, Third Hand gets its download tools by itself, about 170 MB. Muting instruments needs one more file of 136 MB. `THIRD-PARTY-NOTICES.txt` lists each part and its license.
 
 Searches go to YouTube, and so does what you type in the song field, for suggestions. You can turn that off on the PC: open **Songs**, the menu, **This PC**, then **Online search**. The audio itself is processed on your PC. Only use audio you have permission to download, because YouTube's terms restrict downloading.
 
 ## Filming with a second phone
 
 1. On the phone you play with, tap **Camera** at the bottom of **Stage** and then **Turn on the camera**. Windows asks once on the PC to allow the connection. The Third Hand window on the PC has the same under **Camera**.
-2. Scan the code with the phone that will film. It has to be in the same Wi-Fi as the PC. Bluetooth is too slow for video.
+2. Scan the code with the phone that will film. It has to be in the same network as the PC. Over Bluetooth a video needs a long time, so a Wi-Fi or a hotspot is better.
 3. Safari warns you once, because the page comes from your PC and not from the internet. Tap **Show Details**, then visit the website, and allow the camera.
 
 From then on, Record films the take as well. The button on **Stage** says **Ready** once the phone can film, and **Check** when something is wrong. Tap it to see what. The camera starts first, so the video covers the whole take. If the Wi-Fi drops, the phone films on and sends the rest later, so keep its page open until it says Ready. An iPhone needs iOS 16.4 or newer.
@@ -130,7 +130,7 @@ The requests name Third Hand and have no version number, and nothing about you, 
 
 To turn all of this off, open **Updates itself** in the window on the PC and choose **Turn off**. In a portable copy it is called **Looks for new versions once a day**. Turning it on again looks at once.
 
-Apart from this, Third Hand goes online only for songs: for the download tools, for suggestions while you type, and for the songs you get. **Online search** on the PC turns that off. Demo mode never goes online.
+Apart from this, Third Hand goes online only for songs: for the download tools, for suggestions while you type, for the songs you get, and to see now and then whether YouTube can be reached. **Online search** on the PC turns that off. Demo mode never goes online.
 
 ## Uninstall
 

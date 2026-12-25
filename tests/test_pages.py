@@ -1,5 +1,6 @@
 """How songs travel from the PC to the phones: a real server on a free port, invented songs, no user data."""
 
+import ast
 import contextlib
 import gzip
 import http.client
@@ -7,13 +8,16 @@ import json
 import os
 import queue
 import re
+import shutil
+import subprocess
 import tempfile
 import threading
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import server
+from connectivity import WHY, Adapter, ConnectivityMonitor, Firewall
 
 ROOT = Path(server.__file__).resolve().parent
 
@@ -81,10 +85,20 @@ class Songs:
         return {"ok": True}
 
 
+def monitor(*adapters, **more):
+    """An invented PC. The network and the firewall of the one that runs the tests say nothing."""
+    log = more.pop("log", None) or Mock()
+    more.setdefault("look", lambda: list(adapters))
+    net = ConnectivityMonitor(log, **more)
+    net.firewall = Firewall(log, read=lambda: None)
+    return net
+
+
 class PageCase(unittest.TestCase):
     def setUp(self):
         self.now = 1000.0
         for target in (patch.object(server, "DEMO", True), patch.object(server, "obs"),
+                       patch.object(server, "network", monitor(Adapter("192.168.1.20", type=71))),
                        patch.object(server, "ensure_ableton_osc_installed", return_value={}),
                        patch.object(server, "DemoSongs")):  # The stand-in below takes its place.
             target.start()
@@ -132,6 +146,12 @@ class PageCase(unittest.TestCase):
     def answer(self, *args, **kwargs):
         response = self.request(*args, **kwargs)
         return response.status, json.loads(response.read())
+
+    def refusal(self, *args, **kwargs):
+        """The status and the sentence."""
+        status, body = self.answer(*args, **kwargs)
+        self.assertIs(body["ok"], False)
+        return status, body["error"]["message"]
 
     def stream(self, path, who="control"):
         response = self.request("GET", path, who=who)
@@ -271,13 +291,13 @@ class RequestTests(PageCase):
         status, chart = self.answer("GET", "/api/band/chart?r=r_aaaaaaaaaaaa&rev=1111111111", who="band")
         self.assertEqual((status, chart["rendition"]), (200, "r_aaaaaaaaaaaa"))
         status, other = self.answer("GET", "/api/band/chart?r=r_bbbbbbbbbbbb", who="band")
-        self.assertEqual((status, other["error"]), (404, "This song is no longer playing."))
+        self.assertEqual((status, other["error"]["message"]), (404, "This song is no longer playing."))
         for path in ("/api/songs", "/api/songs/chart?r=r_aaaaaaaaaaaa", "/api/songs/file?r=r_aaaaaaaaaaaa&as=wav",
                      "/api/songs/pc", "/api/events?songs=1"):
             self.assertEqual(self.answer("GET", path, who="band")[0], 403, path)
         for path in ("/api/songs", "/api/songs/pc", "/api/studio", "/api/perform"):
             self.assertEqual(self.answer("POST", path, {"do": "load"}, who="band")[0], 403, path)
-        self.assertEqual(self.answer("GET", "/api/band/chart?r=r_aaaaaaaaaaaa", who="stranger")[0], 403)
+        self.assertEqual(self.answer("GET", "/api/band/chart?r=r_aaaaaaaaaaaa", who="stranger")[0], 401)
         self.assertEqual(self.songs.did, [])
         band = self.answer("GET", "/api/band", who="band")[1]
         self.assertEqual(band["song"], {"seq": 1, "active": self.songs.active})
@@ -294,7 +314,7 @@ class RequestTests(PageCase):
         with patch.object(self.rig, "send_osc") as send:
             for path in ("/api/songs", "/api/songs/find?q=open", "/api/songs/online?q=open", "/api/songs/places",
                          "/api/songs/chart?r=r_aaaaaaaaaaaa", "/api/songs/file?r=r_aaaaaaaaaaaa&as=text",
-                         "/api/state?songs=1", "/api/studio"):
+                         "/api/state?songs=1"):
                 self.assertEqual(self.request("GET", path, who="pc").status, 200, path)
         send.assert_not_called()
         self.assertEqual((self.songs.did, self.songs.seq, self.songs.rev), ([], 1, 1))
@@ -307,8 +327,7 @@ class RequestTests(PageCase):
         self.assertEqual(self.answer("POST", "/api/songs", {"do": "load", "text": "a" * 70000})[0], 400)
         self.assertEqual(len(self.songs.did), 2)
         self.songs.fail = ValueError("Choose an available bar.")
-        self.assertEqual(self.answer("POST", "/api/songs", tap),
-                         (400, {"ok": False, "error": "Choose an available bar."}))
+        self.assertEqual(self.refusal("POST", "/api/songs", tap), (400, "Choose an available bar."))
         self.assertEqual(self.answer("POST", "/api/songs", {"do": "load"},
                                      headers={"Origin": "http://elsewhere.test"})[0], 403)
 
@@ -368,22 +387,190 @@ class RequestTests(PageCase):
 
     def test_without_songs_every_song_address_says_so(self):
         self.rig.songs = None
-        not_ready = (503, {"ok": False, "error": "Songs are not ready yet."})
+        not_ready = (503, "Songs are not ready yet.")
         for path in ("/api/songs", "/api/songs/find?q=a", "/api/songs/chart?r=a", "/api/band/chart?r=a"):
-            self.assertEqual(self.answer("GET", path), not_ready, path)
-        self.assertEqual(self.answer("POST", "/api/songs", {"do": "load"}), not_ready)
+            self.assertEqual(self.refusal("GET", path), not_ready, path)
+        self.assertEqual(self.refusal("POST", "/api/songs", {"do": "load"}), not_ready)
         self.assertNotIn("song", self.answer("GET", "/api/state?songs=1")[1])
 
     def test_an_old_page_is_told_what_to_do(self):
         told = "Reload this page. Covers are now under Song."
-        self.assertEqual(self.answer("GET", "/api/studio"), (200, {"message": told}))
-        self.assertEqual(self.answer("POST", "/api/studio", {"action": "studio_search"}),
-                         (400, {"ok": False, "error": told}))
+        self.assertEqual(self.answer("GET", "/api/studio")[1]["message"], told)  # That page shows this field.
+        for method, body in (("GET", None), ("POST", {"action": "studio_search"})):
+            self.assertEqual(self.refusal(method, "/api/studio", body), (410, told))
         self.assertEqual(self.answer("GET", "/api/cover.wav")[0], 404)
 
     def test_state_names_the_songs_only_when_asked(self):
         self.assertEqual(self.answer("GET", "/api/state?songs=1")[1]["song"]["next"], self.songs.next)
         self.assertNotIn("song", self.answer("GET", "/api/state")[1])
+
+
+@unittest.skipUnless(shutil.which("node"), "needs Node.js")
+class WindowTests(PageCase):
+    """What the window on the PC says. Its own script runs, with an object for each element of the page."""
+    PAGE = """
+        var nodes = {}, page = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+        function node(id) {
+          return nodes[id] = nodes[id] || {hidden: page.hidden.indexOf(id) >= 0, textContent: '', value: '', dataset: {}, getAttribute: function() {},
+            setAttribute: function() {}, removeAttribute: function() {}, appendChild: function(child) { return child; },
+            add: function(option) { this.value = this.value || option.value; }, classList: {toggle: function(name, on) { nodes[id].ok = on; }}};
+        }
+        function Option(text, value) { this.value = value; }
+        function setInterval() {}
+        var document = {hidden: true, getElementById: node, querySelectorAll: function() { return []; }, createElement: function() { return {}; },
+          addEventListener: function() {}}, location = {reload: function() {}}, calls = [];
+        function fetch(url, options) {
+          calls.push([url, options.body]);
+          var reply = page.replies[url.split('/').pop()];
+          return reply ? Promise.resolve({json: function() { return reply; }}) : new Promise(function() {});
+        }
+        %s
+        for (var i = 0; i < 2; i++) { updateNetwork(page.network); display(page.health); }
+        page.clicks.forEach(function(id) { node(id).onclick(); });
+        setTimeout(function() {
+          updateNetwork(page.network);
+          display(page.health);
+          var seen = {};
+          Object.keys(nodes).forEach(function(id) { if (!nodes[id].hidden) seen[id] = nodes[id].textContent; });
+          console.log(JSON.stringify({seen: seen, ok: Object.keys(nodes).filter(function(id) { return nodes[id].ok; }), calls: calls}));
+        }, 5);
+    """
+
+    def window(self, network=None, clicks=(), replies=None, **health):
+        """The texts that are there, and the rows with a green light. self.calls is what the window asked of the server by itself or
+        after clicks. replies: what it is told then, by the last word of the address. Without one the answer takes forever."""
+        source = (ROOT / "connect.html").read_text(encoding="utf-8")
+        with patch.object(server, "obs", server.Observability()):
+            told = {"network": dict(self.answer("GET", "/api/network", who="pc")[1], **(network or {})), "health": dict(self.rig.health(), **health),
+                    "hidden": re.findall(r'<[^>]* id="(\w+)"[^>]* hidden[ >]', source), "clicks": clicks, "replies": replies or {}}
+        done = subprocess.run(["node", "-e", self.PAGE % re.search("<script>(.*?)</script>", source, re.S)[1]], input=json.dumps(told),
+                              capture_output=True, text=True, encoding="utf-8")
+        self.assertEqual(done.stderr, "")
+        shown = json.loads(done.stdout)
+        self.calls = shown["calls"]
+        return shown["seen"], shown["ok"]
+
+    def test_only_what_can_be_put_right_on_the_pc_is_said_about_the_internet(self):
+        for status, text in WHY.items():
+            with self.subTest(status):
+                seen, _ = self.window(internet_probe={"status": status, "text": text})
+                self.assertEqual(seen.get("internet"), "New songs: " + text if status in ("login", "clock", "certificate") else None)
+                self.assertIn(text, seen["diagnostics"])
+        seen, _ = self.window()
+        self.assertNotIn("internet", seen)
+
+    BLOCKED = {"demo": False, "firewall_ok": False, "phone_link": {"status": "blocked", "firewall": "closed"}}
+
+    def test_windows_asks_once_by_itself_and_the_window_says_what_to_click(self):
+        seen, lights = self.window({"ask": True}, **self.BLOCKED)
+        self.assertEqual(self.calls, [["/api/local/firewall", '{"once":true}']])
+        self.assertEqual((seen["route"], seen["netStatus"], seen["feedback"]), ("Windows asks now", "Click Yes, so phones can connect.", ""))
+        self.assertNotIn("allow", seen)
+        self.assertNotIn("netRow", lights)
+        seen, _ = self.window({"ask": True}, clicks=["rescan"], replies={"detect": {"ok": True}}, **self.BLOCKED)
+        self.assertEqual((len(self.calls), seen["route"]), (2, "Windows asks now"))  # Another answer is not the one of Windows.
+
+    def test_the_code_says_what_comes_before_it(self):
+        """It stays there, because the rules could be read wrongly, and then a phone gets in all the same."""
+        for link, hint in (("blocked", "First allow phone connections, then scan."), ("ready", "Join the same network as this PC. Keep this code private.")):
+            seen, _ = self.window({"link": link})
+            self.assertEqual((seen["hint"], "code" in seen), (hint, True))
+        for allowed, hint in ((False, "First allow the camera phone, then scan."), (True, "")):
+            film = {"on": True, "firewall_ok": allowed, "ready": False, "here": False, "text": "", "folder": "", "addresses": ["192.168.1.20"]}
+            seen, _ = self.window({"camera": film}, clicks=["camera"])
+            self.assertEqual((seen["hint"], "code" in seen), (hint, True))
+
+    def test_after_a_no_one_click_brings_the_question_back(self):
+        seen, _ = self.window({"ask": False}, **self.BLOCKED)
+        self.assertEqual(self.calls, [])
+        blocked = "Phones can’t connect yet", "Windows keeps them out. Click the button, then Yes."
+        self.assertEqual((seen["route"], seen["netStatus"], "allow" in seen), (*blocked, True))
+        seen, _ = self.window({"ask": False}, clicks=["allow"], **self.BLOCKED)
+        self.assertEqual((self.calls, seen["route"]), ([["/api/local/firewall", "{}"]], "Windows asks now"))
+        for reply, feedback in (({"ok": True, "firewall_ok": False}, ""),  # The row says all there is to say after a no.
+                                ({"ok": False, "error": {"code": "refused", "message": "Ask whoever looks after it."}}, "Ask whoever looks after it.")):
+            seen, _ = self.window({"ask": False}, clicks=["allow"], replies={"firewall": reply}, **self.BLOCKED)
+            self.assertEqual((seen["route"], seen["netStatus"], "allow" in seen, seen["feedback"]), (*blocked, True, feedback))
+
+    def test_a_rule_for_some_networks_is_not_called_a_closed_door(self):
+        seen, _ = self.window(**dict(self.BLOCKED, phone_link={"status": "blocked", "firewall": "partly"}))
+        self.assertEqual((seen["route"], seen["netStatus"], "allow" in seen),
+                         ("Phones can’t connect everywhere", "Windows lets them in only in some networks. Click the button, then Yes.", True))
+
+    def test_a_port_that_is_not_open_for_phones_is_not_called_ready(self):
+        seen, lights = self.window(phone_link={"status": "down", "firewall": "open"})
+        self.assertEqual((seen["route"], seen["netStatus"], "allow" in seen, "netRow" in lights),
+                         ("Phones can’t connect", "Quit Third Hand and open it again.", False, False))
+
+    def test_a_question_for_the_camera_is_announced(self):
+        self.assertEqual(self.window({"camera": {"on": False}}, clicks=["camOn"])[0]["feedback"], "Turning on the camera. If Windows asks, click Yes.")
+
+    def test_one_button_brings_the_question_for_the_phones_and_the_camera(self):
+        closed = {"on": True, "firewall_ok": False, "ready": False, "here": False, "text": "", "folder": "", "addresses": []}
+        seen, _ = self.window({"camera": closed})
+        self.assertEqual((seen["camText"], "camAllow" in seen, "allow" in seen),
+                         ("Windows keeps the camera phone out. Click the button, then Yes.", True, False))
+        seen, _ = self.window({"camera": closed}, clicks=["camAllow"])
+        self.assertEqual((self.calls, seen["camText"], "camAllow" in seen, seen["feedback"]),
+                         ([["/api/local/firewall", "{}"]], "Windows asks now. Click Yes, so the camera phone can connect.", False, ""))
+        seen, _ = self.window({"camera": closed, "link": "blocked"}, **self.BLOCKED)
+        self.assertEqual((seen["camText"], "camAllow" in seen, "allow" in seen),
+                         ("The camera phone can connect as soon as you allow phone connections.", False, True))
+        seen, _ = self.window({"camera": dict(closed, addresses=["192.168.1.20"]), "link": "blocked"}, clicks=["camera"], **self.BLOCKED)
+        self.assertEqual(seen["hint"], "First allow phone connections, then scan.")  # The same words as on that button.
+
+    def test_a_script_that_needs_repair_has_no_green_light(self):
+        """Somebody's own AbletonOSC that brings our part of it along works."""
+        for bridge in (False, True):
+            _, lights = self.window(demo=False, bridge=bridge, osc_install={"ok": True, "status": "custom_script"})
+            self.assertEqual("oscRow" in lights, bridge)
+
+    def test_a_phone_that_gets_no_answer_is_not_told_that_its_network_is_wrong(self):
+        """Its page came from the PC, so nobody knows which of the two went away. And iOS alone would wait a minute for an answer."""
+        script = re.search("<script>(.*?)</script>", (ROOT / "pair.html").read_text(encoding="utf-8"), re.S)[1]
+        for fetch in ("Promise.reject(new TypeError('Load failed'))", "new Promise(function() {})"):
+            done = subprocess.run(["node", "-e", """
+                var nodes = {}, wait = setTimeout, document = {getElementById: function(id) { return nodes[id] = nodes[id] || {value: '123 456', select: function() {}}; }};
+                setTimeout = function(then, ms) { wait(then, ms / 100); };
+                function fetch() { return %s; }
+                %s
+                nodes.form.onsubmit({preventDefault: function() {}});
+                wait(function() { console.log(nodes.error.textContent, nodes.go.disabled); }, 150);
+            """ % (fetch, script)], capture_output=True, text=True, encoding="utf-8")
+            self.assertEqual((done.stdout.strip(), done.stderr),
+                             ("The PC doesn’t answer. Third Hand has to be open there, and this phone in the same network. false", ""))
+
+    NO_CHORE = re.compile(r"(?i)powershell|\bcmd\b|command (prompt|line)|terminal|\bpip\b|\.ps1|\bscripts?\b|\bport\b|--port|firewall|packet|"
+                          r"\b(sent|received) \d|127\.0\.0\.1")
+
+    def test_no_state_sends_the_player_to_a_terminal_a_script_a_port_or_the_firewall(self):
+        rows = [{}, self.BLOCKED, {"rig_notice": "Your saved rig is in use by another app."}]
+        for status in ("live_running", "custom_script", "linked_script", "library_offline", "bundle_missing", "bundle_invalid", "blocked", "io_error"):
+            for ok in (True, False):
+                rows.append({"osc_install": {"ok": ok, "status": status, "path": r"D:\Library\Remote Scripts\AbletonOSC", "configured": True}})
+        for health in rows:
+            with self.subTest(health=health):
+                seen, _ = self.window(**{"demo": False, **health})
+                texts = {name: text for name, text in seen.items() if name != "diagnostics"}
+                self.assertEqual([text for text in texts.values() if self.NO_CHORE.search(text)], [])
+                self.assertNotIn("undefined", str(texts))
+
+    def test_no_page_and_no_message_sends_anybody_to_a_terminal(self):
+        for name in ("connect.html", "pair.html"):
+            source = (ROOT / name).read_text(encoding="utf-8")
+            markup, script = source.split("<body>")[1].split("<script>")
+            script = re.sub(r"(?m)(^|\s)//.*$", "", script)
+            texts = re.findall(r">([^<>]+)<", markup) + [text for text in re.findall(r"'((?:[^'\\\n]|\\.)*)'", script) if " " in text]
+            self.assertEqual([text for text in texts if self.NO_CHORE.search(text)], [], name)
+        for name in ("api.py", "connectivity.py", "new_version.py", "self_update.py", "setup.py", "stagerig_app.py"):
+            tree = ast.parse((ROOT / name).read_text(encoding="utf-8"))
+            notes = {id(node.body[0].value) for node in ast.walk(tree) if hasattr(node, "body") and isinstance(node.body, list) and node.body
+                     and isinstance(node.body[0], ast.Expr)}
+            # Who types an option gets an answer about that option.
+            notes |= {id(word) for node in ast.walk(tree) if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "error" for word in node.args}
+            sentences = [node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)
+                         and id(node) not in notes and re.search(r"[a-z]{2} [a-z]{2,}.*\.", node.value)]
+            self.assertEqual([text for text in sentences if self.NO_CHORE.search(text)], [], name)
 
 
 class PackagingTests(unittest.TestCase):

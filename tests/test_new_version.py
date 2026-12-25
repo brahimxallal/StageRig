@@ -708,9 +708,7 @@ class ServerTests(test_pages.PageCase):
 
     def test_how_much_stagerig_may_do_by_itself(self):
         rig = self.rig
-        rig.songs = songs = Mock(thread=None, ask=None, run=None)
-        songs.carrier.work = None
-        songs.live.busy.return_value = False
+        rig.songs = songs = Mock(at_work=lambda: False)
         rig.connected, rig.is_playing, rig.performance.take, rig.touched = False, False, "idle", -60.0
         rig.sse_clients.clear()
         with patch.object(server.time, "monotonic", return_value=5.0), \
@@ -726,9 +724,8 @@ class ServerTests(test_pages.PageCase):
             for thing, name, value, idle in (
                     (rig, "is_playing", True, False), (rig.performance, "recording", True, False),
                     (rig.performance, "take", "review", "idle"), (rig.performance, "take", "countIn", "idle"),
-                    (rig, "touched", -54.0, -60.0), (songs, "thread", Mock(), None), (songs, "ask", Mock(work="load"), None),
-                    (songs, "run", Mock(ended=None), Mock(ended=5)), (songs.carrier, "work", {"state": "running"}, None),
-                    (songs.live, "busy", Mock(return_value=True), Mock(return_value=False)), (rig, "songs", None, songs)):
+                    (rig, "touched", -54.0, -60.0), (songs, "at_work", lambda: True, lambda: False),
+                    (songs, "at_work", Mock(side_effect=ValueError), lambda: False), (rig, "songs", None, songs)):
                 setattr(thing, name, value)
                 self.assertEqual(rig.rest(), BUSY, (name, value))
                 setattr(thing, name, idle)
@@ -770,7 +767,8 @@ class ServerTests(test_pages.PageCase):
             for who in ("control", "band"):
                 for path in ("versions-off", "versions-now", "shutdown"):
                     self.assertEqual(self.request("POST", "/api/local/" + path, {}, who=who).status, 403)
-            self.assertIn("isn’t ready", self.answer("POST", "/api/local/versions-now", {}, who="pc")[1]["error"])
+            status, said = self.refusal("POST", "/api/local/versions-now", {}, who="pc")
+            self.assertEqual((status, "isn’t ready" in said), (409, True))
         self.assertEqual(self.request("GET", "/api/network").status, 403)
         self.assertTrue(self.rig.versions.on)
 

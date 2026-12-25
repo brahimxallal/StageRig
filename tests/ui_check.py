@@ -1464,6 +1464,294 @@ def balance_use(browser, base):
     page.close()
 
 
+def without_chords(*numbers, percent=0):
+    """The demo has these songs without their chords. The first one is being heard, and that stands still until the check goes on."""
+    songs = server.rig.songs
+    with server.rig.lock, songs.lock:
+        songs.drafts, songs.unheard = list(numbers), {}
+        songs.hearing = dict(id="j_check", song=numbers[0], stage="analyzing", percent=percent) if numbers else None
+        songs._news()
+        songs._tell()
+
+
+def chords_come(number):
+    """Its chords are found. Live plays the first recording on until it stands still, and then the finished song takes its place."""
+    songs = server.rig.songs
+    with server.rig.lock, songs.lock:
+        songs._heard(number)
+        songs.hearing = dict(id="j_check", song=songs.drafts[0], stage="analyzing", percent=0) if songs.drafts else None
+        songs._tell()
+
+
+def unheard(browser, base):
+    """Songs play before their chords are there. The list says how far each one is, and nothing in it moves."""
+    rig, songs = server.rig, server.rig.songs
+    rig.perform({"type": "stop"})
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+    # Somebody else types a song. The tab says how it went, though the list was never open here.
+    page.wait_for_function("app.state.demo")
+    item = songs.do({"do": "grab", "text": "fail on the way"})["item"]
+    page.wait_for_function("/^Songs \\d+%$/.test($('tabSong').textContent)")
+    page.wait_for_function("$('tabSong').textContent === 'Songs failed'")
+    songs.do({"do": "set", "op": "remove", "item": item})
+    without_chords(5, 0, 7, percent=34)  # Northbound is in Live already, Glass Elevator is not.
+    page.click("#tabSong")
+    heard, inside, saved = (page.locator("#lists .row", has_text=name) for name in ("Cold Coffee", "Northbound", "Glass Elevator"))
+    page.wait_for_selector(".row[data-job]")
+    says = [row.locator(".state").inner_text() for row in (heard, inside, saved)]
+    assert says == ["Analyzing chords and beats 34%", "Synced to Live", "Downloaded"], says
+    assert [row.locator(".do").inner_text() for row in (heard, inside, saved)] == ["Play"] * 3, "A song without chords can't be played."
+    assert "BPM" not in saved.inner_text(), "Nobody knows the tempo of this song yet."
+    look(page, "unheard")
+    songs.joining.add(7)
+    songs._news()
+    page.wait_for_function("Array.from(document.querySelectorAll('#lists .state')).some(e => e.textContent === 'Adding to Live')")
+    songs.joining.clear()
+    songs.hearing.update(percent=0)
+    songs._news()
+    songs._tell()
+    page.wait_for_function("!$('lists').textContent.includes('Adding') && !$('lists').textContent.includes('34%')")
+    assert heard.locator(".state").inner_text().strip() == "Analyzing chords and beats", heard.inner_text()
+    # A row keeps its height when its song is fetched, so the ones below stay under the finger.
+    fetched = page.locator("#lists .row", has_text="After Hours")
+    high = fetched.bounding_box()["height"]
+    fetched.locator(".do").click()
+    fetched.locator(".percent").wait_for()
+    assert "Fenwick & Lowe" in fetched.inner_text() and fetched.bounding_box()["height"] == high, "The list moved."
+    songs.library.set_rows({songs.job["item"]}, get=0)  # Nobody wants it any more.
+    songs.job = None
+    songs._news()
+    songs._tell()
+    fetched.locator(".do", has_text="Get").wait_for()
+    page.wait_for_function("document.querySelectorAll('#lists .row[data-job]').length === 1")
+
+    # Every percent changes two places, and no row is drawn again under a finger.
+    row = page.evaluate_handle("document.querySelector('.row[data-job]')")
+    songs.hearing.update(percent=58)
+    songs._tell()
+    page.wait_for_function("row => { const at = (%s)(row); return at.percent === 58 && Math.abs(at.line - 58) < 3; }" % AT_WORK, arg=row)
+    assert page.evaluate("row => row.isConnected", row), "Every percent drew the list again."
+    assert page.inner_text("#tabSong") == "Songs", "Nobody waits for these chords on another tab."
+
+    # Nobody listens while Live plays, and the list says when it goes on.
+    songs.do({"do": "play", "item": "i_8"})
+    page.wait_for_function("Clock.playing() && $('playText').textContent === 'Stop'")
+    page.click("#songBack")
+    page.wait_for_function("document.querySelectorAll('#lists .state').length && $('lists').innerText.split('Chords come when Live stops').length === 3")
+    assert heard.locator(".state").inner_text() == "Analyzing chords and beats 58%"  # What is in work goes on.
+    rig.perform({"type": "stop"})
+
+    # Why there are none stands at the song. A tap looks for them again, right there.
+    songs.unheard = {0: ("The chords couldn't be found. Tap Try again.", "retry"), 7: ("No beat found, so this song has no chords.", "")}
+    songs._news()
+    ask = page.locator("#lists .line", has_text="The chords couldn't be found. Tap Try again.")
+    again = ask.get_by_role("button", name="Try again Northbound")
+    again.wait_for()
+    assert inside.locator(".state").inner_text() == "Synced to Live" and inside.locator(".do").inner_text() == "Play"
+    assert saved.locator(".state").inner_text() == "No beat found, so this song has no chords."
+    assert page.get_by_role("button", name="Try again").count() == 1
+    line, song = ask.bounding_box(), inside.bounding_box()
+    assert abs(line["y"] - song["y"] - song["height"]) < 2, "The reason doesn't stand below its song."
+    look(page, "unheard-why")
+    again.click()
+    ask.wait_for(state="detached")
+    assert list(songs.unheard) == [7] and page.locator("#songForm").is_visible(), "A second try led away from the list."
+
+    # With the largest text of a phone too.
+    songs.unheard = {0: ("The chords couldn't be found. Tap Try again.", "retry")}
+    songs._news()
+    again.wait_for()
+    page.evaluate(ENLARGE)
+    for width, height in ((320, 568), (390, 844), (568, 320)):
+        check(page, f"unheard-large-{width}", width, height)
+        cut = page.evaluate("Array.from(document.querySelectorAll('#lists .state')).filter(e => e.scrollWidth > e.clientWidth + 1).map(e => e.textContent)")
+        assert not cut, f"{width}x{height}: {cut} is cut off."
+    without_chords()
+    songs.do({"do": "close"})
+    page.close()
+
+
+# What a song without chords doesn't have: the next chord, its bars, its parts, its tempo and its key.
+MISSING = ["#nextBox", "#beats", "#passage", "#songBpm", "#songKey", "#songFree"]
+
+
+def chords_later(browser, base):
+    """The page of a song without chords says how far they are. They come without a tap, and nothing that is open goes away."""
+    rig, songs = server.rig, server.rig.songs
+    rig.perform({"type": "stop"})
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+    without_chords(5, 7, percent=34)
+    page.click("#tabSong")
+    page.locator(".pick", has_text="Cold Coffee").click()
+    page.wait_for_function("$('nowChord').textContent === '34%'")
+    assert page.inner_text("#where") == "Analyzing chords and beats" and page.inner_text("#songState") == "Tap Play to start it"
+    assert page.inner_text("#map") == "You can play it now. Its chords come here by themselves."
+    assert not [name for name in MISSING if page.locator(name).is_visible()], "The page shows what nobody knows yet."
+    assert page.locator("#tShift").inner_text().strip().startswith("My view") and "In " not in page.inner_text("#tShift")
+    look(page, "chords-later")
+    songs.hearing.update(percent=71)
+    songs._tell()
+    page.wait_for_function("$('nowChord').textContent === '71%'")
+    assert page.evaluate("$('where').offsetWidth / $('hero').clientWidth") > .85, "The words have to share their line with nothing."
+    page.click("#songBack")
+    page.locator(".pick", has_text="Glass Elevator").click()
+    page.wait_for_function("$('songTitle').textContent === 'Glass Elevator'")
+    assert [page.inner_text(name) for name in ("#where", "#nowChord")] == ["Downloaded", "—"], "It shows how far another song is."
+    page.click("#songBack")
+    page.locator(".pick", has_text="Cold Coffee").click()
+    page.wait_for_function("$('nowChord').textContent === '71%'")
+
+    # Song settings has what works without chords, and says when the rest comes.
+    page.click("#tSound")
+    page.wait_for_selector("#panel [data-act=mute]")
+    acts = page.evaluate("Array.from(new Set(Array.from(document.querySelectorAll('#panel button')).map(b => b.dataset.act)))")
+    assert acts == ["wrong", "mute", "pitch", "reveal"], acts
+    assert page.locator("#panel a").all_inner_texts() == ["Audio (WAV)"]
+    assert "Its tempo, bars and key can be changed when the chords are there." in page.inner_text("#panel")
+    look(page, "chords-later-settings")
+    page.click("#tSound")
+    page.click("#tShift")
+    page.wait_for_selector("#panel [data-act=instrument]")
+    assert "Sounds in" not in page.inner_text("#panel")
+    page.click("#tShift")
+
+    # It plays, though nobody knows its chords.
+    tap(page, "#play")
+    page.wait_for_function("$('songState').textContent === 'Playing'")
+    songs.hearing = None
+    songs._tell()
+    page.wait_for_function("$('where').textContent === 'Chords come when Live stops' && $('nowChord').textContent === '—'")
+    assert page.inner_text("#map") == "Its chords come here by themselves."
+    band = browser.new_page(viewport={"width": 390, "height": 844})
+    band.set_default_timeout(5000)
+    band.goto(base + "/band")
+    band.wait_for_function("document.getElementById('songState').textContent === 'Playing'")
+    assert [band.inner_text(name) for name in ("#where", "#nowChord", "#map")] == ["No chords yet", "—", ""]
+    assert not [name for name in ("#nextBox", "#beats", "#songBpm", "#songKey") if band.locator(name).is_visible()]
+    # They come in the middle of it and follow the music, also for the band.
+    chords_come(5)
+    for where in (page, band):
+        where.wait_for_selector(".map .bar.at")
+        assert where.locator("#songKey").is_visible() and where.locator("#songState").inner_text() == "Playing"
+        assert not [name for name in ("#songBpm", "#songFree") if where.locator(name).is_visible()], "Live's 120 BPM is not its tempo."
+    band.close()
+    page.click("#songBack")
+    on = page.locator("#lists .row.on")
+    assert "Cold Coffee" in on.inner_text() and on.locator(".do").inner_text() == "Stop", "The list lost the song that is on."
+    on.locator(".pick").click()
+    page.wait_for_function("$('songState').textContent === 'Playing' && $('songStart').textContent === 'To start'")
+    # The finished song takes its place at the stop, and the settings that are open stay open.
+    page.click("#tSound")
+    page.wait_for_selector("#panel [data-act=mute]")
+    assert "Its chords, tempo, bars and key can be changed when Live stops." in page.inner_text("#panel")
+    assert page.locator("#panel [data-act=wrong]").count() == 1, "Another recording can't be chosen while Live plays the first one."
+    assert not page.locator("#panel [data-act=editing]").count()
+    tap(page, "#play")
+    page.wait_for_selector("#panel [data-act=editing]")
+    page.click("#tSound")
+    assert page.locator(".map .bar").count() and page.inner_text("#songTitle") == "Cold Coffee"
+    assert not [name for name in ("#nextBox", "#passage", "#songBpm", "#songKey") if not page.locator(name).is_visible()]
+
+    # Beats are counted before a take, whatever is known about the song.
+    without_chords(5, 7, percent=12)
+    songs._make_active(5)
+    songs._tell()
+    page.wait_for_function("$('nowChord').textContent === '12%'")
+    rig.perform({"type": "recordTake", "bars": 2})
+    page.wait_for_function("$('where').textContent === 'Count-in' && /^[1-8]$/.test($('nowChord').textContent)")
+    title(page, "Recording")
+    page.wait_for_function("$('where').textContent !== 'Count-in'")
+    rig.perform({"type": "stopTake"})
+    page.wait_for_function("app.state.take === 'review'")
+    rig.perform({"type": "keepTake"})
+    idle(page)
+
+    # A song that is on gets its chords. Whoever looks at the list stays there.
+    page.click("#songBack")
+    chords_come(5)
+    until(lambda: not songs.active["draft"], 5)
+    page.wait_for_timeout(300)
+    assert "BPM" in page.locator("#lists .row.on").inner_text()
+    assert page.locator("#songForm").is_visible(), "The chords pulled the page away from the list."
+
+    # Somebody reads the page of a song that is not on. Its chords come there too.
+    page.locator(".pick", has_text="Glass Elevator").click()
+    page.wait_for_function("$('nowChord').textContent === '0%'")
+    charts = []
+    page.on("request", lambda request: charts.append(request.url) if "/api/songs/chart" in request.url else None)
+    songs.unheard = {7: ("Live has no room for another track.", "")}
+    songs._news()
+    page.wait_for_selector("#map .line")
+    assert page.inner_text("#map") == "Live has no room for another track." and page.inner_text("#nowChord") == "0%"
+    songs.hearing = None
+    songs.unheard = {7: ("The chords couldn't be found. Tap Try again.", "retry")}
+    songs._news()
+    songs._tell()
+    page.wait_for_function("$('where').textContent === 'No chords' && $('nowChord').textContent === '—'")
+    page.locator("#map .line", has_text="The chords couldn't be found. Tap Try again.").wait_for()
+    assert page.evaluate("document.querySelector('#map .line').offsetWidth === $('map').clientWidth"), "The reason is squeezed."
+    assert not charts, "Every news about the list fetched the same chart again."
+    look(page, "chords-later-why")
+    songs.rig.is_playing = True  # So that the demo doesn't begin at once.
+    page.locator("#map").get_by_role("button", name="Try again").click()
+    page.wait_for_function("!document.querySelector('#map .line')")
+    assert not songs.unheard and page.inner_text("#songTitle") == "Glass Elevator"
+    songs.rig.is_playing = False
+    chords_come(7)
+    page.wait_for_selector(".map .bar")
+    assert page.inner_text("#songTitle") == "Glass Elevator" and page.inner_text("#songState") == "Tap Play to start it"
+    assert songs.active["title"] == "Cold Coffee"
+
+    # The largest text of a phone, on the smallest one and on one held sideways.
+    without_chords(8, percent=100)
+    page.click("#songBack")
+    page.locator(".pick", has_text="Sundial").click()
+    page.wait_for_function("$('nowChord').textContent === '100%'")
+    page.evaluate(ENLARGE)
+    for width, height in ((320, 568), (390, 844), (844, 390), (568, 320)):
+        check(page, f"chords-later-large-{width}", width, height)
+        cut = page.evaluate("['nowChord', 'where', 'map'].filter(name => $(name).scrollWidth > $(name).clientWidth + 1)")
+        assert not cut, f"{width}x{height}: {cut} is cut off."
+    without_chords()
+    songs.do({"do": "close"})
+    page.close()
+
+
+def at_the_turn(browser, base):
+    """A phone can stand still for more than half a second, also right before the part that repeats is over. It turns back then too."""
+    rig, songs = server.rig, server.rig.songs
+    rig.perform({"type": "stop"})
+    songs._make_active(14)  # Tin Roof, 140 BPM: more than one beat goes by in that time.
+    songs._tell()
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+    page.click("#tabSong")
+    page.locator("#lists .row.on .pick").click()
+    page.locator('#sectionStrip [data-act="section"]').first.click()
+    page.wait_for_timeout(450)
+    while page.evaluate("Song.part().end - Song.part().start") > 8:
+        page.click('[data-act="nudge"][data-step="-1"]')
+    page.evaluate("""() => { const heard = Clock.sample; Clock.sample = d => { heard(d);
+        const loop = app.state.looping, left = loop && Clock.playing() ? loop[1] - Clock.read() : 0;
+        if (window.shown !== undefined || left < 1.02 || left > 1.3) return;
+        Song.fit();
+        for (const end = performance.now() + 700; performance.now() < end;);
+        Song.fit();
+        window.shown = Array.from(document.querySelectorAll('.map .bar.at')).map(b => loop[1] - b.dataset.beat); }; }""")
+    page.click("#repeat")
+    page.wait_for_function("window.shown !== undefined", timeout=30000)
+    assert len(page.evaluate("shown")) == 1, "Two bars are lit at once."
+    assert page.evaluate("shown[0]") > 0, "After standing still the chart shows the bar behind the part."
+    rig.perform({"type": "stop"})
+    songs.do({"do": "close"})
+    page.close()
+
+
 def in_reach(browser, base):
     """With a phone's larger text the chart scrolls as a whole. Its tools stay in reach, and what they open comes into sight and stays."""
     songs, tools = server.rig.songs, ["#tShift", "#tBalance", "#tSound"]
@@ -1581,31 +1869,40 @@ def in_reach(browser, base):
     page.close()
 
 
+# What a row says about the work on its song: the words, the percent, and how much of its thin line is full.
+AT_WORK = """row => { if (!row || !row.dataset.job) return null;
+    const line = getComputedStyle(row.querySelector('.work'), '::before'), words = row.querySelector('.state').textContent;
+    return {words: words.replace(/ ?\\d+%$/, ''), percent: parseInt(row.textContent.match(/(\\d+)%/), 10) || 0,
+        line: new DOMMatrix(line.transform).a * parseFloat(line.width) / row.offsetWidth * 100}; }"""
+
+
 def typed(page):
-    """A song that is only typed: it downloads by itself, shows how far it is, joins the set and plays on a tap."""
+    """A song that is only typed: it downloads by itself, shows how far it is, is in Live at once, and its chords follow."""
     songs = server.rig.songs
     page.fill("#songInput", "mirrors justin timberlake")
     page.keyboard.press("Enter")
     first = page.locator("#lists .row").first
-    page.wait_for_selector("#workText")
+    page.wait_for_selector(".row[data-job]")
     assert "mirrors justin timberlake" in first.inner_text() and page.input_value("#songInput") == ""
-    page.wait_for_function("$('workText').textContent === 'Downloading' && parseInt($('workPercent').textContent, 10) >= 8")
     row = page.evaluate_handle("document.querySelector('#lists .row')")
+    page.wait_for_function("row => { const at = (%s)(row); return at.words === 'Downloading' && at.percent >= 8; }" % AT_WORK, arg=row)
     look(page, "work")
-    page.wait_for_function("parseInt($('workPercent').textContent, 10) >= 40")
+    page.wait_for_function("row => (%s)(row).percent >= 40" % AT_WORK, arg=row)
     assert page.evaluate("row => row.isConnected", row), "Every percent drew the list again."
-    page.wait_for_function("""() => { const percent = parseInt($('workPercent').textContent, 10);
-        return percent < 90 && [$('workBar'), $('tabSong')].every(e => {
-            const line = getComputedStyle(e, '::before');
-            return Math.abs(new DOMMatrix(line.transform).a * parseFloat(line.width) / e.offsetWidth * 100 - percent) < 4; }); }""")
+    page.wait_for_function("""row => { const at = (%s)(row), line = getComputedStyle($('tabSong'), '::before');
+        const tab = new DOMMatrix(line.transform).a * parseFloat(line.width) / $('tabSong').offsetWidth * 100;
+        return at.percent < 90 && [at.line, tab].every(full => Math.abs(full - at.percent) < 4); }""" % AT_WORK, arg=row)
     page.click("#tabPerform")
     page.wait_for_function("/^Songs \\d+%$/.test($('tabSong').textContent)")  # Seen from every tab, and so is the end.
     page.wait_for_function("$('tabSong').textContent === 'Songs ready'")
     page.click("#tabSong")
     assert page.inner_text("#tabSong") == "Songs"
-    page.wait_for_selector(".map .bar", timeout=8000)  # Live stands still, so it is there at once, with its chords.
+    # Live stands still, so the song is on at once. Its chords come while it can be played already.
     page.wait_for_function("$('songState').textContent === 'Ready in Live' && !$('tabSong').classList.contains('busy')")
-    assert page.inner_text("#songTitle") == "Mirrors Justin Timberlake"
+    page.wait_for_function("$('where').textContent === 'Analyzing chords and beats' && /^[1-9]\\d?%$/.test($('nowChord').textContent)")
+    assert not page.locator(".map .bar").count()
+    page.wait_for_selector(".map .bar", timeout=8000)
+    assert page.inner_text("#songTitle") == "Mirrors Justin Timberlake" and page.inner_text("#songState") == "Ready in Live"
 
     # While a song plays, the next one comes without touching it. Its Play switches over.
     tap(page, "#play")
@@ -1699,7 +1996,7 @@ def in_sight(page, base):
     # A lost phone says what is wrong on the Mixer too, and Panic says that nobody heard it.
     page.set_viewport_size({"width": 390, "height": 844})
     page.evaluate("app.linkDown = true; updateTake()")
-    assert "Phone offline" in page.inner_text("#planLine")
+    assert page.evaluate("$('planLine').innerText.includes(GONE)"), page.inner_text("#planLine")
     page.route("**/api/perform", lambda route: route.abort(), times=1)
     panic(page)
     page.wait_for_function("$('toast').textContent.startsWith('Panic did not reach the PC')")
@@ -2196,7 +2493,7 @@ def stays_true(browser, base):
     page.evaluate("app.linkDown = true; updateTake()")
     page.route("**/api/perform", lambda route: route.abort())
     page.click("#play")
-    page.wait_for_function("$('toast').textContent.startsWith('Not sent.')")
+    page.wait_for_function("$('toast').textContent === GONE")
     page.unroute("**/api/perform")
     page.evaluate("app.linkDown = false; updateTake()")
     page.wait_for_function("!$('play').disabled")
@@ -2602,7 +2899,7 @@ def first_taps(browser, base):
     page.route("**/api/songs", lambda route: route.abort() if route.request.method == "POST" else route.continue_())
     page.click("#songLoad")
     page.click("#tabMix")
-    page.wait_for_function("$('toast').textContent.indexOf('Not sent') === 0", timeout=15000)
+    page.wait_for_function("/doesn’t answer|may still count/.test($('toast').textContent)", timeout=15000)
     page.unroute_all()
     song_tab(page)
     if page.is_visible("#songChart"):
@@ -2659,7 +2956,7 @@ def heard(browser, base):
 
     page.click("#tabPerform")
     page.evaluate("linkLost()")
-    assert "Phone offline" in page.text_content("#newsSay"), "On Stage a lost connection is silent."
+    assert page.evaluate("$('newsSay').textContent === GONE"), "On Stage a lost connection is silent."
     page.wait_for_function("$('newsSay').textContent === 'Connected again.'", timeout=10000)
     # A song that somebody waits for is announced on every tab.
     song_tab(page)
@@ -2757,7 +3054,7 @@ def answers(browser, base):
     page.click("#songBack")
     page.fill("#songInput", "late arrival")
     page.click("#songLoad")
-    page.wait_for_selector("#workText")
+    page.wait_for_selector(".row[data-job]")
     row.locator(".pick").click()
     page.click("#tSound")
     page.click("#panel [data-act=editing]")
@@ -2854,7 +3151,7 @@ def whole(browser, base):
             page.locator("#lists .note", has_text="Type a song on top").wait_for()
             page.fill("#songInput", "mirors justin timberlak")
             page.keyboard.press("Enter")
-            page.wait_for_function("$('workText') && $('workText').textContent === 'Downloading'")
+            page.locator("#lists .state", has_text="Downloading").wait_for()
             page.wait_for_function("$('songState') && $('songState').textContent === 'Ready in Live'")
             assert page.inner_text("#songTitle") == "Mirrors", page.inner_text("#songTitle")
             assert live.active["bpm"] == 120 and live.active["meter"] == [4, 4] and not live.playing
@@ -3308,7 +3605,7 @@ def dead_link(browser, port, codes):
     title(stage_page, "Recording")
     relay.open.clear()
     stage_page.get_by_text("Reconnecting to Third Hand").wait_for(timeout=12000)
-    title(stage_page, "Phone offline")
+    title(stage_page, "The PC doesn’t answer")
     assert stage_page.locator("#takeLine").inner_text() == "Recording goes on in Live by itself."
     assert stage_page.locator("#takeBar button:visible").all_inner_texts() == ["Stop"], "Offline, a take keeps Stop and nothing else."
     assert stage_page.locator("#bpmUnit").inner_text() == "Offline"
@@ -3396,7 +3693,7 @@ def stream(browser):
         same()
 
         page.evaluate("Song.now({seq: 5000, active: {rendition: 'r', title: 'Old Song', rev: ''}, next: null, live: null,"
-                      " studio: null, work: null})")  # A long evening with many songs.
+                      " studio: null, jobs: []})")  # A long evening with many songs.
         assert page.evaluate("Song.title()") == "Old Song"
         run = page.evaluate("app.state.run")
         pc.kill()
@@ -3450,6 +3747,9 @@ def main():
         stream(browser)
         songs(browser, base)
         titles(browser, base)
+        unheard(browser, base)
+        chords_later(browser, base)
+        at_the_turn(browser, base)
         steady(browser, base)
         balance(browser, base)
         balance_use(browser, base)
