@@ -90,6 +90,37 @@ class PlaysAtOnceTests(Case):
         w.settle()
         self.assertEqual((w.live.files, w.active, list(w.library.output.glob("*.wav"))), ({}, None, []))
 
+    def test_a_song_that_is_deleted_while_its_chords_arrive_does_not_come_back(self):
+        w = self.world(stay=["*", "beat"])
+        draft = self.draft(w)
+        finish, take_over, drop, remove = w.library.finish, w.songs._take_over, w.library.drop, w.library.remove
+        left, over = threading.Event(), threading.Event()
+
+        def finishes(version):
+            finish(version)
+            left.wait(20)  # The lists mean the finished song, and Live hears of it only when the player has deleted it.
+
+        def takes_over(*both):
+            take_over(*both)
+            over.set()
+
+        def drops(rows):  # Live has let both versions go. The rows and the files are still there.
+            left.set()
+            over.wait(20)
+            drop(rows)
+
+        def removes(*more):
+            over.wait(20)
+            return remove(*more)
+        with patch.object(w.library, "finish", finishes), patch.object(w.songs, "_take_over", takes_over), \
+                patch.object(w.library, "drop", drops), patch.object(w.library, "remove", removes):
+            final = self.heard(w, draft)
+            self.assertTrue(self.later(w, rendition=final)["ok"])
+            w.until(lambda: w.library.version(final) is None)
+            w.settle()
+        self.assertEqual((w.live.files, w.active, list(w.library.output.glob("*.wav"))), ({}, None, []))
+        self.assertEqual(w.songs.live.deleted, set())
+
     def test_what_live_refuses_is_not_asked_every_second(self):
         w = self.world(stay=["*", "beat"])
         draft = self.draft(w)

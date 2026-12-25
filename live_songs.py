@@ -182,11 +182,16 @@ class LiveSongs:
         self.on = lambda song: None     # is told which song is on, so that key and octaves go with it
         self._better = None             # version and numbers that Live was asked to take over
         self._leaving = None            # the song that the player deletes
+        self.deleted = set()            # they left Live for good, and the library needs a moment for their files
         self._misses = {}               # version -> why it couldn't join the open set
         self._message, self._note, self._note_until = "", "", 0.0
         self._uncertain = False         # after a failed way back nothing loads without a tap
         self._told = None
         self._forget_bridge()
+
+    def _version(self, version_id):
+        """What Live can load. A song that the player just deleted doesn't come back, whoever still asks for it."""
+        return None if version_id in self.deleted else self.library.version(version_id)
 
     def send(self, *args):
         try:
@@ -491,7 +496,7 @@ class LiveSongs:
         song, live, out = self._next, self._live, self._out
         if not song or not song["id"] or not song["permit"]:
             return False
-        version = self.library.version(song["id"])
+        version = self._version(song["id"])
         blocked = ""
         if version is None:
             blocked = "file"
@@ -541,7 +546,7 @@ class LiveSongs:
         if request in self._seen:
             return                      # the same tap once more, its answer was lost
         version_id, title = body.get("id"), body.get("title")
-        if version_id is not None and (not isinstance(version_id, str) or self.library.version(version_id) is None):
+        if version_id is not None and (not isinstance(version_id, str) or self._version(version_id) is None):
             raise ValueError(TEXTS["file"][0])
         self._seen.add(request)
         self._misses.pop(version_id, None)
@@ -562,7 +567,7 @@ class LiveSongs:
         song = self._next
         if not song or song["request"] != request or song["state"] != "preparing":
             return
-        version = self.library.version(version_id)
+        version = self._version(version_id)
         if version is None:
             self._wait("file")
         elif self._live and not self._live["free"] and self._is_on(version_id) and not song["go"]:
@@ -763,7 +768,7 @@ class LiveSongs:
             if run["at"] == len(run["ids"]):
                 self._stop_run("")
                 return
-            version = self.library.version(run["ids"][run["at"]])
+            version = self._version(run["ids"][run["at"]])
             if version is None:
                 run["missed"] += 1
             elif version["id"] not in self._in_live():

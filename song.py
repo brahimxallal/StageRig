@@ -1005,12 +1005,16 @@ class Songs:
         said, heard = [], threading.Event()
 
         def gone():
-            self.library.remove(version, True)
+            try:
+                self.library.remove(version, True)
+            finally:
+                self.live.deleted.discard(version)
             self._still_wanted()  # Its chords may be looked for right now, or wait for their turn.
             self._plan()
 
         def ended(code, text):  # rig.lock is held, and the phone may have given up long ago.
             if not code:
+                self.live.deleted.add(version)
                 self._errand(gone)
             said.extend((code, text))
             heard.set()
