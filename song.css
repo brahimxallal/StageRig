@@ -91,18 +91,21 @@
 .edge.to { left:var(--to); transform:translateX(-13px) }
 .edge::before { content:""; width:14px; height:100%; background:var(--accent) }
 .edge::after { content:""; position:absolute; width:2px; height:15px; background:var(--accent-ink) }
-.passage.closed > :not(.quick-levels) { display:none }
-.quick-levels .more-controls { flex:none; min-height:44px; border-top:var(--edge); text-align:center }  /* Always in sight, below the channels that scroll. */
 .tools button[aria-expanded=true] { background:var(--surface-active) }
 /* The handle that the bar buttons move. */
 .passage .edge.last::before { outline:2px solid var(--ink-1) }
 .edge:focus-visible::before,.gain:focus-visible { outline:2px solid var(--ink-1); outline-offset:1px }
+.range-actions,.rail-wave,.quick-levels { border-top:var(--edge) }
 .passage .sections { display:flex; gap:1px; background:var(--hairline); overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:thin }
 .sections button { flex:1 0 auto; font-size:13px; text-align:center; white-space:nowrap; padding:4px 14px }
 .sections button small { display:block; font-variant-numeric:tabular-nums }
+.sections #repeat { flex:none; position:-webkit-sticky; position:sticky; left:0; z-index:1 }  /* The parts scroll behind it. */
 .sections button[aria-pressed=true] small { color:inherit }
-.quick-levels { display:flex; flex-direction:column; max-height:128px; background:var(--canvas); border-top:var(--edge) }
-.lv-rows { flex:1 1 auto; min-height:0; overflow:auto; overscroll-behavior:contain; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr)); align-content:start; padding:8px; gap:8px }
+.quick-levels { display:flex; flex-direction:column; max-height:128px; background:var(--canvas) }
+/* Levels takes the place of the wave, and on a phone of the parts too, so the chords keep their room. */
+.chart.levels .range-actions,.chart.levels .rail-wave { display:none }
+@media (max-width:519px),(max-height:480px) { .chart.levels .sections { display:none } }
+.lv-rows { flex:1 1 auto; min-height:0; overflow:auto; overscroll-behavior:contain; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(352px,100%),1fr)); align-content:start; padding:8px; gap:8px }
 .gain { --gain:0%; position:relative; min-height:48px; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:0 8px 16px; cursor:ew-resize; touch-action:pan-y; background:var(--surface); border:var(--edge); font-size:13px }
 .gain span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .gain b { flex:none; font-size:12px; font-weight:600; color:var(--ink-2) }
@@ -121,14 +124,19 @@
   .chart .hero > div { padding-block:4px }
   .rail-wave { height:44px; margin:4px 31px }
 }
-@media(max-height:359px) {
-  /* No room for the parts by name. What adjusts a chosen part stays. */
-  .passage .sections.whole, .passage .sections button:not(.keep) { display:none }
-}
 @media(max-height:480px) and (min-width:520px) {
   .passage { display:flex; flex-wrap:wrap; align-items:center; position:relative }
+  .passage .sections { flex:0 0 100% }
   .rail-wave { flex:1 1 120px; min-width:0 }
   .range-actions { flex:0 0 auto }
+}
+
+@media(max-height:359px) and (min-width:520px) {
+  /* One row: what adjusts the chosen part takes the place of the names, and All brings them back. */
+  .passage.open { flex-wrap:nowrap }
+  .passage.open .sections { flex:0 0 auto }
+  .passage.open [data-act=section] { display:none }
+  .passage.open > * { border-top:0 }
 }
 
 /* --- During a song --- */
@@ -247,8 +255,8 @@
 /* Windows high contrast takes the colours away, so what is on gets a frame. */
 @media (forced-colors:active) {
   [aria-pressed=true],.mute-on,.arm-on,.row.on,.map .bar.at { outline:3px solid Highlight !important; outline-offset:-3px }
-  .v-track,.gain > i,.h-bar-track,.macro-track { background:CanvasText }
-  .v-fill,.gain i i,.h-bar-fill,.macro-fill,.edge::before,.beats i.lit { background:Highlight !important; forced-color-adjust:none }
+  .v-track,.gain > i,.h-bar-track { background:CanvasText }
+  .v-fill,.gain i i,.h-bar-fill,.edge::before,.beats i.lit { background:Highlight !important; forced-color-adjust:none }
 }
 
 /* --- The next song, beside Play and Record --- */

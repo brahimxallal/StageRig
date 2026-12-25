@@ -23,10 +23,12 @@ zero decorative gradients, and zero all-caps micro-label spam.
 - Full-bleed viewport (`100dvh`) split by 1px hairlines. Every interactive target >= 44px, real `<button>`
   or `role="slider"` semantics, visible `:focus-visible` ring, and `prefers-reduced-motion` support.
 ## First use
-- A screen shows what the player needs now. The rest is behind one button per screen, named after what is inside: Sound settings, More controls, Song settings, Record settings.
-- What is on never hides. A moved key shows in the top row, a moved octave beside its keyboard, Layer and Queue on Sound settings, a chosen part on Practice, a muted instrument, pitch or tempo on Song settings, a solo in its channel and in the top row, and On at the channel of a sound that plays.
-- Channels start with name, fader, level and Mute. More controls adds sends, Arm, Solo and Parameters, for the Mixer and Levels together, and the phone remembers it.
-- The timeline and Levels take turns. On a phone Levels takes the place of the bars.
+- What a player changes while playing is on the screen itself, at every size, and works where it is tapped: the key, full screen and Panic in the top row of every tab, each octave above its sounds, Layer, Queue and the saved sounds below them, a fader, Solo and Mute on every channel, and Loop and the parts of a song above its chords.
+- What opens, opens in place. The sends, Arm and the knobs of a channel open inside that channel, and the bars of a chosen part below its name. The button that was tapped stays under the finger, and the same button or All closes it. No button leads to another page for something that belongs here.
+- Calmer never means fewer controls. A control is not taken away or moved behind another button to tidy a page: it gets smaller, joins its group, or opens in place. `direct()` in `tests/ui_check.py` holds the list.
+- Only what is set once is behind a named button: Song settings, Record settings, Settings, and the menu beside the song field.
+- What is on never hides. A moved key or octave shows between its two buttons, Layer and Queue on their own buttons, a chosen part by its name and on Play and Record, a muted instrument, pitch or tempo on Song settings, a solo in its channel and on the Mixer tab, and On at the channel of a sound that plays.
+- The wave of a part and Levels take turns. On a phone Levels takes the place of the parts and the bars.
 - One tap never costs the music: Stop ignores a second tap for 0.4 seconds, and while a song plays, another song asks "Switch?", a bar "Jump?" and To start and Back to start "Restart?", for longer than a double tap. Panic and another tab take back what still waits to start. What can't be undone asks first.
 - A message stays 70 ms per letter, at least 1.6 seconds, and sits above the bottom row.
 - The capo and the chosen part belong to the recording, so every version of a song keeps them.
@@ -37,7 +39,7 @@ zero decorative gradients, and zero all-caps micro-label spam.
 - One row at the bottom: Record settings, Play and Record. The next song joins it only when there is something to tap.
 - While anything plays, counts in or records, Stop is on every tab. Panic is always in the top row. Stop never waits for an answer, and both say when they did not arrive.
 - In a part that repeats, Up next is the chord the music really goes to.
-- The timeline is the one way to choose a part. It opens with Practice a part. My view is in Song settings, and shows beside it while the chords are shifted.
+- A tap on its name chooses a part. Its bars open below it, with one bar more or less and a wave with two handles for any other range. There is no second way to choose bars. My view stands beside Levels and Song settings, and names the key the player reads while the chords are shifted.
 - One status line names the one thing to fix. It is hidden while all is well.
 - One line per song and one button: Play, Stop, Get or Try again. While a song downloads, its line shows the step, the percent and a thin bar, and only those change.
 - The band page reads the song only: its own instrument and capo, never the keyboards' transpose.

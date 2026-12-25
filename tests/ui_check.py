@@ -20,7 +20,7 @@ import server
 
 SHOTS = Path(sys.argv[1]) if len(sys.argv) > 1 else None
 ERRORS = []  # Script errors of every page.
-OVERFLOW = """Array.from(document.querySelectorAll('.shell,.rail,.bus-bar,.ch-strip,.mixer-layout,.pad-grid,.buses,.part-pane,.dialog,.console,.take-bar,.song,.lists,.chart,.next,.dock,body'))
+OVERFLOW = """Array.from(document.querySelectorAll('.shell,.rail,.bus-bar,.ch-strip,.ch-list,.lv,.passage,.pad-grid,.buses,.part-pane,.dialog,.console,.take-bar,.song,.lists,.chart,.next,.dock,body'))
     .filter(e => e.scrollWidth > e.clientWidth + 2).map(e => e.className || e.tagName)"""
 
 
@@ -47,8 +47,8 @@ def check(page, name, width=390, height=844):
     drawn(page)
     if SHOTS:
         page.screenshot(path=SHOTS / f"{name}.png")
-    if page.locator("#keyChip").count() and not page.locator("#backdrop.open").count():
-        for button in ("#panicBtn", "#cfgBtn", *(("#keyChip",) if page.evaluate("app.state.transpose") else ())):
+    if page.locator("#keyUp").count() and not page.locator("#backdrop.open").count():
+        for button in ("#panicBtn", "#cfgBtn", "#fsBtn", "#keyDown", "#keyUp"):
             assert page.locator(button).is_visible(), f"{name}: {button} is hidden"
             box = page.locator(button).bounding_box()
             assert box["x"] >= 0 and box["x"] + box["width"] <= width + 1, f"{name}: {button} is off the screen"
@@ -68,48 +68,46 @@ def opened(page, button, inside):
         page.locator(inside).first.wait_for()
 
 
-def closed(page, button, inside):
-    if page.locator(inside).first.is_visible():
-        page.click(button)
+# What of these is not under the finger at once: hidden, too small, off the screen or below something else.
+AWAY = """names => names.filter(name => !Array.from(document.querySelectorAll(name)).some(b => { const r = b.getBoundingClientRect();
+    return r.width >= 40 && r.height >= 44 && b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); }))"""
+TOP = ["#keyDown", "#keyValue", "#keyUp", "#fsBtn", "#cfgBtn", "#panicBtn"]
 
 
-def simple(page):
-    """A new player sees only what playing needs. Everything else is one named button away, and what is on shows."""
+def direct(page):
+    """What a player changes while playing is on the screen itself and works where it is tapped. Nothing leads to another place."""
     assert page.get_by_text("Tap a sound to play it on your keyboard.").is_visible()
-    assert not page.locator(".stepper, #layerBtn, #queueBtn").count(), "The Stage starts crowded."
     page.locator(".pad").nth(0).click()
     page.wait_for_selector(".tip", state="detached")
     page.reload()
     page.wait_for_selector(".pad")
     assert not page.locator(".tip").count(), "The hint came back."
-    opened(page, "#stageMore", "#layerBtn")
-    for name, width, height in SIZES_OPEN:
-        check(page, f"stage-open-{name}", width, height)
+    octaves = [f"section[aria-label={bus}] .stepper button:{side}-child" for bus in ("Upper", "Lower") for side in ("first", "last")]
+    song = ["#repeat", "[data-act=whole]", "[data-act=section]", "#tShift", "#tLevels", "#tSound", "#options", "#play", "#record"]
+    for tab, names in (("#tabPerform", octaves + ["#layerBtn", "#queueBtn", ".scene-btn.add"]),
+                       ("#tabMix", [".v-fader", ".ch-btn.solo", ".ch-btn.mute", ".ch-open"]), ("#tabSong", song)):
+        page.click(tab)
+        if tab == "#tabSong" and not page.locator("#songChart").is_visible():
+            page.locator(".pick", has_text="Harbour Lights").click()
+            page.wait_for_selector(".map .bar")
+        for name, width, height in SIZES_DIRECT:
+            check(page, f"direct-{tab[4:].lower()}-{name}", width, height)
+            away = page.evaluate(AWAY, TOP + names)
+            assert not away, f"{tab} {name}: {away} are not on the screen."
     page.set_viewport_size({"width": 390, "height": 844})
-    page.click("#layerBtn")
-    closed(page, "#stageMore", "#layerBtn")
-    assert "Layer on" in page.inner_text("#stageMore"), "A layer that is on doesn't show."
-    opened(page, "#stageMore", "#layerBtn")
-    page.click("#layerBtn")
-    closed(page, "#stageMore", "#layerBtn")
+    page.click("#songBack")
     page.click("#tabMix")
-    first = page.locator(".ch-strip").first
-    assert first.locator("button").all_inner_texts()[-1] == "Mute" and not first.locator(".h-bar, .params").count()
-    assert first.locator("button:visible").count() == 1
-    for name, width, height in SIZES_OPEN:
-        check(page, f"mix-simple-{name}", width, height)
-        assert page.evaluate("""Array.from(document.querySelectorAll('.ch-strip')).slice(0, 3).every(c =>
+    # Fader, Solo and Mute of three channels fit on the smallest phone.
+    for name, width, height in SIZES_DIRECT:
+        page.set_viewport_size({"width": width, "height": height})
+        drawn(page)
+        assert page.evaluate("""Array.from(document.querySelectorAll('.ch-strip')).slice(0, 2).every(c =>
             c.getBoundingClientRect().right <= innerWidth && c.querySelector('.v-fader').clientHeight >= 90)"""), name
     page.set_viewport_size({"width": 390, "height": 844})
-    # A solo silences the others, so it shows in the simple view too, also when it comes from Live.
-    server.rig.perform({"type": "setParam", "track": 0, "param": "solo", "value": True})
-    first.locator("button:has-text('Solo')").wait_for()
-    first.locator("button:has-text('Solo')").click()
-    first.locator("button:has-text('Solo')").wait_for(state="hidden")
     page.click("#tabPerform")
 
 
-SIZES_OPEN = (("small", 320, 568), ("land", 844, 390), ("tablet", 768, 1024), ("desk", 1280, 800))
+SIZES_DIRECT = (("small", 320, 568), ("phone", 390, 844), ("land", 844, 390), ("tablet", 768, 1024), ("desk", 1280, 800))
 
 
 def stage(page, base):
@@ -126,10 +124,9 @@ def stage(page, base):
         assert not hidden, f"{name}: {hidden} pad names are cut off"
     page.set_viewport_size({"width": 390, "height": 844})
 
-    simple(page)
+    direct(page)
 
     # A queued patch waits for Space.
-    page.click("#stageMore")
     page.click("#queueBtn")
     page.locator(".pad").nth(1).click()
     assert page.locator(".pad").nth(0).get_attribute("aria-pressed") == "true"
@@ -141,7 +138,8 @@ def stage(page, base):
     page.click("#layerBtn")
     page.locator(".pad").nth(3).click()
     page.wait_for_selector('.pad[data-index="3"][aria-pressed=true]')
-    closed(page, "#stageMore", "#layerBtn")
+    assert page.get_attribute("#layerBtn", "aria-pressed") == "true", "A layer that is on doesn't show."
+    page.click("#layerBtn")
     page.click(".scene-btn.add")
     page.fill("#scName", "Test layer")
     page.click("#scSave")
@@ -175,9 +173,10 @@ def stage(page, base):
     page.wait_for_function("app.state.song_time === 0")
     check(page, "song-list")
     page.click("#tabMix")
-    opened(page, ".more-controls", ".params")
-    assert page.locator(".ch-strip").first.locator(".h-bar-top span:first-child").all_inner_texts() == ["Reverb", "Delay"]
+    page.locator(".ch-open").first.click()
+    assert page.locator(".ch-strip").first.locator(".h-bar-top span:first-child").all_inner_texts()[:2] == ["Reverb", "Delay"]
     check(page, "mixer-sends")
+    page.locator(".ch-open").first.click()
     # The band view below shows the notes of the section at the playhead, so go back to it.
     page.evaluate("perform({type: 'jumpLocator', index: 2})")
     page.wait_for_function("app.state.song_time === 48")
@@ -539,35 +538,39 @@ def sliders(page):
 
 
 def steps(page):
-    """Quick taps add up, a change of sound keeps them, and a reset needs two taps."""
-    opened(page, "#stageMore", "#keyUp")
+    """The key stands in the top row of every tab, each octave above its sounds. Quick taps add up, a change of sound keeps them,
+    and a reset needs two taps."""
     page.evaluate("$('keyUp').click(); $('keyUp').click()")
     page.wait_for_function("app.state.transpose === 2")
-    up = page.get_by_role("group", name="Octave for").nth(1).get_by_label("Octave up")
-    up.click()
+    octave = page.get_by_role("group", name="Octave for").nth(1)
+    octave.get_by_label("Octave up").click()
     page.wait_for_function("app.state.buses[1].octave === 1 && app.state.buses[0].octave === 0")
     page.locator(".pad").nth(5).click()
     page.wait_for_selector('.pad[data-index="5"][aria-pressed=true]')
     assert page.evaluate("[app.state.transpose, app.state.buses[1].octave]") == [2, 1]
     check(page, "shifted")
-    assert page.locator(".bus-octave").all_inner_texts() == ["Octave +1"], "A moved octave doesn't show on Stage."
-    closed(page, "#stageMore", "#keyUp")
+    values = page.locator(".bus-bar .value").all_inner_texts()
+    assert [v.split()[0] for v in values] == ["0", "+1"], f"A moved octave doesn't show on Stage: {values}"
+    for tab in ("#tabMix", "#tabSong", "#tabPerform"):  # Nobody leaves a page to see or change the key.
+        page.click(tab)
+        assert page.inner_text("#keyValue").split() == ["+2", "Key"], f"{tab}: a moved key doesn't show."
     page.click("#tabMix")
-    assert page.inner_text("#keyChip") == "Key +2", "A moved key doesn't show on the other tabs."
-    page.click("#keyChip")  # Leads to where it is set.
+    page.click("#keyDown")
+    page.wait_for_function("app.state.transpose === 1")
     page.click("#keyValue")
     page.wait_for_timeout(200)
-    assert page.evaluate("app.state.transpose") == 2, "One tap reset the key."
+    assert page.evaluate("app.state.transpose") == 1, "One tap reset the key."
     assert "Reset?" in page.locator("#keyValue").inner_text()
     page.click("#keyValue")
-    page.wait_for_function("app.state.transpose === 0 && $('keyChip').hidden")
-    closed(page, "#stageMore", "#keyUp")
+    page.wait_for_function("app.state.transpose === 0")
+    assert page.evaluate("app.tab") == "mix", "The key led away from the Mixer."
+    page.click("#tabPerform")
 
 
 def mixer(page):
-    """Parameters open from their own button only, and close again."""
+    """The sends and knobs of a channel open in that channel, and close at the same button."""
     page.click("#tabMix")
-    opened(page, ".more-controls", ".params")
+    assert not page.locator(".ch-list").count(), "A channel opened by itself."
     check(page, "mix")
     # The demo has only instrument pads. Include tracks with fewer controls and compare their scales.
     assert page.evaluate("""() => {
@@ -582,6 +585,7 @@ def mixer(page):
             });
             const lock = document.querySelector('.main-lock'), main = document.querySelector('[data-role=main] .v-fader');
             if (!main.inert || document.querySelector('[data-role=backing] .ch-actions')) return false;
+            if (document.querySelector('[data-role=backing] .ch-open')) return false;  // A button for nothing.
             lock.click();
             if (main.inert) return false;
             lock.click();
@@ -591,33 +595,44 @@ def mixer(page):
             render();
         }
     }"""), "Mixed faders have different scales or Main is unprotected."
-    assert not page.locator(".macros-pane").count(), "Parameters opened by themselves."
-    for width, height in ((844, 390), (844, 300), (640, 320), (568, 320)):
-        check(page, f"mix-{width}-{height}", width, height)
-        cut = page.evaluate("""() => { const c = document.querySelector('.channels'), b = c.getBoundingClientRect();
-            return c.scrollHeight > c.clientHeight + 1 ||
-                Array.from(c.querySelectorAll('.params')).some(p => p.getBoundingClientRect().bottom > b.bottom + 1); }""")
-        assert not cut, f"A Mixer strip is taller than a {width}x{height} screen."
-        assert page.locator(".v-fader").first.bounding_box()["height"] >= 90, "The fader is too short to use."
-    for width, height in ((320, 454),):
-        check(page, f"mix-{width}-{height}", width, height)
-        hidden = page.evaluate("""Array.from(document.querySelectorAll('.ch-strip .ch-name, .ch-strip .ch-bus'))
-            .filter(e => !e.clientHeight || e.clientHeight < e.scrollHeight - 1).length""")
-        assert not hidden, f"{hidden} Mixer names are cut off at {width}x{height}."
-        assert page.evaluate("""() => { const c = document.querySelector('.channels'); c.scrollTop = c.scrollHeight;
-            const end = c.getBoundingClientRect().bottom, ok = end <= innerHeight + 1 &&
-                Array.from(c.querySelectorAll('.params')).every(p => p.getBoundingClientRect().bottom <= end + 1);
-            c.scrollTop = 0; return ok; }"""), f"Parameters is out of reach at {width}x{height}."
-    page.locator(".params").first.click()
-    page.wait_for_selector(".macro-cell")
-    check(page, "params-land", 844, 390)
-    check(page, "params")
-    page.click("#closePanel")
-    assert not page.locator(".macros-pane").count()
-    page.locator(".params").first.click()
+    strip = page.locator(".ch-strip").nth(1)
+    assert strip.locator("button").all_inner_texts() == ["Solo", "Mute", "Sends and FX"]
+    for state in ("", "-open"):
+        if state:
+            fader = strip.locator(".v-fader").bounding_box()
+            strip.locator(".ch-open").click()
+            page.wait_for_function("document.querySelectorAll('.ch-list .h-bar').length > 2")  # Its knobs come from Live.
+            assert page.locator(".ch-list").count() == 1, "More than one channel opened."
+            now = strip.locator(".v-fader").bounding_box()
+            assert (now["y"], now["height"]) == (fader["y"], fader["height"]), "The fader moved up or down."
+            assert page.evaluate("document.activeElement.textContent") == "Close" and strip.locator(".ch-open").inner_text() == "Close"
+        for width, height in ((844, 390), (844, 300), (640, 320), (568, 320)):
+            check(page, f"mix-{width}-{height}{state}", width, height)
+            cut = page.evaluate("""() => { const c = document.querySelector('.channels'), b = c.getBoundingClientRect();
+                return c.scrollHeight > c.clientHeight + 1 ||
+                    Array.from(c.querySelectorAll('.ch-open')).some(p => p.getBoundingClientRect().bottom > b.bottom + 1); }""")
+            assert not cut, f"A Mixer strip is taller than a {width}x{height} screen."
+            assert page.locator(".v-fader").first.bounding_box()["height"] >= 90, "The fader is too short to use."
+        for width, height in ((320, 454),):
+            check(page, f"mix-{width}-{height}{state}", width, height)
+            hidden = page.evaluate("""Array.from(document.querySelectorAll('.ch-strip .ch-name, .ch-strip .ch-bus'))
+                .filter(e => !e.clientHeight || e.clientHeight < e.scrollHeight - 1).length""")
+            assert not hidden, f"{hidden} Mixer names are cut off at {width}x{height}."
+            assert page.evaluate("""() => { const c = document.querySelector('.channels'); c.scrollTop = c.scrollHeight;
+                const end = c.getBoundingClientRect().bottom, ok = end <= innerHeight + 1 &&
+                    Array.from(c.querySelectorAll('.ch-open')).every(p => p.getBoundingClientRect().bottom <= end + 1);
+                c.scrollTop = 0; return ok; }"""), f"A channel's button is out of reach at {width}x{height}."
+    # Every send and knob of the open channel can be reached, and it stays open on the way to another tab and back.
+    last = strip.locator(".ch-list .h-bar").last
+    for width, height in ((568, 320), (390, 844)):
+        page.set_viewport_size({"width": width, "height": height})
+        last.scroll_into_view_if_needed()
+        assert page.evaluate(AWAY, [".ch-list .h-bar:last-child"]) == [], f"{width}x{height}: the last knob is out of reach."
     page.click("#tabPerform")
     page.click("#tabMix")
-    assert not page.locator(".macros-pane").count(), "Parameters came back by themselves."
+    assert strip.locator(".ch-list").count() == 1, "The open channel closed by itself."
+    strip.locator(".ch-open").click()
+    assert not page.locator(".ch-list").count() and strip.locator(".ch-open").inner_text() == "Sends and FX"
 
 
 # Targets a finger can miss, and words that are cut off.
@@ -687,12 +702,15 @@ def timeline(page):
     assert not page.locator("#tPart, .pick-part").count(), "A second way to choose bars came back."
     bars = page.locator(".map .bar").count()
     first, last = page.locator(".edge.from"), page.locator(".edge.to")
-    low = int(first.get_attribute("aria-valuenow"))
     assert [e.get_attribute("role") for e in (first, last)] == ["slider", "slider"]
     for edge in (first, last):
         box = edge.bounding_box()
         assert box["width"] >= 44 and box["height"] >= 44, box
     # Keyboard: arrows move one bar, Page keys four, Home and End go as far as they may.
+    first.press("Home")
+    last.press("End")
+    assert not chosen(page), "Home and End don't bring the whole song back."
+    low = int(first.get_attribute("aria-valuenow"))
     first.press("ArrowRight")
     assert chosen(page) == list(range(1, bars))
     assert first.get_attribute("aria-valuetext") == f"bar {low + 1}, {bars - 1} bars chosen"
@@ -720,7 +738,7 @@ def timeline(page):
     page.click('[data-act=nudge][data-step="-1"]')
     assert chosen(page) == [2, 3]
     page.click('[data-act="whole"]')
-    assert not chosen(page) and not page.locator("[data-act=nudge]").count()
+    assert not chosen(page) and not page.locator("[data-act=nudge]").count() and not page.locator("#railWave").is_visible()
 
 
 def cancelled(page):
@@ -753,27 +771,50 @@ def cancelled(page):
     page.remove_listener("request", note)
 
 
+def parts_stay(page):
+    """A part stays under the finger that taps it, also one that the edge of the screen cuts off: a double tap chooses that part."""
+    for width, height in ((320, 568), (390, 844)):
+        page.set_viewport_size({"width": width, "height": height})
+        drawn(page)
+        name, x, y = page.evaluate("""() => {
+            const strip = $('sectionStrip'), end = strip.getBoundingClientRect().right;
+            strip.scrollLeft = 0;
+            const cut = Array.from(strip.querySelectorAll('[data-act=section]')).find(b => b.getBoundingClientRect().right > end);
+            const box = cut.getBoundingClientRect();
+            strip.scrollLeft = box.left + box.width / 2 - end;  // The edge goes through its middle.
+            return [cut.textContent, end - 8, box.top + box.height / 2]; }""")
+        page.mouse.dblclick(x, y)
+        now = page.locator("[data-act=section][aria-pressed=true]").all_text_contents()
+        assert now == [name], f"{width}x{height}: a double tap on {name} chose {now}."
+        page.click("[data-act=whole]")
+    page.set_viewport_size({"width": 390, "height": 844})
+
+
 def exact(page):
     """The player picks a part, rehearses it in a loop and records it from there."""
     assert not page.locator("#railWave").is_visible(), "The timeline opens by itself."
-    opened(page, "#tPractice", "#railWave")
-    page.locator('#sectionStrip [data-act="section"]').nth(1).click()
+    parts_stay(page)
+    second = page.locator('#sectionStrip [data-act="section"]').nth(1)
+    before, loop = second.bounding_box(), page.locator("#repeat").bounding_box()
+    second.click()
     part = page.evaluate("Song.part()")
     assert part and part["end"] > part["start"]
     assert page.inner_text("#playText") == "Play once"
-    page.click('[data-act="whole"]')
+    # What was tapped stays under the finger, and its bars open right below it.
+    assert (second.bounding_box(), page.locator("#repeat").bounding_box()) == (before, loop), "The parts moved away from the finger."
+    assert page.locator(".range-actions").bounding_box()["y"] < before["y"] + before["height"] + 4 and page.locator("#railWave").is_visible()
     timeline(page)
-    page.mouse.move(**rail(page, 10))  # Away from the handles.
+    second.click()
+    page.wait_for_timeout(420)  # The bar buttons take no double tap from the part.
+    page.mouse.move(**rail(page, 18))  # Outside the handle at the end of the part, which is three bars wide on each side.
     page.mouse.down()
-    page.mouse.move(**rail(page, 12), steps=3)
+    page.mouse.move(**rail(page, 20), steps=3)
     page.mouse.up()
     page.click('[data-act=nudge][data-step="-1"]')
-    assert chosen(page) == [10, 11], chosen(page)
+    assert chosen(page) == [18, 19], chosen(page)
     part = page.evaluate("Song.part()")
     numbers = page.locator(".bar.chosen small").all_inner_texts()
     assert page.inner_text("#recordWhat") == f"bars {numbers[0]} to {numbers[-1]}", page.inner_text("#recordWhat")
-    closed(page, "#tPractice", "#railWave")
-    assert f"{numbers[0]}–{numbers[-1]}" in page.inner_text("#tPractice"), "The chosen part doesn't show."
     page.click("#tLevels")
     look(page, "levels")
     for width, height in ((320, 568), (390, 844)):
@@ -781,13 +822,20 @@ def exact(page):
         drawn(page)
         assert page.evaluate("""() => { const r = document.querySelector('#quickLevels .gain').getBoundingClientRect(), at =
             document.elementFromPoint(r.left + 40, r.top + r.height / 2); return !!at && !!at.closest('.gain'); }"""), "Levels is covered."
-    page.click("#tPractice")
-    assert not page.locator("#quickLevels").is_visible(), "Two tools at once crowd the chart."
-    for width, height in ((320, 568), (390, 844)):
+        assert not page.locator("#railWave").is_visible(), "Two tools at once crowd the chart."
+    page.click("#tLevels")
+    assert not page.locator("#quickLevels").is_visible() and page.locator("#railWave").is_visible(), "The chosen part is gone."
+    for width, height in ((320, 568), (390, 844), (844, 340), (568, 320)):
         page.set_viewport_size({"width": width, "height": height})
         drawn(page)
+        assert not page.evaluate(OVERFLOW)
         assert page.evaluate("""() => { const r = $('railWave').getBoundingClientRect(), at =
             document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!at && !!at.closest('#railWave'); }"""), "The timeline is covered."
+        away = page.evaluate(AWAY, ["#repeat", "[data-act=whole]", "[data-act=nudge]", "#play", "#record"])
+        assert not away, f"{width}x{height}: {away} are out of reach while a part is chosen."
+        assert page.evaluate("""() => { const c = $('nowChord').getBoundingClientRect(), at = document.elementFromPoint(c.left + 4, c.bottom - 8);
+            return Boolean(at && at.closest('.hero')); }"""), f"{width}x{height}: the chord is cut."
+    page.set_viewport_size({"width": 390, "height": 844})
     page.click("#options")
     assert f"bars {numbers[0]} to {numbers[-1]}" in page.inner_text("#takeHelp"), page.inner_text("#takeHelp")
     page.select_option("#bars", "0")
@@ -892,18 +940,14 @@ def songs(browser, base):
     band.wait_for_selector("#bandChart .map .bar")
     assert band.locator(".map").get_attribute("class") == "map", "The band's chart measured itself while it was hidden."
 
-    # My view is in the song settings.
-    page.click("#tSound")
-    page.click("#panel [data-act=reading]")
+    page.click("#tShift")
     page.wait_for_selector("#panel [data-act=instrument]")
     look(page, "my-view")
     page.click("#tShift")
 
     # The keyboards' transpose moves what the player reads, never what the band reads.
     concert = page.locator("#bar1 .in").inner_text()
-    assert not page.locator("#tShift").count()
-    page.click("#tSound")
-    page.click("#panel [data-act=reading]")
+    page.click("#tShift")
     page.click('[data-act="match"]')
     page.click("#tShift")
     for _ in range(2):
@@ -1040,7 +1084,7 @@ def double_taps(page, base):
             page.mouse.click(x, box["y"] + box["height"] / 2)
             page.wait_for_timeout(500)
             assert not rig.is_playing, f"{tab} {x}: the second tap started the music again."
-            assert not page.locator("#backdrop.open, .stage-panel").count(), f"{tab} {x}: the second tap opened something."
+            assert not page.locator("#backdrop.open, .ch-list").count(), f"{tab} {x}: the second tap opened something."
             assert page.evaluate(on) == sounds, f"{tab} {x}: the second tap changed the sounds."
     page.click("#tabPerform")
 
@@ -1057,7 +1101,7 @@ def in_sight(page, base):
     rig.perform({"type": "setParam", "track": last, "param": "solo", "value": True})
     page.wait_for_selector("#soloChip:not([hidden])")
     check(page, "solo-small", 320, 568)
-    page.click("#soloChip")
+    page.click("#tabMix")
     assert page.evaluate("""() => { const r = document.querySelector('.solo.arm-on').getBoundingClientRect();
         return r.left >= 0 && r.right <= innerWidth && r.width >= 44; }"""), "The solo is out of sight."
     page.click(".solo.arm-on")
@@ -1083,33 +1127,23 @@ def in_sight(page, base):
         assert page.evaluate("""() => { const end = document.querySelector('.buses').getBoundingClientRect().bottom;
             return Array.from(document.querySelectorAll('.pad-name')).every(n => n.getBoundingClientRect().bottom <= end + 1); }"""), \
             f"{width}x{height}: a sound has no name in sight."
-    # The settings stay where they were scrolled to, so the second tap of "Reset?" lands.
+    # With large text the octave and its word stay whole, and the second tap of "Reset?" lands where the first one did.
     page.set_viewport_size({"width": 320, "height": 568})
-    page.focus("#stageMore")
-    page.keyboard.press("Enter")
-    assert page.evaluate("document.activeElement.id") == "stageMore", "The focus jumped onto another control."
     page.evaluate(ENLARGE)
-    assert page.evaluate("""Array.from(document.querySelectorAll('.stage-panel .pref-row'))
-        .every(r => r.scrollHeight <= r.clientHeight + 4)"""), "Large text prints one setting over the next."
+    assert page.evaluate("""Array.from(document.querySelectorAll('.bus-bar, .rail .stepper .value'))
+        .every(r => r.scrollHeight <= r.clientHeight + 4)"""), "Large text cuts the octave or the key."
+    page.click("#tabPerform")
+    octave = page.get_by_role("group", name="Octave for").first
+    was = page.evaluate("app.state.buses[0].octave || 0")
+    octave.get_by_label("Octave up").focus()
     page.keyboard.press("Enter")
-    page.keyboard.press("Enter")
-    page.wait_for_selector(".stage-panel")
-    for bus in page.evaluate("app.state.buses.map(b => [b.id, b.octave || 0])"):
-        for _ in range(abs(bus[1] - 1)):  # Whatever an earlier check left.
-            rig.perform({"type": "octave", "bus": bus[0], "step": 1 if bus[1] < 1 else -1})
-    page.wait_for_function("app.state.buses.every(b => b.octave === 1)")
-    page.evaluate("document.querySelector('.stage-panel').scrollTop = 999")
-    top = page.evaluate("document.querySelector('.stage-panel').scrollTop")
-    assert top > 0
-    x, y = page.evaluate("""() => { const r = Array.from(document.querySelectorAll('.stage-panel .value')).pop().getBoundingClientRect();
-        return [r.left + r.width / 2, r.top + r.height / 2]; }""")  # In one go: news from the PC draws the panel again.
+    page.wait_for_function("was => app.state.buses[0].octave === was + 1", arg=was)
+    assert page.evaluate("document.activeElement.getAttribute('aria-label')").startswith("Octave up"), "The focus jumped onto another control."
+    box = octave.locator(".value").bounding_box()
     for _ in range(2):
-        page.mouse.click(x, y)
+        page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
         page.wait_for_timeout(150)
-    page.wait_for_function("app.state.buses.slice(-1)[0].octave === 0")
-    assert page.evaluate("document.querySelector('.stage-panel').scrollTop") == top, "The settings jumped to the top."
-    rig.perform({"type": "octave", "bus": page.evaluate("app.state.buses[0].id"), "step": -1})
-    page.click("#stageMore")
+    page.wait_for_function("app.state.buses[0].octave === 0")
     page.set_viewport_size({"width": 390, "height": 844})
     # A message never covers Stop, and a long one stays long enough to be read.
     rig.perform({"type": "play"})
@@ -1142,7 +1176,6 @@ def same_song(browser, base):
     page.wait_for_function("$('songState').textContent === 'Playing' && !justTurned()")
     tap(page, "#play")
     page.wait_for_function("$('songState').textContent === 'Ready in Live'")
-    opened(page, "#tPractice", "#railWave")
     chorus = page.locator('#sectionStrip [data-act="section"]', has_text="Chorus").first
     chorus.click()
     assert page.evaluate("document.activeElement.textContent").startswith("Chorus"), "The focus left the part."
@@ -1171,8 +1204,7 @@ def same_song(browser, base):
     page.wait_for_function("!justTurned()")
     tap(page, "#play")
     page.wait_for_function("$('songState').textContent === 'Ready in Live'")
-    page.click("#tSound")
-    page.click("#panel [data-act=reading]")
+    page.click("#tShift")
     page.click('#panel [data-act=capo][data-step="1"]')
     page.click("#tShift")
     reading = page.inner_text("#bar1 .in")
@@ -1189,25 +1221,25 @@ def same_song(browser, base):
     assert page.inner_text("#bar1 .in") == reading, "The capo is gone."
     now = page.evaluate("Song.part()")
     assert (now["start"], now["end"]) == (part["start"], part["end"]) and now["song"] != part["song"], "The chosen part is gone."
-    # Levels keeps the chord and its button for the rest in sight.
+    # Levels keeps the chord in sight, and every channel its own three buttons.
     page.click("#tLevels")
     for width, height in ((320, 568), (390, 844), (844, 390), (667, 375)):
         page.set_viewport_size({"width": width, "height": height})
         drawn(page)
-        assert page.evaluate("""() => { const more = document.querySelector('#quickLevels .more-controls').getBoundingClientRect(),
-            seen = (r, inside) => { const at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-                return !!at && !!at.closest(inside); };
-            return seen(more, '.more-controls') && seen($('nowChord').getBoundingClientRect(), '#nowChord'); }"""), \
-            f"{width}x{height}: Levels covers the chord, or its button is out of sight."
+        away = page.evaluate(AWAY, [f"#quickLevels .lv:first-child {b}" for b in (".gain", ".solo", ".mute", ".ch-open")] + ["#nowChord"])
+        assert not away, f"{width}x{height}: Levels hides {away}."
     page.click("#tLevels")
-    # The parts by name also on a small and on a sideways phone.
+    # The parts by name also on a small and on a sideways phone, and All brings them back on a very low one.
     for width, height in ((320, 568), (667, 375), (844, 390)):
         page.set_viewport_size({"width": width, "height": height})
         drawn(page)
-        opened(page, "#tPractice", "#railWave")
         assert chorus.is_visible(), f"{width}x{height}: no parts by name."
         assert not page.evaluate(OVERFLOW)
-        closed(page, "#tPractice", "#railWave")
+    page.set_viewport_size({"width": 568, "height": 320})
+    page.click("[data-act=whole]")
+    assert chorus.is_visible() and not page.evaluate(AWAY, ["#repeat", "[data-act=section]", "#nowChord"]), "A low phone hides the parts."
+    chorus.click()
+    assert page.locator("#railWave").is_visible() and page.evaluate("Song.part().start") == part["start"]
     page.set_viewport_size({"width": 390, "height": 844})
     # Takes belong to the song in Live. Another chart says whose they are.
     server.rig.perform({"type": "recordTake", "bars": 0})
@@ -1280,7 +1312,8 @@ def slips(browser, base):
     page.evaluate("() => { const c = document.querySelector('.channels'); c.scrollLeft = c.children[2].offsetLeft - c.children[0].offsetLeft; }")
     before = page.evaluate(first, ".channels")
     for _ in range(2):
-        page.click(".more-controls")
+        page.locator(".ch-open").nth(before).click()
+        page.wait_for_timeout(400)  # It scrolls only as far as the opened channel needs.
         assert before and page.evaluate(first, ".channels") == before, "The Mixer jumped to another channel."
     # An empty list can get another name or go again, and the PC's own page stays in the menu.
     song_tab(page)
@@ -1328,15 +1361,10 @@ def kept(browser, base):
     band.goto(base + "/band")
     band.wait_for_selector(".map .bar")
     for phone in (page, band):
-        if phone is page:
-            phone.click("#tSound")
-            phone.click("#panel [data-act=reading]")
-        else:
-            phone.click("#tShift")
+        phone.click("#tShift")
         while phone.inner_text("#panel [data-act=capo] + output") != "2":
             phone.click('#panel [data-act=capo][data-step="1"]')
         phone.click("#tShift")
-    opened(page, "#tPractice", "#railWave")
     page.locator('#sectionStrip [data-act="section"]', has_text="Chorus").first.click()
     part, reading, theirs = page.evaluate("Song.part()"), page.inner_text("#bar1 .in"), band.inner_text("#bar1 .in")
     old = songs.active["rendition"]
@@ -1374,7 +1402,6 @@ def kept(browser, base):
     page.click("#songBack")
     page.locator(".row", has_text="Paper Lanterns").locator(".pick").click()
     page.wait_for_function("Song.other()")
-    opened(page, "#tPractice", "#railWave")
     if not page.evaluate("Song.part()"):  # Parts wait until the music stops.
         rig.perform({"type": "stop"})
         page.wait_for_function("!Clock.playing() && !justTurned()")
@@ -1432,7 +1459,6 @@ def stays_true(browser, base):
     band = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
     band.goto(base + "/band")
     band.wait_for_selector(".map .bar")
-    opened(page, "#tPractice", "#railWave")
     strip = page.locator('#sectionStrip [data-act="section"]')
     strip.nth(1).click()  # It starts with another chord than the part behind it.
     whole = page.inner_text("#rangeText")
@@ -1517,26 +1543,24 @@ def stays_true(browser, base):
     page.click("#tSound")
     assert abs(page.evaluate("$('map').scrollTop") - place) < 2, "The chart jumped."
 
-    # Parameters are the same in Levels and in the Mixer.
+    # An open channel is open in both mixers, with the same sends and knobs.
     opened(page, "#tLevels", "#quickLevels")
-    if page.inner_text("#quickLevels .more-controls") == "More controls":
-        page.click("#quickLevels .more-controls")
-    knobs = "Array.from(document.querySelectorAll('.macro-cell')).map(c => c.getAttribute('aria-label') + c.querySelector('.num').textContent)"
+    knobs = "Array.from(document.querySelectorAll('.ch-list [role=slider]')).map(c => c.getAttribute('aria-label') + c.querySelector('.num').textContent)"
+    button = page.locator("#quickLevels .ch-open").nth(1)
     for width, height in ((320, 568), (844, 390), (390, 844)):
         page.set_viewport_size({"width": width, "height": height})
-        page.locator("#quickLevels .params").nth(1).click()
-        page.wait_for_selector("#quickLevels .macro-cell")
-        assert page.evaluate("document.activeElement.id") == "closePanel"
-        look(page, f"levels-parameters-{width}")
+        button.click()
+        page.wait_for_function("document.querySelectorAll('#quickLevels .ch-list [role=slider]').length > 2")
+        assert page.evaluate("document.activeElement.textContent") == "Close"
+        look(page, f"levels-open-{width}")
         levels = page.evaluate(knobs)
-        page.click("#closePanel")
-        assert page.evaluate("document.activeElement.className").startswith("ch-btn params")
+        button.click()
+        assert page.evaluate("document.activeElement.className").startswith("ch-btn ch-open") and not page.locator(".ch-list").count()
+    button.click()
     page.click("#tabMix")
-    page.locator(".ch-strip .params").nth(1).click()
-    page.wait_for_selector(".macro-cell")
+    page.wait_for_selector(".ch-strip .ch-list")
     assert levels and page.evaluate(knobs) == levels, "The two mixers show other knobs."
-    page.click("#closePanel")
-    page.click(".more-controls")
+    page.locator(".ch-strip .ch-open").nth(1).click()
     # Sideways the Mixer still says which sounds are on.
     for width, height in ((844, 390), (667, 375), (568, 320)):
         page.set_viewport_size({"width": width, "height": height})
@@ -1566,7 +1590,7 @@ def two_fingers(browser, base):
 
     page.evaluate("window.clicks = 0; document.addEventListener('click', () => clicks++, true)")
     x, y = middle(".ch-strip:nth-child(3) .v-fader")
-    for target, done in ((".ch-strip:nth-child(2) button:visible", "app.state.tracks[1].mute"),
+    for target, done in ((".ch-strip:nth-child(2) .mute", "app.state.tracks[1].mute"),
                          ("#panicBtn", "app.state.tracks.every(t => !t.arm)")):
         tap = middle(target)
         touch("touchStart", hold=(x, y))
@@ -1582,7 +1606,7 @@ def two_fingers(browser, base):
         page.wait_for_function("app.dragging === 0")
         page.wait_for_timeout(100)
     page.evaluate("window.clicks = 0")
-    page.touchscreen.tap(*middle(".ch-strip:nth-child(2) button:visible"))
+    page.touchscreen.tap(*middle(".ch-strip:nth-child(2) .mute"))
     page.wait_for_function("!app.state.tracks[1].mute")
     assert page.evaluate("clicks") == 1, "One tap counted twice."
     sounds_on(page)
@@ -1634,7 +1658,6 @@ def first_taps(browser, base):
     page.click("#tSound")
 
     # A part has its own start. Its loop never shows the bar behind it, and Back to start asks first.
-    opened(page, "#tPractice", "#railWave")
     page.locator('#sectionStrip [data-act="section"]').first.click()
     while page.evaluate("Song.part().end - Song.part().start") > 8:
         page.click('[data-act="nudge"][data-step="-1"]')
@@ -1709,20 +1732,19 @@ def first_taps(browser, base):
     page.wait_for_function("$('songInput').value === 'My new title'")
     page.fill("#songInput", "")
 
-    # Closing the parameters goes back to the same channel, in sight.
+    # Every channel opens and closes in sight, and the focus stays on its button.
     page.click("#tabMix")
-    page.evaluate("app.full = true; render()")
     for width, height in ((390, 844), (667, 375)):
         page.set_viewport_size({"width": width, "height": height})
-        for number in range(page.locator(".ch-btn.params").count()):
-            button = page.locator(".ch-btn.params").nth(number)
+        for number in range(page.locator(".ch-open").count()):
+            button = page.locator(".ch-open").nth(number)
             button.scroll_into_view_if_needed()
-            button.click()
-            page.click("#closePanel")
-            seen = page.evaluate("""() => { var b = document.activeElement, r = b.getBoundingClientRect(), box = document.querySelector('.channels').getBoundingClientRect();
-                return b.matches('.params') && r.left >= box.left - 1 && r.right <= box.right + 1; }""")
-            assert seen, f"The channel whose parameters closed is out of sight at {width}x{height}."
-    page.evaluate("app.full = false; render()")
+            for wide in (True, False):
+                button.click()
+                page.wait_for_timeout(350)
+                seen = page.evaluate("""() => { var b = document.activeElement, r = b.closest('.ch-strip').getBoundingClientRect(), box = document.querySelector('.channels').getBoundingClientRect();
+                    return b.matches('.ch-open') && r.left >= box.left - 1 && r.right <= box.right + 1; }""")
+                assert seen, f"Channel {number} is out of sight {'open' if wide else 'closed'} at {width}x{height}."
     page.set_viewport_size({"width": 390, "height": 844})
     page.close()
 
@@ -1733,7 +1755,8 @@ def heard(browser, base):
     page.set_default_timeout(5000)
     page.goto(base + "/")
     page.click("#tabMix")
-    page.evaluate("app.full = true; render()")
+    for number in range(page.locator(".ch-open").count()):
+        page.locator(".ch-open").nth(number).click()
     unnamed = """box => { var seen = {}; return Array.from(document.querySelectorAll(box + ' button, ' + box + ' [role=slider]'))
         .filter(b => b.offsetParent).map(b => b.getAttribute('aria-label') || b.textContent).filter(n => seen[n] || !(seen[n] = 1)); }"""
     assert not page.evaluate(unnamed, ".channels"), page.evaluate(unnamed, ".channels")
@@ -1744,7 +1767,7 @@ def heard(browser, base):
     page.keyboard.press("PageDown")
     page.wait_for_function("was => Math.abs(document.activeElement.getAttribute('aria-valuenow') - was + .1) < .02", arg=before)
     page.keyboard.press("PageUp")
-    page.evaluate("app.full = false; render()")
+    page.evaluate("app.open = {}; render()")
     page.click("#cfgBtn")
     page.wait_for_selector("#tHap")
     for name in ("Vibrate on tap", "Keep screen awake"):
@@ -1799,10 +1822,10 @@ def by_keyboard(browser, base):
         page.keyboard.press(key)
         assert page.evaluate("document.activeElement.id") == bar, f"{key} went to the wrong bar."
     for target in ("#tSound", "#panel [data-act=editing]", "#bar2", "#panel [data-act=cancelEdit]", "#tEdit", "#tSound", "#panel [data-act=keyPanel]",
-                   "#panel [data-act=sound]", "#panel [data-act=reading]", "#tShift"):
+                   "#panel [data-act=sound]", "#tShift", "#tShift", "#tLevels", "#quickLevels .ch-open", "#quickLevels .ch-open", "#tLevels",
+                   '#sectionStrip [data-value="1"]', '[data-act=nudge][data-step="1"]', "[data-act=whole]"):
         press(target)
     page.click("#tabPerform")
-    opened(page, "#stageMore", ".stage-panel")
     was = page.get_attribute("#keyUp", "aria-label")
     press("#keyUp")
     page.wait_for_function("was => $('keyUp').getAttribute('aria-label') !== was && document.activeElement.id === 'keyUp'", arg=was)
@@ -2407,10 +2430,8 @@ def dead_link(browser, port, codes):
     assert stage_page.locator("#takeLine").inner_text() == "Recording goes on in Live by itself."
     assert stage_page.locator("#takeBar button:visible").all_inner_texts() == ["Stop"], "Offline, a take keeps Stop and nothing else."
     assert stage_page.locator("#bpmUnit").inner_text() == "Offline"
-    stage_page.click("#cfgBtn")
     stage_page.click("#fsBtn")
     stage_page.wait_for_function("document.fullscreenElement && $('fsBtn').getAttribute('aria-pressed') === 'true'")
-    stage_page.evaluate("closeDialog()")
     band_page.get_by_text("Offline").wait_for(timeout=8000)
     relay.open.set()
     stage_page.wait_for_selector(".pad", timeout=15000)

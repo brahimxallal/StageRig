@@ -14,15 +14,16 @@
 - One line says what stands in the way of the next take, and how far its video is.
 
 ### Changed
-- Every screen is calmer. Stage shows your sounds, the Mixer a fader and Mute per channel, and a song its chords, Play
-  and Record. The rest is one tap away under Sound settings, More controls, Practice a part, Song settings and Record
-  settings. What is on always shows.
-- The key moved from the top bar to Sound settings. The top bar shows it while it is moved. Full screen is in Settings.
-- You choose a part only on the timeline: tap, drag, a section name, or one bar more or less.
+- Calmer screens, with everything you use while playing still in its place on every size of screen: the key and full screen
+  in the top bar of every tab, each octave above its sounds, and Layer, Queue and your saved sounds below them.
+- Every channel of the Mixer and of Levels has its fader, Solo and Mute. **Sends and FX** opens the rest inside that channel,
+  and nothing else on the page moves away.
+- The parts of a song stand above its chords. Tap one, and its bars open right below it to change them: drag on the waveform,
+  or take one bar more or less. **All** plays the whole song again.
 - Main in the Mixer locks again after 10 seconds without a touch.
 - While a song plays, another song asks "Switch?", a bar "Jump?" and To start or Back to start "Restart?", so neither a
   stray tap nor a double tap can cut it off.
-- A solo shows in the top bar on every tab. The Mixer and Levels say which sounds are on, and a chart says when a part
+- A solo shows on the Mixer tab from everywhere, and a tap there takes you to it. The Mixer and Levels say which sounds are on, and a chart says when a part
   loops or an instrument of the recording is off.
 - Before a song plays, its chart shows the chord it starts with.
 - Deleting a saved song from the PC asks first.

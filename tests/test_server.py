@@ -384,7 +384,7 @@ class MixerPageTests(unittest.TestCase):
     def shown(self, strip):
         return self.page.evaluate("""s => Array.from(document.querySelectorAll(s), row => [
             Array.from(row.querySelectorAll('[role=slider]'), el => el.getAttribute('aria-valuetext')),
-            Array.from(row.querySelectorAll('[aria-pressed]:not(.params)'), el => el.hidden ? '' : el.textContent + el.getAttribute('aria-pressed'))
+            Array.from(row.querySelectorAll('[aria-pressed]'), el => el.textContent + el.getAttribute('aria-pressed'))
               .sort()])""", strip)
 
     def test_both_mixers_show_the_same(self):
@@ -394,29 +394,29 @@ class MixerPageTests(unittest.TestCase):
         self.page.wait_for_function("app.state.tracks[1].solo")
         self.page.click("#tabMix")
         self.page.wait_for_selector(".ch-strip")
-        # Few controls or all of them: one choice counts for both.
-        for every in (False, True):
-            if every:
-                self.page.click("#tabMix")
-                self.page.click(".more-controls")
-            self.same(every)
-        self.page.evaluate("localStorage.removeItem('stagerig_full')")
+        # Closed or open, and an open channel is open in both.
+        for more in (False, True):
+            self.page.click("#tabMix")
+            if more:
+                self.page.locator(".ch-open").nth(1).click()
+            self.same(more)
         # Another phone changes a switch while Levels is open.
         server.rig.perform({"type": "setParam", "track": 1, "param": "mute", "value": True})
         self.addCleanup(server.rig.perform, {"type": "setParam", "track": 1, "param": "mute", "value": False})
         self.page.wait_for_selector(".lv:nth-child(2) [aria-pressed=true]:has-text('Mute')", timeout=3000)
 
-    def same(self, every):
+    def same(self, more):
         full = self.shown(".ch-strip")
-        self.assertEqual(len(full[1][0]) > 1, every)
+        self.assertEqual([len(sliders) > 1 for sliders, _ in full[:3]], [False, more, False])  # Only the one that was opened.
         self.levels()
         small = self.shown(".lv")
         self.assertEqual(len(small), len(full))
         for one, other in zip(small, full):
-            self.assertEqual(sorted(one[0]), sorted(other[0]))
+            self.assertEqual(sorted(one[0], key=str), sorted(other[0], key=str))  # A knob has no text.
             self.assertEqual(one[1], other[1])  # Arm, Mute and Solo
         self.assertIn("-12.0 dB", small[1][0])
-        self.assertIn("Solotrue", small[1][1])  # A solo always shows.
+        self.assertIn("Solotrue", small[1][1])
+        self.assertIn("Solofalse", small[0][1])  # Every channel has its Solo.
 
     def hold(self, selector):
         """A finger goes down on a slider and moves a little past its current value."""
