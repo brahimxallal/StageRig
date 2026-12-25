@@ -237,12 +237,14 @@ class FilmTests(LiveCase):
         now = time.perf_counter()
         self.say(way="whip", film={"key": key, "origin": 1.7e12, "clock": [[time.time() * 1000 - 1.7e12, now, 2]]})
         self.tell(jump=True, ahead=60)
-        jumped = time.time()
+        other = until(lambda: sorted(self.camera.whip._files(key))[1:], "the file after the jump")[0]
         time.sleep(.6)
         self.camera.cut(key)
         made = self.over(key)
         self.assertEqual((made.state, len(self.left())), ("done", 1))
-        self.assertAlmostEqual(made.facts["began"], jumped, delta=.15)
+        begun = float(".".join(other.stem.split("-")[-2:]))  # Its name says when. A slow computer begins it later than it was told.
+        self.assertLessEqual(made.facts["unsure"], .3)
+        self.assertAlmostEqual(made.facts["began"], begun, delta=made.facts["unsure"])
 
     def test_a_cancelled_take_leaves_nothing(self):
         self.send()

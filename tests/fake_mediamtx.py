@@ -22,7 +22,7 @@ conf = json.loads(Path(sys.argv[-1]).read_text("utf-8"))
 if os.environ.get("NO_BUFFER") and conf["udpReadBufferSize"]:
     sys.exit("setting the read buffer failed")  # Windows may refuse it, and then the real one ends at once.
 cam = conf["paths"]["cam"]
-state = {"session": "", "size": [1920, 1080], "bytes": 0, "quiet": False, "blind": False, "ahead": 0.0, "late": 0.0, "jump": False}
+state = {"session": "", "size": [1920, 1080], "bytes": 0, "quiet": False, "blind": False, "ahead": 0.0, "late": 0.0, "jump": False, "over": 0.0}
 lock = threading.Lock()
 
 
@@ -37,8 +37,8 @@ class Film:
         self.ntp = now + state["ahead"] - state["late"]
         self.path.write_bytes(head(*state["size"], ntp=self.ntp))
 
-    def go_on(self):
-        until = int((time.time() - self.begun) * 30)
+    def go_on(self, now):
+        until = int((now - self.begun) * 30)
         if until > self.done:
             with open(self.path, "ab") as out:
                 out.write(part([n / 30 for n in range(self.done, until)]))
@@ -56,6 +56,8 @@ def work():
         time.sleep(.02)
         with lock:
             if film and (not cam["record"] or state["session"] != session or state["jump"]):
+                if not cam["record"] and not state["quiet"]:
+                    film.go_on(state["over"])  # What came before the order is in the file, also when a slow computer gets here late.
                 film.end()
                 film, state["jump"] = None, False
             if state["session"] and not state["quiet"]:
@@ -63,7 +65,7 @@ def work():
                 if cam["record"] and not state["blind"]:
                     if not film:
                         film, session = Film(), state["session"]
-                    film.go_on()
+                    film.go_on(time.time())
 
 
 class Door(http.server.BaseHTTPRequestHandler):
@@ -113,6 +115,7 @@ class Api(Door):
         elif self.path == "/v3/config/paths/patch/cam":
             with lock:
                 cam.update(json.loads(body))
+                state["over"] = time.time()
             self.answer(200)
         else:
             self.answer(404)
