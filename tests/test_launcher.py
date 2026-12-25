@@ -162,6 +162,7 @@ class PackagedFilesTests(unittest.TestCase):
         # The add-on's own Python runs these as loose files. It cannot see into the EXE.
         scripts = list((ROOT / "scripts").glob("*.py"))
         scripts.remove(ROOT / "scripts" / "mark_exe.py")  # used by the build only
+        scripts.remove(ROOT / "scripts" / "signs_font.py")  # draws the fonts, which are packed themselves
         needed = {p.relative_to(ROOT).as_posix() for p in local_modules(scripts, lazy=False)}
         self.assertEqual(sorted(needed - self.packed), [])
 
