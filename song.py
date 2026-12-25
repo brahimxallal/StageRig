@@ -237,7 +237,7 @@ class Songs:
         coming = hold and hold["beat"] is not None and {"rev": hold["new"], "beat": hold["beat"]} or None
         return {
             "rendition": song["id"], "rev": hold["rev"] if hold else version["revision"],
-            "title": version["title"], "artist": version["artist"], "key": hold["key"] if hold else version["key"],
+            **lib.short(version["title"]), "artist": version["artist"], "key": hold["key"] if hold else version["key"],
             "bpm": song["bpm"], "meter": list(song["meter"]), "by_hand": song is live["manual"],
             "follows": bool(song["follows"]), "why": song["why"], "coming": coming,
         }
@@ -247,11 +247,10 @@ class Songs:
         about = version and self.library.about(version) or {}
         saved = version and self.library.version(version)
         line = {"id": "", "item": "", "rendition": version or None, "rev": saved["revision"] if saved else None,
-                "title": "", "artist": "", "key": about.get("key", ""), "bpm": about.get("bpm"),
+                **lib.short(about.get("title", "")), "artist": about.get("artist", ""), "key": about.get("key", ""), "bpm": about.get("bpm"),
                 "meter": about.get("meter"), "seconds": about.get("seconds"), "phase": "prepared", "percent": None,
                 "text": "", "text_no": 0, "button": "", "code": "", "can_cancel": False, "show": False,
                 "source": "player", "offer": ""}
-        line.update((k, about[k]) for k in ("title", "artist") if k in about)
         line.update(more)
         return line
 
@@ -268,7 +267,7 @@ class Songs:
                           can_cancel=song["state"] != "loading", offer=ask.offer, text_no=self._said_no,
                           percent=ask.percent if waiting else None)
         if not version:
-            line.update(title=ask.title, artist=ask.artist, seconds=ask.seconds)
+            line.update(lib.short(ask.title), artist=ask.artist, seconds=ask.seconds)
         line["rev"] = line["rev"] or ask.rev or None
         if song["code"] == "file" and self._can():
             line["offer"] = "retry"
@@ -339,7 +338,7 @@ class Songs:
                 state = "waiting"
             elif why:
                 state = "failed"
-        return {"id": item.get("id") or version, "title": about.get("title") or item.get("title", ""),
+        return {"id": item.get("id") or version, **lib.short(about.get("title") or item.get("title", "")),
                 "artist": about.get("artist") or item.get("artist", ""), "key": about.get("key", ""),
                 "bpm": about.get("bpm"), "seconds": about.get("seconds"), "state": state, "rendition": version or None,
                 "live": version in live["inLive"], "joining": version in live["joining"],
@@ -374,7 +373,7 @@ class Songs:
         carried = self.carrier.work
         if not carried or carried["setlist"] != setlist:
             return None
-        return {k: v for k, v in carried.items() if k != "setlist"}
+        return dict({k: v for k, v in carried.items() if k != "setlist"}, title=lib.short(carried["title"])["title"])
 
     def find(self, text):
         self._open()

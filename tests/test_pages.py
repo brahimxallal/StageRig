@@ -59,7 +59,7 @@ class Songs:
     def chart(self, rendition, rev=""):
         if rendition not in ("r_aaaaaaaaaaaa", "r_bbbbbbbbbbbb"):
             return None
-        return {"rendition": rendition, "rev": "1111111111", "title": 'Road: "Home"/Été', "artist": "Marla Quist",
+        return {"rendition": rendition, "rev": "1111111111", "title": "Road", "full": 'Road: "Home"/Été', "artist": "Marla Quist",
                 "chords": [[4.0, 8.0, 10, 10, "maj", 0]] * 100}
 
     def file(self, rendition, kind):

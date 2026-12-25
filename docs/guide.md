@@ -41,6 +41,7 @@ Open **Songs**, type a title and tap **Get**. Typing mistakes are fine, and a li
 
 - **Your set keeps playing.** A new song joins on Third Hand's own track, muted, with one silent bar in front. When you tap **Play**, Live takes the song's tempo and bars and starts it. Once the new song is on, Third Hand removes its own track of the song before. It keeps the track if you changed something on it, if you recorded takes to it, if the song is on your open list, or if version 2.1.0 or older put it there.
 - **Newest on top.** Every song you type is in one list. Tap a title to read its chords, also while another song plays.
+- **Short titles.** What uploaders add to a title is left out, and a live or acoustic recording says so below its name. **Song settings** shows the whole title.
 - **Wrong recording?** Open the chart, then **Song settings** and **Wrong song?** to choose another one.
 - You can mute instruments, change the key, and type your own chord over a wrong one. To practice slower, stop and use **Practice tempo** in **Song settings**. A few quick taps add up, and a song that isn't open yet opens first. **Original** brings the tempo back.
 - **Choose a part.** Tap its name above the chords. Its bars open right below: drag across the waveform, or tap where the part starts and where it ends. **−1 bar** and **+1 bar** move the end you touched last. Tap **All** for the whole song again.

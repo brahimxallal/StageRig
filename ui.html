@@ -647,6 +647,8 @@
   .dock > .record:disabled { background:var(--surface); color:var(--ink-2) }
   /* Beside the chart: the next song, Play and Record. */
   .on-chart .dock .next:not([hidden]) { display:flex; flex:1 1 100% }
+  /* On a phone held sideways with large text they share one row, so the chord keeps its height. */
+  @media (max-height:480px) and (min-width:520px) { .on-chart.big-text .dock .next:not([hidden]) { flex:2 1 0; min-width:40% } }
   .dock.stop-only > :not(#play) { display:none }
   .dock small { display:block; font-size:12px; font-weight:500; line-height:1.2 }
   /* The title never makes the button wider. */

@@ -425,7 +425,7 @@ class Carrier:
                 why = {"none": "not downloaded", "missing": "recording missing"}.get(state, "damaged")
                 title = item["title"] or "Untitled"
                 order.append({"title": title, "artist": item["artist"], "why": why})
-                missing.append({"title": title, "why": why})
+                missing.append({"title": lib.short(title)["title"], "why": why})
         body = {
             "stagerig_setlist": 1, "id": setlist, "name": self.library.name_of(setlist) or "Songs",
             "app": self.app[:30], "made": int(self.wall()), "audio": not charts_only, "songs": songs, "order": order,
@@ -668,7 +668,7 @@ class Carrier:
                         self.ready(version)
                 with self.lock:
                     self._todo.remove(version)
-            names = bad + behind
+            names = [lib.short(title)["title"] for title in bad + behind]
             count = total + len(behind)
             if not manifest["audio"]:
                 text = "The charts are here. The recordings are not on this drive."

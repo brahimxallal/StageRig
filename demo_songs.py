@@ -8,7 +8,7 @@ import threading
 import time
 import zlib
 
-from library import Library, fold
+from library import Library, fold, short
 
 FLAT = "C Db D Eb E F Gb G Ab A Bb B".split()
 SHARP = "C C# D D# E F F# G G# A A# B".split()
@@ -122,19 +122,20 @@ class DemoSongs:
         title, artist = self._name(i)
         state = "offline" if self.state.get(i) is None else "missing"
         saved = state == "offline"
-        return dict(id=self._rendition(i) if saved else f"i_{i}", title=title, artist=artist, key=keyname(*self._key(i)) if saved else "",
+        return dict(short(title), id=self._rendition(i) if saved else f"i_{i}", artist=artist, key=keyname(*self._key(i)) if saved else "",
                     bpm=self._bpm(i) if saved else None, seconds=200 + 7 * i, state=state, rendition=self._rendition(i) if saved else None,
                     live=saved and i in self.inside, joining=i in self.joining, check=False, why="", offer="")
 
     def _number(self, title):
         """Which song a row means, or None for a title that isn't on the list above."""
-        return next((i for i, song in enumerate(self.songs) if fold(song[0]) == fold(title)), None)
+        name = fold(short(title)["title"])  # A row carries the short one.
+        return next((i for i, song in enumerate(self.songs) if fold(short(song[0])["title"]) == name), None)
 
     def _rows(self):
         out = []
         for item in self.library.items(self.library.current()):
             i = self._number(item["title"])
-            row = dict(title=item["title"], artist=item["artist"], key="", bpm=None, seconds=None, state="missing", rendition=None,
+            row = dict(short(item["title"]), artist=item["artist"], key="", bpm=None, seconds=None, state="missing", rendition=None,
                        live=False, joining=False, check=False, why="", offer="") if i is None else self.row(i)
             if self.job and self.job["item"] == item["id"]:
                 row["state"] = "working"
@@ -216,8 +217,8 @@ class DemoSongs:
                 if c[0] <= edit["beat"] < c[1]:
                     c[2:] = (edit["root"] + shift) % 12 if edit["root"] >= 0 else edit["root"], \
                             (edit["bass"] + shift) % 12 if edit["bass"] >= 0 else edit["bass"], edit["quality"], 2
-        out = dict(format=1, rendition=rendition, recording=f"k_{i:012x}", rev=self._rev(i), title=self.songs[i][0],
-                   artist=self.songs[i][1], tier="pro",
+        out = dict(short(self.songs[i][0]), full=self.songs[i][0], format=1, rendition=rendition, recording=f"k_{i:012x}",
+                   rev=self._rev(i), artist=self.songs[i][1], tier="pro",
                    bpm=self._bpm(i), meter=meter, bar=bar, pulse=pulse, start=bar, end=at, lock=True, tonic=tonic,
                    mode=mode, shift=shift, sections=sections, chords=chords, check=0,
                    mute=self.mixes.get(i, {}).get("mute", []), factor=self.mixes.get(i, {}).get("factor", 1.0))
@@ -234,7 +235,7 @@ class DemoSongs:
         chart = self.chart(rendition)
         if not chart or kind == "wav":
             return None  # The demo has no audio.
-        return f"{chart['title']} - {chart['artist']}\nKey {keyname(chart['tonic'], chart['mode'])}, {chart['bpm']:g} BPM\n"
+        return f"{chart['full']} - {chart['artist']}\nKey {keyname(chart['tonic'], chart['mode'])}, {chart['bpm']:g} BPM\n"
 
     def places(self):
         with self.lock:
@@ -299,8 +300,8 @@ class DemoSongs:
     def _request(self, i, **more):
         saved = self.state.get(i) is None
         title, artist = self._name(i)
-        out = dict(id="", item="", rendition=self._rendition(i) if saved else None, rev=self._rev(i) if saved else None,
-                   title=title, artist=artist, key=keyname(*self._key(i)) if saved else "", bpm=self._bpm(i) if saved else None,
+        out = dict(short(title), id="", item="", rendition=self._rendition(i) if saved else None, rev=self._rev(i) if saved else None,
+                   artist=artist, key=keyname(*self._key(i)) if saved else "", bpm=self._bpm(i) if saved else None,
                    meter=self._meter(i) if saved else None, seconds=200 + 7 * i, phase="finding", percent=None, text="",
                    text_no=0, button="", code="", can_cancel=True, show=False, source="player", offer="")
         out.update(more)
@@ -430,7 +431,7 @@ class DemoSongs:
             self._make_active(i)
 
     def _make_active(self, i):
-        keep = ("rendition", "rev", "title", "artist", "key", "bpm", "meter")
+        keep = ("rendition", "rev", "title", "kind", "artist", "key", "bpm", "meter")
         song = self._request(i)
         self.active = dict({k: song[k] for k in keep}, by_hand=False, follows=False, why="", coming=None)
         self.next = None

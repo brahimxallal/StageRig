@@ -31,7 +31,7 @@ from chords import QUAL, names
 
 FORMAT = 1
 CHART_FORMAT = 1
-PAGE_FORMAT = 1
+PAGE_FORMAT = 2
 RATE = 44100
 STEMS = ("bass", "drums", "guitar", "keys", "vocals")
 def own_folder(place, old="StageRig", new="Third Hand"):
@@ -452,7 +452,8 @@ def page_chart(version, record, chart, edits):
         "format": PAGE_FORMAT,
         "rendition": version["id"],
         "rev": revision(version, record, {"edits": edits.get("edits", []), "key": edits.get("key")}),
-        "title": record["title"],
+        **short(record["title"]),
+        "full": record["title"],
         "artist": record["artist"],
         "tier": chart["tier"],
         "bpm": chart["bpm"],
@@ -511,12 +512,12 @@ def sheet(page, kind):
     tempo = "%g" % round(page["bpm"], 1)
     lines = []
     if kind == "chordpro":
-        lines += ["{title: %s}" % page["title"].replace("}", ")")]
+        lines += ["{title: %s}" % page["full"].replace("}", ")")]
         if page["artist"]:
             lines += ["{artist: %s}" % page["artist"].replace("}", ")")]
         lines += ["{key: %s}" % head_key, "{tempo: %s}" % tempo, "{time: %s}" % meter]
     else:
-        lines += [page["title"]] + ([page["artist"]] if page["artist"] else [])
+        lines += [page["full"]] + ([page["artist"]] if page["artist"] else [])
         lines += ["Key %s, %s BPM, %s" % (head_key, tempo, meter)]
     for title, bars in _bars(page):
         lines.append("")
@@ -563,10 +564,18 @@ NOISE = re.compile(
 )
 TAIL = re.compile(
     r"\s+[-–|]\s+(?:\d{4}\s+)?(?:digital\s+)?remaster(?:ed)?(?:\s+\d{4})?(?:\s+version)?$"
-    r"|\s+[-–|]\s+official (?:music )?(?:audio|video)$",
+    r"|(?:\s+(?:[-–|]\s+)?(?:official (?:music |lyrics? )?(?:audio|video)|(?:with )?lyrics|hd|hq|4k))+$",
     re.I,
 )
 KEEP = ("live", "acoustic", "remix", "instrumental", "karaoke", "cover", "unplugged")
+# Words that say which recording of a song it is.
+KIND = r"\b(?:live|acoustic|acoustique|ac[uú]stic[oa]|remix|cover|instrumental|karaoke|unplugged|(?:en|ao|dal) vivo|en direct|en concert)\b"
+# Behind a dash such a word comes first, and what follows is no name: "Live at the Fair", but not "Live Forever".
+NOTE = re.compile(KIND + r"(?=\s*(?:$|[,;:/(\[–-])|\s+(?:at|by|from|in|on|of|à|au|aux|version|sessions?|video|audio|performance|\d|" + KIND + "))",
+                  re.I)
+# In a bracket it is about the recording, unless it belongs to a sentence: "We Live for Love", "Cover Me".
+SAID = re.compile(r"\b(?:i|we|you|to) live\b|\blive (?:and|for|forever|it|like|my|your)\b|\bcover (?:me|you|up)\b", re.I)
+GUEST = re.compile(r"(?<!\d)\s+(?:feat(?:uring)?|ft)\b\.?\s.*$", re.I)
 
 
 def tidy(title, channel):
@@ -584,12 +593,34 @@ def tidy(title, channel):
         a, b, c = fold(left), fold(right), fold(artist).replace(" ", "")
         if c and b.replace(" ", "") == c:
             name, artist = left, right
-        elif not channel.endswith(" - Topic") and "live" not in b.split():
+        elif not channel.endswith(" - Topic") and not NOTE.match(right):
             name, artist = right, left
         elif c and a.replace(" ", "") == c:
             name, artist = right, left
     name = " ".join(name.split()).strip(" -–|\"'“”") or title
     return name[:120].strip(), " ".join(artist.split())[:120].strip()
+
+
+def short(title):
+    """What is shown of a title: the name in one line, and in a word or two which recording of the song it is, such as "Live".
+    The library keeps the whole title."""
+    kinds = []
+
+    def bracket(found):
+        words = found.group(1)
+        kind = [] if SAID.search(words) else re.findall(KIND, words, re.I)
+        kinds.extend(kind)
+        return "" if kind or GUEST.match(" " + words) else found.group()
+
+    name = GUEST.sub("", re.sub(r"\s*[(\[]([^()\[\]]*)(?:[)\]]|$)", bracket, title))
+    for dash in re.finditer(r"\s+[-–—|]\s+", name):
+        if NOTE.match(name, dash.end()):
+            kinds += re.findall(KIND, name[dash.end():], re.I)
+            name = name[:dash.start()]
+            break
+    name = " ".join(name.split()).strip(" -–|")
+    kind = " ".join(dict.fromkeys(k.lower() for k in kinds))
+    return {"title": name, "kind": kind[:1].upper() + kind[1:]} if name else {"title": title, "kind": ""}
 
 
 # Versions nobody wants unless they ask for them. The words of one line mean the same.
@@ -1843,7 +1874,7 @@ class Library:
 
     def _title(self, row):
         version = self.data["versions"].get(row["version"])
-        return self.data["recordings"][version["recording"]]["title"] if version else row["title"]
+        return short(self.data["recordings"][version["recording"]]["title"] if version else row["title"])["title"]
 
     def undo_line(self):
         """What Undo would take back. Nothing while the newest change belongs to a setlist that isn't open."""

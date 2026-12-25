@@ -259,12 +259,16 @@ def reachable(page, state):
     page.set_viewport_size({"width": 390, "height": 844})
 
 
-# A phone's larger text enlarges every font, also of what is drawn later. The big chord opts out, as on the phone.
+# A phone's larger text enlarges every font, also of what is drawn later. The big chord opts out, as on the phone,
+# and so does the line that the page measures the size of the text with.
 ENLARGE = """() => { const twice = rules => { for (const r of rules) {
         if (r.cssRules && r.cssRules.length) twice(r.cssRules);
-        if (r.style && r.style.fontSize && !/\\.own|\\.hero (strong|#)/.test(r.selectorText))
-            r.style.setProperty('font-size', r.style.fontSize.replace(/[\\d.]+(?=px|vw|vh)/g, n => 2 * n), r.style.getPropertyPriority('font-size')); } };
-    for (const sheet of document.styleSheets) twice(sheet.cssRules); }"""
+        if (!r.style || /\\.own|\\.hero (strong|#)/.test(r.selectorText)) continue;
+        // "font" with a variable in it doesn't tell its size any other way.
+        const name = r.style.fontSize ? 'font-size' : 'font', was = r.style.getPropertyValue(name);
+        if (was) r.style.setProperty(name, was.replace(/[\\d.]+(?=px|vw|vh)/g, n => 2 * n), r.style.getPropertyPriority(name)); } };
+    for (const sheet of document.styleSheets) twice(sheet.cssRules);
+    document.head.appendChild(document.createElement('style')).textContent = '.own { font-size:100px }'; }"""
 # What is wrong with the top row: its rows, texts that are cut or touch the next button, and a Panic that spreads.
 RAIL = """() => { const box = e => e.getBoundingClientRect(), bad = [], all = Array.from(document.querySelectorAll('.rail button')).filter(b => b.offsetParent);
     const rows = new Set(all.map(b => Math.round(box(b).top))).size, sideways = innerHeight <= 480 && innerWidth >= 560;
@@ -1018,7 +1022,7 @@ def songs(browser, base):
     page.click('.pick[data-value="i_6"]')  # A long title and long chord names. Reading a chart changes nothing in Live.
     page.wait_for_selector(".map .bar")
     page.wait_for_function("$('songState').textContent === 'Tap Play to start it'")
-    assert server.rig.songs.active["title"] != "Harbour Lights (Live at the Old Mill, the Long Version)"
+    assert server.rig.songs.active["title"] != "Harbour Lights"
     assert page.inner_text("#playWhat").startswith("Harbour Lights")  # Play says what it starts.
     tap(page, "#play")
     page.wait_for_function("$('songState').textContent === 'Playing' && $('playText').textContent === 'Stop'")
@@ -1097,6 +1101,171 @@ def songs(browser, base):
     page.close()
 
 
+LONG = "The Extraordinarily Long Road Back to the Lighthouse at the Very End of the World"
+# How many lines a text takes, and how it ends if it doesn't fit: with "…", or cut.
+LINES = """e => { const s = getComputedStyle(e), over = e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 4;
+    return Math.round(e.clientHeight / parseFloat(s.lineHeight)) + (!over ? '' : s.textOverflow === 'ellipsis' ? ' …' : ' cut'); }"""
+# The whole current chord is on the screen, and nothing lies over it.
+CHORD = """() => { const chord = $('nowChord'), r = chord.getBoundingClientRect();
+    return r.height > 40 && [r.top + 2, r.bottom - 2].every(y => chord.contains(document.elementFromPoint(r.left + 4, y))); }"""
+
+
+def titles(browser, base):
+    """A song has a short name in one line, and beside it which recording it is. The whole name stands in Song settings."""
+    rig, songs, full = server.rig, server.rig.songs, "Harbour Lights (Live at the Old Mill, the Long Version)"
+    rig.perform({"type": "stop"})
+    songs._make_active(5)  # Harbour Lights comes after it.
+    northbound = songs.songs[0]
+    songs.songs[0] = (LONG, *northbound[1:])
+    songs.library.set_rows({"i_0"}, title=LONG)
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+    page.wait_for_selector(".pad")
+    page.click("#tabSong")
+    row, long = page.locator('.pick[data-value="i_6"]'), page.locator('.pick[data-value="i_0"]')
+    row.wait_for()
+    for name, width, height in SIZES_DIRECT:
+        check(page, f"titles-{name}", width, height)
+        assert (row.locator("b").inner_text(), row.locator("b").evaluate(LINES)) == ("Harbour Lights", "1"), name
+        assert row.locator("small").inner_text().startswith("Live version, Marla Quist"), row.inner_text()
+        assert long.locator("b").evaluate(LINES) in ("1", "1 …"), f"{name}: a long name takes {long.locator('b').evaluate(LINES)}."
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.fill("#songInput", "old mill")  # The whole name is still found.
+    page.wait_for_function("$('lists').textContent.includes('Live version, Marla Quist')")
+    page.fill("#songInput", "")
+    menu(page, "Edit the list")
+    assert "Live version" in page.locator(".row", has_text="Harbour Lights").inner_text()
+    page.click("[data-act=editSet]")
+    # Delete stands beside each of these.
+    menu(page, "This PC")
+    page.wait_for_function("Array.from(document.querySelectorAll('#lists .line')).some(l => /^Harbour Lights\\s*Live version/.test(l.innerText))")
+    page.click("#lists [data-act=menu]")
+    page.click("#lists [data-act=back]")
+
+    long.click()
+    page.wait_for_selector(".map .bar")
+    assert page.locator("#songTitle").evaluate(LINES) == "1 …", page.locator("#songTitle").evaluate(LINES)
+    page.click("#tSound")
+    assert LONG not in page.inner_text("#panel"), "The name is said twice."
+    page.click("#songBack")
+    row.click()
+    page.wait_for_function("$('songTitle').textContent === 'Harbour Lights'")
+    for name, width, height in SIZES_DIRECT:
+        check(page, f"titles-chart-{name}", width, height)
+        assert page.locator("#songTitle").evaluate(LINES) == "1", name
+        assert page.inner_text("#title .meta").startswith("Live version"), page.inner_text("#title .meta")
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.click("#tSound")
+    assert page.inner_text("#panel").startswith(full), page.inner_text("#panel")[:80]
+    songs._seek(songs.chart(songs.active["rendition"])["end"])
+    songs._tell()
+    page.wait_for_selector("#nextLine .open")
+    assert page.inner_text("#nextLine .open").split("\n") == ["Next, C, 70 BPM, Live version", "Harbour Lights"]
+    page.click("#songBack")
+
+    # With the phone's larger text the names in the list take more lines, but no name fills the screen, and the chart
+    # keeps the current chord in sight.
+    page.click("#tabMix")
+    page.evaluate(ENLARGE)
+    page.click("#tabSong")
+    for width, height in ((320, 568), (390, 844), (667, 375)):
+        check(page, f"titles-large-{width}", width, height)
+        cut = [text.inner_text() for text in page.locator(".row .pick b").all() if text.evaluate(LINES).endswith(("…", "cut"))]
+        assert cut in ([], [LONG]), f"{width}x{height}: {cut} are cut off."
+        assert long.locator("b").evaluate(LINES) in ("3", "3 …"), f"{width}x{height}: a long name takes {long.locator('b').evaluate(LINES)}."
+    page.set_viewport_size({"width": 390, "height": 844})
+    row.click()
+    page.wait_for_selector(".map .bar")
+    middle = songs.chart(songs.active["rendition"])["end"] / 2
+    for state, beat in (("ready", None), ("count-in", 0.0), ("playing", middle)):
+        if state == "count-in":
+            tap(page, "#play")
+            page.wait_for_function("Clock.playing()")
+        for width, height in ((320, 568), (390, 844), (667, 375), (844, 390), (768, 1024), (1280, 800)) + ((568, 320),) * (state != "ready"):
+            if beat is not None:
+                songs._seek(beat)
+                page.wait_for_function("on => Boolean(document.querySelector('.bar.at')) === on", arg=state == "playing")
+            check(page, f"titles-{state}-{width}", width, height)
+            assert page.evaluate(CHORD), f"{width}x{height}, {state}: the current chord is not on the screen."
+            assert page.locator("#songTitle").evaluate(LINES)[0] in "12", f"{width}x{height}, {state}: the title takes too many lines."
+    tap(page, "#play")
+    # On the band's page too a long name takes a second line then.
+    songs._make_active(0)
+    band = watch(browser.new_page(viewport={"width": 768, "height": 1024}))
+    band.goto(base + "/band")
+    band.wait_for_selector(".map .bar")
+    band.evaluate(ENLARGE)
+    page.click("#songBack")
+    long.click()
+    page.wait_for_function("name => $('songTitle').textContent === name", arg=LONG)
+    for who, reader in (("player", page), ("band", band)):
+        check(reader, f"titles-second-line-{who}", 390, 844)
+        assert reader.locator("#songTitle").evaluate(LINES) == "2 …", f"{who}: {reader.locator('#songTitle').evaluate(LINES)}"
+    band.close()
+    page.close()
+    songs.songs[0] = northbound
+    songs.library.set_rows({"i_0"}, title=northbound[0])
+    songs.do({"do": "close"})
+
+
+# What the line below the title can say of the song that is on.
+STATES = ("Ready in Live", "Count-in", "Playing", "Looping", "Recording", "Muted in Live", "Another track is soloed",
+          "Plays to another output", "Waiting for Live")
+# In how many places the current chord stands, one after the other, when the line says all of that.
+PLACES = """words => { const line = $('songState'), had = line.textContent, places = new Set(words.map(word => {
+    line.textContent = word; const r = $('nowChord').getBoundingClientRect(); return r.top + ' ' + r.height; }));
+    line.textContent = had; return places.size; }"""
+
+
+# What happens now stands on the screen, in the line below the title.
+SAID = """() => { const line = $('songState'), r = line.getBoundingClientRect();
+    return document.elementFromPoint(r.left + 2, (r.top + r.bottom) / 2) === line; }"""
+
+
+def steady(browser, base):
+    """The current chord keeps its place, whatever the line below the title says."""
+    songs = server.rig.songs
+    server.rig.perform({"type": "stop"})
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+    page.wait_for_selector(".pad")
+    page.click("#tabSong")
+    page.click('.pick[data-value="i_5"]')
+    for i in (5, 6):  # The page goes along with Live. The second song says which recording it is too.
+        songs._make_active(i)
+        songs._tell()
+        page.wait_for_function("name => $('songTitle').textContent === name && $('songState').textContent === 'Ready in Live'", arg=songs.active["title"])
+        for width, height in ((320, 568), (360, 740), (390, 844), (430, 932), (568, 320), (667, 375), (740, 360), (844, 390), (768, 1024), (1280, 800)):
+            page.set_viewport_size({"width": width, "height": height})
+            drawn(page)
+            assert page.evaluate(PLACES, STATES) == 1, f"{songs.active['title']}, {width}x{height}: the chord moves with the line above it."
+            place = page.locator("#nowChord").bounding_box()
+            page.evaluate("Song.link(false)")
+            assert page.inner_text("#songState").startswith("Reconnecting")
+            assert page.locator("#nowChord").bounding_box() == place, f"{width}x{height}: the chord moves when the connection drops."
+            page.evaluate("Song.link(true)")
+            assert page.evaluate(SAID), f"{songs.active['title']}, {width}x{height}: nobody can read what happens now."
+    # With the phone's larger text a phone held sideways has little height. The chord gets smaller there, and the smallest
+    # phone scrolls: the count-in comes into sight with the tap on Play.
+    page.evaluate(ENLARGE)
+    for i in (6, 5):  # Long names of chords, then short ones.
+        songs._make_active(i)
+        songs._tell()
+        page.wait_for_function("name => $('songTitle').textContent === name", arg=songs.active["title"])
+        for width, height in ((844, 390), (667, 375), (568, 320)):
+            check(page, f"steady-large-{i}-{width}", width, height)
+            assert page.evaluate(CHORD) or width == 568, f"{songs.active['title']}, {width}x{height}: the current chord is not on the screen."
+    tap(page, "#play")
+    page.wait_for_function("Clock.playing()")
+    page.wait_for_function(CHORD)
+    assert page.inner_text("#where") == "Count-in"
+    tap(page, "#play")
+    songs.do({"do": "close"})
+    page.close()
+
+
 def typed(page):
     """A song that is only typed: it downloads by itself, shows how far it is, joins the set and plays on a tap."""
     songs = server.rig.songs
@@ -1124,7 +1293,7 @@ def typed(page):
     page.wait_for_function("$('songState').textContent === 'Playing'")
     page.click("#songBack")
     page.locator(".row", has_text="Sundial").locator(".pick").click()  # Reading another chart keeps Stop where it is.
-    page.wait_for_function("$('songState').textContent === 'Mirrors Justin Timberlake is playing'")
+    page.wait_for_function("$('songState').textContent === 'Live plays Mirrors Justin Timberlake'")
     assert page.inner_text("#playText") == "Stop" and page.inner_text("#songStart") == "Play this"
     look(page, "chart-other")
     page.click("#songBack")
@@ -2731,6 +2900,8 @@ def main():
         in_sight(page, base)
         stream(browser)
         songs(browser, base)
+        titles(browser, base)
+        steady(browser, base)
         whole(browser, base)
         same_song(browser, base)
         slips(browser, base)

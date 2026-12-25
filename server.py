@@ -522,7 +522,7 @@ def page_key() -> str:
 
 def download_name(chart, extension: str) -> str:
     """ "Artist - Title" without anything a file system or a header could trip over."""
-    words = " - ".join(filter(None, ((chart or {}).get("artist"), (chart or {}).get("title"))))
+    words = " - ".join(filter(None, ((chart or {}).get("artist"), (chart or {}).get("full"))))
     words = re.sub(r'[\x00-\x1f\x7f\\/:*?"<>|]+', " ", words)
     return (" ".join(words.split()).strip(" .")[:120] or "Third Hand") + extension
 

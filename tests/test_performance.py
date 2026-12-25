@@ -678,6 +678,22 @@ class DemoTests(Clock):
         self.wait(10)
         self.assertAlmostEqual(self.p.song_time, 10 * self.rig.tempo / 60)
 
+    def test_the_demo_shows_a_long_title_short_and_still_finds_its_song(self):
+        songs = server.DemoSongs(self.rig)
+        full = "Harbour Lights (Live at the Old Mill, the Long Version)"
+        row = songs.home()["set"]["songs"][6]
+        self.assertEqual((row["title"], row["kind"], row["state"]), ("Harbour Lights", "Live", "offline"))
+        self.assertEqual([r["title"] for r in songs.find("old mill")], ["Harbour Lights"])
+        songs.do({"do": "play", "item": row["id"], "go": "stop"})
+        self.assertEqual((songs.next["title"], songs.next["kind"], songs.next["rendition"]), ("Harbour Lights", "Live", row["rendition"]))
+        songs._make_active(6)
+        self.assertEqual((songs.active["title"], songs.active["kind"]), ("Harbour Lights", "Live"))
+        chart = songs.chart(row["rendition"])
+        self.assertEqual((chart["title"], chart["kind"], chart["full"]), ("Harbour Lights", "Live", full))
+        self.assertIn(full, songs.file(row["rendition"], "text"))
+        self.p.song_time = chart["end"]
+        self.assertEqual(songs.now()["next"]["title"], "Glass Elevator")  # The one below it in the list.
+
 
 def track(*devices):
     return Obj(devices=list(devices), has_midi_input=True, arm=True, can_be_armed=True)

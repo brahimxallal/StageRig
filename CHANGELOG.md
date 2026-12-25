@@ -28,6 +28,8 @@
 - A solo shows on the Mixer tab from everywhere, and a tap there takes you to it. The Mixer and Levels say which sounds are on, and a chart says when a part
   loops or an instrument of the recording is off.
 - Before a song plays, its chart shows the chord it starts with.
+- Song titles are short and stay in one line. What uploaders add to them, like "(Official Music Video)" or "[Lyrics]", is left
+  out, and a live or acoustic recording says so in the line below. Song settings shows the whole title, and files keep it.
 - Deleting a saved song from the PC asks first.
 - An empty list can be renamed and deleted.
 - Chords have real signs, B♭, F♯, C° and Bø, drawn by a small font of Third Hand, so they look the same on every phone.
@@ -58,6 +60,8 @@
 - A mute that is cancelled or fails is no longer shown as done.
 - Reading another chart while a song plays can no longer stop that song with Record.
 - A tap beside a dialog keeps the notes you typed, and Panic works there too.
+- With large text on the phone the current chord and the count-in stay on the screen, also when you hold the phone sideways.
+- The current chord no longer jumps on a phone when you tap Play or when the connection drops.
 - On a small phone every button of the video is in reach.
 - A question mark no longer stands for a chord. A bar without one shows a long dash, and N.C. in the exported sheets.
 - The count-in names the first chord and section of the part you record.

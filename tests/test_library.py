@@ -128,8 +128,44 @@ class PureTests(unittest.TestCase):
             ("Northbound | The Halden Trio", "The Halden Trio", ("Northbound", "The Halden Trio")),
             ("Northbound - Live", "The Halden Trio - Topic", ("Northbound - Live", "The Halden Trio")),
             ("(Official Video)", "X", ("(Official Video)", "X")),
+            # The same words without brackets.
+            ("The Halden Trio - Northbound Official Music Video HD", "HaldenTrioVEVO", ("Northbound", "The Halden Trio")),
+            ("Northbound with Lyrics", "The Halden Trio", ("Northbound", "The Halden Trio")),
+            ("Lyrics", "The Halden Trio", ("Lyrics", "The Halden Trio")),
+            # Who plays it, also when "live" stands in the title. Only "Live at the Fair" alone is no title.
+            ("The Halden Trio - Northbound (Live 1977)", "Some Fan", ("Northbound (Live 1977)", "The Halden Trio")),
+            ("Oasis - Live Forever", "Some Fan", ("Live Forever", "Oasis")),
+            ("Northbound - Live at the Fair", "Some Fan", ("Northbound - Live at the Fair", "Some Fan")),
         ):
-            self.assertEqual(lib.tidy(title, channel), wanted)
+            with self.subTest(title):
+                self.assertEqual(lib.tidy(title, channel), wanted)
+
+    def test_a_long_title_becomes_a_name_and_a_word_for_the_recording(self):
+        for title, wanted in (
+            ("Northbound (Live at the Old Mill, the Long Version)", ("Northbound", "Live")),
+            ("Northbound - Live at The Forum, Los Angeles, CA, 10/20-22/1976", ("Northbound", "Live")),
+            ("Northbound (Live Paris 1997)", ("Northbound", "Live")),
+            ("Northbound (Official Live Video)", ("Northbound", "Live")),
+            ("Northbound (Acoustic) [Live at the Fair]", ("Northbound", "Acoustic live")),
+            ("Northbound (Live) [Live at the Fair]", ("Northbound", "Live")),
+            ("Northbound - Acoustic Version", ("Northbound", "Acoustic")),
+            ("Northbound (Ida Holm and the Others Remix)", ("Northbound", "Remix")),
+            ("Northbound (Piano Cover by Ida Holm)", ("Northbound", "Cover")),
+            ("Northbound - Live \u00e0 l'Olympia", ("Northbound", "Live")),
+            ("Northbound (En direct)", ("Northbound", "En direct")),
+            ("Northbound (Live at the Old Mill, the Lo", ("Northbound", "Live")),  # A title is cut after 120 letters.
+            ("Northbound (feat. Ida Holm)", ("Northbound", "")),
+            ("Northbound ft. Ida Holm", ("Northbound", "")),
+        ):
+            with self.subTest(title):
+                self.assertEqual(lib.short(title), dict(title=wanted[0], kind=wanted[1]))
+
+    def test_what_belongs_to_a_title_stays(self):
+        for title in ("Northbound", "Don't You (Forget About Me)", "(Sittin' On) The Dock of the Bay", "Love Story (Taylor's Version)",
+                      "Killing Me Softly (With His Song)", "Oasis - Live Forever", "Live and Let Die", "Northbound (We Live for Love)",
+                      "Northbound (Cover Me)", "6 Ft Under", "Live", "(Live)", "mirors justn timberlak"):
+            with self.subTest(title):
+                self.assertEqual(lib.short(title), dict(title=title, kind=""))
 
     def test_rank_prefers_the_asked_version(self):
         def top(query, *titles):
@@ -268,6 +304,22 @@ class LibraryTests(Case):
         self.assertEqual(library.by_file(song["file"]), vid)
         self.assertEqual(library.chart(vid)["rev"], song["revision"])
         self.assertEqual(list(library.output.glob(".*.part")), [])
+
+    def test_a_long_title_is_shown_short_and_kept_whole(self):
+        full = "Northbound (Live at the Old Mill, the Long Version)"
+        library, vid = self.library, self.add(title="The Halden Trio - " + full, query="northbound live")
+        page = library.chart(vid)
+        self.assertEqual((page["title"], page["kind"], page["full"], page["artist"]), ("Northbound", "Live", full, "The Halden Trio"))
+        self.assertIn(full, lib.sheet(page, "text"))
+        self.assertIn("{title: %s}" % full, lib.sheet(page, "chordpro"))
+        self.assertEqual((library.version(vid)["title"], library.about(vid)["title"]), (full, full))
+        self.assertEqual(library.find("old mill"), [vid])
+        library.list_add(library.current(), {"title": full, "version": vid})
+        self.assertEqual(library.undo_line()["text"], "Added Northbound.")
+
+    def test_a_phone_asks_again_for_a_chart_from_before_the_short_titles(self):
+        # A phone keeps a chart for good under this name, and the version before gave this song the one written here.
+        self.assertNotEqual(self.library.chart(self.add())["rev"], "6624177711")
 
     def test_memory_methods_never_touch_the_disk(self):
         vid = self.add()

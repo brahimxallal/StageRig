@@ -42,5 +42,7 @@ zero decorative gradients, and zero all-caps micro-label spam.
 - In a part that repeats, Up next is the chord the music really goes to.
 - A tap on its name chooses a part. Its bars open below it, with one bar more or less and a wave with two handles for any other range. There is no second way to choose bars. My view stands beside Levels and Song settings, and names the key the player reads while the chords are shifted.
 - One status line names the one thing to fix. It is hidden while all is well.
+- A song has a short name in one line, and in the line below stands which recording it is, like Live version. What an uploader adds to a title is left out, what belongs to the name stays, and Song settings and files have it whole. A phone's larger text gives a name more lines, but never the place of the chord.
+- What happens now, like Playing or Ready in Live, has a line of its own below the facts of the song. Sideways it stands first, and facts that don't fit are left out. So the chord below never moves.
 - One line per song and one button: Play, Stop, Get or Try again. While a song downloads, its line shows the step, the percent and a thin bar, and only those change.
 - The band page reads the song only: its own instrument and capo, never the keyboards' transpose.

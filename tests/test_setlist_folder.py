@@ -154,7 +154,7 @@ class TakeTests(FolderCase):
         self.assertEqual([i["version"] for i in second.items(lid)], self.vids)
 
     def test_places_first_when_something_stays_behind(self):
-        self.library.list_add(self.lid, {"title": "After Hours"})
+        self.library.list_add(self.lid, {"title": "After Hours (Live at the Old Mill)"})
         carrier = self.carrier()
         places = carrier.take(self.lid)["places"]
         self.assertEqual((places["total"], places["ready"]), (3, 2))

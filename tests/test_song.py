@@ -39,7 +39,7 @@ class NowTests(Case):
         w.load("Alpha")
         w.until(lambda: w.active == "Alpha")
         active = w.now["active"]
-        self.assertEqual(set(active), {"rendition", "rev", "title", "artist", "key", "bpm", "meter", "by_hand", "follows",
+        self.assertEqual(set(active), {"rendition", "rev", "title", "kind", "artist", "key", "bpm", "meter", "by_hand", "follows",
                                        "why", "coming"})
         self.assertEqual((active["rendition"], active["key"], active["meter"]), (version, "C", [4, 4]))
         self.assertEqual(w.songs.chart(version)["rev"], active["rev"])
@@ -47,7 +47,7 @@ class NowTests(Case):
         w.load("Beta")
         line = w.next
         self.assertEqual(set(line), {
-            "id", "item", "rendition", "rev", "title", "artist", "key", "bpm", "meter", "seconds", "phase", "percent", "text",
+            "id", "item", "rendition", "rev", "title", "kind", "artist", "key", "bpm", "meter", "seconds", "phase", "percent", "text",
             "text_no", "button", "code", "can_cancel", "show", "source", "offer"})
         self.assertEqual((line["phase"], line["show"], line["source"]), ("loading", True, "player"))
         self.assertEqual(set(w.now), {"seq", "active", "next", "live", "studio", "work"})
@@ -595,6 +595,35 @@ class GrabTests(Case):
         self.assertFalse(w.live.playing)
         again = w.tap("grab", text="Mirors justn  Timberlak")  # The same words again: the same row, no download.
         self.assertEqual((again["item"], again["home"]["set"]["total"], len(w.prepared())), (row["id"], 1, 1))
+
+    def test_a_long_title_is_short_wherever_a_song_is_shown(self):
+        full = "Alpha (Live at the Old Mill, the Long Version)"
+        entries = [dict(id="a" * 11, title=full, channel="Band", duration=200),
+                   dict(id="b" * 11, title="Alpha (Live in Paris)", channel="Band", duration=200)]
+        gamma = [dict(id="c" * 11, title="Gamma (Live at the Fair)", channel="Band", duration=200)]
+        w = self.world(step=0.02, entries={"alpha live": entries, "gamma live": gamma})
+        item = w.tap("grab", text="alpha live")["item"]
+        w.until(lambda: w.active)
+        w.settle()
+        row, active = self.row(w), w.now["active"]
+        self.assertEqual((row["title"], row["kind"], active["title"], active["kind"]), ("Alpha", "Live", "Alpha", "Live"))
+        self.assertEqual([s["kind"] for s in w.songs.find("alpha")], ["Live"])
+        self.assertEqual(w.songs.home()["undo"]["text"], "Added alpha live.")  # As it was typed.
+        # Who chooses another recording reads all of its name.
+        self.assertEqual([c["title"] for c in w.tap("others", item=item)["choices"]], ["Alpha (Live in Paris)"])
+        w.save("Beta")
+        w.live.slow = True
+        w.load("alpha live")
+        self.assertEqual((w.next["title"], w.next["kind"], w.next["rendition"]), ("Alpha", "Live", row["rendition"]))
+        w.load("gamma live")  # This one has to be found first.
+        w.until(lambda: w.next["title"] == "Gamma")
+        self.assertEqual((w.next["kind"], w.next["rendition"]), ("Live", None))
+
+    def test_a_copy_says_a_short_title(self):
+        w = self.world()
+        copied = dict(setlist=w.library.current(), kind="take", title="Alpha (Live at the Old Mill)", state="running")
+        with patch.object(song.Carrier, "work", copied):
+            self.assertEqual(w.songs.home()["set"]["work"], dict(kind="take", title="Alpha", state="running"))
 
     def test_songs_queue_up_and_the_newest_is_on_top(self):
         w = self.world(step=0.02)
