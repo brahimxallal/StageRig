@@ -157,7 +157,7 @@
     touch-action: none;  /* A trembling finger is no swipe. */
   }
   .rail-btn.kill:hover { background: #B71C1C; color: var(--kill-ink); }
-  .rail-btn.kill.asking { background: var(--kill-ink); color: var(--kill); box-shadow: inset 0 0 0 2px var(--kill); }
+  .rail-btn.kill.asking { background: var(--kill-ink); color: var(--kill); }
   /* Both words and the sign share one place, so the question never moves the button. */
   .kill > * { grid-area: 1 / 1; }
   .kill > svg, .kill > .again, .kill.asking > .word { visibility: hidden; }
@@ -167,6 +167,7 @@
     background: rgba(0, 0, 0, .35); transform: scaleX(0); transform-origin: left;
   }
   .kill.held:not(.asking)::before { transform: scaleX(1); transition: transform 400ms linear; }
+  .kill.asking::before { background: none; border: 2px solid var(--kill); transform: none; }  /* The frame of the question. */
   .rail-btn svg {
     width: 16px; height: 16px; stroke: currentColor; fill: none;
     stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;
