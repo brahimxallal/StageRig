@@ -450,7 +450,7 @@ class SourceTests(unittest.TestCase):
 
     def test_every_page_asset_is_packaged(self):
         build = (ROOT / "scripts/build-exe.ps1").read_text(encoding="utf-8")
-        for name in ("ui.html", "connect.html", "band.html", "pair.html", "awake.js"):
+        for name in ("ui.html", "connect.html", "band.html", "pair.html", "awake.js", "camera_setup.html"):
             self.assertTrue(os.path.isfile(ROOT / name))
             self.assertIn(f"$root\\{name};.", build)
 

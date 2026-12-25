@@ -15,7 +15,8 @@ To install Third Hand, see the [README](../README.md).
 
 - **Stage:** pads are grouped by the keyboard that plays them. Tap a sound to play it. A new sound is armed before the old one is disarmed. The row below has **Layer** and **Queue**. With Layer each tap adds a sound or turns it off, and Queue holds a sound until you tap Go, press Space or use a pedal on CC 66.
 - **Save these sounds** keeps the sounds that are on with their levels, sends and rack macros. Tracks are matched by name, so reordering them in Live is fine. To delete one, open **Settings**, then **Edit names and saved sounds**.
-- **Mixer** shows the active backing track, instruments, audio tracks, groups, returns and Main. Scroll sideways for more channels. Each channel has its fader, Solo and Mute, with Live's own dB values. **Sends and FX** opens the sends, Arm and the instrument's own controls inside that channel, and **Close** puts them away. While something is on Solo, the **Mixer** tab says so, and a tap on it takes you to that channel. A channel whose sound is on says **On**. Tap **Unlock Main** before changing the output level. It locks again after 10 seconds without a touch. A fader moves only after your finger crosses its current position, so levels don't jump. What you change in Live shows on the phone at once.
+- **Mixer** shows the active backing track, instruments, audio tracks, groups, returns and Main. Scroll sideways for more channels. Each channel has its fader, Solo and Mute, with Live's own dB values. **Sends and FX** opens the sends, pan, Arm, the instrument's own controls and **Delete track** inside that channel, and **Close** puts them away. Delete track asks first and rests while Live plays. **Undo** below the channels brings the track back. While something is on Solo, the **Mixer** tab says so, and a tap on it takes you to that channel. A channel whose sound is on says **On**. Tap **Unlock Main** before changing the output level. It locks again after 10 seconds without a touch. A fader moves only after your finger crosses its current position, so levels don't jump. What you change in Live shows on the phone at once.
+- **Auto Write**, below the channels, is off at first. Then a fader only changes the level, also while you record. Turn it on, and Live writes your moves into the song while it records. If a move has stopped automation that was there before, **Re-enable automation** brings it back.
 - **Transpose:** one key for every keyboard, up to 11 semitones up or down, with **−** and **+** in the top bar of every tab.
 - **Octave:** each keyboard has its own **−** and **+** above its sounds, up to 4 octaves up or down. Third Hand finds the keyboards from your Live set.
 - **Play, Record and the camera** are at the bottom of **Stage**. There they take the whole song. **Songs** has Play and Record too, for the part you choose on a chart.
@@ -58,7 +59,7 @@ The menu next to the search field has the rest: edit the list, make more lists, 
 
 ### What gets downloaded
 
-New songs need a Windows x64 PC. The first time a phone opens **Songs**, Third Hand gets its download tools by itself, about 170 MB. Muting instruments needs one more file of 136 MB. `THIRD-PARTY-NOTICES.txt` lists each part and its license.
+New songs need a Windows x64 PC. The first time a phone opens **Songs**, Third Hand gets its download tools by itself, about 170 MB. Muting instruments needs one more file of 136 MB. The first time you turn on the camera, it gets MediaMTX, 29 MB, which takes the live picture of the camera phone. `THIRD-PARTY-NOTICES.txt` lists each part and its license.
 
 Searches go to YouTube, and so does what you type in the song field, for suggestions. You can turn that off on the PC: open **Songs**, the menu, **This PC**, then **Online search**. The audio itself is processed on your PC. Only use audio you have permission to download, because YouTube's terms restrict downloading.
 
@@ -66,11 +67,20 @@ Searches go to YouTube, and so does what you type in the song field, for suggest
 
 1. On the phone you play with, tap **Camera** at the bottom of **Stage** and then **Turn on the camera**. Windows asks once on the PC to allow the connection. The Third Hand window on the PC has the same under **Camera**.
 2. Scan the code with the phone that will film. It has to be in the same network as the PC. Over Bluetooth a video needs a long time, so a Wi-Fi or a hotspot is better.
-3. Safari warns you once, because the page comes from your PC and not from the internet. Tap **Show Details**, then visit the website, and allow the camera.
+3. An iPhone asks once whether to trust your PC, because the camera page comes from there and not from the internet. The setup page has three steps for that: get a profile, install it, and turn it on in the settings. Without the profile, Safari warns you. Tap **Show Details**, then **visit this website**. Then allow the camera.
 
-From then on, Record films the take as well. The button on **Stage** says **Ready** once the phone can film, and **Check** when something is wrong. Tap it to see what. The camera starts first, so the video covers the whole take. If the Wi-Fi drops, the phone films on and sends the rest later, so keep its page open until it says Ready. An iPhone needs iOS 16.4 or newer.
+From then on, Record films the take as well. The button on **Stage** says **Ready** once the phone can film, **Connect** while it does not answer, and **Check** when something is wrong. Tap it to see what. If you tap Record while the phone isn't ready, a sheet opens with the code, the address and a PIN. It closes by itself when the camera is ready. **Record without it** goes on without a video. The camera starts first, so the video covers the whole take. An iPhone needs iOS 16.4 or newer, and the page has to be open in Safari itself. From the Home Screen, some versions of iOS take the camera away.
 
-The camera films in 4K (3840 x 2160) at 30 pictures a second. The page tries that out before it says Ready. If the camera or the phone can't do it, it films in Full HD, and both the phone and the Third Hand window say so. In a slow Wi-Fi, the picture gets less sharp but none is left out, and the rest of the video arrives after the take. If the Wi-Fi is gone for the whole take, the phone's memory holds at least four minutes. After that the video ends early, and Third Hand says so. Nothing is stored on the phone.
+The camera phone shows in big letters where the take is, so you can read it from your instrument: **READY** with the size it films in, **COUNT-IN**, **REC** with the time, **UPLOADING**, **EDITING** with the step, **SAVED & READY**, and **RECONNECTING…** while the PC does not answer. With the back camera these letters look away from you. Then the phone you play with says the same.
+
+The camera films in 4K (3840 x 2160) at 30 pictures a second. The page tries that out before it says READY. If the camera or the phone can't do it, it films in Full HD, and both the phone and the Third Hand window say so.
+
+The video gets to the PC in one of two ways, and Third Hand picks the better one by itself:
+
+- **Live.** The PC writes the video down while the phone films, so all of it is there when the take is over. Third Hand counts on that only after the whole picture has arrived for a few seconds. If the network is gone for more than eight seconds in a take, the video ends there, and Third Hand says so. After a video with a gap, the next one comes in pieces.
+- **In pieces.** The phone films by itself and sends the video while it films and afterwards. If the Wi-Fi drops, it films on and sends the rest later, so keep its page open until it says SAVED & READY. In a slow Wi-Fi the picture gets less sharp but none is left out. While the Wi-Fi is gone, the phone's memory holds at least a minute of 4K. After that the video ends early, and Third Hand says so.
+
+Nothing is stored on the phone.
 
 After Stop, the take opens on the phone you play with. You see the camera's picture, hear Live's sound, and choose one of three edits. A tap shows it at once:
 
@@ -82,15 +92,19 @@ All moves are slow and go to the middle of the picture, never closer than 1.2 ti
 
 Meanwhile the PC makes the finished video, 1080 x 1920 for a phone screen. A phone that can't show 4K opens that one instead. **Save video** loads it onto the phone you play with, and the phone that filmed gets it by itself: keep its page open, tap **Save video** there, and choose Save Video or the app you post with. If you hear the sound too early or too late, tap **Sound not in time?** and move it. Third Hand remembers that for the next takes.
 
-Everything lands in `Videos\Third Hand`: the camera's video, Live's sound, the same sound made as loud as other videos with `master` in its name, and the finished video with `cover` in its name. Five minutes in 4K take about 1 GB. Third Hand never changes or deletes the first two, so clear the folder yourself now and then. If you delete a take, its videos move to the folder **Deleted takes** next to the others. The Third Hand window shows how much is in it, and filming needs 4 GB free. The finished video is made by the download tools, so only Windows makes it. While Live plays or records it waits, and after a restart it goes on.
+After **Keep**, a line on every tab follows the video until you save or close it. **Auto-Master** makes the sound louder and puts you in front, **Raw** is what Live played. If you change the take in Live afterwards, **Re-capture audio** lets Live play it once more for the new sound.
+
+Everything lands in `Videos\Third Hand`: the camera's video, Live's sound, the same sound made as loud as other videos with `master` in its name, and the finished video with `cover` in its name. Five minutes in 4K take up to 1.5 GB. Third Hand never changes or deletes the first two, so clear the folder yourself now and then. If you delete a take, its videos move to the folder **Deleted takes** next to the others. The Third Hand window shows how much is in it, and filming needs 5 GB free. The finished video is made by the download tools, so only Windows makes it. While Live plays or records it waits, and after a restart it goes on.
 
 To get Live's sound, Third Hand records Live's output on an extra track named Third Hand sound, and each instrument, the song and the effects on tracks named Third Hand part. It removes these tracks once the files are copied. If Live has no room for the first one, you still get the camera's video.
 
 **Test the camera** in the same place films up to five minutes and shows what arrived: size, pictures a second, missing pictures, and whether the Wi-Fi was fast enough.
 
-We tested filming with Chrome's test picture and a stand-in for Live, and the camera test with a real iPhone: five minutes in 4K, with 2 of 9019 pictures missing. Nobody has tried it with a real Live yet.
+We tested filming with Chrome's test picture and a stand-in for Live. An earlier version filmed five minutes in 4K with a real iPhone, with 2 of 9019 pictures missing. This one films in another way, so test the camera once before you count on it. Nobody has tried it with a real Live yet.
 
-The camera page uses an encrypted connection with a certificate that your PC makes for itself. It can film, send its videos and load the finished ones, and nothing else.
+The camera page uses an encrypted connection with a certificate that your PC makes for itself. It can film, send its videos and load the finished ones, and nothing else. The profile makes an iPhone trust such certificates for addresses in home networks and for the name of your PC, never for a website, and the key for them stays on the PC. To take it back, delete the profile on the iPhone in **Settings**, **General**, **VPN & Device Management**.
+
+If your PC and the phone use Tailscale, turn on MagicDNS and HTTPS Certificates under DNS on its website. Then the camera page needs no profile.
 
 ## Connecting a phone
 

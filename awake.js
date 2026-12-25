@@ -10,9 +10,11 @@ var keepAwake = (function() {
       if (on && !lock) {
         navigator.wakeLock.request('screen').then(function(sentinel) {
           lock = sentinel;
-          lock.addEventListener('release', function() { lock = null; });
+          keep.asks = false;
+          // Leaving the page ends it, and somebody may be back before that is told.
+          lock.addEventListener('release', function() { lock = null; setTimeout(apply, 1000); });
           if (!wanted) lock.release();
-        }).catch(function() {});
+        }).catch(function() { keep.asks = true; });
       } else if (!on && lock) lock.release();
       return;
     }
@@ -36,9 +38,11 @@ var keepAwake = (function() {
 
   document.addEventListener('visibilitychange', apply);
   document.addEventListener('click', apply, true);
-  return function(on) {
+  function keep(on) {
     if (wanted === on) return;
     wanted = on;
     apply();
-  };
+  }
+  keep.asks = false;  // Safari gives the first one only after a tap.
+  return keep;
 })();

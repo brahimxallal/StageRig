@@ -60,7 +60,7 @@ VSVersionInfo(ffi=FixedFileInfo(filevers=($tuple), prodvers=($tuple)), kids=[
         '--add-data',"$root\ui.html;.",'--add-data',"$root\connect.html;.",
         '--add-data',"$root\band.html;.",'--add-data',"$root\awake.js;.",'--add-data',"$root\pair.html;.",'--add-data',"$root\fonts\fonts.css;fonts",
         '--add-data',"$root\fonts\*.woff2;fonts",
-        '--add-data',"$root\camera.html;.",'--add-data',"$root\camera.js;.",'--add-data',"$root\mediabunny.mjs;.",
+        '--add-data',"$root\camera.html;.",'--add-data',"$root\camera_setup.html;.",'--add-data',"$root\camera.js;.",
         '--add-data',"$root\scripts\studio_audio.py;scripts",
         '--add-data',"$root\scripts\cover_maker.py;scripts",'--add-data',"$root\scripts\cover_plan.py;scripts",'--add-data',"$root\scripts\cover_card.py;scripts",'--add-data',"$root\scripts\mastering.py;scripts",
         '--add-data',"$root\scripts\song_audio.py;scripts",'--add-data',"$root\scripts\song_chords.py;scripts",'--add-data',"$root\scripts\studio_daemon.py;scripts",

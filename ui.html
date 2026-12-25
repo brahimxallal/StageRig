@@ -256,6 +256,7 @@
   .mix-foot { display:grid; grid-template-columns:repeat(auto-fit,minmax(5.8em,1fr)); flex-shrink:0; border-top:1px solid var(--hairline); background:var(--surface); font-size:13px; line-height:1.2 }
   .mix-foot > button { min-height:48px; min-width:0; padding:0 4px; border:0; border-right:1px solid var(--hairline); background:transparent; color:var(--ink-1); font:inherit; font-weight:700; cursor:pointer }
   .mix-foot > button:active { background:var(--surface-press) }
+  .mix-foot > button:disabled { color:var(--ink-2); cursor:default }
   .mix-foot > button[aria-pressed=true] { background:var(--accent); color:var(--accent-ink) }
   .mix-foot small { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; font-size:12px; font-weight:500; color:var(--ink-2); overflow:hidden; overflow-wrap:anywhere }
   .mix-foot > button[aria-pressed=true] small { color:inherit }
@@ -290,6 +291,7 @@
   .ch-del { margin-top:12px }
   .ch-del:disabled { color:var(--ink-2); opacity:.55; cursor:default }
   .ch-del + .help { font-size:12px }
+  #health { white-space:pre-line }
   .ch-btn[aria-expanded=true] { background:var(--surface-active); border-color:var(--hairline-strong); color:var(--ink-1) }
   .ch-strip[data-role=backing] .ch-bus { color:var(--ink-1); font-weight:700 }
   .ch-color { position: absolute; top: 0; left: 0; right: 0; height: 4px; }
@@ -408,7 +410,7 @@
   }
   .dialog-head {
     display: flex; align-items: center; justify-content: space-between;
-    height: 44px; padding: 0 var(--sp-4); border-bottom: 1px solid var(--hairline);
+    flex: none; min-height: 44px; padding: 0 var(--sp-4); border-bottom: 1px solid var(--hairline);
   }
   .dialog-title { margin: 0; font-size: 14px; font-weight: 700; }
   .dialog-body { padding: var(--sp-4); display: flex; flex-direction: column; gap: var(--sp-4); }
@@ -553,7 +555,31 @@
   .take-line.num { font-size:22px; font-weight:600; color:var(--ink-1); white-space:nowrap }
   .take-actions { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px; margin-left:auto }
   .take-actions .cta { min-height:48px; min-width:80px; font-size:16px }
-  #camCode { display:block; width:min(100%,260px); margin:0 auto; background:#fff }
+  /* The camera sheet: what is wrong, the code, and the way without it. Sideways the code stands beside the rest. */
+  .pair,.pair .how { display:grid; gap:12px }
+  .pair .how { display:contents }
+  #camText { order:-2 }
+  #camCode { order:-1; display:block; width:min(100%,220px); aspect-ratio:1; margin:0 auto; background:#fff }
+  .pair b { color:var(--ink-1); overflow-wrap:anywhere; -webkit-user-select:text; user-select:text }
+  #camPin { font-size:20px; white-space:nowrap }
+  .pair .side { display:flex; gap:8px }
+  .pair .side > * { flex:1 1 0; min-width:0; padding:0 8px }
+  @media(max-width:359px) { #camCode { width:168px } }
+  @media(max-height:600px) {
+    /* Little room: the buttons share a row, so that Panic and Stop stay in reach beside the sheet. */
+    .pair { display:flex; flex-wrap:wrap; gap:8px }
+    .pair > *,.pair .how > * { flex:1 1 100% }
+    .pair .side { display:contents }
+    .pair .how .cta { flex:1 1 104px; min-width:min-content; padding:4px 8px }
+    #camCode { flex:none }
+  }
+  @media(max-height:480px) and (min-width:560px) {
+    .dialog.wide { max-width:720px }
+    .dialog.wide .dialog-body { padding:12px 16px }
+    .pair { flex-wrap:nowrap; gap:20px }
+    .pair .how { display:flex; flex-wrap:wrap; gap:8px; flex:1; min-width:0; align-content:flex-start }
+    #camCode { width:min(248px,100vh - 168px); width:min(248px,100dvh - 168px); align-self:flex-start; margin:0 }
+  }
   #camLines { margin:0; padding-left:20px; font-size:14px; line-height:1.4; color:var(--ink-2) }
   #camLines:empty { display:none }
   .cover { display:flex; flex-direction:column; flex:1; min-height:0; overflow-y:auto; background:var(--surface) }
@@ -596,7 +622,7 @@
     .cover-row { padding:4px 12px }
     .cover.shifting .cover-styles { display:none }  /* The sound's buttons need that place. */
   }
-  .shell.on-cover > .workspace,.shell.on-cover > .dock,.shell.on-cover > .plan-line,.shell.on-cover > .rec-panel { display:none }
+  .shell.on-cover > .workspace,.shell.on-cover > .dock:not(.stop-only),.shell.on-cover > .plan-line,.shell.on-cover > .rec-panel { display:none }
   /* The takes of the song, newest first. */
   .takes { list-style:none; margin:0; padding:0; display:flex; flex-direction:column }
   .takes li { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:8px 0; border-top:1px solid var(--hairline) }
@@ -613,15 +639,18 @@
   .plan-line b { color:var(--ink-1); font-size:14px; flex-shrink:0 }
   div.plan-line { cursor:default }
   .plan-line.problem { border-left:4px solid var(--accent); color:var(--ink-1) }
+  /* A line with something to tap at its end. */
+  .plan-line.has-act { gap:0; padding:0 0 0 12px }
+  .has-act #takeHelp { padding:4px 12px 4px 0 }
+  .has-act a,.has-act button { display:flex; align-items:center; justify-content:center; align-self:stretch; flex-shrink:0; min-width:64px; min-height:44px; padding:0 14px; border:0; border-left:1px solid var(--hairline); background:none; color:var(--ink-1); font:700 14px/1.2 var(--font-ui); text-align:center; text-decoration:none; cursor:pointer }
   /* The video of the last take. The line is as high for one word as for three rows of them, so nothing above it moves. */
-  .video-line { position:relative; gap:0; height:max(48px,3.6em); padding:0 0 0 12px }
+  .video-line { position:relative; height:max(48px,3.6em) }
   .video-line.whole { height:auto; min-height:48px }
   .video-line .bar { position:absolute; left:0; right:0; top:-1px; height:3px; background:var(--accent); transform:scaleX(var(--work,0)); transform-origin:left; transition:transform .3s linear }
   .video-line span { flex:1 1 auto; min-width:0; max-height:3.6em; overflow:hidden; line-height:1.2; color:var(--ink-1) }
   .video-line.whole span { max-height:none; padding:6px 0 }
   .video-line small { flex:none; margin:0 12px; font-size:13px }
   @media(min-width:560px) { .video-line { height:max(48px,2.6em) } }
-  .video-line a,.video-line button { display:flex; align-items:center; justify-content:center; align-self:stretch; min-width:64px; padding:0 14px; border:0; border-left:1px solid var(--hairline); background:none; color:var(--ink-1); font:700 14px/1.2 var(--font-ui); text-align:center; text-decoration:none; cursor:pointer }
   .video-line a { color:var(--accent) }
   .rec-panel { display:flex; flex-wrap:wrap; gap:8px 12px; flex-shrink:0; max-height:45%; overflow-y:auto; padding:8px 12px; border-top:1px solid var(--hairline); background:var(--surface) }
   .rec-panel .field { flex:1 1 120px }
@@ -645,6 +674,7 @@
   .dock #record small[hidden] { display:none }
   .dock #record small { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; width:0; min-width:100% }
   .dock #options,.dock #camBtn { flex:.6 1 auto; font-weight:600; color:var(--ink-2) }
+  .dock #camWhat { max-height:1.2em; overflow:hidden }  /* One row, whatever it says. On the narrowest phones only "Ready" has room. */
   .dock #camWhat.wrong { color:var(--accent) }
   /* A song that downloads shows on its tab, wherever the player is. */
   .rail-btn.busy { position:relative }
@@ -794,10 +824,10 @@
       <button id="soundEarlier" class="cta" type="button">Sound earlier</button><span id="soundMs" class="num"></span><button id="soundLater" class="cta" type="button">Sound later</button>
     </div>
   </section>
-  <div id="coverLine" class="plan-line video-line" role="group" aria-label="Video of your take" hidden><i class="bar"></i><span id="lineText"></span><small id="lineStep" class="num"></small><a id="lineSave" download>Save video</a><button id="lineAct" type="button"></button><button id="lineClose" type="button">Close</button></div>
+  <div id="coverLine" class="plan-line has-act video-line" role="group" aria-label="Video of your take" hidden><i class="bar"></i><span id="lineText"></span><small id="lineStep" class="num"></small><a id="lineSave" download>Save video</a><button id="lineAct" type="button"></button><button id="lineClose" type="button">Close</button></div>
   <span id="filmSay" class="sr" role="status"></span>
   <span id="newsSay" class="sr" role="status"></span>
-  <div id="planLine" class="plan-line" role="status" hidden><span id="takeHelp"></span></div>
+  <div id="planLine" class="plan-line" hidden><span id="takeHelp" role="status"></span><button id="planAct" type="button" hidden></button></div>
   <div id="recPanel" class="rec-panel" role="region" aria-label="Record settings" hidden>
     <div class="field"><label for="from">Record from</label><select id="from"><option value="start">Start of song</option><option value="playhead">Playhead</option></select></div>
     <div class="field"><label for="bars">Count-in</label><select id="bars"><option value="0">Off</option><option value="1">1 bar</option><option value="2">2 bars</option><option value="4">4 bars</option></select></div>
@@ -1661,7 +1691,8 @@ function mixerRow() {
     again.hidden = back.hidden = Boolean(tip && free);
     again.className = automation && automation.overridden ? '' : 'free';
     back.className = undo ? '' : 'free';
-    back.lastChild.textContent = undo ? undo.text : '';
+    back.disabled = Boolean(app.state.recording);
+    back.lastChild.textContent = !undo ? '' : back.disabled ? 'Stop the recording first' : undo.text;
     auto.hidden = !automation;
     auto.setAttribute('aria-pressed', String(Boolean(automation && automation.auto)));
     auto.lastChild.textContent = automation && automation.auto ? 'On' : 'Off';
@@ -1674,11 +1705,11 @@ function mixerRow() {
 function renderMixer(ws) {
   var tracks = mixerTracks();
   if (!tracks.length && app.state.connected) {
-    ws.innerHTML = '<div class="empty-state"><h2>Live connected</h2><p>No mixer controls yet. Check your tracks or reopen Live to load the updated script.</p></div>';
+    ws.innerHTML = '<div class="empty-state"><h2>No tracks yet</h2><p>Add a track in Live, and its channel appears here. If your set has some, close Live and open it again.</p></div>';
     return;
   }
   if (!tracks.length) {
-    ws.innerHTML = '<div class="empty-state"><h2>No tracks available</h2><p>Connect Ableton Live to control track levels, sends, and device parameters.</p></div>';
+    ws.innerHTML = '<div class="empty-state"><h2>Waiting for Ableton Live</h2><p>Open it on the PC. Your channels appear by themselves.</p></div>';
     return;
   }
 
@@ -1921,6 +1952,7 @@ function stepSection(song, delta) {
 function openDialog(title, bodyHtml, onBind) {
   var back = document.getElementById('backdrop');
   var dlg = document.getElementById('dialog');
+  dlg.className = 'dialog';
   dlg.innerHTML =
     '<div class="dialog-head">' +
       '<h2 class="dialog-title" id="dialogTitle">' + escAttr(title) + '</h2>' +
@@ -1930,15 +1962,17 @@ function openDialog(title, bodyHtml, onBind) {
   if (!back.classList.contains('open')) app.focus = document.activeElement;
   back.classList.add('open');
   document.querySelector('.shell').inert = true;
-  var typed = false;
+  var typed = false, since = Date.now();
   dlg.oninput = function(e) { if (/^text/.test(e.target.type)) typed = true; };
   back.onclick = function(e) {
     if (e.target !== back) return;
-    // Panic stays in sight beside the dialog, so a tap there counts.
-    var at = $('panicBtn').getBoundingClientRect();
-    var panic = e.clientX >= at.left && e.clientX <= at.right && e.clientY >= at.top && e.clientY <= at.bottom;
-    if (!typed) closeDialog();  // A slip beside the box never loses what was typed.
-    if (panic) $('panicBtn').click();
+    // Panic stays in sight beside the dialog, and so does Stop while something runs. A tap there counts.
+    var hit = [$('panicBtn')].concat(Clock.playing() ? $('play') : [], $('takeStop')).filter(function(button) {
+      var at = button.getBoundingClientRect();
+      return e.clientX >= at.left && e.clientX < at.right && e.clientY >= at.top && e.clientY < at.bottom;
+    })[0];
+    if (!typed && (hit || Date.now() - since > 400)) closeDialog();  // Neither a slip beside the box nor the second tap of a double tap.
+    if (hit) hit.click();
   };
   dlg.querySelector('#dlgClose').onclick = closeDialog;
   if (onBind) onBind(dlg);
@@ -2242,7 +2276,7 @@ function readRig(file) {
   reader.readAsText(file);
 }
 function connectPedal() {
-  if (!navigator.requestMIDIAccess) return notify('Use a compatible desktop browser on the PC.');
+  if (!navigator.requestMIDIAccess) return notify('A MIDI pedal works in Chrome or Edge on the PC.');
   navigator.requestMIDIAccess().then(function(access){
     app.midi = access;
     function listen(input) {
@@ -2286,25 +2320,33 @@ function filmText() {
   if (camera.state === 'sending' || camera.state === 'short') return camera.film;
   return camera.text || (camera.ready ? 'Camera ready.' : '');
 }
+// The PC says what is wrong with a phone that is in use. Since its start it may know of none, but this phone remembers that it
+// had a camera. Nobody waits for a video where none was ever, or where somebody has closed its page meanwhile.
+function cameraMissing(camera) {
+  return camera && !camera.ready && Boolean(camera.text || takePrefs.camera && !app.camSeen);
+}
 function takeCommand(type, soundOnly, told, id) {
   var onTake = /Take$|^retake$/.test(type);
   // The second tap of a double tap must not hit what the button has become.
   // Stop never waits for the answer to an earlier tap.
   if (app.takeBusy && (app.takeBusy === type || !/^stop/.test(type)) || onTake && Date.now() - app.takeSince < 400) return;
-  var intent = {type: type};
+  var intent = {type: type}, camera = app.state.camera;
+  // A camera that is in use but not ready comes first, before anything is recorded. "Without it" counts until it is back.
+  if (/^(recordTake|retake)$/.test(type) && takePrefs.film && !soundOnly && !app.noCamera && cameraMissing(camera)) return openCameraDialog(type);
   if (id) intent.id = id;
   // The PC ignores a tap that was made on an older picture of the take.
   if (onTake) intent.step = app.state.take_step;
   if (type === 'recordTake' || type === 'retake') {
     intent.bars = takePrefs.bars;
     intent.clapper = app.flash = takePrefs.clapper && canClap();
-    intent.film = takePrefs.film && !soundOnly;
+    intent.film = takePrefs.film && !soundOnly && !app.noCamera;
     if (type === 'recordTake') {
       intent.from = takePrefs.from;
       intent.part = Song.part();
     }
     Cover.mine = intent.film;
   }
+  app.wanted = intent.film && camera ? type : '';  // If the camera doesn't start, this phone gets the sheet.
   haptic(16);
   app.takeBusy = type;
   updateTake();
@@ -2329,7 +2371,8 @@ function problem() {
   if (app.tab === 'perform') return '';  // The pads and the camera's button show the rest. A line for it would move the pads.
   if (s.tracks.length && !s.tracks.concat(s.mix_tracks || []).some(function(t) { return t.arm; })) return 'No sound is on. Tap one on Stage to record.';
   // That the camera phone is away counts for the next take. The video of the last one goes first, once its film is here.
-  return camera && (Cover.done() || !Cover.now()) && camera.text || '';
+  // What a ready camera can't do better, like 4K, stands beside the record settings.
+  return camera && !camera.ready && (Cover.done() || !Cover.now()) && camera.text || s.live && s.live.update || '';
 }
 
 // What a tap on Record will do, in one line.
@@ -2872,7 +2915,10 @@ var Takes = {
       self.busy = false;
       if (!ok) return;
       if (what === 'rename' || what === 'delete') self.more = 0;
-      if (what === 'play' && self.is()) closeDialog();
+      if (what === 'play') {
+        if (self.is()) closeDialog();
+        if (Cover.there() && app.state.camera.take === id) Cover.open();  // The news of it came before this answer, while the list was open.
+      }
       if ($('takesSay')) setText('takesSay', {'delete':take.name + ' deleted. Undo brings it back.', undo:take.name + ' is back.', rename:'Name saved.'}[what] || '');
       self.draw();
     });
@@ -2907,8 +2953,8 @@ function updateTake() {
   // Stop turns into Play, or its row goes. For a moment a second tap does nothing, and nothing takes its place.
   var turned = justTurned();
   if (turned) updateLevels();  // Delete track is off while Live plays.
-  // While a take runs, its bar has the controls. The Mixer has only Stop, while something plays, and Stage without Live too.
-  var stage = app.tab === 'perform', full = stage ? s.connected && !app.linkDown : app.tab !== 'mix';
+  // While a take runs, its bar has the controls. The Mixer and the preview have only Stop, while something plays, and Stage without Live too.
+  var stage = app.tab === 'perform', full = $('cover').hidden && (stage ? s.connected && !app.linkDown : app.tab !== 'mix');
   setRow('dock', (full || playing || turned) && idle);
   var tip = document.querySelector('.plan-line.tip');
   if (tip) tip.hidden = !idle;
@@ -2922,9 +2968,23 @@ function updateTake() {
   $('camBtn').hidden = !stage;
   $('options').hidden = stage;
   // Its state stands on the button, so on Stage no line comes and goes for it.
-  var camera = s.camera, look = !camera ? '' : camera.ready ? 'Ready' : camera.here === false ? 'Connect' : camera.text && 'Check';
-  setText('camWhat', look);
-  $('camWhat').classList.toggle('wrong', look !== 'Ready');
+  var camera = s.camera, look = !camera ? 'Off' : camera.ready ? 'Ready ' + (camera.format || '').replace(/ /g, '\u00a0') : camera.here === false ? 'Connect' : 'Check';
+  setText('camWhat', look.trim());
+  $('camWhat').classList.toggle('wrong', Boolean(camera) && !camera.ready);
+  var its = Boolean(wrong) && Boolean(camera) && wrong === camera.text;
+  setText('planAct', look);
+  $('planAct').hidden = !its;
+  $('planLine').classList.toggle('has-act', its);
+  if (!camera) app.camSeen = false;
+  else if (camera.ready) {
+    app.noCamera = false;
+    app.camSeen = true;
+    if (!takePrefs.camera) setTakePref('camera', true);
+  }
+  if (phase === 'noFilm' && app.wanted) { app.takeSince = Date.now(); openCameraDialog(app.wanted); }
+  if (phase === 'noFilm' || phase === 'recording') app.wanted = '';
+  // Somebody else began to record, and Stop has to be in reach.
+  if (/^(countIn|recording)$/.test(phase) && $('camSkip') && !$('camSkip').hidden && $('backdrop').classList.contains('open')) closeDialog();
   var off = Boolean(app.takeBusy) || !s.connected || app.linkDown, part = Song.part();
   var own = part && !Song.other();  // Of the song in Live, not of one that is only read.
   // A part that is being rehearsed can go straight to recording.
@@ -3023,8 +3083,16 @@ $('clapper').onchange = function() { setTakePref('clapper', this.checked); };
 $('film').onchange = function() { setTakePref('film', this.checked); };
 
 // The camera phone, as in the window on the PC. Only the first permission of Windows has to be given there.
-function openCameraDialog() {
-  var timer, waiting = false;
+// How the camera phone gets here, and what stands in its way. wanted is the tap on Record or Redo that this sheet came before: then it
+// offers to go on without the camera, and goes by itself as soon as that is ready.
+function openCameraDialog(wanted) {
+  var timer, box, waiting = false, setup = false, shown = '', host = '', last = {}, since = Date.now(), turned = 0, failed = app.state.film_failed;
+  var camera = app.state.camera, away = !camera || !camera.ready;
+  function here() { return box === $('camText') && $('backdrop').classList.contains('open'); }
+  function leave() {
+    closeDialog();
+    if (takePhase() === 'noFilm') takeCommand('stopTake');
+  }
   function ask(what) {
     if (waiting) return;
     waiting = true;
@@ -3035,42 +3103,102 @@ function openCameraDialog() {
   }
   function look() {
     clearTimeout(timer);
-    if (!$('camText') || !$('backdrop').classList.contains('open')) return;
+    if (!here()) return;
     (seen() ? request('/api/camera').then(show) : Promise.resolve()).catch(function() {}).then(function() { clearTimeout(timer); timer = setTimeout(look, 1500); });
   }
   function show(c) {
-    if (!$('camText')) return;
-    var test = c.test, running = Boolean(test && test.state === 'running'), scan = c.on && c.firewall_ok && !c.here;
+    if (!here()) return;
+    last = c;
+    if (!c.ready) { away = true; failed = ''; }  // What is wrong now counts more than why it did not start.
+    if (wanted && !c.on) return leave();
+    var back = Boolean(wanted && c.ready && away);  // The sheet says so and goes. Nothing records by itself.
+    if (back) setText('dialogTitle', 'The camera is ready');
+    if (back) setTimeout(function() {
+      if (!here()) return;
+      leave();
+      notify('Camera ready. Tap ' + (wanted === 'retake' ? 'Redo' : 'Record') + '.');
+    }, 1200);
+    var test = c.test, running = Boolean(test && test.state === 'running'), scan = Boolean(c.on && c.firewall_ok && !c.here && !c.error && c.url !== '');
+    setup = setup && scan;
     setText('camText', !c.on ? 'Put a second phone on a stand. It films every take by itself, and the video comes to the PC. Nothing goes online.' :
-      !c.firewall_ok ? 'Windows asks on the PC whether the camera phone may connect. Click Yes there.' :
-      scan ? 'Scan this with the phone that films. It has to be in the same network as the PC. Safari warns once: tap Show Details, then visit this website.' :
-      [c.text, c.ready && c.picture, c.disk, c.note].filter(Boolean).join(' '));
-    $('camCode').hidden = !scan;
-    if (scan && !$('camCode').getAttribute('src')) $('camCode').src = '/api/camera/code.svg?' + Date.now();
-    if (!c.on) $('camCode').removeAttribute('src');
-    var lines = c.on && test && test.lines || [];
+      c.error || failed || (!c.firewall_ok ? 'Windows asks on the PC whether the camera phone may connect. Click Yes there.' :
+      c.url === '' && !c.here ? 'The PC is in no network now, so no phone can reach it.' :
+      setup ? 'Scan this with the iPhone that films. After three steps Safari warns no more. ' + (c.hint || '') :
+      [c.text].concat(c.ready ? [c.picture, c.note] : []).filter(Boolean).join(' ')));
+    if (host && c.url && c.url !== host) shown = '';  // Another address is another code.
+    host = c.url || host;
+    var code = !scan ? '' : setup ? 'setup' : 'code';
+    if (code !== shown) {
+      shown = code;
+      if (code) $('camCode').src = '/api/camera/' + code + '.svg?' + Date.now();
+      else $('camCode').removeAttribute('src');
+    }
+    $('camCode').hidden = $('camWay').hidden = $('camSide').hidden = !scan;
+    $('camWay').style.visibility = c.url ? '' : 'hidden';  // Until the PC has answered it only keeps its room.
+    if (c.url) {
+      setText('camUrl', setup ? c.setup : c.url);
+      setText('camPin', (c.pin || '').replace(/^(...)/, '$1\u00a0'));
+      $('camType').hidden = setup || !c.pin;
+    }
+    $('camProfile').hidden = !setup;
+    setText('camNew', setup ? 'Back to the code' : 'Safari warns you?');
+    $('camNew').setAttribute('aria-expanded', String(setup));
+    var lines = !wanted && c.on && test && test.lines || [];  // An old test is no reason why Record waits.
     if ($('camLines').children.length !== lines.length || $('camLines').textContent !== lines.join('')) {
       $('camLines').innerHTML = lines.map(function(line) { return '<li>' + escAttr(line) + '</li>'; }).join('');
     }
     $('camOn').hidden = c.on && c.firewall_ok;
     setText('camOn', c.on ? 'Ask again on the PC' : 'Turn on the camera');
-    $('camTest').hidden = !c.on || !running && (!c.ready || Boolean(test && test.state === 'sending'));
+    $('camTest').hidden = !c.on || Boolean(wanted) || !running && (!c.ready || Boolean(test && test.state === 'sending'));
     setText('camTest', running ? 'Stop the test' : test ? 'Test again' : 'Test the camera');
     $('camTest').dataset.go = running ? 'stop' : 'test';
-    $('camOff').hidden = !c.on;
+    // What isn't on the PC yet would be lost.
+    var film = app.state.camera && app.state.camera.state;
+    var stay = /^(asked|filming)$/.test(film) ? 'It films now. Stop the take first.' : film === 'sending' ? 'The video of the last take is still coming in.' : '';
+    $('camOff').hidden = !c.on || Boolean(wanted);
+    $('camOff').disabled = $('camTest').disabled = Boolean(stay);
+    $('camStay').hidden = !stay || $('camOff').hidden;
+    setText('camStay', stay);
+    $('camSkip').hidden = !wanted || back;
   }
-  openDialog('Camera phone',
-    '<img id="camCode" alt="Code for the camera phone" hidden><div id="camText" class="help" role="status">Looking for the camera…</div><ul id="camLines"></ul>' +
+  openDialog(wanted ? 'The camera is not ready' : 'Camera phone',
+    '<div class="pair"><img id="camCode" alt="Code for the camera phone" hidden><div class="how"><div id="camText" class="help" role="status">Looking for the camera…</div>' +
+    '<p id="camWay" class="help" hidden>Or open <b id="camUrl" class="num">https://000.000.000.000:0000</b> there<span id="camType"> and type <b id="camPin" class="num">000 000</b></span>.</p><ul id="camLines"></ul>' +
+    '<div id="camSide" class="side" hidden><a id="camProfile" class="cta" href="/third-hand.mobileconfig" hidden>Profile for iPhone</a><button type="button" id="camNew" class="cta"></button></div>' +
     '<button type="button" id="camOn" class="cta primary" hidden></button>' +
-    '<button type="button" id="camTest" class="cta" hidden></button><button type="button" id="camOff" class="cta" hidden>Turn off the camera</button>',
-    function() {
+    '<button type="button" id="camTest" class="cta" hidden></button><button type="button" id="camOff" class="cta" aria-describedby="camStay" hidden>Turn off the camera</button>' +
+    '<span id="camStay" class="help" hidden></span>' +
+    '<button type="button" id="camSkip" class="cta primary" hidden>' + (wanted === 'retake' ? 'Redo' : 'Record') + ' without it</button></div></div>',
+    function(sheet) {
+      sheet.classList.add('wide');
+      box = $('camText');
+      // The second tap of a double tap finds the profile where the first one was.
+      $('camNew').onclick = function() { if (Date.now() - turned > 400) { turned = Date.now(); setup = !setup; show(last); } };
+      $('camProfile').onclick = function() {
+        if (Date.now() - turned < 400) return false;
+        if (app.state.demo) { notify('The demo has no profile.'); return false; }
+      };
+      if (wanted) {
+        setText('dlgClose', 'Cancel');
+        $('dlgClose').setAttribute('aria-label', 'Cancel');
+        // The second tap of a double tap on Record means nothing here.
+        $('dlgClose').onclick = function() { if (Date.now() - since > 400) leave(); };
+        $('camSkip').onclick = function() {
+          if (Date.now() - since < 400) return;
+          closeDialog();
+          app.noCamera = true;
+          takeCommand(wanted, true);
+        };
+      }
       $('camOn').onclick = function() { ask('on'); };
       $('camOff').onclick = function() { ask('off'); };
       $('camTest').onclick = function() { ask(this.dataset.go); };
+      // What the page knows already is there at once, so that nothing moves when the answer comes.
+      if (camera) show({on:true, firewall_ok:true, here:camera.here !== false, ready:camera.ready, text:camera.text || 'Scan the code with the phone that will film.'});
       look();
     });
 }
-$('camera').onclick = $('camBtn').onclick = openCameraDialog;
+$('camera').onclick = $('camBtn').onclick = $('planAct').onclick = function() { openCameraDialog(); };
 
 function openSettingsDialog() {
   var cur = uiPref('theme', 'dark') === 'light' ? 'light' : 'dark';
@@ -3084,16 +3212,13 @@ function openSettingsDialog() {
     '<button class="cta" id="rename">' + (app.editMode ? 'Finish editing' : 'Edit names and saved sounds') + '</button>' +
     (localPC ? '<a class="cta" href="/connect">Pair phones and band</a>' :
       '<p class="help">Another phone or the band? Scan the code in the Third Hand window on the PC.</p>') +
+    '<p id="health" class="help" role="status">Asking the PC…</p>' +
     '<details class="rare"><summary>More settings</summary>' +
     '<div class="pref-row"><span>Order of the keyboards</span><button type="button" id="tSwap" class="cta">Turn around</button></div>' +
     '<div class="pref-row"><span>Something in Live is missing here</span><button class="cta" id="syncNow">Sync Live</button></div>' +
     '<div class="btn-row"><button class="cta" id="saveRig">Export rig</button><button class="cta" id="loadRig">Import rig</button><input type="file" id="rigFile" accept=".json" hidden></div>' +
     '<button class="cta" id="pedal">MIDI pedal</button>' +
-    '<p class="help">Play a queued sound with Space or a pedal on CC 66. Use the PC browser for MIDI.</p>' +
-    '<div class="diag num">' +
-      'Link: ' + (app.sseOk ? 'Live stream (SSE)' : 'Fallback polling') + '<br/>' +
-      '<span id="liveLine">Ableton OSC: checking…</span>' +
-    '</div></details>',
+    '<p class="help">Play a queued sound with Space or a pedal on CC 66. Use the PC browser for MIDI.</p></details>',
     function(el) {
       $('rename').onclick = function(){ closeDialog(); setEdit(!app.editMode); };
       $('syncNow').onclick = function(){ closeDialog(); perform({ type: 'sync' }); notify('Syncing Ableton Live'); };
@@ -3108,12 +3233,26 @@ function openSettingsDialog() {
       el.querySelector('#tSwap').onclick = function() { perform({ type: 'configure', ui: { busOrder: (app.state.buses || []).map(function(b) { return b.id; }).reverse() } }); closeDialog(); };
     }
   );
-  // The window is open at once. What the PC says about Live comes after it.
-  request('/api/health').catch(function() { return null; }).then(function(h) {
-    var m = h && h.metrics || {}, error = h && h.last_live_error;
-    if ($('liveLine')) $('liveLine').innerHTML = 'Ableton OSC: ' + (h ? h.status + ' (' + h.buses + ' buses, ' + h.tracks + ' tracks)' : 'unknown') +
-      '<br/>Packets: ' + (m.osc_tx || 0) + ' sent / ' + (m.osc_rx || 0) + ' received' + (error ? '<br/>Live error: ' + escAttr(error.message) : '');
-  });
+  // The window is open at once. What the PC says about itself comes after it.
+  request('/api/health').catch(function() { return null; }).then(function(h) { if ($('health')) setText('health', healthText(h)); });
+}
+// What /api/health means for a player, the worst first. A PC that was not updated yet knows less.
+function healthText(h) {
+  if (!h) return GONE;
+  var why = h.why || (h.osc_connected === false ? ['no_live'] : []), live = !h.demo && h.ableton_osc || {}, camera = h.camera_link || {}, at = h.last_error_ts;
+  function is(name) { return why.indexOf(name) >= 0; }
+  var lines = [
+    is('stuck') && 'Third Hand on the PC hangs. Close it there and open it again.',
+    app.state.storage_error,
+    is('no_live') ? 'Ableton Live doesn’t answer. Open it on the PC.' :
+      live.state === 'restart_live' ? 'Close Ableton Live and open it again to finish the update.' :
+      live.state === 'old' && 'Close Ableton Live and open it again, so that it loads Third Hand.',
+    !app.sseOk && 'Changes reach this phone a moment late.',
+    /^(waiting|trouble)$/.test(camera.status) && camera.text,
+    h.internet_probe && h.internet_probe.text].filter(Boolean);
+  if (!lines.length && is('error')) lines = ['Something failed on the PC' + (at ? ' at ' + at.slice(11, 16) : ' a moment ago') +
+    '. If something doesn’t work, close Third Hand there and open it again.'];
+  return lines.join('\n') || 'Live and this phone are connected.';
 }
 
 function render() {
@@ -3219,16 +3358,21 @@ document.getElementById('cfgBtn').onclick = function() { haptic(10); openSetting
   button.onpointerup = button.onpointerleave = button.onpointercancel = release;
 })($('panicBtn'));
 function isFull() { return Boolean(document.fullscreenElement || document.webkitFullscreenElement); }
+// From the Home Screen the page has the whole screen already.
 function showFull() {
-  $('fsBtn').setAttribute('aria-pressed', String(isFull()));
+  var full = isFull();
+  $('fsBtn').setAttribute('aria-pressed', String(full));
+  $('fsBtn').hidden = Boolean(navigator.standalone) || !full && matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches;
 }
 document.addEventListener('fullscreenchange', showFull);
 document.addEventListener('webkitfullscreenchange', showFull);
+window.addEventListener('resize', showFull);
+showFull();
 $('fsBtn').onclick = function() { haptic(8); toggleFull(); };
 function toggleFull() {
   var el = document.documentElement;
   var go = isFull() ? document.exitFullscreen || document.webkitExitFullscreen : el.requestFullscreen || el.webkitRequestFullscreen;
-  if (!go) return notify('On iPhone, use Share, then Add to Home Screen.');
+  if (!go) return notify(/iPhone|iPod/.test(navigator.userAgent) ? 'For full screen, tap Share, then Add to Home Screen.' : 'This browser has no full screen.');
   go.call(isFull() ? document : el);
 }
 

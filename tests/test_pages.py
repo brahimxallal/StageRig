@@ -556,13 +556,13 @@ class WindowTests(PageCase):
                 self.assertNotIn("undefined", str(texts))
 
     def test_no_page_and_no_message_sends_anybody_to_a_terminal(self):
-        for name in ("connect.html", "pair.html"):
+        for name in ("camera_setup.html", "connect.html", "pair.html"):
             source = (ROOT / name).read_text(encoding="utf-8")
-            markup, script = source.split("<body>")[1].split("<script>")
+            markup, script = re.split("<body[^>]*>", source)[1].split("<script>")
             script = re.sub(r"(?m)(^|\s)//.*$", "", script)
             texts = re.findall(r">([^<>]+)<", markup) + [text for text in re.findall(r"'((?:[^'\\\n]|\\.)*)'", script) if " " in text]
             self.assertEqual([text for text in texts if self.NO_CHORE.search(text)], [], name)
-        for name in ("api.py", "connectivity.py", "new_version.py", "self_update.py", "setup.py", "stagerig_app.py"):
+        for name in ("api.py", "certificates.py", "connectivity.py", "new_version.py", "self_update.py", "setup.py", "stagerig_app.py"):
             tree = ast.parse((ROOT / name).read_text(encoding="utf-8"))
             notes = {id(node.body[0].value) for node in ast.walk(tree) if hasattr(node, "body") and isinstance(node.body, list) and node.body
                      and isinstance(node.body[0], ast.Expr)}

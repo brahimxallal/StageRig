@@ -54,6 +54,12 @@ colours = re.findall(r"#[0-9a-fA-F]{3,8}\b(?![\w-])", song_css)
 check("Song pages use the shared colours", not colours and all(used - set(re.findall(r"(--[\w-]+)\s*:", song_css)) <= names for names in tokens.values()), "tokens only" if not colours else ", ".join(colours))
 check("Song targets, focus ring and reduced motion", min(sizes) >= 40 and ":focus-visible" in song_css and "prefers-reduced-motion" in song_css, f"smallest target {min(sizes)}px")
 check("AbletonOSC /live/error handler", 'addr == "/live/error"' in srv, "captured & exposed in health")
+# What a player reads: the text of the pages, and every string of more than one word.
+strings = re.findall(r"'((?:[^'\\\n]|\\.)*)'", re.sub(r"(?m)(^|\s)//.*$", "", script_only))
+marks = "".join(re.sub(r"(?s)<(script|style)\b.*?</\1>|<!--.*?-->", "", page) for page in (html, band))
+said = " ".join([s for s in strings if " " in s] + re.findall(r">([^<>]+)<", marks) + re.findall(r'(?:aria-label|title|placeholder)="([^"]*)"', marks))
+jargon = set(re.findall(r"Wi-?Fi|\bOSC\b|\bSSE\b|\bfirewall\b|PowerShell|\bterminal\b|\bport \d|\bscript\b|\bpackets\b", said, re.I))
+check("Zero words of a technician", not jargon, "plain words" if not jargon else ", ".join(sorted(jargon)))
 check("Zero hardcoded gear names", not re.search(r"keystation|oxygen|montage|modx", pages + srv, re.I), "100% dynamic auto-mapping")
 
 passed = sum(1 for _, ok, _ in checks if ok)

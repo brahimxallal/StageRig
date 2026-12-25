@@ -1,9 +1,12 @@
 import argparse
 import collections
 import contextlib
+import errno
 import gzip
 import hashlib
+import html
 import http.server
+import ipaddress
 import json
 import math
 import os
@@ -30,7 +33,8 @@ import api
 import cover
 import live_picture
 from api import Refused, flow
-from camera import PIECE, Camera, make_certificate
+from camera import Camera
+from camera_ingest import PIECE, Whip
 from connectivity import ConnectivityMonitor, for_video, label
 from demo_songs import DemoSongs
 from demo_take import DemoCamera, DemoLive  # demo
@@ -100,7 +104,7 @@ def known_codes() -> list:
     """Everything that lets a phone in."""
     web, camera = http_srv, rig and rig.camera
     codes = [*web.pairing.values(), *web.pins.values()] if web else []
-    return [code for code in (*codes, getattr(camera, "code", ""), getattr(camera, "pin", "")) if isinstance(code, str) and code]
+    return [code for code in (*codes, getattr(camera, "code", "")) if isinstance(code, str) and code]
 
 
 def for_log(value, room=300):
@@ -2082,26 +2086,29 @@ class StageHTTPServer(PlainServer):
         self.pin_misses = 0
         self.pin_pause = 60
         self.pin_locked_until = 0.0
-        self.pin_until = 0.0
-        numbers = secrets.SystemRandom().sample(range(1_000_000), 2)
-        self.pins = {role: f"{n:06d}" for role, n in zip(("control", "band"), numbers)}
+        numbers = secrets.SystemRandom().sample(range(1_000_000), 3)
+        self.pins = {role: f"{n:06d}" for role, n in zip(("control", "band", "camera"), numbers)}
+        self.pin_until = dict.fromkeys(self.pins, 0.0)
 
-    def show_pins(self):
-        self.pin_until = time.monotonic() + self.PIN_WINDOW
-        return self.pins
+    def show_pins(self, roles=("control", "band")):
+        """Each one counts only while somebody can read it."""
+        self.pin_until.update(dict.fromkeys(roles, time.monotonic() + self.PIN_WINDOW))
+        return {role: self.pins[role] for role in roles}
 
     def check_pin(self, pin):
         """Return the role for a PIN. Six digits are only safe with a limit on guesses."""
         with self.pin_lock:
             now = time.monotonic()
-            if now > self.pin_until:
-                raise PinError("Open the Third Hand window on the PC first, then enter the PIN it shows.")
+            shown = [role for role, until in self.pin_until.items() if now <= until]
+            if not shown:
+                raise PinError("Open the Third Hand window on the PC, or the camera on the player's phone, then enter the PIN it shows.")
             if now < self.pin_locked_until:
                 left = math.ceil(self.pin_locked_until - now)
                 raise PinError(f"Too many wrong PINs. Wait {math.ceil(left / 60)} min, or scan the QR code.", left)
-            for role, expected in self.pins.items():
-                if isinstance(pin, str) and secrets.compare_digest(pin.encode(), expected.encode()):
-                    self.pin_misses, self.pin_pause = 0, 60
+            for role in shown:
+                if isinstance(pin, str) and secrets.compare_digest(pin.encode(), self.pins[role].encode()):
+                    if role == "control":  # Whoever knows another one could go on guessing this one without a pause.
+                        self.pin_misses, self.pin_pause = 0, 60
                     return role
             self.pin_misses += 1
             if self.pin_misses >= self.PIN_TRIES:
@@ -2109,7 +2116,7 @@ class StageHTTPServer(PlainServer):
                 obs.log("pins-paused", level="warn", reason="too many wrong ones", seconds=self.pin_pause)
                 self.pin_locked_until = now + self.pin_pause
                 self.pin_pause = min(3600, self.pin_pause * 2)
-            raise PinError("Wrong PIN. Check the number in the Third Hand window on the PC.")
+            raise PinError("Wrong PIN. Compare it with the one on the PC or on the player's phone.")
 
     def rotate_pairing(self):
         self.new_pins()
@@ -2292,7 +2299,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
         """The Third Hand window, which needs no pairing. A proxy on the PC asks from there too, for whoever asked the proxy."""
         return (self.client_address[0] in ("127.0.0.1", "::1")
                 and self.headers.get("Host", "").split(":")[0].lower() in ("127.0.0.1", "localhost")
-                and not any(PROXY.fullmatch(name) for name in self.headers))
+                and not self._by_proxy())
+
+    def _by_proxy(self) -> bool:
+        return any(PROXY.fullmatch(name) for name in self.headers)
+
+    def _from_home(self) -> bool:
+        return from_home(self.client_address[0]) and not self._by_proxy()
 
     def _role(self):
         if self._is_local_pc():
@@ -2341,6 +2354,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             unread = False
             body = self._read_json()
             role = self.server.check_pin(body.get("pin") if isinstance(body, dict) else None)
+            web = camera_srv
+            if role == "camera" and not web:
+                raise PinError("The camera is off. Turn it on where you found the PIN, then enter it again.")
         except ValueError as e:
             if unread:
                 self._discard_body()
@@ -2348,7 +2364,43 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._refuse(e if isinstance(e, PinError) else PinError("Enter all 6 digits."))
             return
         obs.log("phone-paired", reason="PIN", role=role)
-        self._send_json({"ok": True, "next": "/" if role == "control" else "/band"}, pair=role)
+        if role == "camera":  # Its page has a server and a cookie of its own. The steps come first, or Safari warns without a word.
+            self._send_json({"ok": True, "next": "/camera-setup#" + web.camera.code})
+        else:
+            self._send_json({"ok": True, "next": "/" if role == "control" else "/band"}, pair=role)
+
+    def _camera_host(self, known) -> str:
+        """Where a phone finds the page of the camera. The address by which this phone came surely works in its network."""
+        asked = self.headers.get("Host", "").rpartition(":")[0].lower()
+        return asked if asked in known else next(iter(home_addresses()), "")
+
+    def _send_profile(self):
+        """What makes an iPhone trust the camera's page. That phone isn't paired yet, so it only has to be in the network of this PC."""
+        web = camera_srv
+        if not self._from_home():
+            self._refuse("This works only in the same network as the PC.", 403)
+        elif not web:
+            self._refuse("The camera is off. Turn it on first.", 404)
+        else:
+            if web.certificates.drop_unsigned():
+                web.wake.set()
+            self._send_bytes(web.certificates.profile(), "application/x-apple-aspen-config")
+
+    def _send_setup(self):
+        """How the phone that films gets to trust this PC. Everybody in the same network may read it, so it holds no secret."""
+        web, ip, told = camera_srv, self.client_address[0], dict.fromkeys(("ways", "go", "root", "hint"), "")
+        if not self._from_home():
+            self._refuse("This works only in the same network as the PC.", 403)
+            return
+        if web:
+            host = self._camera_host([*web.addresses, *web.names()])
+            named = web.certificates.trusted_name() if ipaddress.ip_address(ip) in TAILNET else ""
+            ways = [f"https://{way}:{camera_port()}" for way in dict.fromkeys([named or host, host])]
+            told.update(ways=" ".join(ways), go=ways[-1], root=web.certificates.title, hint=web.hint(ip))
+        told["state"] = "" if web else "off"
+        page = Path(ASSET_DIR, "camera_setup.html").read_text(encoding="utf-8")
+        page = re.sub(r"{{(\w+)}}", lambda word: html.escape(told[word[1]]), page)
+        self._send_bytes(page.encode("utf-8"), "text/html; charset=utf-8", 200 if web else 503)
 
     def _send_bytes(self, data: bytes, content_type: str, code: int = 200, cache: str = "no-store", pair=None,
                     headers=()):
@@ -2743,6 +2795,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path.startswith("/pair/"):
             self._pair(path[6:])
             return
+        if path == "/camera-setup":
+            self._send_setup()
+            return
+        if path == "/third-hand.mobileconfig":
+            self._send_profile()
+            return
         role = self._role()
         if self._get_songs(path, parsed.query, role):
             return
@@ -2810,15 +2868,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._send_bytes(qr_svg(text).encode("utf-8"), "image/svg+xml; charset=utf-8")
             return
         if path == "/api/camera":
-            self._send_json({name: value for name, value in camera_window().items() if name != "folder"})
+            told, web = {name: value for name, value in camera_window().items() if name != "folder"}, camera_srv
+            if told["on"]:
+                here = self._camera_host(home_addresses())
+                told.update(url=here and f"https://{here}:{camera_port()}", setup=here and f"http://{here}:{HTTP_PORT}/camera-setup",
+                            names=web.names() if web else [], pin=self.server.show_pins(["camera"])["camera"],
+                            hint=web.hint(self.client_address[0]) if web else "")  # demo: no web
+            self._send_json(told)
             return
-        if path == "/api/camera/code.svg":
-            # The address where this phone found the PC is the one that surely works in its Wi-Fi.
-            addresses, asked = home_addresses(), self.headers.get("Host", "").rpartition(":")[0]
-            if rig.camera and addresses:
-                here = asked if asked in addresses else addresses[0]
-                self._send_bytes(qr_svg(f"https://{here}:{camera_port()}/pair/{rig.camera.code}").encode("utf-8"),
-                                 "image/svg+xml; charset=utf-8")
+        if path in ("/api/camera/code.svg", "/api/camera/setup.svg"):
+            here = self._camera_host(home_addresses())
+            if rig.camera and here:  # A phone sends nothing that stands behind a #. The page there puts it into the way on.
+                to = f"https://{here}:{camera_port()}/pair/"
+                if path == "/api/camera/setup.svg":
+                    to = f"http://{here}:{HTTP_PORT}/camera-setup#"
+                self._send_bytes(qr_svg(to + rig.camera.code).encode("utf-8"), "image/svg+xml; charset=utf-8")
             else:
                 self._refuse("The camera is off.", 404)
             return
@@ -2936,6 +3000,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     threading.Thread(target=ensure_firewall, kwargs={"by_hand": True}, name="firewall", daemon=True).start()
                 self._done(answer, 500)
             elif do == "off":
+                state = rig.camera.view() if rig.camera else None  # What isn't on the PC yet would be lost.
+                if state and state["state"] in ("asked", "filming", "sending"):
+                    raise Refused("The video of the last take is still coming in." if state["state"] == "sending"
+                                  else "It films now. Stop the take first.", "recording")
                 camera_off()
                 self._send_json({"ok": True})
             elif do in ("test", "stop"):
@@ -3017,17 +3085,89 @@ class Handler(http.server.BaseHTTPRequestHandler):
 # Browsers hand out a camera only to a secure page. This second server speaks HTTPS and knows nothing but the camera:
 # its own code, its own cookie, and no way to the mixer, the songs or the PC.
 
+TAILNET = ipaddress.ip_network("100.64.0.0/10")  # Tailscale's addresses, see RFC 6598.
+
+
+def from_home(ip: str) -> bool:
+    """Whether a device is in a network of this PC. Some of them, like that of a university, give public addresses to everybody."""
+    there = ipaddress.ip_address(ip)
+    return not there.is_global or any(there in ipaddress.ip_network(f"{a.ip}/{a.prefix}", False)
+                                      for _, a in network.known() if 0 < a.prefix <= 32)  # Another number is no network.
+
+
 class CameraServer(PlainServer):
     request_queue_size = 16
     MOST = 24  # Connections at once. One phone uses about four.
+    LOOK, AGAIN = 3600, 60  # Seconds between two looks at the certificates, and after one that failed.
 
-    def __init__(self, address, camera, certificate):
-        self.camera = camera
-        self.secure = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        self.secure.minimum_version = ssl.TLSVersion.TLSv1_2
-        self.secure.load_cert_chain(certificate)
+    def __init__(self, address, camera, certificates):
+        self.camera, self.certificates = camera, certificates
         self.free = threading.BoundedSemaphore(self.MOST)
+        self.wake, self.closed, self.strangers, self.looked = threading.Event(), False, False, 0.0
+        self.fit_certificates()
         super().__init__(address, CameraHandler)
+
+    def context(self):
+        secure = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        secure.minimum_version = ssl.TLSVersion.TLSv1_2
+        secure.sni_callback = self.choose
+        return secure
+
+    def choose(self, connection, name, _):
+        """A phone that comes by a name says which one. By an address it says nothing."""
+        if name:
+            connection.context = self.others.get(name.lower(), self.secure)
+
+    def names(self):
+        """How else a phone can ask for this PC."""
+        return [*self.certificates.names, *filter(None, [self.certificates.trusted_name()])]
+
+    def hint(self, ip):
+        """What Tailscale still needs to vouch for this PC, for a phone that comes that way."""
+        if ipaddress.ip_address(ip) not in TAILNET:
+            return ""
+        if self.certificates.hint and time.monotonic() - self.looked > self.AGAIN:
+            self.wake.set()  # Whoever reads it may have followed it just now.
+        return self.certificates.hint
+
+    def fit_certificates(self):
+        """Make them right for the addresses and the name that this PC has now. A phone that is connected notices nothing."""
+        self.addresses = [way["ip"] for way in cached_endpoints(HTTP_PORT)]
+        self.certificates.update(self.addresses, [socket.gethostname().partition(".")[0].lower() + ".local"])
+        secure = self.context()  # A new one, because other threads are safe only with a context that nobody changes.
+        self.certificates.apply(secure)
+        self.others, self.secure = self.certificates.others(self.context), secure
+
+    def keep_certificates(self):
+        """A thread that looks after them by itself, so that no phone and no window waits for the disk."""
+        while not self.closed:
+            wait, self.looked = self.LOOK, time.monotonic()
+            try:
+                self.fit_certificates()
+                new = self.certificates.ask_tailscale()
+                if new:
+                    self.fit_certificates()
+                elif new is None:
+                    wait = self.AGAIN
+            except Exception as e:
+                obs.record_error("camera-certificate", e)
+                wait = self.AGAIN
+            self.wake.wait(wait)
+            self.wake.clear()
+
+    def server_close(self):
+        super().server_close()
+        self.closed = True
+        self.wake.set()
+
+    def verify_request(self, request, client_address):
+        """Whoever is not in a network of this PC gets nothing, not even a greeting."""
+        if from_home(client_address[0]):
+            return True
+        if not self.strangers:  # Whoever looks for open doors comes again and again.
+            self.strangers = True
+            obs.log("camera-stranger", level="warn", reason="the device is in none of the networks of this PC")
+        return False
 
     def process_request(self, request, client_address):
         if not self.free.acquire(blocking=False):
@@ -3044,7 +3184,7 @@ class CameraServer(PlainServer):
             # In the thread of this one connection, so that a slow phone can't hold up the others.
             request.settimeout(10)
             try:
-                request = self.secure.wrap_socket(request, server_side=True)
+                request = self.others.get(request.getsockname()[0], self.secure).wrap_socket(request, server_side=True)
             except (OSError, ValueError):  # No HTTPS, or a browser that is still asking about the certificate.
                 self.shutdown_request(request)
                 return
@@ -3052,18 +3192,20 @@ class CameraServer(PlainServer):
         finally:
             self.free.release()
 
-    def handle_error(self, request, client_address):
-        error = sys.exc_info()[1]
-        if not isinstance(error, OSError):
-            obs.record_error("camera-request", error)
+
+NO_CODE = "Scan the code in the Third Hand window on the PC."
 
 
 class CameraHandler(Handler):
     timeout = 60  # Seconds without a word before a connection is closed.
-    FILES = {"/camera.js": "text/javascript", "/awake.js": "text/javascript", "/mediabunny.mjs": "text/javascript"}
-    # The page may talk to this PC only.
-    PAGE_RULES = (("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; "
-                   "media-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"),)
+    FILES = {"/camera.js": "text/javascript", "/awake.js": "text/javascript"}
+
+    def _page_rules(self):
+        """The page may talk to this PC only. Not every browser counts a WebSocket to the same address as 'self'."""
+        host = self.headers.get("Host", "")
+        socket = f" wss://{host}" if re.fullmatch(r"[\w.-]+(:\d+)?", host, re.ASCII) else ""
+        return (("Content-Security-Policy", f"default-src 'self'; connect-src 'self'{socket}; style-src 'self' 'unsafe-inline'; "
+                 "media-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"),)
 
     def _role(self):
         try:
@@ -3086,7 +3228,7 @@ class CameraHandler(Handler):
             self.end_headers()
         elif path == "/" or path.startswith("/pair/"):  # Without the code the page says what to do.
             self._send_bytes(Path(ASSET_DIR, "camera.html").read_bytes(), "text/html; charset=utf-8",
-                             headers=self.PAGE_RULES)
+                             headers=self._page_rules())
         elif path in self.FILES:
             data = Path(ASSET_DIR, path[1:]).read_bytes()
             tag = f'"{hashlib.sha256(data).hexdigest()[:16]}"'
@@ -3095,7 +3237,7 @@ class CameraHandler(Handler):
                                  headers=(("ETag", tag),))
         elif path == "/icon.svg":
             self._send_bytes(ICON_SVG, "image/svg+xml")
-        elif path.startswith("/fonts/") and Path(FONTS_DIR, os.path.basename(path)).is_file():
+        elif path.startswith("/fonts/") and os.path.isfile(os.path.join(FONTS_DIR, os.path.basename(path))):
             kind = "text/css; charset=utf-8" if path.endswith(".css") else "font/woff2"
             self._send_bytes(Path(FONTS_DIR, os.path.basename(path)).read_bytes(), kind, cache="public, max-age=86400")
         elif path == "/api/clock" and self._role():
@@ -3115,19 +3257,21 @@ class CameraHandler(Handler):
 
     def do_POST(self):
         path, _, query = self.path.partition("?")
-        kind = "application/octet-stream" if path == "/api/piece" else "application/json"
-        if (not self._role() or self.headers.get("Origin") != "https://" + self.headers.get("Host", "")
-                or self.headers.get_content_type() != kind):
+        kind = {"/api/piece": "application/octet-stream", "/whip": "application/sdp"}.get(path, "application/json")
+        if self._stranger() or self.headers.get_content_type() != kind:
             self._discard_body()
             self.close_connection = True
-            self._refuse("Scan the code in the Third Hand window on the PC.", 403)
+            self._refuse(NO_CODE, 403)
             return
         camera = self.server.camera
         try:
+            if path == "/whip":
+                self._whip(camera, urllib.parse.parse_qs(query).get("page", [""])[0], self._read_piece(32 * 1024))
+                return
             if path == "/api/piece":
-                asked = urllib.parse.parse_qs(query)
+                asked, data = urllib.parse.parse_qs(query), self._read_piece()  # First the piece, so that the answer to wrong numbers arrives.
                 key, at, seconds, total = (asked.get(k, ["0"])[0] for k in ("key", "at", "seconds", "of"))
-                answer = camera.piece(key, int(at), self._read_piece(), float(seconds), int(total))
+                answer = camera.piece(key, int(at), data, float(seconds), int(total))
             else:
                 body = self._read_json()
                 if not isinstance(body, dict):
@@ -3146,9 +3290,34 @@ class CameraHandler(Handler):
         else:
             self._send_json({"size": answer[0], "trouble": answer[1]}, 507 if answer[1] in ("full", "blocked") else 200)
 
-    def _read_piece(self):
+    def do_DELETE(self):
+        path, _, _ = self.path.partition("?")
+        if self._stranger():
+            self._refuse(NO_CODE, 403)
+        elif path.startswith("/whip/") and api.KEY.fullmatch(path[6:]) and self.server.camera.whip:
+            self.server.camera.whip.leave(path[6:])
+            self._send_json({"ok": True})  # Also when it had ended by itself.
+        else:
+            self._refuse(UNKNOWN, 404)
+
+    def _stranger(self):
+        return not self._role() or self.headers.get("Origin") != "https://" + self.headers.get("Host", "")
+
+    def _whip(self, camera, page, offer):
+        """The page that is the camera now sends its picture live from here on."""
+        if page != camera.page:
+            self._refuse("Another page is the camera now.", 409)
+            return
+        status, answer, word = camera.whip.post(offer) if camera.whip else (503, b"", "")
+        if status == 201:
+            self._send_bytes(answer, "application/sdp", 201, headers=(("Location", "/whip/" + word),))
+        else:
+            self._refuse("This PC takes the video in pieces now.", 503)
+
+    def _read_piece(self, most=PIECE):
         size = int(self.headers.get("Content-Length", "0"))
-        if not 0 < size <= PIECE:
+        if not 0 < size <= most:
+            self._discard_body()
             raise ValueError("A piece has the wrong size")
         self.connection.settimeout(self.body_wait)
         try:
@@ -3190,17 +3359,27 @@ def _camera_on() -> dict:
                     lambda: rig.connected and rig.is_playing, hardware)
     # The tracker of a video, and who fetches the package for its sound.
     camera.covers.jobs, camera.covers.tools = jobs, getattr(rig.songs, "studio", None)
+    camera.whip = Whip(camera, Path(RUNTIME_DIR, "mediamtx"), lambda: camera.covers.tools, home_addresses,
+                       lambda program: ensure_firewall(program=program), camera_port())
+    camera.stage = lambda: {"countIn": "count_in", "recording": "recording"}.get(
+        "countIn" if rig.performance._film_wait else rig.performance.take, "")
     try:
-        certificate = camera.open(home_addresses())
-        camera_srv = CameraServer((HOST, camera_port()), camera, certificate)
+        from certificates import Certificates  # Here, because it needs cryptography, and nothing else does.
+
+        camera.open()
+        camera_srv = CameraServer((HOST, camera_port()), camera, Certificates(camera.folder, obs.log))
     except ImportError as e:
         obs.record_error("camera-on", e)
         return {"ok": False, "error": "This copy of Third Hand can't film, because a part of it is missing. Install Third Hand again."}
     except OSError as e:
         obs.record_error("camera-on", e)
-        return {"ok": False, "error": "Another program is using the connection that the camera needs. Close other programs or restart the PC, "
-                                      "then turn on the camera again."}
+        if e.errno in (errno.EADDRINUSE, errno.EACCES) and not e.filename:
+            return {"ok": False, "error": "Another program is using the connection that the camera needs. Close other programs or restart "
+                                          "the PC, then turn on the camera again."}
+        return {"ok": False, "error": "This PC did not let Third Hand save what the camera needs. Make room on its disk, then turn on the "
+                                      "camera again."}
     threading.Thread(target=camera_srv.serve_forever, name="camera", daemon=True).start()
+    threading.Thread(target=camera_srv.keep_certificates, name="camera-certificates", daemon=True).start()
     rig.camera = camera
     rig._schedule_broadcast()
     obs.log("camera-on", port=camera_port())
@@ -3219,20 +3398,15 @@ def camera_off() -> None:
 
 
 def camera_window() -> dict:
-    """What the Third Hand window shows. A new address of this PC goes into the certificate here."""
+    """What the Third Hand window shows."""
     camera, web = rig.camera, camera_srv
     if isinstance(camera, DemoCamera):  # demo
         return dict(camera.window(), port=camera_port(), addresses=home_addresses(), firewall_ok=True)
     if not camera or not web:
         return {"on": False}
-    addresses = home_addresses()
-    try:
-        if make_certificate(camera.certificate, addresses):
-            web.secure.load_cert_chain(camera.certificate)  # Counts from the next connection.
-    except OSError as e:
-        obs.record_error("camera-certificate", e)
-    return dict(camera.window(), port=camera_port(), addresses=addresses,
-                firewall_ok=check_firewall_ok(camera_port()))
+    if {way["ip"] for way in cached_endpoints(HTTP_PORT)} != set(web.addresses):
+        web.wake.set()  # The certificates have to know a new address before a phone comes that way.
+    return dict(camera.window(), port=camera_port(), addresses=home_addresses(), firewall_ok=check_firewall_ok(camera_port()))
 
 
 def quit_now(by_player: bool = False) -> None:

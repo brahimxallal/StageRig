@@ -12,7 +12,6 @@ import threading
 import time
 from types import SimpleNamespace
 
-import camera
 import cover
 import live_picture
 from api import Refused
@@ -97,12 +96,8 @@ def film(seconds):
     about = part("1549a966", number("2ad7b1", 1000000), part("4489", struct.pack(">d", 1000 * seconds)), part("4d80", b"demo"),
                  part("5741", b"demo")) + part("1654ae6b", part("ae", number("d7", 1), number("73c5", 1), number("83", 1), part("86", b"V_VP8"),
                                                                 part("e0", number("b0", 256), number("ba", 144))))
-
-    def places(first):  # Where each picture begins.
-        return part("1c53bb6b", *(part("bb", number("b3", 500 * n), part("b7", number("f7", 1), number("f1", first + n * len(rows[0]))))
-                                  for n in range(len(rows))))
     return part("1a45dfa3", number("4286", 1), number("42f7", 1), number("42f2", 4), number("42f3", 8), part("4282", b"webm"),
-                number("4287", 2), number("4285", 2)) + part("18538067", about, places(len(about + places(0))), *rows)
+                number("4287", 2), number("4285", 2)) + part("18538067", about, *rows)
 
 
 class DemoCamera:
@@ -122,7 +117,7 @@ class DemoCamera:
         return time.monotonic() >= self.comes
 
     def trouble(self):
-        return "" if self.here() else camera.TROUBLE["away"]
+        return "" if self.here() else "In the demo no phone is needed. The camera comes by itself."
 
     def expected(self):
         return True
@@ -135,8 +130,8 @@ class DemoCamera:
 
     def window(self):
         here = self.here()
-        return {"on": True, "here": here, "ready": here, "error": "", "test": None,
-                "text": "Ready to film." if here else "In the demo no phone is needed. The camera comes by itself."}
+        return {"on": True, "here": here, "ready": here, "error": "", "test": None, "text": self.trouble() or "Ready to film.",
+                **({"picture": "It films in 4K (3840 × 2160) at 30 pictures a second."} if here else {})}
 
     def view(self):
         now, last, text = time.monotonic(), self.last, ""
@@ -374,7 +369,7 @@ class DemoTake:
                 return
             self.before = (self.state, self.id, self.performance.song_time)
             if action == "record":
-                start, self.end, self.limit, _quiet, bars = values
+                start, self.end, self.limit, _quiet, bars = values[:5]  # A sixth one asks for the sound.
                 self.start = self.performance.song_time if start < 0 else start
             else:
                 bars = values[0]

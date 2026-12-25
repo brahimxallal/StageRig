@@ -68,6 +68,28 @@
         }
       }
     },
+    "/camera-setup": {
+      "get": {
+        "summary": "Three steps for the phone that films, and the way without them",
+        "description": "For everybody in a network of this PC, without a pairing. It holds no code.",
+        "responses": {
+          "200": {"$ref": "#/components/responses/page"},
+          "503": {"$ref": "#/components/responses/page", "description": "The page, while the camera is off"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/third-hand.mobileconfig": {
+      "get": {
+        "summary": "The certificate of this PC, as a profile for an iPhone",
+        "description": "For everybody in a network of this PC, without a pairing. It has no key in it.",
+        "responses": {
+          "200": {"description": "The profile", "content": {"application/x-apple-aspen-config": {"schema": {"type": "string"}}}},
+          "404": {"$ref": "#/components/responses/refused", "description": "The camera is off"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
     "/song.js": {
       "get": {
         "summary": "The Songs tab",
@@ -91,17 +113,6 @@
     "/camera.js": {
       "get": {
         "summary": "The code of the camera's page",
-        "servers": [{"url": "https://127.0.0.1:8767", "description": "The camera's page"}],
-        "responses": {
-          "200": {"$ref": "#/components/responses/script"},
-          "304": {"$ref": "#/components/responses/same"},
-          "default": {"$ref": "#/components/responses/refused"}
-        }
-      }
-    },
-    "/mediabunny.mjs": {
-      "get": {
-        "summary": "The library that writes the film",
         "servers": [{"url": "https://127.0.0.1:8767", "description": "The camera's page"}],
         "responses": {
           "200": {"$ref": "#/components/responses/script"},
@@ -147,7 +158,7 @@
     },
     "/api/pair": {
       "post": {
-        "summary": "Pairs a phone with the PIN from the window",
+        "summary": "Pairs a phone with a PIN",
         "requestBody": {
           "required": true,
           "content": {
@@ -156,13 +167,16 @@
         },
         "responses": {
           "200": {
-            "description": "Paired. The cookie comes with it",
+            "description": "Paired. The cookie comes with it, but for the phone that films only behind next",
             "content": {
               "application/json": {
                 "schema": {
                   "type": "object",
                   "required": ["ok", "next"],
-                  "properties": {"ok": {"type": "boolean"}, "next": {"type": "string", "enum": ["/", "/band"], "description": "The page of this phone"}}
+                  "properties": {
+                    "ok": {"type": "boolean"},
+                    "next": {"type": "string", "description": "The page of this phone: /, /band, or for the phone that films /camera-setup with its code behind the #"}
+                  }
                 }
               }
             }
@@ -693,14 +707,29 @@
         "responses": {
           "200": {
             "description": "on is false while it is off",
-            "content": {"application/json": {"schema": {"type": "object", "required": ["on"], "properties": {"on": {"type": "boolean"}}}}}
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["on"],
+                  "properties": {
+                    "on": {"type": "boolean"},
+                    "url": {"type": "string", "description": "The camera's page, or nothing while the PC is in no network"},
+                    "names": {"type": "array", "items": {"type": "string"}, "description": "Names of this PC that the page answers to as well"},
+                    "pin": {"type": "string", "description": "Six digits for /api/pair. It counts for five minutes after this answer"},
+                    "setup": {"type": "string", "description": "The page with the steps for the phone that films"},
+                    "hint": {"type": "string", "description": "What Tailscale still needs to open the page without a warning, or nothing"}
+                  }
+                }
+              }
+            }
           },
           "default": {"$ref": "#/components/responses/refused"}
         }
       },
       "post": {
         "summary": "Turns the camera on or off, or films a test",
-        "description": "On the camera's server the phone that films tells how it is, and hears what to do: seen, roll, films and videos.",
+        "description": "On the camera's server the phone that films tells how it is, and hears what to do: seen, roll, films and videos, way (whip or pieces) for the film that runs or the next one, and gets, the size of the live picture that arrives. phase says where the take is (idle, ready, count_in, recording, uploading, editing or saved), since for how many seconds, making which step of the edit runs and how far it is, and wrong why the PC can't save a video now.",
         "servers": [{"url": "http://127.0.0.1:8765", "description": "The Stage"}, {"url": "https://127.0.0.1:8767", "description": "The camera's page"}],
         "security": [{"player": []}, {"camera": []}],
         "requestBody": {
@@ -729,6 +758,17 @@
     "/api/camera/code.svg": {
       "get": {
         "summary": "The QR code for the phone that films",
+        "security": [{"player": []}],
+        "responses": {
+          "200": {"$ref": "#/components/responses/picture"},
+          "404": {"$ref": "#/components/responses/refused", "description": "The camera is off"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/camera/setup.svg": {
+      "get": {
+        "summary": "The QR code that leads a new phone over the steps to the camera's page",
         "security": [{"player": []}],
         "responses": {
           "200": {"$ref": "#/components/responses/picture"},
@@ -834,6 +874,37 @@
         "responses": {
           "200": {"$ref": "#/components/responses/piece"},
           "410": {"$ref": "#/components/responses/refused", "description": "This PC doesn't want the film any more"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/whip": {
+      "post": {
+        "summary": "Begins to send the picture of the camera phone",
+        "servers": [{"url": "https://127.0.0.1:8767", "description": "The camera's page"}],
+        "security": [{"camera": []}],
+        "parameters": [{"name": "page", "in": "query", "description": "Which page this is", "required": true, "schema": {"type": "string"}}],
+        "requestBody": {"required": true, "description": "The offer of the phone", "content": {"application/sdp": {"schema": {"type": "string"}}}},
+        "responses": {
+          "201": {
+            "description": "The answer of the PC. Location is where the phone ends it",
+            "headers": {"Location": {"schema": {"type": "string"}}},
+            "content": {"application/sdp": {"schema": {"type": "string"}}}
+          },
+          "409": {"$ref": "#/components/responses/refused", "description": "Another page is the camera now"},
+          "503": {"$ref": "#/components/responses/refused", "description": "This PC takes the film in pieces only"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/whip/{id}": {
+      "delete": {
+        "summary": "Ends the picture",
+        "servers": [{"url": "https://127.0.0.1:8767", "description": "The camera's page"}],
+        "security": [{"camera": []}],
+        "parameters": [{"name": "id", "in": "path", "required": true, "description": "From Location", "schema": {"type": "string"}}],
+        "responses": {
+          "200": {"description": "Ended", "content": {"application/json": {"schema": {"type": "object"}}}},
           "default": {"$ref": "#/components/responses/refused"}
         }
       }

@@ -1568,7 +1568,7 @@ class LogTests(Case):
         return [json.loads(line) for line in self.events.read_text(encoding="utf-8").splitlines()] if self.events.exists() else []
 
     def test_nothing_that_lets_a_phone_in_is_ever_written_down(self):
-        self.rig.camera = SimpleNamespace(code="CameraCode_0123456789abc", pin="918273", here=lambda: False, has_video=lambda take: False)
+        self.rig.camera = SimpleNamespace(code="CameraCode_0123456789abc", here=lambda: False, has_video=lambda take: False)
         self.http.show_pins()
         codes = server.known_codes()
         self.assertEqual(len(codes), 6)

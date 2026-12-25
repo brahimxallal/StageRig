@@ -135,8 +135,11 @@ jobs:
           # The camera has its own HTTPS server, with a certificate that the packaged app makes here.
           $camera = Invoke-RestMethod "$base/api/local/camera-on" -Method Post -ContentType application/json -Body '{}' -TimeoutSec 60
           if (-not $camera.ok) { throw "The camera did not start: $($camera.error)" }
-          foreach ($page in '/', '/camera.js', '/mediabunny.mjs') {
+          foreach ($page in '/', '/camera.js', '/awake.js') {
             if ((Invoke-WebRequest "https://127.0.0.1:8767$page" -SkipCertificateCheck -TimeoutSec 20).StatusCode -ne 200) { throw "Camera page $page failed" }
+          }
+          foreach ($page in '/camera-setup', '/third-hand.mobileconfig') {
+            if ((Invoke-WebRequest "$base$page" -TimeoutSec 20).StatusCode -ne 200) { throw "$page failed" }
           }
           $window = (Invoke-RestMethod "$base/api/network" -TimeoutSec 20).camera
           if (-not $window.on -or -not $window.firewall_ok) { throw "The camera is not open to phones: $($window | ConvertTo-Json)" }

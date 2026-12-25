@@ -10,6 +10,8 @@ I maintain Third Hand alone, so an answer can take a few days. Fixes go into the
 
 - Phones need the pairing code or the PIN from the window on the PC. **Forget paired devices** makes new ones.
 - The band view and the camera phone have codes of their own. The band can only read, and the camera phone can only film and get its videos.
+- The camera page is encrypted. An iPhone can trust your PC for it with a profile, which counts for private addresses and the name of that PC only. The key for it never leaves the PC.
+- The live picture of the camera phone is encrypted as well and goes straight to your PC, without a server on the internet. MediaMTX, the program that takes it, listens for commands from the PC itself only, with words that are new at every start.
 - The connection to the phones you play with is not encrypted. Use a network you trust, such as your own hotspot.
 - An installed Third Hand updates itself from this repository only, and checks the file against the fingerprint that GitHub lists.
 

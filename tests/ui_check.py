@@ -17,6 +17,7 @@ from playwright.sync_api import sync_playwright
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import server
+from camera import TROUBLE
 
 SHOTS = Path(sys.argv[1]) if len(sys.argv) > 1 else None
 ERRORS = []  # Script errors of every page.
@@ -412,6 +413,13 @@ def status(page):
     page.evaluate("app.state.storage_error = 'Your saved rig is damaged.'; updateTake()")
     assert page.inner_text("#planLine") == "Your saved rig is damaged."
     page.evaluate("app.state.storage_error = ''")
+    # An update that waits for a restart of Live is no hurry. It stands there once nothing else does.
+    again = "Close Ableton Live and open it again to finish the update."
+    page.click("#tabSong")
+    page.evaluate("text => { app.state.live = {update: text}; updateTake(); }", again)
+    assert page.inner_text("#planLine") == again
+    page.evaluate("app.state.live = null; updateTake()")
+    page.click("#tabPerform")
     camera = """c => { app.state.camera = Object.assign({ready:true, text:'', film:'', cover:null}, c); updateTake(); }"""
     cover = dict(key="k9", state="making", preview=0, text="Making the video, 10 %", sound_ms=0, style="studied", mix=0,
                  again=False)
@@ -1030,16 +1038,7 @@ def exact(page):
 
 
 def camera(page):
-    """The player's phone turns the camera on and shows its code. The answers are made up: the demo has no camera."""
-    window = {"on": False, "firewall_ok": True}
-
-    def answer(route):
-        if route.request.method == "POST":
-            window["on"] = route.request.post_data_json["do"] == "on"
-        route.fulfill(json={"ok": True, **window})
-    page.route("**/api/camera", answer)
-    page.route("**/api/camera/code.svg*", lambda route: route.fulfill(
-        content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9"/>'))
+    """The player's phone turns the camera on, sees its code, and turns it off again."""
     song_tab(page)
     page.click("#camera")
     page.wait_for_selector("#camOn", state="visible")
@@ -1050,8 +1049,6 @@ def camera(page):
     page.click("#camOff")
     page.wait_for_selector("#camOn", state="visible")
     page.evaluate("closeDialog()")
-    page.unroute("**/api/camera")
-    page.unroute("**/api/camera/code.svg*")
     page.click("#options")
 
 
@@ -2053,6 +2050,7 @@ def in_sight(page, base):
     page.keyboard.press("Enter")
     page.wait_for_function("was => app.state.buses[0].octave === was + 1", arg=was)
     assert page.evaluate("document.activeElement.getAttribute('aria-label')").startswith("Octave up"), "The focus jumped onto another control."
+    drawn(page)  # The new state builds the keyboards again, and only what stands then has a place.
     box = octave.locator(".value").bounding_box()
     for _ in range(2):
         page.mouse.click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
@@ -2208,8 +2206,7 @@ def slips(browser, base):
     assert not page.locator("#backdrop.open").count(), "Settings came back by themselves."
     page.unroute("**/api/health")
     page.click("#cfgBtn")
-    page.locator("summary", has_text="More settings").click()
-    page.get_by_text(re.compile("Ableton OSC: (healthy|degraded)")).wait_for()
+    page.wait_for_function("$('health').textContent === 'Live and this phone are connected.'")
     page.mouse.click(at["x"] + at["width"] / 2, at["y"] + at["height"] / 2)
     page.wait_for_function("!$('backdrop').classList.contains('open')")
     page.click("#panicBtn")  # The first tap closed the dialog and asked.
@@ -2606,12 +2603,12 @@ def stage_transport(browser, base):
     assert page.get_by_role("region", name="Record settings").get_by_role("button", name="Metronome").is_visible()
 
     page.click("#tabPerform")
-    assert page.locator("#dock button:visible").all_inner_texts() == ["Camera", "Play\nNorthbound", "Record"]
+    assert page.locator("#dock button:visible").all_inner_texts() == ["Camera\nOff", "Play\nNorthbound", "Record"]
     assert page.is_hidden("#recPanel") and page.is_hidden("#planLine"), "Record settings of Songs stand on Stage."
     tap(page, "#play")
     page.wait_for_function("Clock.playing()")
     assert sent[-1] == {"type": "play"} and not page.evaluate("app.state.looping"), f"Stage plays a part: {sent[-1]}"
-    assert page.locator("#dock button:visible").all_inner_texts() == ["Camera", "Stop\nNorthbound", "Record\nstop first"]
+    assert page.locator("#dock button:visible").all_inner_texts() == ["Camera\nOff", "Stop\nNorthbound", "Record\nstop first"]
     assert page.is_disabled("#record")
     tap(page, "#play")
     page.wait_for_function("!Clock.playing()")
@@ -2663,15 +2660,17 @@ def stage_camera(browser, base):
     page.wait_for_selector(".pad")
     before = page.locator(".pad").first.bounding_box()
     away = "The camera phone is not connected."
-    for told, name in ((None, "Camera"), ({"ready": True}, "Camera Ready"), ({"here": False, "text": away}, "Camera Connect"),
-                       ({"here": True, "text": "The camera phone is full."}, "Camera Check")):
+    for told, name in ((None, "Camera Off"), ({"ready": True, "here": True, "format": "4K 30"}, "Camera Ready 4K 30"),
+                       ({"ready": True, "here": True, "format": "Full HD 30"}, "Camera Ready Full HD 30"), ({"ready": True}, "Camera Ready"),
+                       ({"here": False, "text": away}, "Camera Connect"), ({"here": True, "text": "The camera phone is full."}, "Camera Check")):
         page.evaluate("""c => { app.state.camera = c && Object.assign({ready:false, text:'', film:'', state:'', take:0, cover:null}, c);
             updateTake(); }""", told)
         assert page.get_by_role("button", name=name, exact=True).is_visible(), page.inner_text("#camBtn")
         assert page.locator(".pad").first.bounding_box() == before, f"{name} moved the pads."
-        if told:  # What needs a look stands out.
-            bright = page.evaluate("getComputedStyle($('camWhat')).color !== getComputedStyle($('camBtn')).color")
-            assert bright == (name != "Camera Ready"), name
+        assert page.inner_text("#camWhat").count(" ") <= 1, f"{name}: half of the picture's name may stand in a hidden row."
+        # What needs a look stands out. A camera that is off needs none.
+        bright = page.evaluate("getComputedStyle($('camWhat')).color !== getComputedStyle($('camBtn')).color")
+        assert bright == (name in ("Camera Connect", "Camera Check")), name
     page.click("#camBtn")
     page.wait_for_function("$('backdrop').classList.contains('open') && $('camText')")
     page.keyboard.press("Escape")
@@ -2682,6 +2681,451 @@ def stage_camera(browser, base):
     page.evaluate("app.state.connected = false; render()")
     assert page.is_hidden("#dock")
     page.close()
+
+
+def camera_sheet(browser, base):
+    """How the camera phone gets here, on one sheet. Record brings it by itself when that phone isn't ready, and it goes by itself when it is."""
+    rig = server.rig
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+    page.wait_for_selector(".pad")
+    page.evaluate(SENT)
+    sheet, title, skip = page.locator("#dialog"), page.locator("#dialogTitle"), page.locator("#camSkip")
+    is_open = "$('backdrop').classList.contains('open')"
+
+    def sent():
+        return page.evaluate("sent.splice(0).map(s => [s.type, s.film])")
+
+    # Who has no camera never sees the sheet.
+    tap(page, "#record")
+    page.wait_for_timeout(100)
+    assert [kind for kind, _ in sent()] == ["recordTake"] and not page.evaluate(is_open)
+    page.wait_for_function("!app.takeBusy")
+
+    # By hand: the code, the address and the PIN. For an iPhone the code of its three steps, at the same place.
+    rig.camera = server.DemoCamera(rig)
+    rig.camera.comes = float("inf")
+    rig.camera.trouble = lambda: ""  # It is on, but no phone was ever there, or somebody has closed its page. Then nobody waits for a video.
+    rig._schedule_broadcast()
+    page.wait_for_function("$('camWhat').textContent === 'Connect'")
+    tap(page, "#record")
+    page.wait_for_timeout(100)
+    assert [kind for kind, _ in sent()] == ["recordTake"] and not page.evaluate(is_open), "The sheet asks somebody who doesn't use the camera."
+    page.wait_for_function("!app.takeBusy")
+    nobody = rig.camera.trouble
+    rig.camera.trouble = lambda: "" if rig.camera.here() else max(TROUBLE.values(), key=len)  # The longest sentence it can say.
+    rig._schedule_broadcast()
+    page.wait_for_function("app.state.camera.text")
+    page.click("#camBtn")
+    code = "want => $('camCode').naturalWidth > 0 && $('camCode').getAttribute('src').includes(want)"
+    page.wait_for_function(code, arg="/code.svg")
+    told = page.evaluate("fetch('/api/camera').then(r => r.json())")
+    assert title.inner_text() == "Camera phone" and page.inner_text("#camText") == told["text"]
+    assert page.inner_text("#camUrl") == told["url"] and page.inner_text("#camPin").replace("\u00a0", "") == told["pin"]
+    assert skip.is_hidden() and page.is_visible("#camOff")
+
+    def fits():
+        """Everything is in sight without scrolling, also on a small phone that is held sideways. Panic and Stop stay in reach beside it."""
+        for width, height in ((390, 844), (320, 568), (844, 390), (667, 375), (568, 320), (1280, 800)):
+            page.set_viewport_size({"width": width, "height": height})
+            drawn(page)
+            assert page.evaluate("$('dialog').scrollHeight <= $('dialog').clientHeight + 1"), f"The camera sheet scrolls at {width}x{height}."
+            covered = page.evaluate("""() => ['panicBtn', 'play'].filter(id => {
+                const sheet = $('dialog').getBoundingClientRect(), at = $(id).getBoundingClientRect(), x = at.left + at.width / 2, y = at.top + at.height / 2;
+                return x > sheet.left && x < sheet.right && y > sheet.top - 4 && y < sheet.bottom + 4; })""")
+            assert not covered, f"The camera sheet covers {covered} at {width}x{height}."
+        page.set_viewport_size({"width": 390, "height": 844})
+    for name, code_of, address in (("code", "/code.svg", told["url"]), ("iphone", "/setup.svg", told["setup"])):
+        page.wait_for_function(code, arg=code_of)
+        assert page.inner_text("#camUrl") == address and page.is_visible("#camPin") == (name == "code")
+        profile = page.locator("#camProfile")
+        assert profile.is_visible() == (name == "iphone")
+        if name == "iphone":  # As a download an iPhone would only put it away. The demo has none, and says so.
+            assert profile.get_attribute("href") == "/third-hand.mobileconfig" and profile.get_attribute("download") is None
+            page.wait_for_timeout(400)
+            profile.click()
+            page.wait_for_function("$('toast').textContent === 'The demo has no profile.'")
+        look(page, "camera-" + name)
+        fits()
+        page.click("#camNew")
+    page.wait_for_function(code, arg="/code.svg")
+    # It opens where it was tapped, and the second tap of a double tap hits nothing that stands there now.
+    spot, what = page.locator("#camSide").bounding_box(), page.locator("#camOff")
+    assert what.is_visible()
+    for side in (.25, .75):
+        page.evaluate("$('toast').textContent = ''")
+        page.wait_for_timeout(400)
+        for _ in range(2):
+            page.touchscreen.tap(spot["x"] + spot["width"] * side, spot["y"] + spot["height"] / 2)
+        page.wait_for_function(code, arg="/setup.svg")
+        assert not page.inner_text("#toast"), "A double tap opened the profile."
+        now = page.locator("#camSide").bounding_box()
+        assert abs(now["y"] - spot["y"]) < 22 and what.is_visible(), f"The buttons moved from {spot['y']} to {now['y']}."
+        page.wait_for_timeout(400)
+        page.click("#camNew")
+        page.wait_for_function(code, arg="/code.svg")
+    # What the last test found stands here, but never in the sheet that Record brings.
+    rig.camera.window = lambda: dict(server.DemoCamera.window(rig.camera), test={"state": "short", "lines": ["The video ends at 0:03.", "It came in pieces."]})
+    page.wait_for_function("$('camLines').children.length === 2")
+    page.keyboard.press("Escape")
+    assert not page.evaluate(is_open)
+
+    # Record with that camera: nothing is recorded yet, and the second tap of a double tap does nothing.
+    where = page.locator("#record").bounding_box()
+    page.wait_for_function("!justTurned() && Date.now() - app.takeSince >= 400")
+    page.touchscreen.tap(where["x"] + where["width"] / 2, where["y"] + where["height"] / 2)
+    page.touchscreen.tap(where["x"] + where["width"] / 2, where["y"] + where["height"] / 2)
+    page.evaluate("$('camSkip').click(); $('dlgClose').click()")
+    page.wait_for_function(code, arg="/code.svg")
+    assert page.evaluate(is_open) and not sent() and title.inner_text() == "The camera is not ready", title.inner_text()
+    mixed = page.evaluate("""() => new Promise(done => { let count = 0; const end = performance.now() + 1700;
+        (function frame() { count += Number($('camType').hidden); performance.now() < end ? requestAnimationFrame(frame) : done(count); })(); })""")
+    assert not mixed, "The sheet before this one still draws into it."
+    assert page.is_hidden("#camOff") and page.is_hidden("#camTest") and not page.inner_text("#camLines"), page.inner_text("#camLines")
+    del rig.camera.window
+    look(page, "camera-record")
+    fits()
+    page.click("#camNew")
+    page.wait_for_function(code, arg="/setup.svg")
+    fits()
+    sheet.get_by_role("button", name="Cancel").click()
+    assert not page.evaluate(is_open) and not sent()
+    # The phone comes back: the sheet goes and says so. The next tap records with it.
+    tap(page, "#record")
+    page.wait_for_function(is_open)
+    rig.camera.comes = 0
+    page.wait_for_function(f"{is_open} && $('camText').textContent.startsWith('Ready to film.') && $('camCode').hidden && $('camSkip').hidden")
+    assert title.inner_text() == "The camera is ready"
+    page.wait_for_function(f"!{is_open} && $('toast').textContent === 'Camera ready. Tap Record.'")
+    page.wait_for_function("$('camWhat').textContent.replace('\\u00a0', ' ') === 'Ready 4K 30'")
+    # Opened by hand it stays, for the test and to turn the camera off. The window on the PC also names the folder and the room on its disk.
+    rig.camera.window = lambda: dict(server.DemoCamera.window(rig.camera), disk="30.7 GB are free there.")
+    page.click("#camBtn")
+    page.wait_for_function("$('camTest').checkVisibility() && $('camText').textContent.startsWith('Ready to film.')")
+    assert page.inner_text("#camText") == "Ready to film. It films in 4K (3840 × 2160) at 30 pictures a second.", page.inner_text("#camText")
+    del rig.camera.window
+    gaps = page.evaluate("""() => { const at = Array.from(document.querySelectorAll('.pair .how > *')).map(e => e.getBoundingClientRect()).filter(r => r.height);
+        return at.slice(1).map((r, i) => Math.round(r.top - at[i].bottom)); }""")
+    assert gaps == [12, 12], f"The rows of the ready camera stand {gaps} px apart."
+    page.wait_for_timeout(1700)
+    assert page.evaluate(is_open)
+    page.keyboard.press("Escape")
+    tap(page, "#record")
+    page.wait_for_function("sent.length && !app.takeBusy")
+    assert sent() == [["recordTake", True]]
+    # It is gone again. Record without it is one tap, and that answer counts until it is back.
+    rig.camera.comes = float("inf")
+    page.wait_for_function("$('camWhat').textContent === 'Connect'")
+    page.evaluate("""() => { const ask = request; window.late = 300; request = (url, ...more) => url === '/api/camera' && late ?
+        new Promise(done => setTimeout(done, late)).then(() => ask(url, ...more)) : ask(url, ...more); }""")
+    tap(page, "#record")
+    page.wait_for_function(is_open)
+    drawn(page)
+    box = "$('camSkip').getBoundingClientRect().top"
+    before, words = page.evaluate(box), page.inner_text("#camText")
+    page.wait_for_function(code, arg="/code.svg")
+    page.wait_for_function("$('camUrl').checkVisibility({visibilityProperty: true})")
+    assert abs(page.evaluate(box) - before) <= 1 and page.inner_text("#camText") == words, "The button moved after the sheet had opened."
+    page.evaluate("late = 0")
+    page.wait_for_timeout(400)
+    skip.click()
+    page.wait_for_function("sent.length && !app.takeBusy")
+    assert sent() == [["recordTake", False]] and not page.evaluate(is_open)
+    tap(page, "#record")
+    page.wait_for_function("sent.length && !app.takeBusy")
+    assert sent() == [["recordTake", False]] and not page.evaluate(is_open)
+    # Its page is closed: nobody waits for a video. After a new start the PC knows of no camera, but this phone remembers the one it had.
+    trouble = rig.camera.trouble
+    rig.camera.comes = 0
+    page.wait_for_function("app.state.camera.ready")
+    rig.camera.comes, rig.camera.trouble = float("inf"), nobody
+    rig.camera.window = lambda: {"on": True, "here": False, "ready": False, "error": "", "test": None, "text": "Scan the code with the phone that will film."}
+    rig._schedule_broadcast()
+    page.wait_for_function("!app.state.camera.ready && !app.state.camera.text")
+    tap(page, "#record")
+    page.wait_for_function("sent.length && !app.takeBusy")
+    assert sent() == [["recordTake", True]] and not page.evaluate(is_open)
+    camera, rig.camera = rig.camera, None  # Turned off and on again: now somebody wants it.
+    rig._schedule_broadcast()
+    page.wait_for_function("app.state.camera === null")
+    rig.camera = camera
+    rig._schedule_broadcast()
+    page.wait_for_function("app.state.camera")
+    tap(page, "#record")
+    page.wait_for_function(is_open)
+    sheet.get_by_role("button", name="Cancel").click()
+    page.reload()
+    page.wait_for_function("app.state.camera && $('camWhat').textContent === 'Connect'")
+    page.evaluate(SENT)
+    tap(page, "#record")
+    page.wait_for_function(is_open)
+    page.wait_for_function(code, arg="/code.svg")
+    assert not sent() and title.inner_text() == "The camera is not ready" and page.inner_text("#camText") == rig.camera.window()["text"], page.inner_text("#camText")
+    fits()
+    sheet.get_by_role("button", name="Cancel").click()
+    del rig.camera.window
+    rig.camera.comes, rig.camera.trouble = 0, trouble
+    rig._schedule_broadcast()
+    page.wait_for_function("app.state.camera.ready")
+    rig.camera.comes = float("inf")
+    page.wait_for_function("!app.state.camera.ready")
+    # Redo asks the same way, and a take that somebody else starts takes the sheet away, so Stop can be reached.
+    page.evaluate("app.takeSince = 0; takeCommand('retake')")
+    page.wait_for_function(is_open)
+    assert not sent()
+    page.wait_for_timeout(400)
+    skip.click()
+    page.wait_for_function("sent.length && !app.takeBusy")
+    assert sent() == [["retake", False]]
+    page.evaluate("app.noCamera = false; app.takeSince = 0; takeCommand('recordTake')")
+    page.wait_for_function(is_open)
+    page.evaluate(f"({NEWS})(s => {{ s.take = 'countIn'; s.count_in = 2; }})")
+    page.wait_for_function(f"!{is_open}")
+    page.reload()
+    page.wait_for_selector(".pad")
+    page.evaluate(SENT)
+
+    # It was ready, but it did not start. The phone that tapped gets the reason and the two ways on, and the sheet stays.
+    rig.camera.comes = 0
+    page.wait_for_function("app.state.camera && app.state.camera.ready")
+    tap(page, "#record")
+    page.wait_for_function("sent.length && !app.takeBusy")
+    why = "The camera did not start in time."
+    page.evaluate(f"why => ({NEWS})(s => {{ s.film_failed = why; }})", why)
+    page.wait_for_function(f"why => {is_open} && $('camText').textContent === why", arg=why)
+    page.wait_for_timeout(1700)  # Longer than one look at the camera.
+    assert page.evaluate(is_open) and page.inner_text("#camText") == why and page.is_hidden("#camCode")
+    sent()
+    sheet.get_by_role("button", name="Cancel").click()
+    page.wait_for_function("sent.length")
+    assert sent() == [["stopTake", None]] and not page.evaluate(is_open)
+    page.reload()
+    page.wait_for_selector(".pad")
+    page.evaluate(f"why => ({NEWS})(s => {{ s.film_failed = why; }})", why)
+    drawn(page)
+    assert not page.evaluate(is_open) and page.inner_text("#takeLine") == why  # Another phone has it in its take bar.
+    page.evaluate(f"({NEWS})(s => {{ s.film_failed = ''; }})")
+
+    # What a ready camera can't do better is no problem. It stands beside the record settings.
+    page.click("#tabSong")
+    rig.camera.comes, rig.camera.trouble = 0, lambda: "Camera ready. This camera can't do 4K."
+    rig._schedule_broadcast()
+    page.wait_for_function("app.state.camera.ready && app.state.camera.text")
+    drawn(page)
+    assert page.is_hidden("#planLine"), page.inner_text("#planLine")
+    page.click("#options")
+    assert "This camera can't do 4K." in page.inner_text("#planLine") and page.is_hidden("#planAct"), page.inner_text("#planLine")
+    page.click("#options")
+    # On Songs one line says what is wrong, with the way to the sheet. It asks the PC only while somebody looks.
+    rig.camera.comes, rig.camera.trouble = float("inf"), trouble
+    rig._schedule_broadcast()
+    page.wait_for_function("!$('planLine').hidden")
+    wide = page.evaluate("[$('takeHelp'), $('planAct'), $('planLine')].map(e => e.getBoundingClientRect().width)")
+    assert wide[1] < 110 and wide[0] + wide[1] > wide[2] - 20, f"Text, button and line are {wide} px wide."
+    gap = page.evaluate("""() => { const words = document.createRange(); words.selectNodeContents($('takeHelp'));
+        return $('planAct').getBoundingClientRect().left - words.getBoundingClientRect().right; }""")
+    assert gap >= 8, f"The words end {gap} px before the button."
+    page.get_by_role("button", name="Connect", exact=True).click()
+    page.wait_for_function(code, arg="/code.svg")
+    page.evaluate(HIDDEN, True)
+    page.wait_for_timeout(1700)
+    asked = []
+    page.on("request", lambda r: r.url.endswith("/api/camera") and asked.append(r))
+    page.wait_for_timeout(1700)
+    assert not asked, "It asks the PC while nobody sees it."
+    page.evaluate(HIDDEN, False)
+    page.keyboard.press("Escape")
+    assert page.evaluate("document.activeElement.id") == "planAct"
+    # With large text the title has its room, and no news of the camera moves a pad.
+    page.click("#tabPerform")
+    page.evaluate(ENLARGE)
+    page.set_viewport_size({"width": 320, "height": 568})
+    drawn(page)
+    pad, row = page.locator(".pad").first.bounding_box(), page.locator("#dock").bounding_box()
+    rig.camera.comes = 0
+    page.wait_for_function("$('camWhat').textContent.startsWith('Ready')")
+    drawn(page)
+    assert page.locator(".pad").first.bounding_box() == pad and page.locator("#dock").bounding_box() == row, "The ready camera moved the page."
+    rig.camera.comes = float("inf")
+    page.wait_for_function("$('camWhat').textContent === 'Connect'")
+    page.evaluate("app.noCamera = false; app.takeSince = 0; takeCommand('recordTake')")
+    drawn(page)
+    over = page.evaluate("""() => { const head = document.querySelector('.dialog-head').getBoundingClientRect(), title = $('dialogTitle').getBoundingClientRect();
+        return [title.top - head.top, head.bottom - title.bottom]; }""")
+    assert min(over) >= 0, f"The title stands {over} px outside of its row."
+    page.keyboard.press("Escape")
+    rig.camera = None
+    rig._schedule_broadcast()
+    page.wait_for_function("app.state.camera === null && $('planLine').hidden")
+    page.close()
+
+
+def safety(browser, base):
+    """While something runs, Stop is one tap away wherever the player is, and nothing that can't be taken back can happen by a slip."""
+    rig = server.rig
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+    page.wait_for_selector(".pad")
+    runs, is_open = "Clock.playing() && !justTurned()", "$('backdrop').classList.contains('open')"
+
+    def beside(selector):
+        """A tap on what stands dark behind an open dialog."""
+        page.wait_for_timeout(420)
+        box = page.locator(selector).bounding_box()
+        page.touchscreen.tap(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+
+    # A dialog darkens the page, but Stop goes on working. While nothing plays, that place is Play, and there a tap only closes.
+    page.click("#cfgBtn")
+    page.evaluate(SENT)
+    beside("#play")
+    assert not page.evaluate(is_open) and page.evaluate("sent.splice(0)") == []
+    page.reload()
+    page.wait_for_selector(".pad")
+    for typed in (False, True):
+        rig.perform({"type": "play"})
+        page.wait_for_function(runs)
+        page.evaluate("openSaveSceneDialog()")
+        if typed:
+            page.fill("#scName", "Bridge")
+        beside("#play")
+        page.wait_for_function("!app.state.is_playing")
+        assert page.evaluate(is_open) == typed and (not typed or page.input_value("#scName") == "Bridge")
+    page.keyboard.press("Escape")
+
+    # The camera can't be turned off while it films, or while its video is still coming in.
+    rig.camera = server.DemoCamera(rig)
+    rig.camera.comes, rig.camera.SENDS, rig.camera.STEP = 0, 1000, .01
+    rig._schedule_broadcast()
+    page.wait_for_function("app.state.camera && app.state.camera.ready")
+    off = page.locator("#camOff")
+
+    def turns_off(why):
+        page.click("#camBtn") if page.is_visible("#camBtn") else page.evaluate("openCameraDialog()")
+        off.wait_for(state="visible")
+        page.wait_for_function("why => ($('camStay').hidden ? '' : $('camStay').textContent) === why", arg=why)
+        assert off.is_disabled() == bool(why) and off.get_attribute("aria-describedby") == "camStay"
+        assert page.is_disabled("#camTest") == bool(why)  # A test would need the same phone.
+        page.keyboard.press("Escape")
+    turns_off("")
+    page.evaluate("perform({type:'recordTake', bars:0, from:'start', clapper:false, film:true})")
+    page.wait_for_function("app.state.camera.state === 'filming'")
+    turns_off("It films now. Stop the take first.")
+    page.wait_for_timeout(1000)
+    page.evaluate("perform({type:'stopTake'})")
+    page.wait_for_function("app.state.camera.state === 'sending'")
+    turns_off("The video of the last take is still coming in.")
+    rig.camera.SENDS = .01
+    page.wait_for_function("app.state.camera.cover && app.state.camera.cover.state === 'ready'")
+    turns_off("")
+
+    # The preview has no row at the bottom, until something plays.
+    page.evaluate("if ($('cover').hidden) { Cover.open(); updateTake(); }")
+    page.evaluate("perform({type:'keepTake'})")
+    page.wait_for_function("app.state.take === 'idle'")
+    page.wait_for_function("!$('dock').checkVisibility() && $('cover').checkVisibility()")
+    rig.perform({"type": "play"})
+    page.wait_for_function(runs)
+    page.wait_for_timeout(420)
+    there = page.locator("#dock button:visible").all_inner_texts()
+    assert len(there) == 1 and there[0].startswith("Stop\n"), there
+    look(page, "preview-stop")
+    page.click("#play")
+    page.wait_for_function("!app.state.is_playing && !$('dock').checkVisibility()")
+    assert page.is_visible("#cover")
+    page.click("#coverClose")
+    page.wait_for_function("$('camBtn').checkVisibility() && $('record').checkVisibility() && $('playText').textContent === 'Play'")
+    camera_gone(page)
+
+    # Undo takes a track back. Live can't do that while it records, so the button says so in its own place.
+    page.click("#tabMix")
+    page.evaluate(f"({NEWS})(s => {{ s.undo = {{id: 7, text: 'Delete Warm Pad'}}; }})")
+    undo = page.locator("#undoLive")
+    page.wait_for_function("$('undoLive').className !== 'free'")
+    assert undo.is_enabled() and undo.inner_text() == "Undo\nDelete Warm Pad"
+    page.evaluate(f"({NEWS})(s => {{ s.recording = true; s.is_playing = true; }})")
+    drawn(page)
+    assert undo.is_disabled() and undo.inner_text() == "Undo\nStop the recording first"
+    page.close()
+
+
+def health(browser, base):
+    """Settings say in the player's words what is wrong, the worst first, and nothing that only a technician can use."""
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+    page.wait_for_selector(".pad")
+    page.wait_for_function("app.sseOk")
+    well = page.evaluate("fetch('/api/health').then(r => r.json())")
+    well.update(status="healthy", why=[], demo=False)
+    well["internet_probe"] = {"status": "ok", "text": "", "checked_ts": None}
+    fine, late = "Live and this phone are connected.", "Changes reach this phone a moment late."
+    away, no_net = "The camera phone does not answer.", "No internet on the PC. Saved songs still work."
+    closed, again = "Ableton Live doesn’t answer. Open it on the PC.", "Close Ableton Live and open it again to finish the update."
+    old = "Close Ableton Live and open it again, so that it loads Third Hand."
+    hangs, failed = "Third Hand on the PC hangs. Close it there and open it again.", "Something failed on the PC at 15:32. If something doesn’t work, close Third Hand there and open it again."
+
+    def says(told, *lines):
+        def answer(route):
+            if told is None:
+                return route.abort()
+            route.fulfill(json=told)
+        page.route("**/api/health", answer)
+        page.click("#cfgBtn")
+        page.wait_for_function("want => $('health').innerText === want", arg="\n".join(lines))
+        assert page.is_visible("#health")
+        page.keyboard.press("Escape")
+        page.unroute("**/api/health")
+    says(well, fine)
+    says({**well, "status": "degraded", "why": ["error"], "last_error_ts": "2026-12-25T15:32:10"}, failed)
+    says({**well, "why": ["error"], "last_error_ts": "2026-12-25T15:32:10", "internet_probe": {"status": "offline", "text": no_net}}, no_net)
+    says({**well, "camera_link": {"status": "waiting", "text": away, "port": 8767}}, away)
+    says({**well, "ableton_osc": {**well["ableton_osc"], "state": "restart_live"}, "why": ["error"], "last_error_ts": None}, again)
+    says({**well, "ableton_osc": {**well["ableton_osc"], "state": "old"}}, old)
+    page.evaluate("app.sseOk = false; app.state.storage_error = 'Your saved rig is damaged.'")
+    says({**well, "status": "down", "why": ["error", "no_live", "stuck", "storage"], "internet_probe": {"status": "offline", "text": no_net}},
+         hangs, "Your saved rig is damaged.", closed, late, no_net)
+    # A PC that was not updated yet knows less, and one that doesn't answer nothing.
+    page.evaluate("app.sseOk = true; app.state.storage_error = ''")
+    before = {"status": "degraded", "osc_connected": False, "buses": 2, "tracks": 8, "metrics": {"osc_tx": 4, "osc_rx": 2}, "last_live_error": None}
+    says(before, closed)
+    says({**before, "osc_connected": True}, fine)
+    page.evaluate("GONE = 'The PC is away.'")
+    says(None, "The PC is away.")
+    # The pages that wait for Live say what helps, without a word of a technician.
+    page.click("#tabMix")
+    for connected, words in ((True, "No tracks yet"), (False, "Waiting for Ableton Live")):
+        page.evaluate(f"on => ({NEWS})(s => {{ s.connected = on; s.tracks = []; s.mix_tracks = []; }})", connected)
+        page.wait_for_function("words => $('workspace').textContent.includes(words)", arg=words)
+    page.close()
+
+
+def full_screen(browser, base):
+    """Full screen is one button. Where a page can't have it, one line says what helps, and from the Home Screen there is nothing to do."""
+    none = "delete Element.prototype.requestFullscreen; delete Element.prototype.webkitRequestFullscreen;"
+    iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1"
+    share = "For full screen, tap Share, then Add to Home Screen."
+    for agent, script, says in ((iphone, none, share), (None, none, "This browser has no full screen."), (iphone, none + "navigator.standalone = true", "")):
+        context = browser.new_context(user_agent=agent, viewport={"width": 390, "height": 844}, has_touch=True)
+        page = watch(context.new_page())
+        page.set_default_timeout(5000)
+        page.add_init_script(script)
+        page.goto(base + "/")
+        page.wait_for_selector(".pad")
+        button = page.get_by_role("button", name="Full screen")
+        assert button.is_visible() == bool(says), f"The button for full screen: {says or 'from the Home Screen'}"
+        if says:
+            button.click()
+            page.wait_for_function("words => $('toast').textContent === words", arg=says)
+            assert button.get_attribute("aria-pressed") == "false"
+        else:  # The others share its room, at every size and with large text.
+            for width, height in ((390, 844), (320, 568), (844, 390)):
+                page.set_viewport_size({"width": width, "height": height})
+                drawn(page)
+                ends = page.evaluate("[$('panicBtn').getBoundingClientRect().right, document.querySelector('.rail').getBoundingClientRect().right]")
+                assert abs(ends[0] - ends[1]) <= 1, f"The top row ends at {ends} at {width}x{height}."
+        context.close()
 
 
 def demo_camera(browser, base):
@@ -2697,7 +3141,7 @@ def demo_camera(browser, base):
     assert page.evaluate(post, {"do": "on"}) == {"ok": True}
     page.wait_for_function("app.state.camera && !app.state.camera.here && !app.state.camera.ready && app.state.camera.text")
     told = page.evaluate(get, "/api/camera")
-    assert told["on"], sorted(told)
+    assert told["on"] and re.fullmatch(r"\d{6}", told["pin"]) and told["url"].startswith("https://") and told["setup"].endswith("/camera-setup"), sorted(told)
     assert page.evaluate("fetch('/api/camera/code.svg').then(r => r.status)") == 200
     rig.camera.comes, rig.camera.SENDS, rig.camera.STEP = 0, 1, 1.5  # Its phone is there, and it hurries.
     page.wait_for_function("app.state.camera.ready && app.state.camera.here && !app.state.camera.text")
@@ -2746,6 +3190,12 @@ def demo_camera(browser, base):
             assert page.evaluate("app.state.takes[0].edited && !app.state.camera.cover.step")
     page.wait_for_function("!app.state.takes[0].edited && app.state.camera.cover.step === 'audio' && !app.state.camera.cover.seen", timeout=15000)
     rig.perform({"type": "keepTake"})
+    # The next take is filmed as before.
+    page.evaluate("perform({type:'recordTake', bars:0, from:'start', clapper:false, film:true})")
+    page.wait_for_function("app.state.take === 'recording' && app.state.camera.state === 'filming'")
+    rig.perform({"type": "stop"})
+    rig.perform({"type": "keepTake"})
+    page.wait_for_function("app.state.take === 'idle'")
     rig.raw_tracks[0]["volume"] = .85
     page.evaluate(post, {"do": "off"})
     page.wait_for_function("app.state.camera === null")
@@ -2778,6 +3228,43 @@ def camera_gone(page):
 
 # Where the pads of Stage are.
 PADS = """() => Array.from(document.querySelectorAll('.pad')).map(e => { const r = e.getBoundingClientRect(); return [r.top, r.left, r.width, r.height].map(Math.round).join(' '); }).join('\\n')"""
+
+
+def calm(browser, base):
+    """Who asked the phone for less motion gets the same news at once: the bar of the video, a channel that opens, the camera sheet."""
+    context = browser.new_context(viewport={"width": 390, "height": 844}, has_touch=True, reduced_motion="reduce")
+    page = watch(context.new_page())
+    page.set_default_timeout(8000)
+    page.goto(base + "/")
+    page.wait_for_selector(".pad")
+    moves = """() => Array.from(document.querySelectorAll('body, body *')).filter(e => { const s = getComputedStyle(e);
+        return s.scrollBehavior === 'smooth' || (s.transitionDuration + ', ' + s.animationDuration).split(', ').some(d => parseFloat(d) > .001);
+        }).map(e => e.id || e.className)"""
+    film_take(page, STEP=1000)
+    server.rig.perform({"type": "keepTake"})
+    page.evaluate("Cover.close(); updateTake()")
+    page.wait_for_function("$('coverLine').checkVisibility() && $('lineStep').textContent === '1 of 4'")
+    bar = "document.querySelector('#coverLine .bar').getBoundingClientRect().width"
+    before = page.evaluate(bar)
+    server.rig.camera.last.since -= 2000
+    server.rig._schedule_broadcast()
+    page.wait_for_function("$('lineStep').textContent === '3 of 4'")
+    drawn(page)
+    assert page.evaluate(bar) > before + 100 and not page.evaluate("document.getAnimations().length"), "The bar slides."
+    assert not page.evaluate(moves), page.evaluate(moves)
+    page.click("#camBtn")
+    page.wait_for_selector("#camOff")
+    assert not page.evaluate(moves), page.evaluate(moves)
+    page.keyboard.press("Escape")
+    page.click("#tabMix")
+    page.locator(".ch-open").nth(2).click()
+    drawn(page)
+    at = "document.querySelector('.channels').scrollLeft"
+    there = page.evaluate(at)
+    page.wait_for_timeout(300)
+    assert there > 0 and page.evaluate(at) == there and not page.evaluate(moves), "The channel slides into sight."
+    camera_gone(page)
+    context.close()
 
 
 # Notes with every picture what can be seen and heard of the video: which sound, where it is, whether it stands still, and how many are heard.
@@ -2930,6 +3417,8 @@ def two_sounds(browser, base):
     page.evaluate(f"({NEWS})(s => {{ delete s.camera.cover.sounds; delete s.camera.cover.sound; }})")
     group.wait_for(state="hidden")
     page.click("#coverClose")
+    left = page.evaluate("Array.from(document.querySelectorAll('#cover video')).map(v => [v.paused, v.hasAttribute('src')])")
+    assert sorted(left) == [[True, False], [True, True]], f"What the closed video still holds: {left}"
     camera_gone(page)
     page.close()
 
@@ -2946,7 +3435,9 @@ def tracker(browser, base):
     def at(step, part=.4):  # The PC is in this step of the video.
         rig.camera.last.since = time.monotonic() - rig.camera.STEP * (step + part)
         rig.camera.tick()
-        page.wait_for_function("step => app.state.camera.cover.step === step", arg=("audio", "levels", "frame", "export", "")[step])
+        page.wait_for_function("([step, part]) => app.state.camera.cover.step === step && (!step || app.state.camera.cover.percent >= part)",
+                               arg=[("audio", "levels", "frame", "export", "")[step], int(100 * part)])
+        drawn(page)
 
     film_take(page, SENDS=1000, STEP=1000)
     page.wait_for_function("app.state.camera.state === 'sending'")
@@ -3010,7 +3501,7 @@ def tracker(browser, base):
     assert line.is_visible() and page.is_hidden("#planLine")
     page.evaluate(f"({NEWS})(s => {{ s.camera.state = 'sending'; s.camera.cover = null; }})")
     drawn(page)
-    assert line.is_hidden() and page.inner_text("#planLine") == away
+    assert line.is_hidden() and page.inner_text("#takeHelp") == away and page.inner_text("#planAct") == "Connect"
     page.set_viewport_size({"width": 390, "height": 844})
     page.reload()
     page.wait_for_selector(".pad")
@@ -3361,6 +3852,7 @@ def drag(page, name, by):
 def mixer_row(browser, base):
     """Auto Write always shows where Live can do it. What comes and goes beside it has a place of its own, so nothing moves."""
     rig = server.rig
+    rig.perform({"type": "reenableAutomation"})  # Another check may have moved what the song has written.
     page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
     page.set_default_timeout(5000)
     page.goto(base + "/")
@@ -3395,9 +3887,9 @@ def mixer_row(browser, base):
         assert page.evaluate("$('soloChip').scrollWidth <= $('soloChip').parentNode.clientWidth"), f"{width}: its words are wider than the tab."
     # The words that come with it need room, so the top row is measured again.
     page.set_viewport_size({"width": 568, "height": 320})
-    page.evaluate(f"({NEWS})(s => {{ s.automation.auto = s.mix_tracks[0].solo = false; }})")
+    page.evaluate(f"({NEWS})(s => {{ s.automation.auto = false; s.mix_tracks.forEach(t => {{ t.solo = false; }}); }})")
     page.wait_for_function("$('soloChip').hidden && document.querySelector('.rail').className === 'rail'")
-    page.evaluate(f"({NEWS})(s => {{ s.automation.auto = s.mix_tracks[0].solo = true; }})")
+    page.evaluate(f"({NEWS})(s => {{ s.automation.auto = true; s.mix_tracks.forEach(t => {{ t.solo = t.index === 0; }}); }})")
     page.wait_for_function("!$('soloChip').hidden")
     assert page.evaluate("document.querySelector('.rail').scrollWidth <= innerWidth"), "The top row is wider than the screen."
     page.set_viewport_size({"width": 390, "height": 844})
@@ -4864,10 +5356,15 @@ def main():
         by_keyboard(browser, base)
         stage_transport(browser, base)
         stage_camera(browser, base)
+        camera_sheet(browser, base)
+        safety(browser, base)
+        full_screen(browser, base)
+        health(browser, base)
         demo_camera(browser, base)
         two_sounds(browser, base)
         tracker(browser, base)
         edited_take(browser, base)
+        calm(browser, base)
         stage_messages(browser, base)
         two_fingers(browser, base)
         queued(browser, base)

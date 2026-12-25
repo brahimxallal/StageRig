@@ -106,13 +106,13 @@ class Studio(Stage):
         self.p = Performance(self.rig)
         now = Mock(wraps=time, monotonic=lambda: self.live.now, perf_counter=lambda: self.live.now,
                    time=lambda: self.live.now + 5e8, sleep=lambda s: None)
-        for target in (patch.object(camera, "time", now), patch.object(camera, "make_certificate"),
-                       patch.object(camera, "POLL", 0), patch("time.monotonic", lambda: self.live.now)):
+        for target in (patch.object(camera, "time", now), patch.object(camera, "POLL", 0),
+                       patch("time.monotonic", lambda: self.live.now)):
             target.start()
             test.addCleanup(target.stop)
         self.live.recorded = str(folder / "Recorded")
         self.camera = self.rig.camera = Camera(folder / "camera", [folder / "videos"], started=self.p.film_started)
-        self.camera.open([])
+        self.camera.open()
         self.talk(hello=True)
         self.p.receive("/live/song/get/cue_points", ["Blue Moon", 64.0, "Fly", 200.0])
         self.p.sync()
@@ -274,7 +274,7 @@ class RoadTests(unittest.TestCase):
         studio = self.studio()
         key = self.record(studio)
         again = Camera(self.folder / "camera", [self.folder / "videos"])
-        again.open([])
+        again.open()
         again.talk({"page": "a", "phone": "b", "state": "ready"})
         studio.camera = again
         studio.bring(key, 12)

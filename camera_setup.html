@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111214" media="(prefers-color-scheme:dark)">
+<meta name="theme-color" content="#E6E4DE" media="(prefers-color-scheme:light)">
+<title>Third Hand | Camera phone</title>
+<link rel="stylesheet" href="/fonts/fonts.css">
+<link rel="icon" href="/icon.svg">
+<style>
+:root { --canvas:#111214; --surface:#181A1D; --hairline:#2D3138; --edge:#626871; --ink-1:#F3F2EE; --ink-2:#A6ACB5; --accent:#F5B700; --accent-ink:#111214; color-scheme:dark light }
+@media (prefers-color-scheme:light) {
+  :root { --canvas:#E6E4DE; --surface:#F2F0EB; --hairline:#C8C4BA; --edge:#7A776F; --ink-1:#141517; --ink-2:#52514C; --accent:#C23E0A; --accent-ink:#FFFFFF }
+}
+* { box-sizing:border-box; -webkit-tap-highlight-color:transparent }
+body { margin:0; background:var(--canvas); color:var(--ink-1); font:500 17px/1.45 "Space Grotesk",-apple-system,"Segoe UI",sans-serif; padding:max(24px,env(safe-area-inset-top)) max(20px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(20px,env(safe-area-inset-left)) }
+main { max-width:520px; margin:0 auto; overflow-wrap:anywhere }
+[hidden],.off #on,body:not(.off) #off,body:not(.ready) summary,.ready .note,.note:empty { display:none }
+h1 { margin:0; font-size:28px; line-height:1.12; letter-spacing:-.03em; text-wrap:balance }
+h2 { margin:0; font-size:18px; line-height:1.3 }
+p { margin:8px 0 0; color:var(--ink-2); text-wrap:pretty }
+b { color:var(--ink-1); font-weight:700 }
+[translate] { display:inline-block }  /* People look for this name in a list on the iPhone, so it doesn't break at a hyphen. */
+.note { margin-top:16px; padding:12px 16px; border:1px solid var(--hairline); background:var(--surface) }
+ol { list-style:none; margin:24px 0; padding:0; border-bottom:1px solid var(--hairline); counter-reset:step }
+li { position:relative; padding:20px 0 20px 34px; border-top:1px solid var(--hairline); counter-increment:step }
+li::before { content:counter(step); position:absolute; left:0; font-size:18px; line-height:1.3; font-weight:700; color:var(--ink-2) }
+a { display:flex; align-items:center; justify-content:center; min-height:48px; margin-top:16px; padding:8px 16px; border:1px solid var(--edge); color:inherit; font-weight:600; text-align:center; text-decoration:none; touch-action:manipulation }
+#go { min-height:56px; border-color:var(--accent); background:var(--accent); color:var(--accent-ink); font-size:19px }
+.ready #go { margin-top:24px }
+.ready ol { margin-top:0 }
+#go ~ h2 { margin-top:32px }
+summary { display:flex; align-items:center; justify-content:space-between; min-height:52px; margin-top:24px; border-top:1px solid var(--hairline); font-weight:600; cursor:pointer; touch-action:manipulation }
+summary::-webkit-details-marker { display:none }
+summary::after { content:"+"; content:"+" / ""; font-size:20px }  /* What follows the slash is read out. */
+[open] summary::after { content:"−"; content:"−" / "" }
+a:hover,summary:hover { text-decoration:underline; text-underline-offset:4px }
+a:active { opacity:.8 }
+a:focus-visible,summary:focus-visible { outline:3px solid var(--ink-1); outline-offset:2px }
+</style>
+</head>
+<body class="{{state}}" data-ways="{{ways}}">
+<main id="off">
+  <h1>The camera is off</h1>
+  <p>Turn it on with the camera button on the player’s phone, or in the Third Hand window on the PC. This page goes on by itself.</p>
+</main>
+<main id="on">
+  <h1 id="title" aria-live="polite">Set up the iPhone that films</h1>
+  <p id="lead">The camera page comes from your PC and not from the internet, so iOS asks once whether to trust it. After these three steps it doesn’t ask again.</p>
+  <p class="note">{{hint}}</p>
+  <p class="note" id="lost" role="status" hidden>This phone doesn’t find the name that Tailscale gave your PC. Turn off Limit IP Address Tracking in the settings of your Wi-Fi or cellular network, and pause any DNS app. Then you need no profile.</p>
+  <details id="steps" open>
+    <summary>If a warning comes back</summary>
+    <ol role="list">
+      <li><h2>Get the profile</h2>
+        <p>Do this in your own network, not in a public Wi-Fi. When Safari asks, tap <b>Allow</b>, then <b>Close</b>.</p>
+        <a href="/third-hand.mobileconfig">Download profile</a></li>
+      <li><h2>Install it</h2>
+        <p>Open <b>Settings</b>, tap <b>Profile Downloaded</b>, then <b>Install</b> until it says <b>Done</b>. “Not Signed” is normal for a profile from your own PC.</p></li>
+      <li><h2>Turn on full trust</h2>
+        <p>In <b>Settings</b>, open <b>General</b>, <b>About</b>, then <b>Certificate Trust Settings</b> at the very bottom. Turn on <b translate="no">{{root}}</b> and tap <b>Continue</b>. It counts in your own network only, never for websites.</p>
+        <p>If it isn’t there, do step&nbsp;2 again or update iOS.</p></li>
+    </ol>
+    <a id="go" href="{{go}}/">Open the camera</a>
+    <h2>Without the profile</h2>
+    <p>Tap Open the camera. When Safari warns you, tap <b>Show Details</b>, then <b>visit this website</b>. It warns you again when your PC gets a new address.</p>
+    <p>On an Android phone, tap <b>Advanced</b>, then <b>Proceed</b>.</p>
+  </details>
+</main>
+<script>
+var $ = function(id) { return document.getElementById(id); };
+var ways = document.body.dataset.ways.split(' '), best = ways.length, waiting = 0;
+// The code that the player’s phone shows for this page brings the camera’s own along, so that nobody scans twice.
+var there = location.hash.length > 1 ? '/pair/' + location.hash.slice(1) : '/';
+
+// iOS alone would wait a minute for a PC that is gone.
+function ask(url, how) {
+  return Promise.race([fetch(url, how), new Promise(function(_, late) { setTimeout(late, 8000); })]);
+}
+// Only a phone that trusts this PC gets an answer, or one that let the warning pass before. A missing answer can have many
+// reasons, so the page claims nothing then.
+function reach(way) { return ask(way + '/awake.js', {mode:'no-cors', cache:'no-store'}); }
+function ready(n) {
+  if (n >= best) return;
+  best = n;
+  $('go').href = ways[n] + there;
+  $('title').textContent = 'This phone is ready';
+  $('lead').textContent = 'It opens the camera without a warning.';
+  $('steps').open = false;
+  $('steps').parentNode.insertBefore($('go'), $('steps'));
+  document.body.className = 'ready';
+}
+// The page came over Tailscale. If the name leads nowhere on that way either, this phone doesn’t know it.
+function named(way) {
+  reach('http://' + new URL(way).hostname + ':' + location.port).catch(function() { $('lost').hidden = false; });
+}
+function look() {
+  if (waiting || document.hidden || document.body.className) return;
+  waiting = ways.length;
+  ways.forEach(function(way, n) {
+    reach(way).then(function() { ready(n); }, function() { if (ways[n + 1]) named(way); }).then(function() { waiting--; });
+  });
+}
+function wait() {
+  if (waiting || document.hidden) return;
+  waiting = 1;
+  ask(location.pathname).then(function(r) { if (r.ok) location.reload(); }).catch(function() {}).then(function() { waiting = 0; });
+}
+if (document.body.className) {
+  setInterval(wait, 3000);
+} else {
+  $('go').href = ways[ways.length - 1] + there;
+  document.addEventListener('visibilitychange', look);  // Back from the settings.
+  setInterval(look, 4000);
+  look();
+}
+</script>
+</body>
+</html>

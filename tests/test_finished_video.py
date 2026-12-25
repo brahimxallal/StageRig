@@ -1804,10 +1804,9 @@ class TakeTests(Desk):
     """The road of a take through camera.py. The phone and the report of Live are played by the test."""
 
     def made(self):
-        with patch.object(camera, "make_certificate"):
-            self.camera = camera.Camera(self.folder, [self.videos], studio=lambda: self.python, recording=lambda: self.recording,
-                                        playing=lambda: self.playing, log=lambda event, **more: self.events.append((event, more)))
-            self.camera.open([])
+        self.camera = camera.Camera(self.folder, [self.videos], studio=lambda: self.python, recording=lambda: self.recording,
+                                    playing=lambda: self.playing, log=lambda event, **more: self.events.append((event, more)))
+        self.camera.open()
         self.had = threading.Event()  # Live was told that it can take its tracks away.
         self.addCleanup(self.stop, self.camera.covers)
         return self.camera.covers
@@ -2060,9 +2059,8 @@ class AskedTests(PageCase):
     def setUp(self):
         super().setUp()
         folder = Path(self.folder)
-        with patch.object(camera, "make_certificate"):
-            self.rig.camera = camera.Camera(folder / "camera", [folder / "videos"])
-            self.rig.camera.open([])
+        self.rig.camera = camera.Camera(folder / "camera", [folder / "videos"])
+        self.rig.camera.open()
         self.covers = self.rig.camera.covers
         self.addCleanup(self.covers.close)
         self.made = cover.Cover("k1", folder / "videos" / "Song.mp4", {"unsure": 0, "sound": {"file": "Song.wav", "unsure": 0}})

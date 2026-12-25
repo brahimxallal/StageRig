@@ -3,6 +3,23 @@
 ## Not released yet
 
 ### New
+- A new song plays as soon as it is downloaded. Its beats, chords and parts follow while you already hear it, and a song that
+  hangs never holds up the next one.
+- New networks hear the chords. Where nobody plays there is a long dash, never a question mark.
+- Third Hand looks once at what the PC can do and uses it for new songs and for videos. While Live plays or records, heavy
+  work waits.
+- **Auto Write** in the Mixer lets Live write your moves while it records. It is off at first, so a fader only changes the
+  level. **Re-enable automation** and **Undo** stand beside it, and each channel has pan.
+- **Delete track** in the Mixer and **Delete song** in Song settings. Both ask first.
+- Takes work in Live's Session view too. Redo deletes the last take of every armed track and starts with the count-in again.
+- The finished video comes with two sounds. **Auto-Master** is as loud as other videos and puts you in front, **Raw** is what
+  Live played, and one tap changes between them. **Re-capture audio** records the sound again if you changed the take.
+- The camera phone shows in big letters where the take is, from READY and COUNT-IN to SAVED & READY, so you can read it from
+  your instrument.
+- The camera phone sends its picture live when the network is good enough, and the video is there right after the take.
+  Otherwise it sends it in pieces as before. Third Hand picks the way by itself.
+- An iPhone that films gets Third Hand's own certificate in three steps, and Safari warns no more. If the camera phone isn't
+  there when you tap Record, a sheet on your phone shows its code, address and PIN.
 - **Takes** under Record settings lists every take of the song. Play or watch one again, change its edit, give it a name, or
   delete it and undo that. The videos stay with their takes. Takes from before this version stay in your Live set, but not
   in this list.
@@ -43,6 +60,7 @@
   song that an older version put into your set.
 
 ### Fixed
+- "No Wi-Fi" shows only when there is none. The way to the phones and the way to the internet are looked at separately.
 - After an update, Third Hand finishes as soon as you close Live, so you can open it again at once. The window on the PC says
   clearly when it waits for that.
 - The key you moved stays when Third Hand starts beside an open Live set.

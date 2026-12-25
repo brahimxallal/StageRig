@@ -317,8 +317,8 @@ class Worker:
         self.kill()
 
 
-def _group(proc):
-    """On Windows: a job object that ends the process, deno and FFmpeg with Third Hand, even if Third Hand crashes."""
+def _group(proc, gentle=True):
+    """On Windows: a job object that ends the process, deno and FFmpeg with Third Hand, even if Third Hand crashes. gentle: at a low priority."""
     if os.name != "nt":
         return None
     import ctypes
@@ -330,7 +330,7 @@ def _group(proc):
     group = kernel.CreateJobObjectW(None, None)
     limits = (ctypes.c_uint32 * 36)()  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION on 64-bit Windows
     limits[14] = 0x4000  # BELOW_NORMAL_PRIORITY_CLASS, also for everything that the process starts
-    for flags in (0x2020, 0x2000):  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, and _PRIORITY_CLASS where Windows allows it
+    for flags in (0x2020, 0x2000)[not gentle:]:  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, and _PRIORITY_CLASS where Windows allows it
         limits[4] = flags
         if group and kernel.SetInformationJobObject(group, 9, limits, ctypes.sizeof(limits)):
             if kernel.AssignProcessToJobObject(group, int(proc._handle)):

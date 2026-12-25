@@ -22,6 +22,8 @@ python tests/ui_check.py        # needs playwright and Chrome
 python tests/camera_check.py    # the same, and cryptography, numpy and imageio-ffmpeg
 ```
 
+With the path of [MediaMTX](https://github.com/bluenviron/mediamtx/releases/tag/v1.22.1) for your computer in `STAGERIG_MEDIAMTX`, `tests/test_ingest.py` and `tests/camera_check.py` film with the real program instead of a stand-in.
+
 ```powershell
 # Builds dist\ThirdHand.exe and dist\ThirdHand-Setup.exe. Needs Python 3.12 and Inno Setup 7.
 powershell -ExecutionPolicy Bypass -File scripts/build-exe.ps1
@@ -43,6 +45,7 @@ GitHub Actions runs these on every change. On Windows it also builds the two fil
 | `studio.py`, `studio_device.py`, `hardware.py`, `scripts/studio_*.py`, `scripts/song_*.py`, `chords.py` | The download tools, what the PC can do, and finding beats and chords |
 | `ui.html`, `song.js`, `song.css`, `band.html`, `connect.html`, `pair.html` | Controller, band view, pairing window and PIN page |
 | `awake.js` | Keeps phone screens on |
-| `camera.py`, `camera.html`, `camera.js`, `mediabunny.mjs` | The camera phone: its videos on the PC, its page, and the library that writes them |
-| `cover.py`, `scripts/cover_*.py`, `scripts/mastering.py` | Get Live's sound of a filmed take, line it up with the video, choose where the picture moves in, make the sound as loud as other videos, and make the finished video |
+| `camera.py`, `camera_ingest.py`, `camera.html`, `camera.js` | The camera phone: its videos on the PC, how they come here, and its page |
+| `certificates.py`, `camera_setup.html` | The certificates of the camera's page, and the steps with which an iPhone trusts them |
+| `cover.py`, `scripts/cover_*.py` | Get Live's sound of a filmed take, line it up with the video, choose where the picture moves in, and make the finished video |
 | `scripts/ThirdHand.iss` | Windows installer |
