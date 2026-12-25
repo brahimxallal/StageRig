@@ -35,6 +35,10 @@ STEM = ("https://huggingface.co/StemSplitio/htdemucs-6s-onnx/resolve/"
 # The networks that hear chords. Whoever has an add-on from before them gets this file and no other one.
 CHORD = ("https://huggingface.co/openmirlab/lv-chordia-onnx/resolve/30ca3b290eeed981539a6c8a757da18613972b21/lv_chordia.onnx",
          "3ab5f4ca5c2a9434e7acba195ba268b9d6e3c6bd6fe801f3fb5351b42358bfc0", 9595856)
+# spotify/pedalboard, for the sound of a video. It is GPL-3.0, so it never comes with Third Hand: the PC gets it from its official
+# place when a video needs it for the first time, and only scripts/mastering.py uses it. Without it FFmpeg does the same work.
+PEDALS = (PYPI + "c9/87/a76ffe0d9a669b5c36fc9dbb1e1b4919b64342b3abc1c18e4850a91a975b/pedalboard-0.9.26-cp314-cp314-win_amd64.whl",
+          "64862c6bddc46a853280dc0375ca92460cb3644ac11b203ec403e8a49df7fedb", 3806550)
 
 # (address, SHA-256, bytes). Pinned AMD64 artifacts. Extract the embeddable interpreter and wheels together,
 # keeping Python's isolated ._pth file. No pip, system Python or user plugins.
@@ -80,8 +84,9 @@ def name_of(item):
 
 
 def networks():
-    """What get() can fetch: the files with the networks for "chords" and "stems". None: this Third Hand does without."""
-    return {"chords": CHORD, "stems": STEM}
+    """What get() can fetch: the files with the networks for "chords" and "stems", and the package "pedalboard".
+    None: this Third Hand does without."""
+    return {"chords": CHORD, "stems": STEM, "pedalboard": PEDALS}
 
 
 def network(name):
@@ -643,14 +648,17 @@ class Studio:
             pass
         return {"error": "It ended or hung without an answer"}
 
-    # --- The networks that not everybody needs ---
+    # --- The networks that not everybody needs, and the package for the sound of videos ---
 
     def stems(self):
         return STEM is not None
 
+    def place(self, name):
+        """Where it is in the add-on. A package has a folder of its own there, so it is there as a whole or not at all."""
+        return self.tools / name_of(network(name)).removesuffix(".whl")
+
     def has(self, name):
-        item = network(name)
-        return item is not None and (self.tools / name_of(item)).is_file()
+        return network(name) is not None and self.place(name).exists()
 
     def get(self, name, stop, progress=lambda percent: None):
         """They come when they are needed for the first time."""
@@ -658,14 +666,23 @@ class Studio:
             return
         self.claim()
         item = network(name)
-        part = self.tools / (name_of(item) + ".part")
+        place = self.place(name)
+        part = place.with_name(place.name + ".part")
         with self._room(3 * item[2]):
             self.downloads.mkdir(parents=True, exist_ok=True)
             file = self._fetch(item, stop, lambda got: progress(min(99, 100 * got // item[2])))
             try:
-                shutil.copyfile(file, part)
-                _replace(part, self.tools / name_of(item))
+                if name_of(item).endswith(".whl"):
+                    shutil.rmtree(part, ignore_errors=True)
+                    part.mkdir()
+                    _unpack(file, item, part)
+                    _rename(part, place)
+                else:
+                    shutil.copyfile(file, part)
+                    _replace(part, place)
             finally:
+                if part.is_dir():
+                    shutil.rmtree(part, ignore_errors=True)
                 with suppress(OSError):
                     part.unlink()
         with suppress(OSError):

@@ -115,6 +115,7 @@ var Song = (function() {
   var aim = null;  // The tempo that was asked for last. Live tells it a moment later.
   var unsent = '', previewed = 0;  // A title that did not reach the PC, and when a part was started.
   var sure = '', sureAt = 0, sureTimer = null;  // The song whose Play was asked about.
+  var takes = null;  // What Live says about a song that shall be deleted, and what the next tap agrees to.
   var awaited = [], result = '';  // The songs that are on their way, and how they went, for the tab.
   var mine = {style:'Pro', instrument:0, capo:{}, match:false};
   try { Object.assign(mine, JSON.parse(localStorage.getItem('stagerig_reading') || '{}')); } catch (e) {}
@@ -740,7 +741,7 @@ var Song = (function() {
   function save() { try { localStorage.setItem('stagerig_reading', JSON.stringify(mine)); } catch (e) {} build(); }
   function open(name) {
     if (!sheet()) drawn.place = id('songChart').scrollTop;
-    panel = panel === name ? '' : name; edit = others = null;
+    panel = panel === name ? '' : name; edit = others = takes = null;
     if (!band) app.recordOpen = false;
     dock(); drawPanel(); tools(); fit(); paint(); reveal(drawn.place);
   }
@@ -814,6 +815,9 @@ var Song = (function() {
       html += '<h2>Export</h2><div class="acts' + (chart.draft ? ' one' : '') + '"><a href="' + file + 'wav" download>Audio (WAV)</a>' + (chart.draft ? '' :
         '<a href="' + file + 'chordpro" download>Chords (ChordPro)</a><a href="' + file + 'text" download>Chords (text)</a>') + '</div>';
       if (library && library.local) html += group('', 'one', '<button data-act="reveal">Show file on this PC</button>');
+      var held = takes && takes.rendition === chart.rendition, asked_now = sure === 'gone:' + chart.rendition;
+      html += '<p class="note leaves"><span>' + LEAVES + ' ' + AGAIN + '</span>' + (held ? '<span>' + esc(takes.text) + '</span>' : '') + '</p>' +
+        group('', 'one', button('gone', held ? 'Delete anyway' : asked_now ? 'Delete?' : 'Delete song', chart.rendition, held || asked_now ? 'ask' : '', chart.title));
     }
     put('panel', html);
   }
@@ -834,6 +838,7 @@ var Song = (function() {
   function send(url, body, twice) {
     var tapped = Date.now();
     return request(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}).then(function(r) {
+      if (!r.ok && r.error.details && r.error.details.agree) return r;  // A question
       if (!r.ok) { notify(errorText(r)); return null; }
       if (r.home) keep(r.home);
       if (r.places) places = r.places;
@@ -846,7 +851,8 @@ var Song = (function() {
       return null;
     });
   }
-  function post(body) { return send('/api/songs', body); }
+  // The PC knows a tap by its number, so one whose answer got lost can be sent once more and counts once.
+  function post(body) { return send('/api/songs', body, Boolean(body.tap)); }
   function tapId() { return Math.random().toString(36).slice(2); }
   function empty() {
     typed = ''; hits = null; ideas = [];
@@ -945,7 +951,7 @@ var Song = (function() {
   function agreed(v, always) {
     if ((always || plays()) && sure !== v) {
       sure = v; sureAt = Date.now(); list(); paint();
-      clearTimeout(sureTimer); sureTimer = setTimeout(function() { sure = ''; list(); }, 2500);
+      clearTimeout(sureTimer); sureTimer = setTimeout(function() { sure = ''; list(); drawPanel(); }, 2500);
       return false;
     }
     if (sure && Date.now() - sureAt < 400) return false;
@@ -1038,6 +1044,19 @@ var Song = (function() {
     },
     followTempo: function() { post({do:'follow', on:!now.active.follows}).then(drawPanel); },
     close: function() { panel = ''; post({do:'close'}); },
+    gone: function(v) {
+      var held = takes && takes.rendition === v ? takes : null, name = chart.title;
+      if (held ? Date.now() - held.at < 400 : !agreed('gone:' + v, true)) {
+        drawPanel();
+        return say(held ? '' : 'Delete ' + name + '? ' + LEAVES + ' ' + AGAIN);
+      }
+      send('/api/songs', {do:'delete', rendition:v, agree:held ? held.agree : '', tap:tapId()}, true).then(function(r) {
+        takes = r && !r.ok ? {rendition:v, agree:r.error.details.agree, text:errorText(r), at:Date.now()} : null;
+        if (takes) say(takes.text);
+        if (r && r.ok) { panel = ''; viewing = null; go('list'); say('Deleted ' + name + '.'); }
+        drawPanel();
+      });
+    },
     reveal: function(v) { send('/api/songs/pc', {do:'reveal', rendition:v || chart.rendition}); },
     // The list and its sheets
     back: function() { viewing = null; opened = ''; others = null; go('list'); pick(); },
@@ -1324,7 +1343,7 @@ var Song = (function() {
     return html + (places.found.map(function(f) { return found(f, ''); }).join('') || '<p class="note">No list found. Plug the USB drive into the PC.</p>');
   }
   // Only on the PC itself: the download tools, online search and the songs on disk.
-  var AGAIN = 'To play it again, you have to download it again.';
+  var AGAIN = 'To play it again, you have to download it again.', LEAVES = 'A deleted song leaves every list, Live and this PC.';
   function pcSheet() {
     var html = sheetHead('This PC');
     if (!pc) return html + '<p class="note">Looking…</p>';

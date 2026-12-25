@@ -65,6 +65,10 @@ imageio-ffmpeg 0.8.2, the package FFmpeg comes in
   BSD 2-Clause. https://github.com/imageio/imageio-ffmpeg
 NumPy 2.5.5
   BSD 3-Clause, with parts under 0BSD, MIT, Zlib and CC0. https://github.com/numpy/numpy
+pedalboard 0.9.26, only when a video needs it for the first time
+  GNU General Public License version 3. Copyright 2021 Spotify AB. It contains JUCE and parts of the VST3 SDK.
+  Third Hand doesn't contain it. scripts/mastering.py uses it if it is there, and FFmpeg if it isn't.
+  Its license and its notice are kept in its folder. Source code: https://github.com/spotify/pedalboard
 ONNX Runtime for Windows ML 1.30.1.202610302006
   MIT License, Copyright (c) Microsoft Corporation. https://github.com/microsoft/onnxruntime
   Its ThirdPartyNotices.txt is kept in the Studio folder.

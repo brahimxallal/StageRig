@@ -79,17 +79,22 @@ def _documents(home):
 
 
 def _configured_path(cfg):
+    """The User Library as Live 11 and 12 write it into Library.cfg: the folder it lies in, and its name.
+
+    Ableton doesn't describe this file. Other tools read it the same way, for example user-library-path.ts of
+    https://github.com/adamjmurray/producer-pal"""
     try:
         if cfg.stat().st_size > 8_000_000:
-            return
-        root = ET.parse(cfg)
-        for tag in ("UserLibrary/Path", "UserLibrary/LibraryPath", "UserLibraryPath", "UserLibrary", "UserLibrary//Path"):
-            for node in root.findall(".//" + tag):
-                path = Path(node.get("Value") or node.get("Path") or "").expanduser()
-                if path.is_absolute() and path != Path(path.anchor):
-                    return path
-    except (ET.ParseError, OSError, RuntimeError, ValueError):
+            return None
+        for project in ET.parse(cfg).iterfind(".//UserLibrary/LibraryProject"):
+            folder, name = (project.find(tag) for tag in ("ProjectPath", "ProjectName"))
+            folder = Path(folder.get("Value", "") if folder is not None else "")
+            name = name.get("Value", "") if name is not None else ""
+            if folder.is_absolute() and name and name == Path(name).name:
+                return folder / name
+    except (ET.ParseError, OSError, ValueError):
         pass
+    return None
 
 
 def live_program():
@@ -101,9 +106,9 @@ def live_program():
             continue
         root = Path(os.environ[key]) / "Ableton"
         for program in root.glob("Live */Program/Ableton Live *.exe"):
-            match = re.fullmatch(r"Ableton Live (\d+)(?:\.\d+)* (Lite|Intro|Standard|Suite)( Beta)?", program.stem)
+            match = re.fullmatch(r"Ableton Live (\d+)(?:\.\d+)*(?: (?:Lite|Intro|Standard|Suite|Trial))?( Beta)?", program.stem)
             if match and program.is_file() and not program.is_symlink():
-                candidates.append((not match[3], int(match[1]), program))
+                candidates.append((not match[2], int(match[1]), program))
     return max(candidates)[-1] if candidates else None
 
 
@@ -133,7 +138,7 @@ def discover():
                 except OSError:
                     continue
     configs.sort(reverse=True)
-    paths = [p for *_, cfg in configs if (p := _configured_path(cfg))]
+    paths = list(dict.fromkeys(p for *_, cfg in configs if (p := _configured_path(cfg))))
     fallback = [p / "Ableton" / "User Library" for p in defaults]
     fallback.sort(key=lambda p: not p.is_dir())
     candidates = list(dict.fromkeys(paths + fallback))
@@ -142,6 +147,7 @@ def discover():
         "version": configs[0][2] if configs else program.stem if program else "",
         "configured": bool(paths),
         "directories": [str(p / "Remote Scripts") for p in candidates],
+        "others": [str(p / "Remote Scripts") for p in paths[1:]],
     }
 
 
@@ -155,21 +161,33 @@ def _fingerprint(folder):
     return digest.hexdigest()
 
 
+def _failed(exc):
+    if isinstance(exc, PermissionError):
+        return {"ok": False, "status": "blocked", "error": _BLOCKED, "detail": str(exc)}
+    return {"ok": False, "status": "io_error", "detail": str(exc),
+            "error": "AbletonOSC could not be installed. Check free disk space and your User Library folder."}
+
+
 def install(bundle, force=False):
-    """Replace only an untouched distribution, or a user-confirmed custom copy."""
+    """Replace only an untouched distribution, or a user-confirmed custom copy.
+
+    The answer is about the Live that was used last. "others" says how it went for each Live with a User Library of its own."""
+    bundle, others = Path(bundle), []
     with _INSTALL_LOCK:
         try:
-            return _install(Path(bundle), force)
-        except PermissionError as exc:
-            return {"ok": False, "status": "blocked", "error": _BLOCKED, "detail": str(exc)}
+            info = discover()
+            result = _install(bundle, force, info, Path(info["directories"][0]))
         except OSError as exc:
-            return {"ok": False, "status": "io_error", "detail": str(exc),
-                    "error": "AbletonOSC could not be installed. Check free disk space and your User Library folder."}
+            return _failed(exc)
+        for place in info["others"]:
+            try:
+                others.append(_install(bundle, False, info, Path(place))["status"])
+            except OSError as exc:
+                others.append(_failed(exc)["status"])
+    return dict(result, others=others)
 
 
-def _install(bundle, force):
-    info = discover()
-    parent = Path(info["directories"][0])
+def _install(bundle, force, info, parent):
     dest = parent / "AbletonOSC"
     result = dict(path=str(dest), live=info["version"], configured=info["configured"])
     available = (bundle / "__init__.py").is_file()
@@ -182,6 +200,7 @@ def _install(bundle, force):
     fingerprint = _fingerprint(bundle)
     if not fingerprint:
         return dict(result, ok=False, status="bundle_invalid")
+    result["fingerprint"] = fingerprint  # The script in Live says the same, or it is another one.
     if dest.exists():
         if dest.is_symlink() or getattr(dest, "is_junction", lambda: False)() or not dest.is_dir():
             return dict(result, ok=installed, status="linked_script")

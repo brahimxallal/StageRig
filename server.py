@@ -33,6 +33,7 @@ from api import Refused, flow
 from camera import PIECE, Camera, make_certificate
 from connectivity import ConnectivityMonitor, for_video, label
 from demo_songs import DemoSongs
+from demo_take import DemoCamera, DemoLive  # demo
 from hardware import HardwareProfiler
 from jobs import JobStore
 from library import atomic_write_json, own_folder
@@ -74,6 +75,7 @@ BUNDLED_OSC_DIR = os.path.join(ASSET_DIR, "bundled", "AbletonOSC")
 UI_PATH = os.path.join(ASSET_DIR, "ui.html")
 CONNECT_PATH = os.path.join(ASSET_DIR, "connect.html")
 DATA_PATH = os.path.join(DATA_DIR, "rig_data.json")
+KEYS_PATH = os.path.join(DATA_DIR, "song_keys.json")
 EVENTS_LOG_PATH = os.path.join(RUNTIME_DIR, "events.jsonl")
 LAST_ERROR_PATH = os.path.join(RUNTIME_DIR, "last-error.json")
 
@@ -511,8 +513,11 @@ class RigController:
     song_seq = library_rev = band_song = None  # What the phones have been told about songs.
     versions = None  # Brings Third Hand up to date. The demo never does.
     camera = None    # The camera phone, once somebody has turned it on.
+    script = None    # What the log knows about the script in Live
+    guards = None, 0  # The script that held Automation Arm off, and how often the log knows of
     touched = -60.0  # When a phone last asked for something.
     beat, songs_told = 0.0, None  # When the heartbeat last came around, and what it found out for health().
+    data_lock = threading.Lock()  # One change of the saved rig at a time, so that `lock` stays free while the disk works.
 
     def __init__(self):
         self.lock = threading.RLock()
@@ -547,8 +552,12 @@ class RigController:
             self._load_data()
             self.versions = NewVersion(Path(RUNTIME_DIR, "new-version.json"), RELEASE, self.rest, obs.log)
         self.performance = Performance(self, demo=DEMO)
+        self.demo_live = DemoLive(self) if DEMO else None  # demo
+        self.keys_read = False
+        self._load_keys()
         self.page = page_key()
         self.use_songs(DemoSongs(self) if DEMO else Songs(self, app=RELEASE, jobs=jobs, hardware=hardware))
+        self.songs.live.tuned, self.songs.live.on = self.performance.tuned, self.performance.song_is_on
         self.osc_install = ensure_ableton_osc_installed(force=False)
         self.live_program = None if DEMO else ableton_setup.live_program()
 
@@ -614,10 +623,10 @@ class RigController:
 
     def _load_data(self) -> None:
         """Load the saved rig. Until that works, _save_data refuses to replace the file."""
-        self.storage_error = ""
         try:
-            self.data = self._read_rig(DATA_PATH)
+            data = self._read_rig(DATA_PATH)
         except FileNotFoundError:
+            self.storage_error = ""
             return
         except OSError as e:
             obs.record_error("load-data", e)
@@ -627,6 +636,8 @@ class RigController:
             obs.record_error("load-data", e)
             self._recover_data()
             return
+        with self.lock:
+            self.data, self.storage_error = data, ""
         try:
             shutil.copyfile(DATA_PATH, DATA_PATH + ".bak")
         except OSError as e:
@@ -640,21 +651,57 @@ class RigController:
             obs.record_error("recover-data", e)
             self.storage_error = "Your saved rig is damaged and can't be moved. Changes won't be saved."
             return
+        self.storage_error = ""
         try:
             data = self._read_rig(DATA_PATH + ".bak")
             atomic_write_json(DATA_PATH, data)
-            self.data = data
+            with self.lock:
+                self.data = data
             self.recovered = "Your saved rig was damaged. Third Hand restored the last good copy."
         except (OSError, ValueError) as e:
             obs.record_error("recover-data", e)
             self.recovered = "Your saved rig was damaged. The old file was kept next to Third Hand."
 
     def _retry_load(self) -> None:
-        with self.lock:
+        with self.data_lock:
             if self.storage_error:
                 self._load_data()
                 if not self.storage_error:
                     self._schedule_broadcast()
+
+    def _load_keys(self) -> None:
+        """Key and octaves that the player chose for his songs. Without the file every song starts at 0."""
+        if DEMO:
+            return
+        try:
+            with open(KEYS_PATH, encoding="utf-8") as f:
+                for song, (key, octaves) in json.load(f).items():
+                    octaves = {bus: max(-4, min(4, int(n))) for bus, n in octaves.items()}
+                    # If this comes late, what the player has changed since the start counts.
+                    self.performance.keys.setdefault(song, [max(-11, min(11, int(key))), octaves])
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            obs.record_error("load-keys", e)
+            return  # Another app holds it. _save_keys tries again, and doesn't replace the file before.
+        except (ValueError, TypeError, AttributeError) as e:
+            obs.record_error("load-keys", e)
+        self.keys_read = True
+
+    def _save_keys(self) -> None:
+        """Once a second and at the end, because whoever changes a key holds the lock, and nobody may wait for the disk then."""
+        if not self.keys_read:
+            self._load_keys()
+        with self.lock:
+            if not (self.keys_read and self.performance.new_keys):  # The demo never reads them.
+                return
+            self.performance.new_keys = False
+            keys = {song: value for song, value in self.performance.keys.items() if song}  # Without a song they are in the set.
+        try:
+            atomic_write_json(KEYS_PATH, keys)
+        except OSError as e:
+            self.performance.new_keys = True  # In a second again
+            obs.record_error("save-keys", e)
 
     def _save_data(self, data: dict) -> None:
         if DEMO:
@@ -695,6 +742,7 @@ class RigController:
             if not self.songs:
                 return
             if what == "close":
+                self._save_keys()
                 return self.songs.close()  # It waits for its own thread, which may need the lock to finish.
             with self.lock:
                 getattr(self.songs, what)()
@@ -725,8 +773,6 @@ class RigController:
         if not self.follows:
             self.send_osc("/live/song/get/track_names")
         self.send_osc("/live/song/get/scenes/name")
-        self.send_osc("/live/song/start_listen/tempo")
-        self.send_osc("/live/song/start_listen/is_playing")
 
     def _query_all_tracks_burst(self, count: int) -> None:
         obs.log("track-burst-sync", count=count)
@@ -782,6 +828,7 @@ class RigController:
                 "mute": False,
                 "solo": False,
                 "volume": 0.85,
+                "pan": 0.0,  # demo: from Live it comes by itself.
                 "send_a": 0.0,
                 "send_b": 0.0,
                 "color": "#F5B700",
@@ -953,6 +1000,12 @@ class RigController:
 
     def _receive(self, addr, args) -> None:
         obs.inc("osc_rx")
+        with self.lock:
+            inside = self.performance.unpack(addr, args)
+        for message in (*inside, (addr, args)):
+            self._hear(*message)
+
+    def _hear(self, addr, args) -> None:
         now = time.monotonic()
         need_full_sync = None
         need_burst = None
@@ -1165,8 +1218,6 @@ class RigController:
             self._query_all_tracks_burst(need_burst)
             self.send_osc("/live/song/get/tempo")
             self.send_osc("/live/song/get/is_playing")
-            self.send_osc("/live/song/start_listen/tempo")
-            self.send_osc("/live/song/start_listen/is_playing")
         if subscribe_idx is not None:
             self._subscribe_track_listeners(subscribe_idx)
         if fetch_dev_req is not None:
@@ -1184,7 +1235,7 @@ class RigController:
 
     def _read_picture(self, addr, args) -> bool:
         """Messages of stagerig_follow.py. From its first one on, nothing is asked or sent by track number."""
-        if args[0] != 1 and addr != "/stagerig/put":
+        if args[0] != 1 and addr not in live_picture.ANSWERS:
             return False  # Live couldn't answer. The question comes again.
         before = self.picture
         if addr == "/stagerig/stat_follow" and (before is None or args[1] not in {before.instance, *before.over}):
@@ -1226,7 +1277,11 @@ class RigController:
                 obs.record_error(name, exc)  # The checks below matter more.
         if DEMO:
             return
-        if self.osc_install.get("status") == "live_running" and not ableton_setup.live_running():
+        self._log_script()
+        self._log_guard()
+        self._save_keys()
+        if ("live_running" in (self.osc_install.get("status"), *self.osc_install.get("others", ()))
+                and not ableton_setup.live_running()):
             # At once: somebody who is asked to close and reopen Live may take only a few seconds for it.
             self.osc_install = ensure_ableton_osc_installed()
         if tick % 3:
@@ -1263,6 +1318,26 @@ class RigController:
                 self.osc_install = ensure_ableton_osc_installed()
         if tick % 9 == 0 and self.connected:
             self._refresh_routings_and_devices()
+
+    def _log_script(self) -> None:
+        """Which script runs in Live, and the errors that it survived."""
+        before, now = self.script or {}, self.performance.script
+        if now is None:
+            return
+        self.script = now
+        if any(now.get(key) != before.get(key) for key in ("script", "files", "live", "can")):
+            obs.log("live-script", reason=self.performance.script_health()["state"], script=now["script"], live=now["live"],
+                    can=now["can"])
+        if now.get("faults") and now["faults"] != before.get("faults"):
+            obs.record_live_error(f"The script in Live went on after an error ({now['faults']} so far): {now.get('fault')}")
+
+    def _log_guard(self) -> None:
+        """Live's Automation Arm was on, and a move or a take of ours had to be kept out of its automation."""
+        picture = self.picture
+        now = (picture.instance, picture.guards) if picture else self.guards
+        if now[1] and now != self.guards:
+            obs.log("live-capture-automation-guarded", reason="auto-write-off", times=now[1])
+        self.guards = now
 
     @staticmethod
     def _primary_device(t):
@@ -1352,6 +1427,7 @@ class RigController:
 
             tracks_out.append({
                 "index": idx,
+                "identity": self._identity(idx, t),
                 "raw_name": t["raw_name"],
                 "group": t.get("group", ""),
                 "name": clean_generic_name(t["raw_name"], t["devices"], idx, meta.get("label", "")),
@@ -1377,6 +1453,14 @@ class RigController:
             bus["drums"] = self.performance.has_drums_only(bus["track_indices"])
         return [buses_map[b] for b in ordered_ids], tracks_out
 
+    def _identity(self, index, row):
+        """One name for a track in Live. It moves with the track and is never used again."""
+        picture = self.picture
+        if not picture:
+            return f"osc/{index}/{row['raw_name']}"
+        key = next((k for k in live_picture.MIXER.values() if k != "arm" and (index, k) in picture.controls), "arm")
+        return f"{picture.instance}/{picture.controls.get((index, key))}"
+
     def _mix_tracks(self):
         """Mixer controls are independent of the armable instrument pads."""
         channels = []
@@ -1395,10 +1479,17 @@ class RigController:
                 if not DEMO and (row.get("role") or not row["has_midi_input"]):
                     continue  # Legacy OSC cannot identify managed audio safely.
                 keys = ["volume"] if role == "backing" else ["volume", "mute", "solo", *self._sends()]
+                if DEMO and role != "backing":  # demo
+                    keys.append("pan")
                 identity = f"osc/{index}/{row['raw_name']}"
-            channels.append(dict(index=index, identity=identity, role=role, name=row["raw_name"],
-                                 color=row["color"], **{key: row[key] for key in keys},
-                                 **({"arm": row["arm"]} if role == "audio" and picture and (index, "arm") in picture.controls else {})))
+            channel = dict(index=index, identity=identity, role=role, name=row["raw_name"],
+                           color=row["color"], **{key: row[key] for key in keys})
+            if role == "audio" and picture and (index, "arm") in picture.controls:
+                channel["arm"] = row["arm"]
+            can = DemoLive.CAN if DEMO else self.performance.can  # demo
+            if not row.get("role") and "remove" in can and len(self.raw_tracks) > 1:  # Live needs one track.
+                channel["removable"] = True
+            channels.append(channel)
         return sorted(channels, key=lambda c: {"backing": -1, "return": 1, "main": 2}.get(c["role"], 0))
 
     def get_snapshot(self) -> dict:
@@ -1421,43 +1512,72 @@ class RigController:
                 "tracks": tracks,
                 "mix_tracks": self._mix_tracks(),
                 "scale": self.picture.scale if self.picture else None,
+                "automation": self.picture.automation if self.picture and "automation" in self.performance.can else None,
+                "undo": self.picture.undo if self.picture and "undo" in self.performance.can else None,
                 "live_scenes": self.live_scenes,
                 "ui": self.data["ui"],
                 "trackMeta": self.data["trackMeta"],
                 "busMeta": self.data["busMeta"],
                 "combos": self.data["combos"],
                 "songs": self.data["songs"],
+                **(self.demo_live.state() if DEMO else {}),  # demo
             }
 
-    def _channel(self, intent) -> dict:
-        """The mixer channel a phone means. Never another track that took its place meanwhile."""
-        channel = next((c for c in self._mix_tracks() if c["index"] == int(intent["track"])), None)
-        if not channel or channel["identity"] != intent.get("identity"):
-            raise ValueError("The mixer changed. Try again.")
-        return channel
+    @staticmethod
+    def _meant(rows, intent) -> dict:
+        """The track a phone means. Another one may have taken its place meanwhile, so its identity has to fit."""
+        row = next((r for r in rows if r["index"] == intent.get("track")), None)
+        given = intent.get("identity")
+        # In the demo no track can move.
+        if not row or given != row["identity"] and not (DEMO and given is None):
+            raise Refused(live_picture.GONE, "stale")
+        return row
+
+    def _move(self, intent, idx, what, value):
+        """A finger moves a fader or a knob. Needs the lock. What it returns is for _let_go(), without the lock."""
+        touch = intent.get("touch")
+        if touch not in (None, 0, 1):
+            raise Refused("Reload this page, then try again.", "bad_request", 400)
+        if self.picture:
+            return self.picture, self.picture.move(idx, what, value, None if touch is None else int(touch))
+        return self._change([(idx, what, value)])
+
+    def _let_go(self, move) -> None:
+        """Live gets the moves of all fingers together, 60 times a second at most. Every request waits until its own value is
+        gone, so the last one never stays behind."""
+        picture, turn = move or (None, 0)
+        while picture:
+            with self.lock:
+                wait = picture.flush(turn) if picture is self.picture else 0  # Else another set was opened.
+            if not wait:
+                return
+            time.sleep(wait)
+
+    @staticmethod
+    def _number(value) -> float:
+        if type(value) not in (int, float, bool) or not math.isfinite(value):
+            raise Refused("Reload this page, then try again.", "bad_request", 400)
+        return float(value)
 
     def _sends(self) -> list:
         return [name for slot, name in enumerate(("send_a", "send_b")) if self.send_slots_ok.get(slot, True)]
 
     def _disarm(self, tracks) -> list:
         """Changes that disarm these tracks. Live skips what is off already, and may be a tap ahead of the picture."""
-        return [(t["index"], "arm", False) for t in tracks if t["arm"] or self.follows]
+        return [(t["index"], "arm", False) for t in tracks]
 
     def _change(self, changes) -> None:
         """Carry out [(track, what, value), ...]. "what" is a mixer control, or (device, parameter)."""
         if self.picture:
             self.picture.put(changes)  # All of it or nothing. The phones see it once Live has done it.
             return
-        for idx, what, value in changes:
+        for idx, what, value in changes:  # The demo, and Panic without a picture
+            if DEMO:  # demo
+                self.demo_live.changed(idx, what, value)
             if isinstance(what, tuple):
-                self.send_osc("/live/device/set/parameter/value", idx, *what, value)
                 self.device_params[idx, what[0]]["values"][what[1]] = value
-                continue
-            if what in ("send_a", "send_b"):
-                self.send_osc("/live/track/set/send", idx, int(what == "send_b"), value)
             else:
-                self.send_osc("/live/track/set/" + what, idx, value)
-            self.raw_tracks[idx][what] = value if isinstance(value, bool) else round(value, 4)
+                self.raw_tracks[idx][what] = value if isinstance(value, bool) else round(value, 4)
 
     def perform(self, intent: dict) -> dict:
         obs.inc("performs")
@@ -1473,24 +1593,35 @@ class RigController:
             if style in cover.STYLES and type(mix) is int and 0 <= mix < 1000 and self.camera:
                 self.camera.choose_edit(style, mix)
             return self.get_snapshot()
+        if kind == "coverAudio":
+            if intent.get("sound") in cover.VOICES and self.camera:
+                self.camera.choose_sound(intent["sound"])
+            return self.get_snapshot()
+        if kind == "coverSeen":
+            if self.camera:
+                self.camera.covers.was_seen(str(intent.get("key", "")))
+            return self.get_snapshot()
         if not self.connected and kind not in ("configure", "sync", "panic"):
-            raise ValueError("Waiting for Ableton Live")
+            raise Refused("Waiting for Ableton Live. Open it on the PC, then try again.", "waiting_for_live", 503, retry=2)
+        if kind in ("selectPatch", "setParam", "setDeviceParam", "recallSnapshot") and not self.picture and not DEMO:
+            # Then there are only places, and those may belong to other tracks by now.
+            raise Refused("Third Hand can't change your tracks right now. If this stays, close Ableton Live and open it again.",
+                          "waiting_for_live", 503, retry=2)
         with self.lock:
             if self.performance.perform(intent):
                 self._schedule_broadcast(immediate=True)
                 return self.get_snapshot()
 
         if kind == "selectPatch":
-            idx = int(intent["track"])
             exclusive = bool(intent.get("exclusive", True))
             with self.lock:
                 _, tracks = self._build_buses_and_tracks()
-                target = next((t for t in tracks if t["index"] == idx), None)
-                if not target:
-                    raise ValueError(f"Track {idx} not found")
-                if intent.get("expectedName", target["raw_name"]) != target["raw_name"]:
-                    raise ValueError("The Live set changed. Choose the sound again.")
-                bus = target["bus"]
+                same = [t for t in tracks if t["raw_name"] == intent.get("expectedName")]
+                if "identity" not in intent and len(same) == 1:
+                    # A page of version 2.1 sends no identity. The name says as much if only one track has it.
+                    intent = dict(intent, identity=same[0]["identity"])
+                target = self._meant(tracks, intent)
+                idx, bus = target["index"], target["bus"]
                 new_arm = exclusive or not target["arm"]
                 if new_arm:
                     self.performance.sync_shift(arming={idx}, again=True)  # In tune before it can sound.
@@ -1505,26 +1636,18 @@ class RigController:
             self._schedule_broadcast(immediate=True)
             return self.get_snapshot()
 
-        if kind == "setParam":
-            idx = int(intent["track"])
-            param = str(intent["param"])
-            val = intent["value"]
+        if kind in ("setParam", "setDeviceParam"):
+            what, value = intent.get("param"), self._number(intent.get("value"))
+            if kind == "setDeviceParam":
+                what = intent.get("device"), what
             with self.lock:
-                sends = self._sends()
-                if "identity" in intent or idx < 0:
-                    target = self._channel(intent)
-                    sends = [key for key in target if key.startswith("send_")]
-                    if param not in ("volume", "mute", "solo", *sends) or param not in target \
-                            or not math.isfinite(float(val)):
-                        raise ValueError("That control is unavailable.")
-                elif idx not in self.raw_tracks:
-                    raise ValueError(f"Track {idx} not found")
-                if param == "volume" or param in sends:
-                    self._change([(idx, param, max(0.0, min(1.0, float(val))))])
-                elif param in ("arm", "mute", "solo"):
-                    if param == "arm" and val:
-                        self.performance.sync_shift(arming={idx}, again=True)
-                    self._change([(idx, param, bool(val))])
+                # What isn't there is refused by the picture, and the script in Live keeps every value in its range.
+                idx = self._meant(self._mix_tracks(), intent)["index"]
+                if what == "arm" and value:
+                    self.performance.sync_shift(arming={idx}, again=True)
+                move = (self._change([(idx, what, bool(value))]) if what in live_picture.SWITCHES
+                        else self._move(intent, idx, what, value))
+            self._let_go(move)
             self._schedule_broadcast(immediate=False)
             return {"ok": True}
 
@@ -1533,20 +1656,48 @@ class RigController:
                 self.request_device_params(int(intent["track"]), int(intent.get("device", 0)))
             return {"ok": True}
 
-        if kind == "setDeviceParam":
-            t_idx = int(intent["track"])
-            d_idx = int(intent["device"])
-            p_idx = int(intent["param"])
-            fv = float(intent["value"])
+        if DEMO and not (kind in ("deleteTrack", "undoLive") and self.is_recording()):  # demo
             with self.lock:
-                if "identity" in intent:
-                    self._channel(intent)
-                dp = self.device_params.get((t_idx, d_idx))
-                if (not dp or not math.isfinite(fv) or p_idx < 0
-                        or any(p_idx >= len(dp[k]) for k in ("values", "mins", "maxs"))):
-                    raise ValueError("Refresh device parameters.")
-                self._change([(t_idx, (d_idx, p_idx), max(dp["mins"][p_idx], min(dp["maxs"][p_idx], fv)))])
-            self._schedule_broadcast(immediate=False)
+                done = self.demo_live.perform(intent)
+            if done:
+                self._schedule_broadcast(immediate=True)
+                return {"ok": True}
+
+        if kind in ("autoWrite", "reenableAutomation"):
+            with self.lock:
+                self.performance.need("automation")
+                if kind == "reenableAutomation":
+                    self.picture.reenable()
+                elif type(intent.get("on")) is bool:
+                    self.picture.auto(intent["on"])
+                else:
+                    raise Refused("Reload this page, then try again.", "bad_request", 400)
+                obs.log("automation-tapped", reason=kind, on=intent.get("on"))
+            return {"ok": True}
+
+        if kind in ("tapTempo", "setTempo", "deleteTrack", "undoLive") and self.is_recording():
+            raise Refused("Stop the recording first.", "recording")
+
+        if kind == "deleteTrack":
+            with self.lock:
+                self.performance.need("remove")
+                row = self._meant(self._mix_tracks(), intent)
+                if intent.get("name") != row["name"]:
+                    raise Refused(live_picture.GONE, "stale")
+                if not row.get("removable"):
+                    raise ValueError("Live needs at least one track." if row["role"] in ("instrument", "audio")
+                                     else "This track can't be deleted from the phone.")
+                self.picture.remove(int(row["identity"].split("/")[1]), row["name"])
+                obs.log("track-deleted", reason="tapped", role=row["role"])
+            return {"ok": True}
+
+        if kind == "undoLive":
+            with self.lock:
+                self.performance.need("undo")
+                if not self.picture.undo or intent.get("id") != self.picture.undo["id"]:
+                    raise Refused("Something else was changed in Live since then. Use Undo in Live.", "stale")
+                self.picture.take_back()
+                obs.log("live-undone", reason="tapped")
             return {"ok": True}
 
         if kind == "tapTempo":
@@ -1575,6 +1726,8 @@ class RigController:
                 self.is_playing = False
                 for idx, t in self.raw_tracks.items():
                     if t["has_midi_input"]:
+                        if not self.picture:  # All of them are meant, so a place can't be the wrong one.
+                            self.send_osc("/live/track/set/arm", idx, False)
                         # One by one, so that a track that is just gone doesn't keep the others armed.
                         with contextlib.suppress(ValueError):
                             self._change([(idx, "arm", False)])
@@ -1589,7 +1742,6 @@ class RigController:
         if kind == "recallSnapshot":
             validate_snapshot(intent)
             armed_names = set(intent.get("armedNames", []))
-            armed_indices = set(int(x) for x in intent.get("armedIndices", []))
             levels = intent.get("levels", {}) or {}
             bpm = intent.get("bpm")
 
@@ -1602,12 +1754,8 @@ class RigController:
                     raise ValueError("Some of these sounds are missing from this Live set.")
                 if len(matched) != len(armed_names):
                     raise ValueError("Two tracks in Live have the same name. Rename one, then tap again.")
-                if not armed_names and armed_indices:
-                    valid = {t["index"] for t in tracks}
-                    target_set = {i for i in armed_indices if i in valid}
-
-                if not target_set or (not armed_names and target_set != armed_indices):
-                    raise ValueError("No matching tracks in this Live set.")
+                if not target_set:  # Only places, as version 1 saved them. Other tracks may sit there now.
+                    raise ValueError("This was saved by an older version. Turn the sounds on, then use Save these sounds again.")
                 skipped, changes = 0, []
                 for raw_nm, lv in levels.items():
                     idx = by_name.get(raw_nm)
@@ -1628,9 +1776,6 @@ class RigController:
                                 # A track that lost its instrument has no fader any more.
                                 and (not self.follows or (idx, name) in self.picture.controls)]
 
-                if not self.follows:
-                    self._change(changes)  # Racks first. A new Pitch effect may move them one slot.
-                    changes = []
                 self.performance.sync_shift(arming=target_set, again=True)
                 for idx in target_set:
                     changes.append((idx, "arm", True))
@@ -1644,8 +1789,11 @@ class RigController:
 
                 if bpm is not None:
                     b = max(40.0, min(260.0, float(bpm)))
-                    self.send_osc("/live/song/set/tempo", b)
-                    self.tempo = round(b, 1)
+                    if not self.is_recording():
+                        self.send_osc("/live/song/set/tempo", b)
+                        self.tempo = round(b, 1)
+                    elif abs(b - self.tempo) >= .05:
+                        self.performance.error = "The tempo stays as it is while Live is recording."
 
                 obs.log("snapshot-recalled", label=intent.get("label", ""), armed=sorted(target_set), bpm=bpm, macros_skipped=skipped)
 
@@ -1654,7 +1802,7 @@ class RigController:
 
         if kind == "configure":
             validate_config(intent)
-            with self.lock:
+            with self.data_lock:
                 # Edit a copy, so a failed save never leaves phones showing unsaved changes.
                 data = {key: value.copy() for key, value in self.data.items()}
                 if "ui" in intent and isinstance(intent["ui"], dict):
@@ -1674,7 +1822,8 @@ class RigController:
                 except ValueError:
                     self._schedule_broadcast()
                     raise
-                self.data = data
+                with self.lock:
+                    self.data = data
             obs.log("config-updated", keys=list(intent.keys()))
             self._schedule_broadcast(immediate=True)
             return self.get_snapshot()
@@ -2403,14 +2552,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._send_json({"ok": True, "item": done.get("item")})
 
     def _send_cover(self, asked: str, save: bool):
-        """The last take for the player's phone: what to show, the camera's pictures with Live's sound, or the video."""
+        """The last take for the player's phone: what to show, the camera's pictures with one of its two sounds, or the video."""
         key, _, kind = asked.partition("/")
         covers = rig.camera and rig.camera.covers
         shown = covers and key in covers.known and covers.known[key].shown
         if kind == "plan" and shown:
             self._send_json(shown)
             return
-        file = covers and kind in ("video", "preview") and covers.file(key, kind)
+        sound = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("sound", [""])[0]
+        file = covers and kind in ("video", "preview") and covers.file(key, kind, sound)
         if file:
             self._send_video(file, file.name if save else "")
         else:
@@ -2774,8 +2924,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
         if path == "/api/camera":
             do = body.get("do")
-            if DEMO:
-                self._refuse("The demo has no camera.", 400)
+            if DEMO and do in ("on", "off"):  # demo
+                rig.camera = DemoCamera(rig) if do == "on" else None
+                rig._schedule_broadcast()
+                self._send_json({"ok": True})
+            elif DEMO and do in ("test", "stop"):  # demo
+                self._refuse("The demo can't do this.", 409)
             elif do == "on":
                 answer = camera_on()
                 if answer["ok"]:  # Windows may ask on the PC, and the phone doesn't wait for that.
@@ -3034,6 +3188,8 @@ def _camera_on() -> dict:
                     (own_folder(Path.home() / "Videos"), own_folder(Path.home(), "StageRig Videos", "Third Hand Videos")),
                     rig._schedule_broadcast, rig.film_started, obs.log, rig.studio_python, rig.is_recording,
                     lambda: rig.connected and rig.is_playing, hardware)
+    # The tracker of a video, and who fetches the package for its sound.
+    camera.covers.jobs, camera.covers.tools = jobs, getattr(rig.songs, "studio", None)
     try:
         certificate = camera.open(home_addresses())
         camera_srv = CameraServer((HOST, camera_port()), camera, certificate)
@@ -3065,6 +3221,8 @@ def camera_off() -> None:
 def camera_window() -> dict:
     """What the Third Hand window shows. A new address of this PC goes into the certificate here."""
     camera, web = rig.camera, camera_srv
+    if isinstance(camera, DemoCamera):  # demo
+        return dict(camera.window(), port=camera_port(), addresses=home_addresses(), firewall_ok=True)
     if not camera or not web:
         return {"on": False}
     addresses = home_addresses()

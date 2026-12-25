@@ -15,6 +15,11 @@ import time
 import zlib
 from pathlib import Path
 
+try:
+    from .stagerig_live import records
+except ImportError:
+    from stagerig_live import records
+
 
 def music_folder():
     """Where the recordings are, the same as own_folder() in library.py. Live sets point into the folder of version 2.0
@@ -33,6 +38,7 @@ PACKET = 7600              # bytes, Live's socket takes 8 KB
 NORMAL = 0.4                # the gain of a clip that nobody has changed: 0 dB
 KEEP = 300                 # names that one request can protect: a full list and what was put into the set
 OLD = 50                   # removed songs that stay known, so Live's Undo brings them back as ours
+CAN = ["remove", "renew", "shift"]  # What the part of version 2.1 couldn't do. The app looks here before it asks.
 BROKEN = "Close and reopen Ableton Live once. Third Hand was updated."
 SONG = {"id", "file", "name", "title", "seconds", "bpm", "beats", "meter", "follows", "out", "long", "used"}
 
@@ -80,10 +86,17 @@ def _sound(clip):
     return [str(getattr(clip, name, "")) for name in ("name", "gain", "pitch_coarse", "pitch_fine")]
 
 
+def is_steps(clip):
+    """A clip of Live 13's step sequencer. A script can copy it, but Live refuses to read its notes."""
+    return not clip.is_audio_clip and int(getattr(clip, "midi_clip_type", 0)) == 1
+
+
 def clip_mark(clip):
     """What a clip holds, to know it again later: its file, or a checksum of its notes."""
     if clip.is_audio_clip:
         return recording(clip)
+    if is_steps(clip):
+        return "steps"  # Never recorded by us, so it only has to differ from every take.
     notes = sorted((n.pitch, round(n.start_time, 3), round(n.duration, 3), int(n.velocity))
                    for n in clip.get_notes_extended(0, 128, 0.0, 1000000.0))
     return "%08x" % (zlib.crc32(repr(notes).encode()) & 0xffffffff)
@@ -172,6 +185,13 @@ def _silent(track):
     return False
 
 
+def _away(song, track):
+    """The track plays a loop of the Session, or nothing since that was stopped, and not what lies in the Arrangement."""
+    if hasattr(track, "back_to_arranger"):     # since Live 12.0.5
+        return track.back_to_arranger
+    return getattr(song, "back_to_arranger", False) and getattr(track, "playing_slot_index", -1) != -1
+
+
 def _put(thing, name, value):
     """Sets one value if it isn't there yet. True once Live shows it. A fault is no reason to skip the rest."""
     try:
@@ -196,6 +216,8 @@ class Songs:
 
     def __init__(self, manager, say, take=None):
         self.manager, self.say, self.take = manager, say, take
+        self.shift = lambda song, wish: None   # The bridge sets key and octave of the sounds with it,
+        self.hush = lambda: None               # and ends the notes that still sound with this.
         self._begin(self._set())
 
     def handlers(self):
@@ -297,9 +319,12 @@ class Songs:
             order["plays"] = self.plays
         if do == "close":
             return self._close(order)
+        if do == "remove" and WAV.match(str(order.get("file"))):
+            order["agree"] = str(order.get("agree", "")).split()
+            return self._remove(order)
         if do == "follow" and type(order.get("on")) is bool:
             return self._follow(order)
-        if do not in ("load", "prepare", "place"):
+        if do not in ("load", "prepare", "place", "renew"):
             raise ValueError(BROKEN)
         meter = order.get("meter")
         if (not WAV.match(str(order.get("file"))) or not isinstance(meter, list) or len(meter) != 2
@@ -319,12 +344,13 @@ class Songs:
         for name, low, high in (("seconds", 1, 7200), ("bpm", 20, 999), ("beats", 1, 100000)):
             order[name] = float(_number(order, name, low, high))
         order["title"] = plain(order.get("title", "")) or "Song"
+        order["shift"] = order["shift"] if isinstance(order.get("shift"), str) else ""
         order["play"] = order.get("play") is True
         order["stop"] = order["play"] or order.get("stop") is True
         order["along"] = do == "prepare" or order["stop"]
         order["agree"], order["keep"], order["preload"] = agree.split(), keep, preload
         order["tidy"] = order.get("tidy") is True      # only an app that sends a complete `keep` asks for it
-        return {"load": self._load, "prepare": self._prepare, "place": self._place}[do](order)
+        return {"load": self._load, "prepare": self._prepare, "place": self._place, "renew": self._better}[do](order)
 
     def _cancel(self, about):
         if self.work and self.work[0] == about:
@@ -402,6 +428,7 @@ class Songs:
         self.stale = True
         self._look()
         self._finish(number, code, detail)
+        self.song.end_undo_step()  # What comes next is a step of its own in Live's Undo, also after a request that failed.
 
     # What is in the set
 
@@ -464,7 +491,7 @@ class Songs:
                 why = "two"
             elif not note["follows"] and abs(self.song.tempo - note["bpm"]) > 0.02:
                 why = "tempo"
-            elif _silent(track) or getattr(self.song, "back_to_arranger", False):
+            elif _silent(track) or _away(self.song, track):
                 why = "muted"
             elif getattr(track, "muted_via_solo", False):
                 why = "soloed"
@@ -535,8 +562,9 @@ class Songs:
         first = active and active["file"][9:21]
         busy = self._busy()
         return {"plays": self.plays, "free": not busy, "take": busy == "take", "clip": self.clip, "data": self.data, "active": active,
+                "review": getattr(self.take, "state", "idle") == "review",
                 "songs": sorted(([name, state] for name, state in songs.items()), key=lambda s: s[0] != first),
-                "more": 0, "found": self.found, "work": self.work and list(self.work), "done": self.done}
+                "more": 0, "found": self.found, "work": self.work and list(self.work), "done": self.done, "can": CAN}
 
     def _tell(self):
         """Sends the state if it is new. The count lets the app drop a packet that was overtaken."""
@@ -564,7 +592,7 @@ class Songs:
 
     def _busy(self):
         take = self.take.state if self.take is not None else ""
-        if (self.song.record_mode or self.song.session_record or take in ("countIn", "recording")
+        if (records(self.song) or take in ("countIn", "recording")
                 or take and take != "playing" and getattr(self.take, "jobs", None)):
             return "take"
         return "playing" if self.running or take == "playing" else ""
@@ -647,7 +675,7 @@ class Songs:
                 name = plain(track.name, 24)
                 if name in music or clip in takes:
                     continue
-                if clip.is_audio_clip or len(clip.get_notes_extended(0, 128, 0.0, 1000000.0)):
+                if clip.is_audio_clip or is_steps(clip) or len(clip.get_notes_extended(0, 128, 0.0, 1000000.0)):
                     music.append(name)
         tempo = song.master_track.mixer_device.song_tempo.automation_state != 0
         if (music or tempo) and "other" not in order["agree"]:
@@ -826,7 +854,7 @@ class Songs:
                 restore()
             if len(new) != 1:
                 raise Refused("room")
-            track.name = "Third Hand: " + order["title"]
+            track.name = order["title"]
             return track, self._claim(track, order, True)
         except Exception:
             # No step has elapsed. Even a failing create can have appended a track.
@@ -951,10 +979,56 @@ class Songs:
             yield from self._mend(*found)
         if order["stop"]:
             yield from self._stop(order)       # only now, so the music goes on until the song is there
+        followed = yield from self._renew(order, *found)
         yield from self._switch(order, *found)
+        if followed:
+            try:
+                yield from self._follow(dict(order, on=True))
+            except Refused as no:
+                if no.args[0] != "warp":
+                    raise                      # Else it plays at its own tempo now, and the phone shows that.
+        self._settle(order)
+
+    def _settle(self, order):
+        """The song is on. The ones that nobody needs leave, the sounds get the key of this one, and then it may play."""
         self._tidy(order)
+        if order["shift"]:
+            try:
+                self.shift(self.song, order["shift"])
+            except Exception as error:         # The app sees it, asks again and tells the player what is wrong.
+                log.warning("Third Hand couldn't set the key of a song: %s", error)
         if order["play"]:
             self._start_playing()
+
+    def _renew(self, order, track, note):
+        """The same recording with a better name and better numbers, because its analysis ended after it came into Live.
+
+        What was played to a song lies in its old bars, so one with takes keeps them. True if the song followed Live's
+        tempo: its warp markers lie on the old beats, so that has to begin again."""
+        self._may(order)
+        new = {key: order[key] for key in (("title",) if self._takes_of(note["file"]) else ("title", "bpm", "beats", "meter"))}
+        if note.get("made") and track.name == note["name"] != order["title"]:
+            track.name = order["title"]        # Until version 2.1 every name began with ours.
+            new["name"] = track.name
+        followed = note["follows"] and note["bpm"] != new.get("bpm", note["bpm"])
+        note.update(new, follows=note["follows"] and not followed)  # The one in self.mine, so both stay the same.
+        self._save(track, note)
+        if followed:
+            yield from self._mend(track, note)
+        return followed
+
+    def _better(self, order):
+        """The analysis of the song that is on has ended. Nobody tapped, so a take that waits for Keep stays open."""
+        self._ready(order)
+        if getattr(self.take, "state", "idle") != "idle":
+            raise Refused("take")
+        order["agree"] = ["check", "other"]    # It is on already, with everything that is around it.
+        if self.book["on"] == order["file"] and not self._takes_of(order["file"]) and self._find(order):
+            yield from self._load(order)
+
+    def _takes_of(self, file):
+        """How many takes of a song the phone has in its list."""
+        return sum(take["song"] == file and not take["gone"] for take in self.take.book.list()) if self.take is not None else 0
 
     def _check_stranger(self, order):
         """A familiar name alone cannot give us ownership. Only an explicit place can."""
@@ -981,9 +1055,7 @@ class Songs:
         if order["stop"]:
             yield from self._stop(order)
         yield from self._take_over(track, order)
-        self._tidy(order)
-        if order["play"]:
-            self._start_playing()
+        self._settle(order)
 
     def _take_over(self, track, order):
         """Makes a track ours that already has the recording. If that fails, it is the player's again, as before."""
@@ -1020,7 +1092,10 @@ class Songs:
         places = [(song, name, float(getattr(song, name))) for name in ("start_time", "current_song_time")
                   if hasattr(song, name)]
         speed = []
-        loop = [(song, "loop", True)] if self.book["on"] != note["file"] and getattr(song, "loop", False) else []
+        another = self.book["on"] != note["file"]
+        loop = [(song, "loop", bool(song.loop))] if another else []
+        if another:
+            self.hush()
         try:
             for mine, _ in self.mine:
                 if mine != track and not mine.mute:
@@ -1132,6 +1207,27 @@ class Songs:
             if not restored or not _restore_note(self.song, self.book):
                 raise Refused("uncertain")
             raise
+
+    def _remove(self, order):
+        """The player deletes this song on the phone, so its track leaves the set. Its takes stay on their own tracks."""
+        self._read_notes()
+        ours = [(track, note) for track, note in self.mine if note["file"] == order["file"]]
+        on, other, takes = self.book["on"] == order["file"], self._stranger(order), self._takes_of(order["file"])
+        if not (ours or on or other or takes):
+            return                             # Nothing of it is here, so Live may go on playing.
+        self._ready(order)
+        if order["file"] in self.twice:
+            raise Refused("two")
+        if other:
+            raise Refused("found", plain(other[0].name, 24))  # The recording goes too, and this track would be silent.
+        if takes and "takes" not in order["agree"]:
+            raise Refused("takes", str(takes))
+        if "changed" not in order["agree"] and not all(note.get("made") and self._untouched(track, note) for track, note in ours):
+            raise Refused("changed")
+        if on:
+            yield from self._close(order)
+        for track, _ in ours:
+            self._delete(track, keep_known=True)
 
     def _follow(self, order):
         """The active song follows Live's tempo, or keeps its own."""

@@ -304,6 +304,8 @@ class PackagedFilesTests(unittest.TestCase):
         data = io.BytesIO()
         with zipfile.ZipFile(data, "w") as archive:
             archive.writestr(f"AbletonOSC-{osc_bundle.COMMIT}/__init__.py", "def create_instance(c_instance):\n    return Manager(c_instance)\n")
+            for name, text in (("abletonosc/osc_server.py", "('0.0.0.0', OSC_LISTEN_PORT)"), ("manager.py", 'self.log_level = "info"')):
+                archive.writestr(f"AbletonOSC-{osc_bundle.COMMIT}/{name}", text)
         sha = hashlib.sha256(data.getvalue()).hexdigest()
         with tempfile.TemporaryDirectory() as tmp, patch.object(osc_bundle, "ARCHIVE_SHA256", sha), patch(
             "osc_bundle.urllib.request.urlopen", return_value=io.BytesIO(data.getvalue())
@@ -329,7 +331,7 @@ class PortableFixtureTests(unittest.TestCase):
 class NoticeTests(unittest.TestCase):
     def test_every_download_is_named_with_its_version(self):
         notices = (ROOT / "THIRD-PARTY-NOTICES.txt").read_text(encoding="utf-8").lower()
-        for item in [studio.CHORD, *studio.PACK] + ([studio.STEM] if studio.STEM else []):
+        for item in [studio.CHORD, studio.PEDALS, *studio.PACK] + ([studio.STEM] if studio.STEM else []):
             name = item[0].rsplit("/", 1)[-1]
             if name.endswith(".whl"):
                 wanted = name.split("-")[1]
@@ -356,6 +358,8 @@ class BundleTests(unittest.TestCase):
         prefix = f"AbletonOSC-{osc_bundle.COMMIT}/"
         with zipfile.ZipFile(data, "w") as archive:
             archive.writestr(prefix + "__init__.py", "def create_instance(c_instance):\n    return Manager(c_instance)\n")
+            for name, text in (("abletonosc/osc_server.py", "('0.0.0.0', OSC_LISTEN_PORT)"), ("manager.py", 'self.log_level = "info"')):
+                archive.writestr(f"AbletonOSC-{osc_bundle.COMMIT}/{name}", text)
             archive.writestr(prefix + "LICENSE.md", "test license")
         fetch.return_value = io.BytesIO(data.getvalue())
         sha = hashlib.sha256(data.getvalue()).hexdigest()

@@ -320,8 +320,7 @@ class Camera:
         self._find_place()
         self._adopt()
         self._read_shelf()
-        self.covers.tidy()
-        self.covers.catch_up(self.videos)
+        self._go_on()
         self.on = True
         self._save()
         return certificate
@@ -533,6 +532,19 @@ class Camera:
     def busy(self):
         return bool(self.films) or any(f.sound == "wait" for f in list(self.ended.values())) or self.covers.busy()
 
+    def _go_on(self):
+        """After a start: finish the videos that are left, and show the last take until the player has seen its video."""
+        for film in list(self.films.values()):
+            if not film.size and time.time() - film.rolled > cover.DAY:
+                self._drop(film)  # Not one piece of it came, and its phone has forgotten it.
+        self.covers.keep_tidy(self.videos, lambda: list(self.films))
+        rolled, take = self.covers.catch_up(self.videos)
+        film = max(self.films.values(), key=lambda one: one.rolled, default=None)
+        if film and film.rolled > rolled:
+            self.last = film
+        elif take:
+            self.show_take(take)
+
     def move_sound(self, by):
         """Make the last video again with its sound earlier or later. Without a change it is just made again."""
         if self.last:
@@ -543,6 +555,10 @@ class Camera:
         """Make the last video again in another style. The next takes get the same one."""
         self.covers.choose(self.last and self.last.key, style, mix)
         self._save()
+
+    def choose_sound(self, sound):
+        """The last video gets this one of its two sounds, and so do the next ones."""
+        self.covers.choose_sound(self.last and self.last.key, sound)
 
     # --- The videos of older takes ---
 
@@ -572,11 +588,11 @@ class Camera:
         film = next((f for f in [*self.films.values(), *self.ended.values()] if f.take == take and not f.test), None)
         about = self.shelf.get(take)
         with suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
-            if about and (film is None or film.path and film.key not in self.covers.known):
+            if about and (film is None or film.path and not self.covers.watch(film.key)):
                 facts, video = json.loads(about.read_text("utf-8")), about.with_suffix(".mp4")
                 size, seconds = video.stat().st_size, facts["seconds"]  # Somebody may have deleted the video by hand.
                 if film is None:
-                    film = Film(cover.cover_key(video), video, facts.get("title", ""))
+                    film = Film(cover.key_of(video, facts), video, facts.get("title", ""))
                     film.state, film.path, film.take = "done", video, take
                     film.size, film.seconds, film.facts = size, seconds, facts
                     film.sound = "here" if (facts.get("sound") or {}).get("file") else ""
@@ -600,7 +616,7 @@ class Camera:
         # A move that was held up has left files on both sides.
         here, target = (self.videos, self.videos / AWAY) if away else (self.videos / AWAY, self.videos)
         note = here / about.name
-        files = [file for file in (note.with_suffix(".mp4"), note.with_name(about.stem + " cover.mp4"),
+        files = [file for file in (note.with_suffix(".mp4"), note.with_name(about.stem + " cover.mp4"), note.with_name(about.stem + " master.wav"),
                                    *(note.with_suffix(end) for end in cover.SOUNDS), note) if file.exists()]
         if not files:
             return True
@@ -633,14 +649,15 @@ class Camera:
                     file = made.out.stat()
                     videos.append({"key": made.key, "version": str(file.st_mtime_ns), "name": made.out.name,
                                    "size": file.st_size})
-        return {"videos": videos, "making": self.covers.busy()}
+        return {"videos": videos, "making": self.covers.progress()}
 
     def _made(self):
-        """A finished video got further. The phone hears of it when there is something to load."""
+        """A finished video got further. The phone hears of every step, and with its next question of the percent."""
         now = self.finished()
+        offered = now["videos"], now["making"] and now["making"]["step"]
         with self.cond:
-            if now != self._offered:
-                self._offered = now
+            if offered != self._offered:
+                self._offered = offered
                 self._news()
         self.changed()
 
@@ -673,49 +690,85 @@ class Camera:
             threading.Thread(target=self._fetch, args=(film, report, ahead, have, lines), name="take-sound", daemon=True).start()
 
     def _fetch(self, film, report, ahead, have, lines):
+        again = film.sound == "here"  # Live has played the take once more. The times in the report are still those of the film.
         try:
             facts = cover.line_up(dict(report, lines=lines()), ahead)
             facts["began"] += film.wall
         except (ValueError, KeyError, TypeError, OverflowError, ZeroDivisionError) as e:
             self.log("take-sound-place", error=type(e).__name__)
             facts = {}  # The sound is still worth having.
+        if again and not facts:
+            self.covers.keep_sound(film.key, "Live did not say where the take is in the new one.")
+            have()
+            return
+        name = f"{film.key}.again-{secrets.token_hex(3)}" if again else film.key  # The old one stays until the new one is good.
         for wait in (.3, 1, 2, 4, 0):
             try:
-                file = cover.copy_sound(report, film.part.with_suffix(".sound"))
+                file = cover.copy_sound(report, film.part.with_name(name + ".sound"))
                 break
             except (OSError, KeyError) as e:
                 self.log("take-sound-copy", error=type(e).__name__)
                 if not wait:
                     self.no_sound(film.key, "It is still in Live, on the track Third Hand sound.")
+                    if again:
+                        self.covers.keep_sound(film.key, "The new one is still in Live, on the track Third Hand sound.")
                     return
                 time.sleep(wait)
-        with film.lock:
-            gone = film.state == "gone"
-            if gone:
-                file.unlink(missing_ok=True)
-            else:
-                film.sound, film.sound_file, film.sound_facts = "here", file, facts
-                if film.key in self.films:
-                    self._note_quietly(film)
-        if not gone:
-            self._save_facts(film)
-        have()
+        if report.get("stems"):
+            self.covers.coming.add(film.key)
+        gone = False
+        if again:
+            if film.path and film.key not in self.covers.known:  # The player has opened another take.
+                with suppress(OSError, ValueError):
+                    self.covers.add(film.key, film.path, json.loads(film.path.with_suffix(".json").read_text("utf-8")), first=film is self.last)
+            self.covers.hear_again(film.key, file, facts)
+        else:
+            with film.lock:
+                gone = film.state == "gone"
+                if gone:
+                    file.unlink(missing_ok=True)
+                else:
+                    film.sound, film.sound_file, film.sound_facts = "here", file, facts
+                    if film.key in self.films:
+                        self._note_quietly(film)
+            if not gone:
+                self._save_facts(film)
         self.changed()
+        self._fetch_parts(film, report, facts, gone)
+        have()
+
+    def _fetch_parts(self, film, report, facts, gone):
+        """The single sounds make the video better, but nobody has to wait for them. So Live comes first."""
+        if not report.get("stems"):
+            return
+        parts = []
+        try:
+            while not gone and self.covers.guard() and not self.covers.over.wait(.5):
+                pass
+            if not gone and film.state != "gone" and not self.covers.over.is_set():
+                parts = cover.copy_parts(report, self.folder, film.key)
+        except Exception as e:
+            self.log("take-sound-parts", level="warn", error=type(e).__name__, reason="The video gets the whole mix as it is")
+        self.covers.add_parts(film.key, facts, parts)
+        with film.lock:
+            if film.key in self.films:
+                self._note_quietly(film)
 
     def _save_facts(self, film):
         """Put sound and facts next to the video, whichever of them comes last."""
         with film.lock:
             if film.state not in ("done", "short") or film.test or not film.path or film.path.suffix != ".mp4":
                 return
-            facts = dict(film.facts, seconds=film.seconds, whole=not film.why, take=film.take, rolled=film.rolled)
+            facts = dict(film.facts, key=film.key, seconds=film.seconds, whole=not film.why, take=film.take, rolled=film.rolled)
             try:
                 if film.sound_file and film.sound_file.stem != film.path.stem:
-                    film.sound_file = film.sound_file.replace(film.path.with_suffix(film.sound_file.suffix))
+                    film.sound_file = cover.move(film.sound_file, film.path.with_suffix(film.sound_file.suffix))
                 if film.sound in ("here", "missing"):
-                    facts["sound"] = dict(film.sound_facts)
                     if film.sound_file:
-                        facts["sound"]["file"] = film.sound_file.name
-                atomic_write_json(film.path.with_suffix(".json"), facts)
+                        film.sound_facts["file"] = film.sound_file.name
+                    facts["sound"] = film.sound_facts
+                with self.covers.writing:
+                    atomic_write_json(film.path.with_suffix(".json"), facts)
                 self._shelve(film.take, film.path.with_suffix(".json"))
             except OSError as e:
                 self.log("camera-facts", error=type(e).__name__)

@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tests import test_bridge, test_songs_in_live
+from tests import fake_live, test_bridge, test_songs_in_live
 
 FILE = "StageRig-%012x.wav"
 
@@ -63,7 +63,8 @@ class SongTakes(unittest.TestCase):
         folder.mkdir(parents=True)
         for n in (1, 2):
             (folder / (FILE % n)).write_bytes(bytes(16))
-        for patcher in (patch.dict(os.environ, HOME=home.name, USERPROFILE=home.name), patch("stagerig_songs.log")):
+        for patcher in (patch.dict(os.environ, HOME=home.name, USERPROFILE=home.name), patch("stagerig_songs.log"),
+                        patch.object(tempfile, "tempdir", home.name)):
             patcher.start()
             self.addCleanup(patcher.stop)
         self.stage = Stage(self)
@@ -115,6 +116,65 @@ class SongTakes(unittest.TestCase):
         self.assertFalse(stage.keys.arrangement_clips[0].muted)  # The player's own take stays.
         self.assertEqual(stage.load(1, "other"), "")
         self.assertFalse(played.muted)
+
+        played.notes = played.notes[1:]  # The player corrects his take. It still belongs to this song only.
+        self.assertEqual(stage.load(2, "other"), "")
+        self.assertTrue(played.muted)
+        self.assertEqual(stage.load(1, "other"), "")
+        self.assertFalse(played.muted)
+        self.assertTidy()
+
+    def test_a_filmed_take_that_the_player_corrects_still_belongs_to_its_song_only(self):
+        """Live says when a note of it changes, and then its take is written down anew."""
+        stage = self.stage
+        self.assertEqual(stage.load(1), "")
+        other = self.take()
+        stage.record(8.0, end=12.0, quiet=0.0, film=(1,))
+        stage.until("review")
+        stage.take("keep", 0, 0)
+        stage.until("idle").run(2)
+        played = stage.keys.arrangement_clips[-1]
+        for _ in range(3):
+            played.notes = played.notes[1:]
+            played.changed("notes")
+            stage.run(2)
+        self.assertEqual([t.get("edited") for t in json.loads(stage.song.data["stagerig_book"])], [None, 1])
+        for n, off in ((2, True), (1, False)):
+            self.assertEqual(stage.load(n), "")
+            self.assertEqual((other.muted, played.muted), (off, off))
+        self.assertTidy()
+
+    @patch.object(test_songs_in_live, "Slot", fake_live.Slot)
+    def test_a_take_in_the_session_belongs_to_the_song_that_plays_along(self):
+        stage, live = self.stage, self.stage.live
+        self.assertEqual(stage.load(1), "")
+        ours, view = stage.song.tracks[-1], fake_live.View(live)
+        view.selected_track, view.selected_scene, stage.song.view = stage.keys, stage.song.scenes[0], view
+        stage.keys.clip_slots, stage.keys.index = [fake_live.Slot(live, stage.keys) for _ in stage.song.scenes], None
+        live.app.view.focused_document_view, live.played = "Session", [(b + .25, .5, 60) for b in range(8)]
+        stage.record(0.0, end=4.0, quiet=0.0)
+        stage.until("playing").run(1)
+        live.played = [(b + .25, .5, 72) for b in range(8)]
+        stage.take("redo", 0)  # While it plays back, and Live says that not everything follows the Arrangement.
+        stage.until("recording").until("review")
+        self.assertIn(ours.arrangement_clips[0], live.heard)
+        stage.take("keep", 0, 0)
+        stage.until("idle").run(1)
+        takes = json.loads(stage.song.data["stagerig_book"])
+        self.assertEqual([(t["song"], t["view"], t.get("out", 0)) for t in takes],
+                         [(FILE % 1, "session", 1), (FILE % 1, "session", 0)])
+        self.assertEqual({n["song"] for n in self.notes()}, {FILE % 1})  # So the song isn't cleared away.
+        self.assertEqual([[n[2] for n in s.clip.notes][:1] for s in stage.keys.clip_slots if s.clip], [[72]])
+        self.assertEqual(stage.load(2), "")
+        self.assertIn(ours, stage.song.tracks)
+        stage.states.clear()
+        number = stage.take("open", takes[0]["id"])
+        stage.run(.5)
+        self.assertEqual(stage.answers[number], "Play the song of this take first.")
+        self.assertEqual(stage.load(1), "")
+        stage.take("open", takes[0]["id"])
+        stage.until("playing").until("review")
+        self.assertEqual([[n[2] for n in s.clip.notes][:1] for s in stage.keys.clip_slots if s.clip], [[60]])
         self.assertTidy()
 
     def test_record_refuses_while_the_song_track_is_armed(self):

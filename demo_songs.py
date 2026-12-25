@@ -9,6 +9,7 @@ import threading
 import time
 import zlib
 
+from api import Refused
 from library import Library, fold, short
 
 FLAT = "C Db D Eb E F Gb G Ab A Bb B".split()
@@ -502,6 +503,7 @@ class DemoSongs:
     def _make_active(self, i):
         self.active = self._as_active(i)
         self.next = None
+        self.rig.performance.song_is_on(f"i_{i}")  # Its key stays when its chords come.
         self.inside.add(i)
         self.track.update(raw_name=self.active["title"], role="backing", volume=.85)
         if self.play_next:
@@ -613,6 +615,23 @@ class DemoSongs:
         if self.active:
             self.active = dict(self.active, follows=bool(body.get("on")))
         return self._tell(reply=True)
+
+    def _do_delete(self, body):
+        i = self._song_of(body)
+        if self.active and self._song_of(self.active) == i:
+            kept = sum(not take["gone"] for take in self.rig.performance.book or ())
+            if self.rig.is_playing:
+                raise Refused("Live is playing. Stop it first.")
+            if kept and not body.get("agree"):
+                raise Refused("This song has 1 take. It stays in Live, muted." if kept == 1 else
+                              f"This song has {kept} takes. They stay in Live, muted.", agree="takes")
+            self._do_close({})
+        self.state[i] = "missing"
+        self.inside.discard(i)
+        self.drafts = [n for n in self.drafts if n != i]
+        rows = [row["id"] for entry in self.library.lists() for row in self.library.items(entry["id"]) if self._number(row["title"]) == i]
+        self.library.drop(rows)
+        return dict(self._news(), song=self.now())
 
     def _do_close(self, body):
         self.active = None

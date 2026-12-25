@@ -66,6 +66,30 @@ class PlaysAtOnceTests(Case):
         self.assertEqual((w.now["active"]["draft"], w.now["active"]["bpm"], w.live.playing), (False, 120.0, False))
         self.assertEqual((w.row()["draft"], w.next, w.now["jobs"]), (False, None, []))
 
+    def test_a_phone_that_still_names_the_song_without_chords_deletes_the_whole_song(self):
+        w = self.world(stay=["*", "beat"])
+        draft = self.draft(w)
+        w.play()
+        final = self.heard(w, draft)
+        w.stop()
+        self.assertTrue(self.later(w, rendition=draft)["ok"])
+        w.settle()
+        self.assertEqual((w.library.version(final), w.library.items(w.library.current())), (None, []))
+
+    def test_a_song_is_deleted_together_with_what_live_played_before_its_chords_came(self):
+        w = self.world(stay=["*", "beat"])
+        draft = self.draft(w)
+        w.play()
+        final = self.heard(w, draft)
+        no = self.later(w, rendition=final)
+        self.assertEqual((str(no), no.code), ("Live is playing. Stop it first.", "refused"))
+        self.assertIsNotNone(w.library.version(final))
+        w.stop()
+        self.assertTrue(self.later(w, rendition=final)["ok"])
+        w.until(lambda: w.library.version(final) is None)
+        w.settle()
+        self.assertEqual((w.live.files, w.active, list(w.library.output.glob("*.wav"))), ({}, None, []))
+
     def test_what_live_refuses_is_not_asked_every_second(self):
         w = self.world(stay=["*", "beat"])
         draft = self.draft(w)

@@ -149,7 +149,7 @@ class RefusalTests(Case):
                 ("GET", "/api/studio", None, "control", 410, "gone"),
                 ("POST", "/api/studio", {}, "control", 410, "gone"),
                 ("POST", "/api/perform", [1], "control", 400, "bad_request"),
-                ("POST", "/api/camera", {"do": "on"}, "control", 400, "bad_request"),
+                ("POST", "/api/camera", {"do": "forget"}, "control", 400, "bad_request"),
                 ("POST", "/api/local/shutdown", {"update": True}, "pc", 409, "in_use"),
                 ("POST", "/api/local/camera-on", {}, "pc", 409, "refused")):
             with self.subTest(method=method, path=path, who=who):

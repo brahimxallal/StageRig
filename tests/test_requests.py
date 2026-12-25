@@ -41,6 +41,7 @@ class Live:
         self.session, self.n, self.plays, self.playing, self.taking = 1, 0, 0, False, False
         self.files, self.active, self.done, self.inbox = {}, None, [], []
         self.loads, self.sent, self.code, self.slow, self.deaf = [], [], {}, False, False
+        self.takes, self.can = 0, ["remove"]
 
     def send(self, address, *args):
         self.sent.append((address, *args))
@@ -89,7 +90,12 @@ class Live:
                     self.plays += self.playing
         elif do == "close":
             self.active = None
-        self.done = (self.done + [[number, code, "gone" if code == "check" else ""]])[-8:]
+        elif do == "remove":
+            code = "" if not self.takes or "takes" in order["agree"] else "takes"
+            if not code:
+                self.files.pop(order["file"], None)
+                self.active = None if self.active and self.active["file"] == order["file"] else self.active
+        self.done = (self.done + [[number, code, "gone" if code == "check" else "2" if code == "takes" else ""]])[-8:]
 
     def state(self):
         self.n += 1
@@ -100,7 +106,7 @@ class Live:
         return ("/stagerig/stat_song", (1, json.dumps(dict(
             session=self.session, n=self.n, plays=self.plays, free=not self.playing and not self.taking,
             take=self.taking, clip=True, data=True, active=active,
-            songs=songs, more=0, found=[], work=None, done=self.done))))
+            songs=songs, more=0, found=[], work=None, done=self.done, can=self.can))))
 
 
 class World:
@@ -267,6 +273,124 @@ class Case(unittest.TestCase):
         self.addCleanup(lambda: world.close())
         self.addCleanup(lambda: self.assertEqual(world.errors, []))
         return world
+
+    def later(self, w, **body):
+        """The tap waits for Live, so it runs beside the test."""
+        out = []
+
+        def tap():
+            try:
+                out.append(w.tap("delete", **body))
+            except ValueError as error:
+                out.append(error)
+        thread = threading.Thread(target=tap)
+        thread.start()
+        w.until(lambda: not thread.is_alive())
+        thread.join()
+        return out[0]
+
+
+
+class DeleteTests(Case):
+    def test_a_song_that_is_on_leaves_live_and_the_pc(self):
+        w = self.world()
+        version, _ = w.save("Alpha", "Beta")
+        w.load("Alpha")
+        w.until(lambda: w.active == "Alpha")
+        wav = w.library.output / w.library.version(version)["file"]
+        self.assertTrue(wav.is_file())
+        self.assertTrue(self.later(w, rendition=version)["ok"])
+        w.until(lambda: w.library.version(version) is None)
+        w.settle()
+        self.assertEqual((w.live.files, w.active, wav.exists()), ({}, None, False))
+
+    def test_a_deleted_song_is_gone_from_every_list(self):
+        w = self.world()
+        version, _ = w.save("Alpha", "Beta")
+        for title in ("Alpha", "Beta"):
+            w.tap("set", op="add", text=title)
+        w.tap("set", op="new", name="Second")
+        w.tap("set", op="add", text="Alpha")
+
+        def lists():
+            return [[row["title"] for row in w.library.items(entry["id"])] for entry in w.library.lists()]
+        self.assertEqual(lists(), [["Alpha", "Beta"], ["Alpha"]])
+        self.assertTrue(self.later(w, rendition=version)["ok"])
+        self.assertEqual(lists(), [["Beta"], []])
+
+    def test_a_song_that_stays_keeps_its_place_in_the_list(self):
+        w = self.world()
+        version, = w.save("Alpha")
+        w.tap("set", op="add", text="Alpha")
+        w.load("Alpha")
+        w.until(lambda: w.active == "Alpha")
+        w.live.takes = 2
+        self.assertEqual(self.later(w, rendition=version).code, "refused")
+        self.assertEqual([row["version"] for row in w.library.items(w.library.current())], [version])
+
+    def test_a_song_that_waits_to_be_heard_takes_its_job_along(self):
+        w = self.world()
+        w.play()  # So nobody listens to it yet.
+        w.tap("grab", text="Alpha")
+        w.until(lambda: w.row()["live"] and w.jobs.active())
+        w.stop()
+        self.assertTrue(self.later(w, rendition=w.row()["rendition"])["ok"])
+        w.settle()
+        self.assertEqual((w.live.files, w.jobs.active(), w.now["jobs"]), ({}, [], []))
+
+    def test_a_song_with_takes_asks_first(self):
+        w = self.world()
+        version, = w.save("Alpha")
+        w.load("Alpha")
+        w.until(lambda: w.active == "Alpha")
+        w.live.takes = 2
+        no = self.later(w, rendition=version, tap="t1")
+        self.assertEqual((str(no), no.code, no.details), ("This song has 2 takes. They stay in Live, muted.", "refused", {"agree": "takes"}))
+        self.assertIsNotNone(w.library.version(version))
+        self.assertTrue(self.later(w, rendition=version, agree=no.details["agree"], tap="t2")["ok"])
+        w.until(lambda: w.library.version(version) is None)
+
+    def test_while_live_plays_or_records_it_stays(self):
+        w = self.world()
+        version, = w.save("Alpha")
+        w.load("Alpha")
+        w.until(lambda: w.active == "Alpha")
+        w.play()
+        no = self.later(w, rendition=version)
+        self.assertEqual((str(no), no.code), ("Live is playing. Stop it first.", "refused"))
+        w.live.playing, w.live.taking = False, True
+        w.stop()
+        no = self.later(w, rendition=version)
+        self.assertEqual((str(no), no.code), ("Finish the take first.", "recording"))
+        self.assertIsNotNone(w.library.version(version))
+
+    def test_a_song_that_is_not_in_live_goes_at_once(self):
+        w = self.world()
+        version, = w.save("Alpha")
+        w.play()  # Another song plays, that is no reason to wait.
+        self.assertTrue(self.later(w, rendition=version)["ok"])
+        w.until(lambda: w.library.version(version) is None)
+
+    def test_nobody_looks_for_the_chords_of_a_deleted_song(self):
+        w = self.world(stay=["*", "beat"])
+        w.tap("grab", text="Alpha")
+        w.until(lambda: w.active == "Alpha" and w.now["jobs"] and w.now["jobs"][0]["kind"] == "analysis")
+        self.assertTrue(self.later(w, rendition=w.row()["rendition"])["ok"])
+        w.until(lambda: not w.now["jobs"], 5)
+        w.settle()
+        self.assertEqual((w.live.files, w.library.drafts(), w.jobs.active()), ({}, [], []))
+
+    def test_the_next_song_can_be_deleted_too(self):
+        w = self.world()
+        one, two = w.save("Alpha", "Beta")
+        w.load("Alpha")
+        w.until(lambda: w.active == "Alpha")
+        w.play()
+        w.load("Beta")
+        self.assertEqual(w.next["title"], "Beta")
+        self.assertTrue(self.later(w, rendition=two)["ok"])
+        w.until(lambda: w.library.version(two) is None)
+        self.assertIsNone(w.next)
 
 
 class NewSongTests(Case):

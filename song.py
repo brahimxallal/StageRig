@@ -24,6 +24,7 @@ import time
 
 from jobs import ACTIVE, JobStore
 import library as lib
+from api import Refused
 from live_songs import LiveSongs
 from setlist_folder import Carrier
 from studio import Gone, Held, Stopped, Studio
@@ -35,10 +36,13 @@ STILL = 8.0  # A download that has not moved for so many seconds makes way for a
 CACHE_LIMIT = 4_000_000_000
 CHANGED = "This song changed. Tap the chord again."
 REPLACED = "This song was replaced."
+# What a refusal of LiveSongs.remove() is for a program
+KEPT = {"take": "recording", "old": "waiting_for_live", "reading": "waiting_for_live", "offline": "waiting_for_live",
+        "lost": "waiting_for_live", "set": "stale"}
 TAKE = "Finish the take first, then tap Play."
 TAPS = ("grab", "play", "others", "load", "cancel", "retry", "full_mix", "activate", "jump", "change", "edit", "undo",
         "settle", "key", "refine", "follow", "close", "check", "set", "prepare", "stage", "stop_stage", "take", "open",
-        "stop_work")
+        "stop_work", "delete")
 PC_TAPS = ("online", "repair", "stop", "recheck_gpu", "free_space", "reveal", "remove")
 # Where the steps of an analysis begin and end, in percent of the time that it takes.
 HEARING = {"beat": (0, 55), "bars": (55, 58), "rendering": (58, 66), "chords": (66, 96), "sections": (96, 99)}
@@ -590,11 +594,11 @@ class Songs:
             try:
                 entry[2] = self._perform(kind, body)
             except ValueError as error:
-                entry[3] = str(error)
+                entry[3] = error
             finally:
                 entry[1].set()
         if entry[2] is None:
-            raise ValueError(entry[3] or "Tap again.")
+            raise entry[3] or ValueError("Tap again.")
         return entry[2]
 
     def _perform(self, kind, body):
@@ -983,6 +987,46 @@ class Songs:
                 raise ValueError(TAKE)
             self.live.perform("loadSong", {"request": body["id"], "agree": body.get("agree") or ""})
             return self._song()
+
+    def _do_delete(self, body):
+        """The player deletes a song. Its track leaves Live first, then the recording and its chart leave this PC."""
+        version, agree = body.get("rendition"), body.get("agree") or ""
+        if not isinstance(version, str) or not isinstance(agree, str) or self.library.version(version) is None:
+            raise ValueError("Choose the song again.")
+        version = self.library.finished(version) or version
+        songs = (*self.library.drafts_of(version), version)
+        rows = [row for one in songs for row in self.library.rows_of(one)]
+        for one in songs:
+            self._delete(one, agree)
+        self.library.drop(rows)
+        return self._home()
+
+    def _delete(self, version, agree):
+        said, heard = [], threading.Event()
+
+        def gone():
+            self.library.remove(version, True)
+            self._still_wanted()  # Its chords may be looked for right now, or wait for their turn.
+            self._plan()
+
+        def ended(code, text):  # rig.lock is held, and the phone may have given up long ago.
+            if not code:
+                self._errand(gone)
+            said.extend((code, text))
+            heard.set()
+
+        with self.rig.lock:
+            song = self.live.state()["next"]
+            if song and song["id"] == version:
+                self._do_cancel({"id": song["request"]})  # Else it would come back. While Live loads it, remove() says no.
+            self.live.remove(version, agree, ended)
+        if not heard.wait(5):
+            raise Refused("Live didn't answer. Look at your songs again in a moment.", "waiting_for_live", retry=2)
+        code, text = said
+        if code in ("takes", "changed"):  # A question. Yes means the same tap once more, with these words.
+            raise Refused(text, "refused", 409, agree=(agree + " " + code).strip())
+        if code:
+            raise Refused(text, KEPT.get(code, "refused"), 503 if KEPT.get(code) == "waiting_for_live" else 409)
 
     # The active song
 

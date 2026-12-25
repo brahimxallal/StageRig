@@ -5,21 +5,54 @@ import unittest
 from unittest.mock import patch
 
 import stagerig_songs
-from live_songs import LiveSongs
+from live_songs import LiveSongs, track_name
 
 
 class Library:
+    SONGS = ("one", "two", "three")
+    gone = ()  # Songs whose recording is missing on the disk. The library still knows what it was called.
+
     def version(self, key):
-        if key not in ("one", "two", "three"):
+        if key not in self.SONGS or key in self.gone:
             return None
-        name = "StageRig-%012x.wav" % (("one", "two", "three").index(key) + 1)
+        name = "StageRig-%012x.wav" % (self.SONGS.index(key) + 1)
         return dict(id=key, file=name, bytes=16, seconds=30, beats=60, bpm=120, meter=[4, 4],
                     title=key, artist="", key="C", revision="0" * 10)
 
     def by_file(self, name):
-        for key in ("one", "two", "three"):
-            if self.version(key)["file"] == name:
-                return key
+        return next((key for n, key in enumerate(self.SONGS, 1) if name == "StageRig-%012x.wav" % n), None)
+
+    def about(self, key):
+        return dict(recording="r_" + key, pitch=0)
+
+
+class NameTests(unittest.TestCase):
+    def test_a_track_gets_a_name_that_can_be_read(self):
+        for title, artist, name in (
+                ("Harbour Lights", "The Old Mill", "Harbour Lights"),
+                ("Harbour Lights (Official Video) [Lyrics] (HD)", "The Old Mill", "Harbour Lights"),
+                ("The Old Mill - Harbour Lights", "The Old Mill", "Harbour Lights"),
+                ("Harbour Lights (Live at the Old Mill, the Long Version)", "", "Harbour Lights (Live)"),
+                ("Harbour Lights - Live from the Old Mill 1997", "", "Harbour Lights (Live)"),
+                ("Harbour Lights (Live)", "", "Harbour Lights (Live)"),  # Another recording than the usual one
+                ("Harbour Lights - Acoustic", "The Old Mill", "Harbour Lights (Acoustic)"),
+                ("Harbour Lights - Acoustic", "", "Harbour Lights (Acoustic)"),
+                ("Harbour Lights (feat. Somebody Else)", "", "Harbour Lights"),
+                ("(Live at the Old Mill)", "", "(Live at the Old Mill)"),  # Nothing else would be left of it.
+                ("Live in the Harbour", "", "Live in the Harbour"),
+                ("The Longest Night in the Harbour of the Old Town", "", "The Longest Night in the Harbour"),
+                ("Harbour Lights (Somebody Else and the Others Remix)", "", "Harbour Lights (Remix)"),
+                ("The Longest Night in the Harbour of the Old Town (Live)", "", "The Longest Night in the (Live)"),
+                ("Boats in the Harbour Tonight / The Lights", "", "Boats in the Harbour Tonight"),
+                ("O" * 40, "", "O" * 32), ("-" * 40, "", "-" * 32),
+                ("The Harbour Lights of the Old Tow", "", "The Harbour Lights of the Old"),
+                ("The Harbour Lights of the Old To", "", "The Harbour Lights of the Old To"),  # 32 letters
+                ("(In the Harbour of the Old Town of the North", "", "(In the Harbour of the Old Town"),
+                ("音" * 40, "", "音" * 32),
+                ("#1 Harbour", "", "1 Harbour"), ("#", "", "#")):
+            with self.subTest(title):
+                self.assertEqual(track_name(title, artist), name)
+                self.assertLessEqual(len(name), 32)
 
 
 class Decisions(unittest.TestCase):
@@ -31,7 +64,7 @@ class Decisions(unittest.TestCase):
         self.pc = LiveSongs(lambda *a: self.sent.append(a), self.library,
                             lambda: self.changes.append(self.pc.state()), lambda: self.now)
         self.live = dict(session=1, n=0, plays=0, free=True, take=False, clip=True, data=True, active=None,
-                         songs=[], work=None, done=[])
+                         songs=[], work=None, done=[], can=list(stagerig_songs.CAN))
         self.read()
 
     def read(self, **more):
@@ -70,6 +103,12 @@ class Decisions(unittest.TestCase):
         self.assertIsNone(self.next())
         self.assertEqual(self.pc.active_id(), "two")
         self.assertEqual(self.pc.span()["end"], 60)
+
+    def test_a_take_is_named_after_the_song_as_the_pages_show_it(self):
+        version = self.library.version
+        self.library.version = lambda key: dict(version(key), title="Harbour Lights (feat. Somebody Else)")
+        self.read(active=self.active())
+        self.assertEqual(self.pc.span()["title"], "Harbour Lights")
 
     def last(self):
         return json.loads(self.sent[-1][2])
@@ -329,6 +368,16 @@ class Decisions(unittest.TestCase):
                 self.assertLess(len(self.sent[-1][2].encode()), stagerig_songs.PACKET)
                 self.assertEqual(set(self.last()["keep"]) | set(self.last()["preload"]), set(names[:300]))
 
+    def test_nothing_is_tidied_away_when_an_order_has_no_room_for_every_name(self):
+        names = ["%012x" % n for n in range(4, 304)]
+        self.pc.listed = lambda: ["one"]
+        self.read(songs=[["000000000001", "ready"]])
+        for kept, tidy in ((299, True), (300, False)):  # And the song of the list, which is in the set
+            self.pc._keep = names[:kept]
+            self.choose("two", "r%d" % kept, go="play")
+            self.assertEqual(self.last()["tidy"], tidy, kept)
+            self.read(done=[[self.sent[-1][1], "", ""]])
+
     def test_prepare_skips_loaded_versions_and_goes_on_while_live_plays(self):
         self.read(songs=[["000000000001", "ready"]])
         self.pc.perform("prepareInLive", dict(ids=["one", "two", "three"]))
@@ -357,4 +406,191 @@ class Decisions(unittest.TestCase):
         self.read(active=self.active())
         self.read(active=dict(self.active("two"), why=[], ok=False))
         self.read(active=None, songs=[[{}, "ready"]])
+        self.read(active=None, songs=[], can="remove")
         self.assertEqual(self.pc.active_id(), "one")
+
+    def delete(self, key="one", agree=""):
+        """What the page of a song has to say when the player deletes it."""
+        said = []
+        self.pc.remove(key, agree, lambda *answer: said.append(answer))
+        return said
+
+    def test_a_deleted_song_leaves_live_first(self):
+        self.read(active=self.active(), songs=[["000000000001", "on"], ["000000000002", "ready"]])
+        said = self.delete()
+        self.assertEqual((said, self.last()["do"], self.last()["file"]), ([], "remove", self.library.version("one")["file"]))
+        self.pc.poll()  # It is asked once, whatever happens meanwhile.
+        self.assertEqual(self.orders(), ["remove"])
+        self.read(active=None, songs=[["000000000002", "ready"]], done=[[self.sent[-1][1], "", ""]])
+        self.assertEqual(said, [("", "")])
+        self.assertIsNone(self.pc.active_id())
+        self.read()
+        self.assertEqual((len(said), self.orders()), (1, ["remove"]))
+
+    def test_the_player_reads_why_a_song_stays(self):
+        for code, detail, text in (
+                ("takes", "1", "This song has 1 take. It stays in Live, muted."),
+                ("takes", "12", "This song has 12 takes. They stay in Live, muted."),
+                ("changed", "", "You worked on this song's track in Live. It would go too."),
+                ("found", "My X mix", "This recording is also on the track My X mix in Live. Delete it there first."),
+                ("two", "", "This song is in Live twice. Delete one of the two tracks there first."),
+                ("playing", "", "Live is playing. Stop it first."), ("take", "", "Finish the take first."),
+                ("uncertain", "", "Live couldn't delete this song. Check Live, then try again.")):
+            with self.subTest(code):
+                said = self.delete()
+                self.read(done=[[self.sent[-1][1], code, detail]])
+                self.assertEqual(said, [(code, text)])
+        said = self.delete(agree="takes changed")
+        self.assertEqual(self.last()["agree"], "takes changed")
+        self.read(done=[[self.sent[-1][1], "", ""]])
+        self.assertEqual(said, [("", "")])
+
+    def test_a_song_is_only_deleted_when_live_can_let_go_of_it(self):
+        self.read(free=False, plays=1, songs=[["000000000001", "ready"]])
+        self.assertEqual(self.delete(), [("playing", "Live is playing. Stop it first.")])
+        self.read(take=True)
+        for key in ("one", "two"):
+            self.assertEqual(self.delete(key), [("take", "Finish the take first.")])
+        self.read(free=True, take=False, can=["shift"], songs=[["000000000001", "ready"]])
+        self.assertEqual(self.delete(), [("old", "Close Ableton Live and open it again, then delete the song.")])
+        self.assertEqual(self.orders(), [])
+        self.assertEqual(self.delete("two"), [("", "")])  # The open set doesn't have it.
+        self.read(can=stagerig_songs.CAN)
+        self.assertEqual(self.delete("unknown"), [("", "")])  # Its file is gone.
+        self.pc.reset()
+        self.assertEqual(self.delete(), [("", "")])           # Live is closed, so no open set has it.
+        self.pc.receive("/live/song/get/tempo", [120.0])
+        self.assertEqual(self.delete(), [("reading", "Still reading your Live set. Try again in a moment.")])
+        for _ in range(4):
+            self.pc.receive("/stagerig/status", [1])
+        self.assertEqual(self.delete()[0][0], "old")
+
+    def test_while_live_plays_a_song_that_is_not_in_the_set_can_be_deleted(self):
+        self.read(active=self.active(), songs=[["000000000001", "on"]], free=False, plays=1)
+        said = self.delete("two")
+        self.assertEqual((said, self.orders(), self.last()["file"]), ([], ["remove"], self.library.version("two")["file"]))
+        self.read(done=[[self.sent[-1][1], "", ""]])
+        self.assertEqual(said, [("", "")])
+
+    def test_a_song_that_is_loading_or_leaving_already_is_not_deleted(self):
+        self.choose("two")
+        self.assertEqual(self.delete("two"), [("busy", "Live is still loading. Try again in a moment.")])
+        said = self.delete("one")  # The player's next song goes first.
+        self.assertEqual((self.orders(), self.delete("one")[0][0]), (["load"], "busy"))
+        self.read(active=self.active("two"), done=[[self.sent[-1][1], "", ""]])
+        self.assertEqual((self.orders(), said), (["load", "remove"], []))
+
+    def test_a_song_that_waits_to_join_the_set_does_not_come_back(self):
+        self.pc.perform("prepareInLive", dict(ids=["two", "one", "three"]))
+        said = self.delete("one")
+        self.assertEqual(self.orders(), ["prepare"])
+        self.read(songs=[["000000000002", "ready"]], done=[[self.sent[-1][1], "", ""]])
+        self.assertEqual(self.orders(), ["prepare", "remove"])
+        self.read(done=[[self.sent[-1][1], "", ""]])
+        self.assertEqual((said, self.orders(), self.last()["title"]), ([("", "")], ["prepare", "remove", "prepare"], "three"))
+        self.assertEqual(self.last()["preload"], ["000000000002", "000000000003"])
+
+    def test_a_song_that_is_just_joining_the_set_leaves_right_after(self):
+        self.pc.perform("prepareInLive", dict(ids=["one"]))
+        said = self.delete("one")
+        self.read(songs=[["000000000001", "ready"]], done=[[self.sent[-1][1], "", ""]])
+        self.assertEqual((said, self.orders()), ([], ["prepare", "remove"]))
+        self.read(songs=[], done=[[self.sent[-1][1], "", ""]])
+        self.assertEqual((said, self.orders()), ([("", "")], ["prepare", "remove"]))
+
+    def test_a_song_that_waits_for_play_can_be_deleted(self):
+        self.read(free=False, plays=1)
+        self.choose("two")
+        self.assertEqual((self.delete("two"), self.orders()), ([], ["remove"]))
+
+    def test_a_song_that_had_to_stay_is_still_one_that_is_needed(self):
+        self.pc.perform("prepareInLive", dict(ids=["one"]))
+        self.read(songs=[["000000000001", "ready"]], done=[[self.sent[-1][1], "", ""]])
+        self.delete("one")
+        self.read(done=[[self.sent[-1][1], "takes", "1"]])
+        self.choose("two")
+        self.assertEqual(self.last()["preload"], ["000000000001"])
+
+    def test_a_song_whose_recording_is_missing_leaves_the_open_set_as_well(self):
+        self.read(songs=[["000000000001", "ready"]])
+        self.library.gone = ("one",)
+        self.delete("one")
+        self.assertEqual((self.orders(), self.last()["file"]), (["remove"], "StageRig-000000000001.wav"))
+
+    def test_nothing_is_asked_for_while_live_is_at_work(self):
+        self.read(active=self.active(), songs=[["000000000001", "on"]], work=[9, "load", "import"])
+        said = self.delete("one")
+        self.assertEqual((said, self.orders()), ([], []))
+        self.read(work=None)
+        self.assertEqual(self.orders(), ["remove"])
+
+    def test_a_deletion_always_ends_with_an_answer(self):
+        said = self.delete()
+        for _ in range(8):  # Every packet is lost.
+            self.now += 1
+            self.read()
+        self.assertEqual(said, [("lost", "Live didn't answer. Try again.")])
+        for end, code in ((lambda: self.read(session=2), "set"), (self.pc.reset, "offline")):
+            said = self.delete()
+            end()
+            self.assertEqual([one[0] for one in said], [code])
+
+    def test_better_numbers_reach_the_song_that_is_on(self):
+        self.read(active=dict(self.active(), bpm=100, beats=50), songs=[["000000000001", "on"]])
+        self.assertEqual((self.orders(), self.last()["bpm"], self.last()["agree"]), (["renew"], 120, ""))
+        self.read(done=[[self.sent[-1][1], "", ""]])  # It has takes, so Live kept the old ones.
+        self.pc.poll()
+        self.assertEqual(self.orders(), ["renew"])
+        self.read(session=2, plays=0)
+        self.assertEqual(self.orders(), ["renew"] * 2)
+        self.read(done=[[self.sent[-1][1], "played", ""]])  # The player was faster.
+        self.assertEqual(self.orders(), ["renew"] * 3)
+
+    def test_nobody_is_disturbed_for_better_numbers(self):
+        old = dict(self.active(), bpm=100, beats=50)
+        for more in (dict(free=False), dict(work=[9, "load", "import"]), dict(can=["remove"]), dict(active=dict(old, ok=False, why="tempo")),
+                     dict(active=dict(old, ok=False, why="muted")),  # The player did that, and it would come on again.
+                     dict(active=self.active())):
+            with self.subTest(more):
+                self.setUp()
+                self.read(**dict(dict(active=old), **more))
+                self.assertEqual(self.orders(), [])
+        self.setUp()
+        self.read(work=[9, "load", "import"])
+        self.pc.perform("prepareInLive", dict(ids=["two"]))
+        self.read(active=old, work=None)  # One after the other
+        self.assertEqual(self.orders(), ["prepare"])
+        self.setUp()
+        self.choose("one")
+        self.read(active=old, done=[[self.sent[-1][1], "uncertain", ""]])  # Now nothing moves in Live without a tap.
+        self.assertEqual(self.orders(), ["load"])
+        self.setUp()
+        self.read(free=False, plays=1)
+        self.choose("two")  # It waits for Play, so the bar grid stays until it is on.
+        self.read(active=old, free=True)
+        self.assertEqual(self.orders(), [])
+
+    def test_key_and_octaves_go_with_the_song(self):
+        on = []
+        self.pc.on, self.pc.tuned = on.append, "tuned for {}".format
+        self.read(active=None)
+        self.choose("two")
+        self.assertEqual((self.last()["do"], self.last()["shift"]), ("load", "tuned for r_two +0"))
+        self.read(active=self.active("two"), done=[[self.sent[-1][1], "", ""]])
+        self.read(active=dict(self.active("two"), ok=False, why="changed"))  # It is still this song.
+        self.read(active=dict(self.active("two"), file="StageRig-00000000000f.wav"))  # Not in the library
+        self.assertEqual(on, ["", "r_two +0", "r_two +0", "StageRig-00000000000f.wav"])
+        self.pc.perform("prepareInLive", dict(ids=["one"]))
+        self.assertNotIn("shift", self.last())  # It joins the set silently.
+        self.read(can=[], done=[[self.sent[-1][1], "", ""]])
+        self.choose("three", "b")
+        self.assertNotIn("shift", self.last())
+
+    def test_key_and_octaves_go_with_a_song_that_only_the_player_knows_of(self):
+        on = []
+        self.pc.on = on.append
+        self.read(active=None, data=False)  # This Live can't remember which song is on.
+        self.choose("three")
+        self.tap("data")
+        self.read()
+        self.assertEqual((on, self.pc.active_id()), (["", "r_three +0"], "three"))

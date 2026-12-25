@@ -249,9 +249,18 @@
   }
   .scene-btn.add { color: var(--accent); }
   .scene-del { border: 0; background: transparent; color: var(--ink-2); padding: 0 var(--sp-2); font-size: 15px; cursor: pointer; }
-  .scene-del.ask,.part-del.ask { width: auto; padding: 0 var(--sp-3); border: 2px solid var(--kill); background: var(--surface-active); color: var(--ink-1); font-size: 13px; font-weight: 700; }
+  .scene-del.ask,.part-del.ask,.ch-del.ask { width: auto; padding: 0 var(--sp-3); border: 2px solid var(--kill); background: var(--surface-active); color: var(--ink-1); font-size: 13px; font-weight: 700; }
 
   .channels { display: flex; background: var(--canvas); overflow-x: auto; min-height: 0; }
+  /* Below the channels: Auto Write, and beside it what comes and goes. Each has a place of its own, so nothing moves for it. */
+  .mix-foot { display:grid; grid-template-columns:repeat(auto-fit,minmax(5.8em,1fr)); flex-shrink:0; border-top:1px solid var(--hairline); background:var(--surface); font-size:13px; line-height:1.2 }
+  .mix-foot > button { min-height:48px; min-width:0; padding:0 4px; border:0; border-right:1px solid var(--hairline); background:transparent; color:var(--ink-1); font:inherit; font-weight:700; cursor:pointer }
+  .mix-foot > button:active { background:var(--surface-press) }
+  .mix-foot > button[aria-pressed=true] { background:var(--accent); color:var(--accent-ink) }
+  .mix-foot small { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; font-size:12px; font-weight:500; color:var(--ink-2); overflow:hidden; overflow-wrap:anywhere }
+  .mix-foot > button[aria-pressed=true] small { color:inherit }
+  .mix-foot .free { visibility:hidden }
+  .mix-foot .tip { grid-column:span 2; align-self:center; margin:0; padding:4px 12px; color:var(--ink-2) }
   /* A channel: its name, the fader, Solo and Mute. What it holds besides opens beside the fader, which stays where it is. */
   .ch-strip {
     position:relative; flex:1; min-width:112px; max-width:152px; min-height:100%; min-height:max(100%,280px); padding:12px 8px; gap:4px 12px;
@@ -278,6 +287,9 @@
   .ch-list > * { flex:none }
   .ch-list .h-bar { background:var(--canvas); touch-action:pan-y }
   .ch-device { padding:4px 0; font-size:11px; color:var(--ink-2); overflow-wrap:anywhere }
+  .ch-del { margin-top:12px }
+  .ch-del:disabled { color:var(--ink-2); opacity:.55; cursor:default }
+  .ch-del + .help { font-size:12px }
   .ch-btn[aria-expanded=true] { background:var(--surface-active); border-color:var(--hairline-strong); color:var(--ink-1) }
   .ch-strip[data-role=backing] .ch-bus { color:var(--ink-1); font-weight:700 }
   .ch-color { position: absolute; top: 0; left: 0; right: 0; height: 4px; }
@@ -289,10 +301,12 @@
     padding: var(--sp-1) var(--sp-2); background: var(--surface);
     border: 1px solid var(--hairline); touch-action: none; cursor: ew-resize;
   }
-  .h-bar-top { display: flex; justify-content: space-between; gap: var(--sp-1); font-size: 11px; color: var(--ink-2); }
+  /* A number that changes lays out its own line only, and never the page. The same holds for .ch-db. */
+  .h-bar-top { display: flex; justify-content: space-between; gap: var(--sp-1); height: 1.4em; font-size: 11px; line-height: 1.4; color: var(--ink-2); contain: strict; }
   .h-bar-top span:first-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .h-bar-track { height: 4px; background: var(--hairline); position: relative; }
-  .h-bar-fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--accent); }
+  .h-bar-fill { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transform-origin: left; background: var(--accent); }
+  .h-bar.pan .h-bar-track::after { content: ""; position: absolute; left: 50%; top: -3px; bottom: -3px; width: 1px; background: var(--hairline-strong); }
 
   .v-fader {
     position: relative; flex: 1; width: 100%; min-height: 112px;
@@ -300,14 +314,15 @@
   }
   .v-track { position: relative; width: 4px; height: 100%; background: var(--hairline); }
   .v-unity { position: absolute; left: -14px; right: -14px; bottom: 85%; height: 1px; background: var(--hairline-strong); pointer-events: none; }
-  .v-fill { position: absolute; left: 0; right: 0; bottom: 0; }
+  .v-fill, .v-ride { position: absolute; left: 0; top: 0; width: 100%; height: 100%; transform-origin: bottom; }
+  .v-ride { pointer-events: none; }  /* As high as the track, so that the cap moves by a part of it. */
   .v-cap {
-    position: absolute; left: 50%; transform: translate(-50%, 50%);
+    position: absolute; left: 50%; bottom: 0; transform: translate(-50%, 50%);
     width: 36px; height: 20px; background: var(--surface-active);
     border: 1px solid var(--hairline-strong); pointer-events: none;
   }
   .v-cap::after { content: ""; position: absolute; left: 6px; right: 6px; top: 50%; height: 2px; margin-top: -1px; background: var(--ink-1); }
-  .ch-db { font-size: 12px; font-weight: 600; color: var(--ink-2); }
+  .ch-db { width: 100%; height: 1.4em; font-size: 12px; font-weight: 600; line-height: 1.4; text-align: center; color: var(--ink-2); contain: strict; }
   .ch-actions { display: flex; flex-wrap: wrap; gap: var(--sp-1); width: 100%; }  /* Large text wraps. */
   .ch-actions .ch-btn { flex: 1 1 0; min-width: min-content; height: auto; padding: 0 2px; }
   .ch-btn {
@@ -477,7 +492,7 @@
   .mode-btn { flex-shrink:0; border:0; border-right:1px solid var(--hairline); background:transparent; color:var(--ink-2); min-width:56px; padding:0 12px; font-size:13px; font-weight:600; cursor:pointer }
   .mode-btn.layer-on { background:var(--layer); color:var(--layer-ink) }
   .rail .tab { flex-direction:column; gap:0; line-height:1.2 }
-  .rail .tab small { font-size:11px; font-weight:700; color:var(--accent); white-space:nowrap }  /* What is on there, seen from every tab. */
+  .rail .tab small { max-width:100%; font-size:11px; font-weight:700; color:var(--accent); white-space:nowrap; overflow:hidden; text-overflow:ellipsis }  /* What is on there, seen from every tab. */
   .plan-line.tip { color:var(--ink-1); font-size:15px }
   /* A few settings stay in sight. The rare ones open below. */
   .rare summary { min-height:44px; display:flex; align-items:center; font-size:14px; font-weight:600; color:var(--ink-2); cursor:pointer }
@@ -545,22 +560,27 @@
   .cover-room { display:flex; flex:1; min-height:120px; align-items:center; justify-content:center; background:#000 }
   .cover-view { position:relative; overflow:hidden; flex-shrink:0 }
   .cover-view video { display:block; width:100%; height:100% }
+  #coverNext { position:absolute; top:0; left:0; visibility:hidden }  /* Here the other sound gets ready. */
   .cover-play { position:absolute; inset:0; width:100%; height:100%; border:0; background:none; display:flex; align-items:center; justify-content:center; cursor:pointer }
   .cover-play svg { width:72px; height:72px; padding:20px; border-radius:50%; background:rgba(0,0,0,.6); fill:#fff }
   .cover-play.on svg { visibility:hidden }
   .cover-place { width:calc(100% - 24px); height:44px; flex-shrink:0; margin:0 12px; accent-color:var(--accent) }
   /* The three edits. Each button draws the moves that this very take would get, and where the video is now. */
-  .cover-styles { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); flex-shrink:0; border:1px solid var(--hairline); border-width:1px 0 }
-  .cover-styles button { position:relative; min-height:64px; padding:8px 12px 5px; border:0; border-bottom:3px solid transparent; background:var(--surface); color:var(--ink-2); font:500 15px/1.2 var(--font-ui); text-align:left; cursor:pointer }
+  .cover-styles { display:flex; flex-wrap:wrap; flex-shrink:0; border:1px solid var(--hairline); border-width:1px 0 }
+  .cover-styles button { position:relative; flex:1 1 30%; min-width:min-content; min-height:64px; padding:8px 12px 5px; border:0; border-bottom:3px solid transparent; background:var(--surface); color:var(--ink-2); font:500 15px/1.2 var(--font-ui); text-align:left; cursor:pointer }
   .cover-styles button + button { border-left:1px solid var(--hairline) }
   .cover-styles button[aria-pressed=true] { background:var(--surface-active); color:var(--ink-1); font-weight:700; border-bottom-color:var(--accent) }
   .cover-styles span { display:block; position:relative; height:24px; margin-top:4px }
   .cover-styles svg { display:block; width:100%; height:100%; overflow:visible; fill:none; stroke:var(--ink-2); stroke-width:1.5 }
   .cover-styles button[aria-pressed=true] svg { stroke:var(--accent); stroke-width:2 }
-  .cover-styles i { display:none; position:absolute; top:-2px; bottom:-2px; left:calc(var(--at,0) * 100%); width:1px; background:var(--ink-1) }
+  .cover-styles i { display:none; position:absolute; top:-2px; bottom:-2px; left:0; width:100%; border-left:1px solid var(--ink-1) }
   .cover-styles button[aria-pressed=true] i { display:block }
-  .cover-hint { margin:0; padding:8px 12px; font-size:13px; line-height:1.3; color:var(--ink-2) }
-  .cover-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:0 12px 8px }
+  .cover-styles.two { border-top:0 }
+  .cover-styles.two button { flex-basis:40%; min-height:48px }
+  .cover-styles.two button:disabled { opacity:.55; cursor:default }
+  .cover-styles small { display:block; font-size:12px; font-weight:500 }
+  .cover-hint { margin:0; padding:8px 12px 0; font-size:13px; line-height:1.3; color:var(--ink-2) }
+  .cover-row { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:8px 12px }
   #coverSave.off { opacity:.45; pointer-events:none }
   .cover-row > span:first-child { flex:1 1 100%; font-size:15px; color:var(--ink-1) }
   .cover-row .cta { min-height:48px; font-size:15px; flex:1 1 auto }
@@ -569,8 +589,11 @@
   .cover-row .num { flex:0 0 72px; text-align:center }
   @media(max-height:600px) { .cover-hint { display:none } }
   @media(max-height:480px) and (min-width:560px) {
-    .cover { display:grid; grid-template-columns:minmax(0,1fr) 296px; grid-template-rows:auto auto auto auto minmax(min-content,1fr); align-items:start }
-    .cover-room { grid-row:1 / 6; height:100%; min-height:0; overflow:hidden }
+    .cover { display:grid; grid-template-columns:minmax(0,1fr) 296px; grid-template-rows:auto auto auto auto auto minmax(min-content,1fr); align-items:start; container-type:size }
+    .cover-room { grid-row:1 / 7; position:sticky; top:0; height:100%; height:100cqh; min-height:0; overflow:hidden }
+    .cover-styles button { min-height:56px; padding:4px 12px 1px }
+    .cover-styles.two button,.cover-row .cta { min-height:44px }
+    .cover-row { padding:4px 12px }
     .cover.shifting .cover-styles { display:none }  /* The sound's buttons need that place. */
   }
   .shell.on-cover > .workspace,.shell.on-cover > .dock,.shell.on-cover > .plan-line,.shell.on-cover > .rec-panel { display:none }
@@ -590,7 +613,16 @@
   .plan-line b { color:var(--ink-1); font-size:14px; flex-shrink:0 }
   div.plan-line { cursor:default }
   .plan-line.problem { border-left:4px solid var(--accent); color:var(--ink-1) }
-  .plan-line:disabled { cursor:default; color:var(--ink-2) }
+  /* The video of the last take. The line is as high for one word as for three rows of them, so nothing above it moves. */
+  .video-line { position:relative; gap:0; height:max(48px,3.6em); padding:0 0 0 12px }
+  .video-line.whole { height:auto; min-height:48px }
+  .video-line .bar { position:absolute; left:0; right:0; top:-1px; height:3px; background:var(--accent); transform:scaleX(var(--work,0)); transform-origin:left; transition:transform .3s linear }
+  .video-line span { flex:1 1 auto; min-width:0; max-height:3.6em; overflow:hidden; line-height:1.2; color:var(--ink-1) }
+  .video-line.whole span { max-height:none; padding:6px 0 }
+  .video-line small { flex:none; margin:0 12px; font-size:13px }
+  @media(min-width:560px) { .video-line { height:max(48px,2.6em) } }
+  .video-line a,.video-line button { display:flex; align-items:center; justify-content:center; align-self:stretch; min-width:64px; padding:0 14px; border:0; border-left:1px solid var(--hairline); background:none; color:var(--ink-1); font:700 14px/1.2 var(--font-ui); text-align:center; text-decoration:none; cursor:pointer }
+  .video-line a { color:var(--accent) }
   .rec-panel { display:flex; flex-wrap:wrap; gap:8px 12px; flex-shrink:0; max-height:45%; overflow-y:auto; padding:8px 12px; border-top:1px solid var(--hairline); background:var(--surface) }
   .rec-panel .field { flex:1 1 120px }
   .rec-panel .field select { padding:0 4px }  /* "Start of song" must fit on a 320 px phone. */
@@ -677,6 +709,11 @@
     .ch-strip .ch-db { font-size:11px; text-align:center; white-space:nowrap }
     .h-bar-top .num { white-space:nowrap }
     .channels.long .ch-name { display:block; white-space:nowrap; height:auto }
+    /* The row of the Mixer is a column at the right, so the faders keep their height. */
+    .mixer-page { flex-direction:row }
+    .mix-foot { width:6.6em; grid-template-columns:minmax(0,1fr); grid-template-rows:repeat(3,minmax(min-content,5.6em)); border-top:0; border-left:1px solid var(--hairline) }
+    .mix-foot > button { border-right:0; border-bottom:1px solid var(--hairline) }
+    .mix-foot .tip { grid-column:auto; grid-row:span 2; align-self:start; padding:8px 4px }
   }
   @media(max-height:480px) {
     /* One line, so that pads stay in sight above the take bar. */
@@ -710,7 +747,7 @@
     </button>
 
     <button id="tabPerform" class="rail-btn tab" type="button" aria-pressed="true">Stage</button>
-    <button id="tabMix" class="rail-btn tab" type="button" aria-pressed="false">Mixer<small id="soloChip" hidden>Solo</small></button>
+    <button id="tabMix" class="rail-btn tab" type="button" aria-pressed="false">Mixer<small id="soloChip" hidden></small></button>
     <button id="tabSong" class="rail-btn tab" type="button" aria-pressed="false">Songs</button>
     <div class="rail-spacer" aria-hidden="true"></div>
     <div id="keyStep" aria-label="Transpose all keyboards"></div>
@@ -732,7 +769,7 @@
   <main id="workspace" class="workspace"></main>
   <section id="cover" class="cover" aria-label="Video of your take" hidden>
     <div class="cover-room"><div id="coverView" class="cover-view">
-      <video id="coverVideo" playsinline preload="auto"></video>
+      <video id="coverVideo" playsinline preload="auto"></video><video id="coverNext" playsinline preload="auto"></video>
       <button id="coverPlay" class="cover-play" type="button" aria-label="Play the video"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4v16l13-8z"/></svg></button>
     </div></div>
     <input id="coverPlace" class="cover-place" type="range" min="0" max="1" step="0.05" value="0" aria-label="Place in the video">
@@ -741,11 +778,15 @@
       <button type="button" data-style="downbeats">Downbeats<span><svg viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true"><path vector-effect="non-scaling-stroke"/></svg><i></i></span></button>
       <button type="button" data-style="studied">Studied<span><svg viewBox="0 0 100 24" preserveAspectRatio="none" aria-hidden="true"><path vector-effect="non-scaling-stroke"/></svg><i></i></span></button>
     </div>
+    <div id="coverSounds" class="cover-styles two" role="group" aria-label="Sound" hidden>
+      <button type="button" data-sound="master">Auto-Master<small></small></button><button type="button" data-sound="raw">Raw<small></small></button>
+    </div>
     <p id="coverHint" class="cover-hint"></p>
     <div class="cover-row">
       <span id="coverText"></span>
-      <a id="coverSave" class="cta primary" hidden>Save video</a>
+      <a id="coverSave" class="cta primary" download hidden>Save video</a>
       <button id="coverAgain" class="cta primary" type="button" hidden>Try again</button>
+      <button id="coverRecapture" class="cta" type="button" hidden>Re-capture audio</button>
       <button id="coverSync" class="cta" type="button" aria-expanded="false">Sound not in time?</button>
       <button id="coverClose" class="cta" type="button">Close</button>
     </div>
@@ -753,7 +794,7 @@
       <button id="soundEarlier" class="cta" type="button">Sound earlier</button><span id="soundMs" class="num"></span><button id="soundLater" class="cta" type="button">Sound later</button>
     </div>
   </section>
-  <button id="coverLine" class="plan-line" type="button" hidden><span></span><b></b></button>
+  <div id="coverLine" class="plan-line video-line" role="group" aria-label="Video of your take" hidden><i class="bar"></i><span id="lineText"></span><small id="lineStep" class="num"></small><a id="lineSave" download>Save video</a><button id="lineAct" type="button"></button><button id="lineClose" type="button">Close</button></div>
   <span id="filmSay" class="sr" role="status"></span>
   <span id="newsSay" class="sr" role="status"></span>
   <div id="planLine" class="plan-line" role="status" hidden><span id="takeHelp"></span></div>
@@ -845,7 +886,9 @@ function notify(msg) {
   var el = document.getElementById('toast');
   el.textContent = msg;
   // Above all rows at the bottom, so Go, Stop and the saved sounds keep their names.
-  var row = Array.prototype.filter.call(document.querySelectorAll('.strip-row,.step-footer,#dock,#takeBar'), function(n) { return n.offsetParent; })[0];
+  var row = Array.prototype.filter.call(document.querySelectorAll('.strip-row,.step-footer,.mix-foot,#dock,#takeBar'), function(n) {
+    return n.offsetWidth > n.offsetHeight;  // Not the Mixer's column sideways, and nothing hidden.
+  })[0];
   el.style.bottom = row ? innerHeight - row.getBoundingClientRect().top + 8 + 'px' : '';
   el.classList.add('show');
   clearTimeout(app.toastTimer);
@@ -883,6 +926,7 @@ function applyTheme(theme) {
 
 // What Live would show for a fader position, from the table its script sends. The position is Live's own value.
 function levelText(param, v) {
+  if (param === 'pan') { v = Math.round(50 * v); return v ? Math.abs(v) + (v < 0 ? ' left' : ' right') : 'Centre'; }
   var volume = param === 'volume', table = app.state.scale && app.state.scale[volume ? 'volume' : 'send'];
   if (table) {
     var at = v * (table.length - 1), i = Math.floor(at + 1e-6), low = table[i], high = table[Math.min(i + 1, table.length - 1)];
@@ -902,13 +946,26 @@ function escAttr(s) {
   return String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
 }
 
+// One key for one tap, however often it is sent. crypto.randomUUID needs https, and the phones come by plain http.
+function tapKey() {
+  return '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, function(c) {
+    return (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16);
+  });
+}
+var ONCE = /^(recordTake|retake|stopTake|deleteTrack|recapture)$/;  // What must not happen twice.
+var TAKES = /Take$|^(retake|play|stop|toStart|panic)$/;  // What changes whether Live plays or records.
+
 function perform(intent) {
-  var tapped = Date.now();
-  return request('/api/perform', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    // The live stream brings the change. Without it the answer has to carry the whole state.
-    body: JSON.stringify(app.sseOk ? intent : Object.assign({full: true}, intent))
+  var tapped = Date.now(), headers = {'Content-Type': 'application/json'};
+  if (ONCE.test(intent.type)) headers['Idempotency-Key'] = tapKey();
+  if (TAKES.test(intent.type)) app.lastTap = intent;
+  // The live stream brings the change. Without it the answer has to carry the whole state.
+  var body = JSON.stringify(app.sseOk ? intent : Object.assign({full: true}, intent));
+  function send() { return request('/api/perform', {method: 'POST', headers: headers, body: body}); }
+  return send().catch(function(e) {
+    // The answer got lost. The PC knows the key, so it may be asked again. A take that was stopped meanwhile stays stopped.
+    if (!headers['Idempotency-Key'] || TAKES.test(intent.type) && app.lastTap !== intent) throw e;
+    return send();
   }).then(function(data) {
     if (data && data.error) {
       notify(errorText(data));
@@ -928,21 +985,22 @@ function bindTap(el, fn) {
 }
 
 function renderRail() {
-  var tb = document.getElementById('tempoBtn');
-  tb.className = 'rail-btn tempo-btn' + (app.state.connected ? ' online' : '');
-  document.getElementById('bpmVal').textContent = Math.round(app.state.tempo || 120);
-  document.getElementById('bpmUnit').textContent = !app.state.connected ? 'Offline' : app.state.demo ? 'Demo' : 'BPM';
-  var said = Math.round(app.state.tempo || 120) + ' BPM, ' + (!app.state.connected ? 'offline' : app.state.demo ? 'demo' : 'connected') + '. Tap tempo';
-  if (tb.getAttribute('aria-label') !== said) tb.setAttribute('aria-label', said);
+  // This runs with every tick of the clock, so it writes only what changed.
+  $('tempoBtn').classList.toggle('online', Boolean(app.state.connected));
+  setText('bpmVal', String(Math.round(app.state.tempo || 120)));
+  setText('bpmUnit', !app.state.connected ? 'Offline' : app.state.demo ? 'Demo' : 'BPM');
+  setName('tempoBtn', 'aria-label', Math.round(app.state.tempo || 120) + ' BPM, ' + (!app.state.connected ? 'offline' : app.state.demo ? 'demo' : 'connected') + '. Tap tempo');
 
-  document.getElementById('tabPerform').setAttribute('aria-pressed', String(app.tab === 'perform'));
-  document.getElementById('tabMix').setAttribute('aria-pressed', String(app.tab === 'mix'));
-  $('tabSong').setAttribute('aria-pressed', String(app.tab === 'song' || app.tab === 'setlist'));
+  setName('tabPerform', 'aria-pressed', String(app.tab === 'perform'));
+  setName('tabMix', 'aria-pressed', String(app.tab === 'mix'));
+  setName('tabSong', 'aria-pressed', String(app.tab === 'song' || app.tab === 'setlist'));
   $('keyStep').show(app.state.transpose);
-  var words = $('bpmVal').textContent + $('bpmUnit').textContent + $('keyStep').textContent;
-  if (app.railWords !== words) { app.railWords = words; fitRail(); }
-  // A solo silences sounds that Stage shows as on, so every tab says it.
-  $('soloChip').hidden = !mixerTracks().some(function(t) { return t.solo; });
+  // A solo silences sounds that Stage shows as on, and Auto Write writes into the song. So every tab says it.
+  var auto = app.state.automation && app.state.automation.auto;
+  setText('soloChip', [mixerTracks().some(function(t) { return t.solo; }) && 'Solo', auto && 'Auto Write'].filter(Boolean).join(', '));
+  $('soloChip').hidden = !$('soloChip').textContent;
+  var words = $('bpmVal').textContent + $('bpmUnit').textContent + $('keyStep').textContent + $('soloChip').textContent;
+  if (app.railWords !== words && !app.dragging) { app.railWords = words; fitRail(); }
   updateCues();
   updateTake();
 }
@@ -986,14 +1044,15 @@ function ask(id, then) {
   render();
 }
 // × asks where it stands, because nothing brings back what it deletes. The second tap of a double tap is no answer.
-function deleteButton(look, id, name, then) {
+function deleteButton(look, id, name, then, words) {
   var del = document.createElement('button'), asking = app.asking === id;
   del.type = 'button';
   del.className = look + (asking ? ' ask' : '');
-  del.textContent = asking ? 'Delete?' : '×';
+  del.textContent = asking ? 'Delete?' : words || '×';
   del.setAttribute('aria-label', 'Delete ' + name + (asking ? '? Tap again to delete it.' : ''));
   del.onclick = function() {
     if (app.asking === id && Date.now() - app.askedAt < 400) return;
+    if (app.dragging) return;  // A held fader keeps the screen as it is, so the question could not show.
     ask(id, then);
     if (app.asking === id) setText('newsSay', 'Delete ' + name + '? Tap again to delete it.');
   };
@@ -1098,7 +1157,7 @@ function renderPerform(ws) {
           pad.dataset.index = t.index;
           pad.style.setProperty('--pad-color', t.color || '#F5B700');
           pad.style.setProperty('--pad-ink', padInk(t.color));
-          var queued = app.queued && app.queued.track === t.index;
+          var queued = app.queued && app.queued.identity === t.identity;
           if (queued) pad.classList.add('queued');
 
           var flag = app.editMode ? 'Edit' : queued ? 'Queued' : t.mute ? 'Muted' : t.arm ? 'On' : '';
@@ -1117,7 +1176,7 @@ function renderPerform(ws) {
             // On stage a tap never silences the sound that is on, so it says how that is done.
             var others = busTracks.some(function(o) { return o !== t && o.arm; });
             if (t.arm && !t.mute && !others && !app.layerMode && !app.queueMode) notify('Turn it off with Layer.');
-            trigger({type:'selectPatch', track:t.index, expectedName:t.raw_name, exclusive:!app.layerMode}, t.name);
+            trigger(trackIntent(t, {type:'selectPatch', exclusive:!app.layerMode}), t.name);
           });
           pgrid.appendChild(pad);
         })(busTracks[pi]);
@@ -1224,7 +1283,7 @@ function longNames() {
 }
 window.addEventListener('resize', longNames);
 // The Mixer tab and the balance of a song are built from the functions below.
-var CONTROLS = /^(volume|mute|solo|send_.)$/;
+var CONTROLS = /^(volume|pan|mute|solo|send_.)$/;
 // A track keeps its identity when it moves or gets a new name. Its index belongs to whatever sits there now.
 function chId(t) { return t.identity || t.index; }
 // With an id only that channel is put together, because every slider asks for its own after each change.
@@ -1242,9 +1301,12 @@ function mixerTracks(id) {
   });
 }
 function findTrack(id) { return mixerTracks(id)[0]; }
-function levelIntent(t, param, value) {
-  var now = findTrack(chId(t)) || t;  // It may have moved since the slider was drawn.
-  return {type:'setParam', track:now.index, identity:t.identity, param:param, value:value};
+// The track a tap means. By its place alone it could be another one by now, and two can have the same name.
+function trackIntent(t, intent) {
+  return Object.assign({track:t.index, identity:t.identity, expectedName:t.raw_name}, intent);
+}
+function levelIntent(t, param, value) {  // It may have moved since the slider was drawn.
+  return trackIntent(findTrack(chId(t)) || t, {type:'setParam', param:param, value:value});
 }
 function sendKeys(t) {
   return Object.keys(t).filter(function(k) { return k.indexOf('send_') === 0; }).sort();
@@ -1256,8 +1318,9 @@ function levelSlider(el, t, param, draw, vertical) {
   var id = chId(t);
   el.setAttribute('role','slider');
   el.setAttribute('tabindex','0');
-  el.setAttribute('aria-label', t.name + (param === 'volume' ? ' volume' : ' send ' + sendName(param)));
-  bindSlider(el, id + ' ' + param, 0, 1,
+  el.setAttribute('aria-label', t.name + (/^send/.test(param) ? ' send ' + sendName(param) : ' ' + param));
+  if (param === 'pan') el.middle = .04;  // A finger finds the middle again.
+  bindSlider(el, id + ' ' + param, param === 'pan' ? -1 : 0, 1,
     function() { var now = findTrack(id); return now && now[param]; },
     function(v) { var text = levelText(param, v); el.setAttribute('aria-valuetext', text); draw(v, text); },
     function(v) { if (t.role === 'main') keepMainOpen(); return levelIntent(t, param, v); },
@@ -1290,7 +1353,7 @@ function armButton(t) {
   bindTap(button, function() {
     haptic(10);
     var now = findTrack(id);
-    if (now) perform({ type: 'selectPatch', track: now.index, expectedName: now.raw_name, exclusive: !app.layerMode });
+    if (now) perform(trackIntent(now, { type: 'selectPatch', exclusive: !app.layerMode }));
   });
   button.sync();
   return button;
@@ -1325,17 +1388,19 @@ function keepMainOpen() {
   clearTimeout(app.mainTimer);
   app.mainTimer = setTimeout(updateLevels, MAIN_OPEN + 50);
 }
-function mainLock(fader) {
+function mainLock(strip) {
   var lock = document.createElement('button');
   lock.type = 'button';
   lock.className = 'ch-btn main-lock';
   lock.setAttribute('data-live', '');
   lock.sync = function() {
     var open = mainOpen();
-    if (!open && app.dragging && !fader.inert && lock.textContent) return;  // Never under a finger.
-    fader.inert = !open;
-    fader.style.pointerEvents = open ? '' : 'none';
-    fader.setAttribute('aria-disabled', String(!open));
+    if (!open && app.dragging && lock.textContent === 'Lock Main') return;  // Never under a finger.
+    Array.prototype.forEach.call(strip.querySelectorAll('[role=slider]'), function(slider) {
+      slider.inert = !open;
+      slider.style.pointerEvents = open ? '' : 'none';
+      slider.setAttribute('aria-disabled', String(!open));
+    });
     lock.textContent = open ? 'Lock Main' : 'Unlock Main';
   };
   lock.onclick = function() {
@@ -1358,18 +1423,23 @@ function updateLevels() {
   });
 }
 
-// One open request per control, so that a later move never overtakes an earlier one.
+// One open request per control, so that a later move never overtakes an earlier one, and less than 60 of them in a second.
+// Live hears once a second that a finger rests on it, and the last value says that the finger has left.
 function sendMove(move) {
-  if (move.busy || move.timer || move.value === move.sent) return;
-  var wait = move.lastTs + 40 - Date.now();
+  clearTimeout(move.timer);
+  move.timer = 0;
+  var touch = move.held ? 1 : 0, news = move.value !== move.sent || touch !== move.touch;
+  if (move.busy || !news && !touch) return;
+  var wait = move.lastTs + (news ? 17 : 1000) - Date.now();
   if (wait > 0) {
-    move.timer = setTimeout(function() { move.timer = 0; sendMove(move); }, wait);
+    move.timer = setTimeout(function() { sendMove(move); }, wait);
     return;
   }
   move.busy = true;
   move.sent = move.value;
+  move.touch = touch;
   move.lastTs = Date.now();
-  perform(move.intent(move.sent)).then(function() {
+  perform(Object.assign(move.intent(move.sent), {touch: touch})).then(function() {
     move.busy = false;
     sendMove(move);
     updateLevels();
@@ -1377,7 +1447,7 @@ function sendMove(move) {
 }
 
 function bindSlider(el, key, min, max, read, draw, intent, vertical) {
-  var active = null, caught = false, prior, shown, span = max - min;
+  var active = null, caught = false, prior, shown, box, span = max - min;
   el.setAttribute('aria-orientation',vertical ? 'vertical' : 'horizontal');
   el.setAttribute('aria-valuemin',min);
   el.setAttribute('aria-valuemax',max);
@@ -1400,10 +1470,11 @@ function bindSlider(el, key, min, max, read, draw, intent, vertical) {
     }
     show(move ? move.value : live);
   };
-  function apply(value) {
-    var move = app.moves[key] || (app.moves[key] = {sent: null, lastTs: 0, busy: false, timer: 0});
+  function apply(value, held) {
+    var move = app.moves[key] || (app.moves[key] = {sent: null, touch: 0, lastTs: 0, busy: false, timer: 0});
     move.intent = intent;
     move.value = Math.min(max, Math.max(min, value));
+    move.held = held;
     move.until = Date.now() + 500;
     show(move.value);
     sendMove(move);
@@ -1412,6 +1483,7 @@ function bindSlider(el, key, min, max, read, draw, intent, vertical) {
     var move = app.moves[key];
     move.held = false;
     move.until = Date.now() + 500;
+    sendMove(move);
     updateLevels();
     setTimeout(updateLevels, 520);
   }
@@ -1421,22 +1493,21 @@ function bindSlider(el, key, min, max, read, draw, intent, vertical) {
     e.preventDefault();
     if (read() === undefined || el.getAttribute('aria-disabled') === 'true') return;
     el.sync();
-    apply(e.key === 'Home' ? min : e.key === 'End' ? max : shown + (/Up|Right/.test(e.key) ? step : -step));
+    apply(e.key === 'Home' ? min : e.key === 'End' ? max : shown + (/Up|Right/.test(e.key) ? step : -step), false);
     settle();
   };
   function move(e) {
     if (active !== e.pointerId || read() === undefined) return;  // Its track may be gone.
-    var r = el.getBoundingClientRect();
-    var ratio = vertical ? 1 - (e.clientY-r.top-12)/Math.max(1,r.height-24) : (e.clientX-r.left)/Math.max(1,r.width);
+    var ratio = vertical ? 1 - (e.clientY-box.top-12)/Math.max(1,box.height-24) : (e.clientX-box.left)/Math.max(1,box.width);
     var value = min + ratio * span;
+    if (Math.abs(value) < el.middle) value = 0;
     if (!caught) {
       el.sync();
       if (Math.abs(value - shown) <= span * .04 || (value-shown)*(prior-shown) <= 0) caught = true;
     }
     prior = value;
     if (!caught) return;
-    apply(value);
-    app.moves[key].held = true;
+    apply(value, true);
   }
   el.onpointerdown = function(e) {
     if (active !== null || e.button !== 0 || el.getAttribute('aria-disabled') === 'true') return;
@@ -1444,24 +1515,31 @@ function bindSlider(el, key, min, max, read, draw, intent, vertical) {
     caught = false;
     prior = NaN;
     app.dragging++;
+    box = el.getBoundingClientRect();  // Only now: what appears above a held fader must not change its value.
     el.setPointerCapture(active);
     move(e);
   };
   el.onpointermove = move;
-  el.onpointerup = el.onpointercancel = el.onlostpointercapture = function(e) {
-    if (e.pointerId !== active) return;
+  el.letGo = function() {
+    if (active === null) return;
     active = null;
     app.dragging--;
     if (caught) settle();
-    else if (e.type === 'pointerup') notify('Slide across the current value to take control.');
-    if (!app.dragging && app.redraw) render();
+    if (app.dragging) return;
+    showNotice(app.state);  // What has waited for the finger comes now.
+    if (app.redraw) render(); else renderRail();
+  };
+  el.onpointerup = el.onpointercancel = el.onlostpointercapture = function(e) {
+    if (e.pointerId !== active) return;
+    if (!caught && e.type === 'pointerup') notify('Slide across the current value to take control.');
+    el.letGo();
   };
   el.sync();
 }
 
 // Fader, Solo and Mute are always there. The sends of a channel, and Arm and the knobs of an instrument, open in that
 // channel only and close at the same button, so nothing else on the page moves away.
-function inside(t) { return [sendKeys(t).length && 'Sends', t.pad && 'FX'].filter(Boolean).join(' and '); }
+function inside(t) { return [sendKeys(t).length && 'Sends', t.pad && 'FX'].filter(Boolean).join(' and ') || (t.pan === undefined ? '' : 'Pan'); }
 function isOpen(t) { return Boolean(app.open[chId(t)] && inside(t)); }
 function openButton(t) {
   var id = chId(t), open = isOpen(t), button = document.createElement('button');
@@ -1474,7 +1552,7 @@ function openButton(t) {
   bindTap(button, function() {
     haptic(8);
     if (open) delete app.open[id]; else app.open[id] = true;
-    if (!open && t.pad && t.primary_device !== null && t.primary_device !== undefined) perform({ type: 'fetchMacros', track: t.index, device: t.primary_device });
+    if (!open && t.pad && t.primary_device !== null && t.primary_device !== undefined) perform(trackIntent(t, { type: 'fetchMacros', device: t.primary_device }));
     render();
     var now = Array.prototype.filter.call(document.querySelectorAll('.ch-open'), function(b) { return b.dataset.id === String(id); })[0];
     if (!now) return;
@@ -1498,38 +1576,99 @@ function channelMore(t) {
     return el;
   }
   function paint(el, part, text) {
-    el.querySelector('.h-bar-fill').style.width = 100 * Math.max(0, Math.min(1, part)) + '%';
+    el.querySelector('.h-bar-fill').style.transform = 'scaleX(' + Math.max(0, Math.min(1, part)) + ')';
     el.querySelector('.num').textContent = text;
   }
   sendKeys(t).forEach(function(key) {
     var el = bar(sendName(key));
     levelSlider(el, t, key, function(v, text) { paint(el, v, text); });
   });
-  if (!t.pad) return box;
-  list.appendChild(armButton(t));
-  var macros = t.macros || [], device = (t.devices || [])[t.primary_device || 0];
-  if (macros.length && device) list.insertAdjacentHTML('beforeend', '<span class="ch-device">' + escAttr(device) + '</span>');
-  macros.forEach(function(m) {
-    var el = bar(m.name);
-    el.setAttribute('role', 'slider');
-    el.setAttribute('tabindex', '0');
-    el.setAttribute('aria-label', t.name + ' ' + m.name);
-    bindSlider(el, id + ' ' + m.device + ' ' + m.param, m.min, m.max,
-      function() {
-        var now = findTrack(id);
-        var found = now && now.macros.filter(function(x) { return x.device === m.device && x.param === m.param; })[0];
-        return found && found.value;
-      },
-      function(v) {
-        var part = (v - m.min) / Math.max(0.0001, m.max - m.min);
-        paint(el, part, m.max > 1.5 ? Math.round(v) : Math.round(100 * part) + '%');
-      },
-      function(v) {
-        var now = findTrack(id) || t;
-        return { type: 'setDeviceParam', track: now.index, identity: t.identity, device: m.device, param: m.param, value: v };
+  if (t.pan !== undefined) {
+    var pan = bar('Pan');
+    pan.classList.add('pan');
+    levelSlider(pan, t, 'pan', function(v, text) {  // From the middle to where it is.
+      paint(pan, 0, text);
+      pan.querySelector('.h-bar-fill').style.transform = 'translateX(' + 50 * (1 + Math.min(0, v)) + '%) scaleX(' + Math.abs(v) / 2 + ')';
+    });
+  }
+  if (t.pad) {
+    list.appendChild(armButton(t));
+    var macros = t.macros || [], device = (t.devices || [])[t.primary_device || 0];
+    if (macros.length && device) list.insertAdjacentHTML('beforeend', '<span class="ch-device">' + escAttr(device) + '</span>');
+    macros.forEach(function(m) {
+      var el = bar(m.name);
+      el.setAttribute('role', 'slider');
+      el.setAttribute('tabindex', '0');
+      el.setAttribute('aria-label', t.name + ' ' + m.name);
+      bindSlider(el, id + ' ' + m.device + ' ' + m.param, m.min, m.max,
+        function() {
+          var now = findTrack(id);
+          var found = now && now.macros.filter(function(x) { return x.device === m.device && x.param === m.param; })[0];
+          return found && found.value;
+        },
+        function(v) {
+          var part = (v - m.min) / Math.max(0.0001, m.max - m.min);
+          paint(el, part, m.max > 1.5 ? Math.round(v) : Math.round(100 * part) + '%');
+        },
+        function(v) {
+          var now = findTrack(id) || t;
+          return trackIntent(now, { type: 'setDeviceParam', device: m.device, param: m.param, value: v });
+        });
+    });
+  }
+  if (t.removable) {
+    var del = deleteButton('ch-btn ch-del', 'track ' + id, t.name, function() {
+      perform(trackIntent(findTrack(id) || t, {type:'deleteTrack', name:t.raw_name})).then(function(ok) {
+        if (ok) setText('newsSay', t.name + ' deleted. Undo brings it back.');
       });
-  });
+    }, 'Delete track');
+    del.setAttribute('data-live', '');
+    del.setAttribute('aria-describedby', 'stay' + t.index);
+    del.sync = function() {
+      var runs = Clock.playing() || /countIn|recording/.test(takePhase());
+      if (runs && app.asking === 'track ' + id) { app.asking = null; setTimeout(render); }  // The question belongs to the moment before.
+      del.disabled = runs;
+      del.nextSibling.hidden = !runs;
+    };
+    list.appendChild(del);
+    list.insertAdjacentHTML('beforeend', '<span id="stay' + t.index + '" class="help">Stop Live first.</span>');
+    del.sync();
+  }
   return box;
+}
+// Auto Write is always there where Live can do it. The other two come only when there is something to do, each in its own place,
+// so nothing moves for them. They come while a finger still holds the fader that stopped the automation.
+function mixerRow() {
+  var row = document.createElement('div');
+  if (!app.state.automation && !app.state.undo) return null;
+  row.className = 'mix-foot';
+  row.setAttribute('data-live', '');
+  row.innerHTML = '<button type="button" id="autoWrite" aria-label="Auto Write">Auto Write<small></small></button>' +
+    '<p class="tip">Writes your moves into the song while Live records.</p>' +
+    '<button type="button" id="reenable">Re-enable automation</button><button type="button" id="undoLive">Undo<small></small></button>';
+  function cell(id, tap) {
+    var button = row.querySelector('#' + id);
+    bindTap(button, function() { haptic(10); perform(tap()); });
+    return button;
+  }
+  var auto = cell('autoWrite', function() { met('auto'); return {type:'autoWrite', on:auto.getAttribute('aria-pressed') !== 'true'}; });
+  var again = cell('reenable', function() { return {type:'reenableAutomation'}; });
+  var back = cell('undoLive', function() { return {type:'undoLive', id:app.state.undo && app.state.undo.id}; });
+  row.sync = function() {
+    var automation = app.state.automation, undo = app.state.undo, tip = row.querySelector('.tip');
+    var free = !(automation && automation.overridden) && !undo;
+    if (tip) tip.hidden = !free;
+    again.hidden = back.hidden = Boolean(tip && free);
+    again.className = automation && automation.overridden ? '' : 'free';
+    back.className = undo ? '' : 'free';
+    back.lastChild.textContent = undo ? undo.text : '';
+    auto.hidden = !automation;
+    auto.setAttribute('aria-pressed', String(Boolean(automation && automation.auto)));
+    auto.lastChild.textContent = automation && automation.auto ? 'On' : 'Off';
+  };
+  if (app.met.auto) row.removeChild(row.querySelector('.tip'));
+  row.sync();
+  return row;
 }
 
 function renderMixer(ws) {
@@ -1574,11 +1713,12 @@ function renderMixer(ws) {
       var vfill = document.createElement('div');
       vfill.className = 'v-fill';
       vfill.style.background = t.color;
-      var vcap = document.createElement('div');
-      vcap.className = 'v-cap';
+      var ride = document.createElement('div');
+      ride.className = 'v-ride';
+      ride.innerHTML = '<div class="v-cap"></div>';
       vtrk.appendChild(unity);
       vtrk.appendChild(vfill);
-      vtrk.appendChild(vcap);
+      vtrk.appendChild(ride);
       vf.appendChild(vtrk);
 
       var dbEl = document.createElement('span');
@@ -1589,11 +1729,10 @@ function renderMixer(ws) {
         vf.textContent = 'No sound';
       } else {
         levelSlider(vf, t, 'volume', function(v, text) {
-          vfill.style.height = (v * 100) + '%';
-          vcap.style.bottom = (v * 100) + '%';
+          vfill.style.transform = 'scaleY(' + v + ')';
+          ride.style.transform = 'translateY(' + -100 * v + '%)';
           dbEl.textContent = text;
         }, true);
-        if (t.role === 'main') ch.appendChild(mainLock(vf));
       }
       ch.appendChild(vf);
       ch.appendChild(dbEl);
@@ -1606,12 +1745,15 @@ function renderMixer(ws) {
 
       if (inside(t)) ch.appendChild(openButton(t));
       if (isOpen(t)) ch.appendChild(channelMore(t));
+      if (t.role === 'main' && t.volume !== undefined) ch.insertBefore(mainLock(ch), vf);  // It holds all sliders of the channel.
       channels.appendChild(ch);
     })(tracks[ti]);
   }
   var page = document.createElement('div');
   page.className = 'mixer-page';
   page.appendChild(channels);
+  var row = mixerRow();
+  if (row) page.appendChild(row);
   ws.appendChild(page);
   longNames();
 }
@@ -2144,12 +2286,13 @@ function filmText() {
   if (camera.state === 'sending' || camera.state === 'short') return camera.film;
   return camera.text || (camera.ready ? 'Camera ready.' : '');
 }
-function takeCommand(type, soundOnly, told) {
+function takeCommand(type, soundOnly, told, id) {
   var onTake = /Take$|^retake$/.test(type);
   // The second tap of a double tap must not hit what the button has become.
   // Stop never waits for the answer to an earlier tap.
   if (app.takeBusy && (app.takeBusy === type || !/^stop/.test(type)) || onTake && Date.now() - app.takeSince < 400) return;
   var intent = {type: type};
+  if (id) intent.id = id;
   // The PC ignores a tap that was made on an older picture of the take.
   if (onTake) intent.step = app.state.take_step;
   if (type === 'recordTake' || type === 'retake') {
@@ -2185,7 +2328,8 @@ function problem() {
   if (!s.can_record) return 'Close and reopen Ableton Live once, then record. If this stays, open Third Hand on the PC.';
   if (app.tab === 'perform') return '';  // The pads and the camera's button show the rest. A line for it would move the pads.
   if (s.tracks.length && !s.tracks.concat(s.mix_tracks || []).some(function(t) { return t.arm; })) return 'No sound is on. Tap one on Stage to record.';
-  return camera && camera.text || '';
+  // That the camera phone is away counts for the next take. The video of the last one goes first, once its film is here.
+  return camera && (Cover.done() || !Cover.now()) && camera.text || '';
 }
 
 // What a tap on Record will do, in one line.
@@ -2207,6 +2351,9 @@ function planText() {
 }
 
 function setText(id, text) { if ($(id).textContent !== text) $(id).textContent = text; }
+function setName(id, name, value) { if ($(id).getAttribute(name) !== value) $(id).setAttribute(name, value); }
+// A row above or below the page. While a finger holds a fader none comes or goes, because the fader would move under it.
+function setRow(id, there) { if (!app.dragging) $(id).hidden = !there; }
 
 function updateTakeBar() {
   var s = app.state, info = s.take_info || {}, phase = takePhase(), lost = app.linkDown || !s.connected;
@@ -2226,7 +2373,7 @@ function updateTakeBar() {
     if (!stops.test(shown) || !stops.test(app.takeShown)) app.takeSince = Date.now();
     app.takeShown = shown;
   }
-  $('takeBar').hidden = phase === 'idle';
+  setRow('takeBar', phase !== 'idle');
   var title = '', song = info.song || '', line = '', count = '', number = false, say = '', film = s.camera;
   if (phase !== 'idle' && lost) {
     title = app.linkDown ? GONE.split('.')[0] : 'Live is not answering';
@@ -2299,13 +2446,37 @@ function updateTakeBar() {
 var Cover = {
   mine: false,   // This phone started the take, so its video opens here by itself.
   shown: '', seen: '', made: null, plan: null, from: 0, to: 0,
-  style: '', mix: 0, known: '', asking: 0,  // The edit on this phone, the last one the PC told, and taps it has not answered.
+  style: '', mix: 0, sound: '', known: '',  // The edit on this phone, and the last one the PC told.
+  asking: 0, queue: Promise.resolve(),      // Taps the PC has not answered. They go out one after the other, so the last one counts.
+  wait: '',      // The file with the other sound that gets ready behind the video.
   HINTS: {normal: 'No zoom, only a short fade at both ends.',
     downbeats: 'Soft zooms on random downbeats. Tap for a new mix.',
     studied: 'Slow moves, closest on the strongest downbeat.'},
+  SOUNDS: {master:'Louder, you in front', raw:'As Live played it'},
   cant: '',      // The take whose camera video this phone can't show. It gets the finished one instead.
   now: function() { return app.state.camera && app.state.camera.cover || null; },
   there: function() { var c = this.now(); return Boolean(c && c.preview); },
+  // Nothing more to tell: there is no film, or its video was saved or closed. A film that never came has no video to close.
+  done: function() {
+    var camera = app.state.camera, c = this.now();
+    return !camera || Boolean(c ? c.seen || this.gone === c.key : !camera.film || camera.take && takePrefs.left === camera.take);
+  },
+  // The player saved the video or closed it. That counts here at once, and on every phone when the PC has it.
+  saw: function() {
+    var c = this.now(), self = this;
+    if (!c) setTakePref('left', app.state.camera && app.state.camera.take);
+    else if (!this.done() && (c.state === 'ready' || c.state === 'failed')) {
+      this.gone = c.key;
+      perform({type:'coverSeen', key:c.key}).then(function() { self.gone = ''; updateTake(); });
+    }
+    this.place = '';
+  },
+  // The take of this video, if it was changed in Live afterwards. While Live plays there is no time for it.
+  edited: function() {
+    var camera = app.state.camera;
+    if (!camera || Clock.playing() || takePhase() === 'playing') return null;
+    return Takes.list().filter(function(t) { return t.id === camera.take && t.edited && t.video && !t.gone; })[0] || null;
+  },
   zoom: function(second) {
     var keys = this.plan.keyframes, before = keys[0];
     for (var i = 0; i < keys.length; i++) {
@@ -2325,7 +2496,11 @@ var Cover = {
     this.fit();
   },
   close: function() {
+    var next = $('coverNext');
     $('coverVideo').pause();
+    this.wait = next.dataset.file = '';
+    next.removeAttribute('src');
+    next.load();  // A second film in 4K is much for a phone that does something else now.
     $('cover').hidden = $('coverShift').hidden = true;
     $('cover').classList.remove('shifting');
     $('coverSync').setAttribute('aria-expanded', 'false');
@@ -2334,17 +2509,56 @@ var Cover = {
   load: function() {
     var c = this.now(), video = $('coverVideo'), self = this;
     var finished = c && this.cant === c.key;  // Its moves are in the picture already.
-    var mark = c && c.key + c.preview + (finished ? c.style + c.mix : ''), address = c && '/api/cover/' + c.key + '/';
+    var mark = c && c.key + c.preview + (finished ? c.style + c.mix + c.sound : ''), address = c && '/api/cover/' + c.key + '/';
     if (!c || !c.preview || finished && c.state !== 'ready' || this.shown === mark) return;
     this.shown = mark;
     this.plan = this.made = null;
+    this.wait = '';
     request(address + 'plan').then(function(made) {
       if (self.shown !== mark) return;
       self.made = made;
       self.finished = finished;
       self.arrange();
-      video.src = address + (finished ? 'video?n=' : 'preview?n=') + c.preview + '#t=' + self.from.toFixed(2);
+      // Another edit has another address, because browsers keep a video of the same one for minutes, whatever the PC says.
+      video.dataset.file = finished ? address + 'video?n=' + c.preview + '&edit=' + c.style + c.mix + c.sound : self.file();
+      video.src = video.dataset.file + '#t=' + self.from.toFixed(2);
     }).catch(function() { self.shown = ''; });
+  },
+  // The preview with the chosen sound. Until that one is made, Live's own is heard. An older PC has only one and doesn't name it.
+  file: function() {
+    var c = this.now(), sound = !c.sounds ? '' : 'sound=' + (c.sounds.indexOf(this.sound) < 0 ? 'raw' : this.sound) + '&';
+    return '/api/cover/' + c.key + '/preview?' + sound + 'n=' + c.preview;
+  },
+  // The same place with the other sound. It gets ready in a second video behind this one, so nothing turns black or stops.
+  // Only a tap changes what plays. What another phone chose, or what has just been made, waits until the video stands still.
+  hear: function(tapped) {
+    var old = $('coverVideo'), next = $('coverNext'), self = this, tries = 3, file;
+    if (!this.plan || this.finished || !old.dataset.file || !old.paused && !tapped) return;
+    file = this.file();
+    if (file === (this.wait || old.dataset.file)) return;
+    this.wait = file === old.dataset.file ? '' : file;
+    if (!this.wait) return next.pause();
+    next.onseeked = next.oncanplay = function() {
+      if (self.wait !== file || next.seeking || next.readyState < 2) return;
+      if (tries-- && Math.abs(next.currentTime - old.currentTime) > .1) {  // The one in front went on meanwhile.
+        next.currentTime = old.currentTime;
+        return;
+      }
+      self.wait = '';
+      next.style.cssText = old.style.cssText;
+      next.muted = false;
+      next.id = 'coverVideo';
+      old.id = 'coverNext';
+      old.pause();
+      self.turned();
+    };
+    next.muted = true;  // Never both at once.
+    if (next.dataset.file === file) next.currentTime = old.currentTime;
+    else {
+      next.dataset.file = file;
+      next.src = file + '#t=' + old.currentTime.toFixed(3);
+    }
+    if (!old.paused) next.play().catch(function() {});  // Within the tap, or an iPhone refuses.
   },
   planOf: function(style) { var some = this.made.plans[style]; return some[this.mix % some.length]; },
   // The moves of the chosen edit, for the video and as a line in every button.
@@ -2367,18 +2581,33 @@ var Cover = {
   },
   // The phone knows the moves of every edit, so a tap shows it at once. The PC makes the finished video meanwhile.
   pick: function(style) {
-    var c = this.now(), video = $('coverVideo'), self = this, mixes = this.made ? this.made.plans[style].length : 1;
+    var c = this.now(), video = $('coverVideo'), mixes = this.made ? this.made.plans[style].length : 1;
     if (!c || style === this.style && mixes < 2) return;
     if (style === this.style) this.mix = (this.mix + 1) % mixes;
     this.style = style;
-    this.asking++;
-    perform({type:'coverStyle', style:style, mix:this.mix}).then(function() { self.asking--; updateTake(); });
-    haptic(12);
-    updateTake();
+    this.tell({type:'coverStyle', style:style, mix:this.mix});
     if (!this.made || this.finished) return;
     this.arrange();
     video.currentTime = this.from;
     if (video.paused) this.play();
+  },
+  tune: function(sound) {
+    if (!this.now() || sound === this.sound) return;
+    this.sound = sound;
+    this.tell({type:'coverAudio', sound:sound});
+    this.hear(true);
+  },
+  // A tap counts here at once, and until the PC's news of it had time to come, a moment after its answer.
+  // If it did not arrive, what the PC has counts again.
+  tell: function(intent) {
+    var self = this;
+    this.asking++;
+    this.queue = this.queue.then(function() { return perform(intent); });
+    this.queue.then(function(ok) {
+      setTimeout(function() { self.asking--; if (!ok) self.known = ''; updateTake(); }, ok ? 300 : 0);
+    });
+    haptic(12);
+    updateTake();
   },
   // The picture as big as the space allows. What a move cuts off must end at its edges.
   fit: function() {
@@ -2409,6 +2638,15 @@ var Cover = {
     if (takePhase() === 'playing') takeCommand('stopTake');  // Else Live and the phone play it together.
     if (video.currentTime < this.from || video.currentTime > this.to - 0.1) video.currentTime = this.from;
     video.play().catch(function() {});
+    if (this.wait) $('coverNext').play().catch(function() {});  // The chosen sound takes over as soon as it is there.
+  },
+  // It began or stopped to play.
+  turned: function() {
+    var on = !$('coverVideo').paused;
+    $('coverPlay').classList.toggle('on', on);
+    setName('coverPlay', 'aria-label', on ? 'Pause the video' : 'Play the video');
+    Cover.draw();
+    Cover.hear();
   },
   draw: function() {
     var video = $('coverVideo');
@@ -2422,32 +2660,46 @@ var Cover = {
     video.style.transform = 'scale(' + Cover.zoom(second).toFixed(5) + ')';
     var plan = Cover.plan, left = Cover.to - Cover.from - second;  // The finished one has its fades in the picture already.
     video.style.opacity = video.paused ? 1 : Math.max(0, Math.min(1, plan.fade_in ? second / plan.fade_in : 1, plan.fade_out ? left / plan.fade_out : 1)).toFixed(3);
-    $('coverStyles').style.setProperty('--at', Math.max(0, Math.min(1, second / (Cover.to - Cover.from))).toFixed(4));
-    if (document.activeElement !== $('coverPlace') || !video.paused) $('coverPlace').value = second;
-    var said = Math.round($('coverPlace').value) + ' of ' + Math.round(Cover.to - Cover.from) + ' seconds';
-    if ($('coverPlace').getAttribute('aria-valuetext') !== said) $('coverPlace').setAttribute('aria-valuetext', said);
-    if (!video.paused) requestAnimationFrame(Cover.draw);
+    var mark = document.querySelector('#coverStyles [aria-pressed=true] i'), part = Math.max(0, Math.min(1, second / (Cover.to - Cover.from)));
+    if (mark) mark.style.transform = 'translateX(' + 100 * part + '%)';
+    // Five times a second is enough for the slider below, which lays out the page. A paused video follows it exactly.
+    if (video.paused ? document.activeElement !== $('coverPlace') : !(Math.abs(second - Cover.told) < .2)) $('coverPlace').value = Cover.told = second;
+    setName('coverPlace', 'aria-valuetext', Math.round($('coverPlace').value) + ' of ' + Math.round(Cover.to - Cover.from) + ' seconds');
+    cancelAnimationFrame(Cover.next);  // A new place or sound draws at once, and never makes a second row of pictures.
+    if (!video.paused) Cover.next = requestAnimationFrame(Cover.draw);
   },
   update: function(phase, song) {
     var c = this.now(), open = !$('cover').hidden, taking = phase === 'countIn' || phase === 'recording';
     if (open && (!c || taking)) { this.close(); open = false; }
-    if (c && c.preview && !taking && this.mine && this.seen !== c.key) {
+    // A video that comes after Keep waits in the line below, because the player is somewhere else by then.
+    if (c && c.preview && !taking && phase !== 'idle' && this.mine && this.seen !== c.key) {
       this.seen = c.key;
       if (!open && !$('backdrop').classList.contains('open')) { this.open(); open = true; }
     }
-    if (c && !this.asking && this.known !== c.style + c.mix) {  // Another phone may have picked it.
-      this.known = c.style + c.mix;
+    if (c && !this.asking && this.known !== c.style + c.mix + c.sound) {  // Another phone may have picked it.
+      this.known = c.style + c.mix + c.sound;
       this.style = c.style;
       this.mix = c.mix;
+      this.sound = c.sound;
       if (this.made && !this.finished) this.arrange();
     }
-    if (open) this.load();
+    if (open) { this.load(); this.hear(); }
     document.querySelectorAll('#coverStyles button').forEach(function(button) {
       button.setAttribute('aria-pressed', String(button.dataset.style === Cover.style));
     });
-    setText('coverHint', this.HINTS[this.style] || '');
+    var comes = c && (c.state === 'making' || c.state === 'wait'), edited = c && !comes && this.edited();
+    setText('coverHint', edited ? 'Re-capture audio lets Live play the take once more, for the new sound.' : this.HINTS[this.style] || '');
+    $('coverRecapture').hidden = !edited;
+    $('coverSounds').hidden = !c || !c.sounds;
+    if (c && c.sounds) document.querySelectorAll('#coverSounds button').forEach(function(button) {
+      var sound = button.dataset.sound, there = c.sounds.indexOf(sound) >= 0;
+      button.setAttribute('aria-pressed', String(sound === Cover.sound));
+      button.disabled = !there && !comes;
+      button.lastChild.textContent = there ? Cover.SOUNDS[sound] : comes ? 'Getting ready' : 'Not available';
+    });
     var wait = c && this.cant === c.key && c.state !== 'ready';
-    setText('coverText', (wait && c.state !== 'failed' ? 'This phone can’t show the camera’s video. The finished one opens here. ' : '') + (c ? c.text : ''));
+    setText('coverText', (wait && c.state !== 'failed' ? 'This phone can’t show the camera’s video. The finished one opens here. ' : '') +
+      (!c ? '' : edited && c.state === 'ready' ? 'Live set edited' : app.state.camera.state === 'short' ? app.state.camera.film : c.text));
     $('coverPlay').hidden = Boolean(wait);
     var ready = Boolean(c) && c.state === 'ready' && !this.asking;
     $('coverSave').hidden = !c || c.state === 'failed';
@@ -2457,53 +2709,79 @@ var Cover = {
     if (c) $('coverSave').href = '/api/cover/' + c.key + '/video?save';
     $('coverAgain').hidden = !c || !c.again;
     setText('soundMs', (c && c.sound_ms > 0 ? '+' : '') + (c ? c.sound_ms : 0) + ' ms');
-    videoLine(phase, song, open);
   }
 };
-// The video of the last take, from the camera to the finished file. One line says where it is and what to do.
-function videoLine(phase, song, open) {
-  var camera = app.state.camera, c = Cover.now(), line = $('coverLine');
-  var moving = Boolean(camera) && ['asked', 'filming', 'sending'].indexOf(camera.state) >= 0;
-  var failed = Boolean(c) && c.state === 'failed';
-  var act = c && c.preview ? 'Watch' : c && c.again ? 'Try again' : '';
-  var text = c ? c.text : moving ? camera.film : '';
-  // Kept or not, a video that failed can be tried again. Elsewhere than on Songs, only what is not finished shows.
-  var due = phase === 'idle' || phase === 'review' && failed && act === 'Try again';
-  line.hidden = !due || open || !text || !(song || moving || failed || c && c.state === 'making');
-  line.firstElementChild.textContent = text;
-  line.lastElementChild.textContent = act;
-  line.disabled = !act;
+// The video of the last take, from the camera to the finished file: where it is and what to do, in one line on every tab until it
+// was saved or closed. Then the same line tells on Songs that the take was changed in Live. other: another line is there already.
+function videoLine(phase, song, other) {
+  var camera = app.state.camera, c = Cover.now(), line = $('coverLine'), open = !$('cover').hidden, news = !Cover.done();
+  var moving = news && /^(asked|filming|sending)$/.test(camera.state), making = news && c && (c.state === 'making' || c.state === 'wait');
+  var failed = Boolean(c) && c.state === 'failed', edited = !news && song && Cover.edited();
+  var text = edited ? 'Live set edited' : !news ? '' : c ? c.text : camera.film, percent = (/, (\d+) %$/.exec(text) || [])[1] || 0;
+  var step = making ? ['audio', 'levels', 'frame', 'export'].indexOf(c.step) + 1 : 0;
+  text = text.replace(/, \d+ %$/, '');  // The bar shows it.
+  // Kept or not, a video that failed can be tried again.
+  var due = phase === 'idle' || phase === 'review' && failed && c.again;
+  // On Stage it comes and goes only together with the rows below, or with a tap on this phone, because the pads move with it.
+  var place = [app.tab, phase, open, Boolean(other)].join();
+  if (app.tab !== 'perform' || place !== Cover.place) setRow('coverLine', due && !open && text && !other);
+  Cover.place = place;
   // A screen reader hears the steps, not every percent.
-  var step = moving ? 'Saving the video.' : failed ? c.text : c && c.state === 'making' ? 'Making the video.' : c && c.state === 'ready' ? 'The video is ready.' : '';
-  setText('filmSay', step);
+  setText('filmSay', news && text ? text.replace(/\.$/, '') + (step ? ', step ' + step + ' of 4.' : '.') : '');
+  if (!text) return;
+  setText('lineText', text);
+  setText('lineStep', step ? step + ' of 4' : moving && percent ? percent + ' %' : '');
+  setText('lineAct', edited ? 'Re-capture audio' : failed && c.again ? 'Try again' : c && c.preview ? 'Watch' : '');
+  $('lineStep').hidden = !$('lineStep').textContent;
+  $('lineAct').hidden = !$('lineAct').textContent;
+  $('lineSave').hidden = !news || !c || c.state !== 'ready';
+  $('lineClose').hidden = !news || !failed && (c || moving);
+  if (c) $('lineSave').href = '/api/cover/' + c.key + '/video?save';
+  line.classList.toggle('whole', song && !$('lineClose').hidden);  // There is room on Songs, and why it failed can be long.
+  line.querySelector('.bar').style.setProperty('--work', step ? (step - 1 + c.percent / 100) / 4 : moving ? percent / 100 : 0);
 }
-$('coverVideo').onloadedmetadata = window.onresize = function() {
-  if (this === $('coverVideo') && !this.videoWidth) return Cover.fail();
-  if (!$('cover').hidden) Cover.fit();
-};
+// Live plays the take once more, so that its video gets the sound of now. Never by itself.
+function recapture() {
+  var take = Cover.edited();
+  if (take) takeCommand('recapture', false, '', take.id);
+}
+window.onresize = function() { if (!$('cover').hidden) Cover.fit(); };
+// Only the video in front counts. Behind it the other sound gets ready.
+document.querySelectorAll('#coverView video').forEach(function(video) {
+  function front(then) { return function() { if (video.id === 'coverVideo') then(); }; }
+  video.onloadedmetadata = front(function() { if (video.videoWidth) onresize(); else Cover.fail(); });
+  video.onplay = video.onpause = front(Cover.turned);
+  video.addEventListener('seeked', front(Cover.draw));
+  video.onerror = function() {
+    if (video.id !== 'coverVideo') Cover.wait = video.dataset.file = '';  // It can be asked for again.
+    else if (video.error && video.error.code !== 2) Cover.fail();  // 2 is the network.
+  };
+});
 // A phone that is turned tells its new size before the page has it.
 if (window.ResizeObserver) new ResizeObserver(function() { if (!$('cover').hidden) Cover.fit(); }).observe($('coverView').parentNode);
-$('coverVideo').onerror = function() { if (this.error && this.error.code !== 2) Cover.fail(); };  // 2 is the network.
-$('coverVideo').onplay = $('coverVideo').onpause = function() {
-  var on = !$('coverVideo').paused;
-  $('coverPlay').classList.toggle('on', on);
-  $('coverPlay').setAttribute('aria-label', on ? 'Pause the video' : 'Play the video');
-  Cover.draw();
-};
-$('coverVideo').onseeked = function() { Cover.draw(); };
 $('coverPlay').onclick = function() { Cover.play(); };
 $('coverPlace').oninput = function() { if (Cover.plan) $('coverVideo').currentTime = Cover.from + Number(this.value); };
 ['tabPerform', 'tabMix', 'tabSong'].forEach(function(id) {
   $(id).addEventListener('click', function() { Cover.close(); });
 });
-$('coverClose').onclick = function() { Cover.close(); updateTake(); };
-$('coverLine').onclick = function() {
-  var c = Cover.now();
-  if (!c || !c.preview) return perform({type:'coverSound', ms:0});
-  Cover.open();
+$('coverClose').onclick = function() {
+  Cover.close();
+  if (takePhase() === 'idle') Cover.saw();  // Before Keep it is only out of the way.
   updateTake();
-  $($('coverPlay').hidden ? 'coverClose' : 'coverPlay').focus({preventScroll:true});  // The line is gone.
 };
+// The download starts first.
+$('coverSave').onclick = $('lineSave').onclick = function() { setTimeout(function() { Cover.saw(); updateTake(); }, 0); };
+$('lineClose').onclick = function() { Cover.saw(); updateTake(); };
+$('lineAct').onclick = function() {
+  var c = Cover.now();
+  Cover.place = '';  // The pads may move now.
+  if (this.textContent === 'Re-capture audio') return recapture();
+  if (this.textContent === 'Try again') return perform({type:'coverSound', ms:0});
+  if (c && c.preview) Cover.open();
+  updateTake();
+  if (c && c.preview) $($('coverPlay').hidden ? 'coverClose' : 'coverPlay').focus({preventScroll:true});  // The line is gone.
+};
+$('coverRecapture').onclick = recapture;
 $('coverSync').onclick = function() {
   $('coverShift').hidden = !$('coverShift').hidden;
   $('cover').classList.toggle('shifting', !$('coverShift').hidden);
@@ -2514,6 +2792,10 @@ $('coverSync').onclick = function() {
 $('coverStyles').onclick = function(event) {
   var button = event.target.closest('button');
   if (button) Cover.pick(button.dataset.style);
+};
+$('coverSounds').onclick = function(event) {
+  var button = event.target.closest('button');
+  if (button) Cover.tune(button.dataset.sound);
 };
 $('soundEarlier').onclick = function() { perform({type:'coverSound', ms:-10}); };
 $('soundLater').onclick = function() { perform({type:'coverSound', ms:10}); };
@@ -2624,15 +2906,17 @@ function updateTake() {
   updateTakeBar();
   // Stop turns into Play, or its row goes. For a moment a second tap does nothing, and nothing takes its place.
   var turned = justTurned();
+  if (turned) updateLevels();  // Delete track is off while Live plays.
   // While a take runs, its bar has the controls. The Mixer has only Stop, while something plays, and Stage without Live too.
   var stage = app.tab === 'perform', full = stage ? s.connected && !app.linkDown : app.tab !== 'mix';
-  $('dock').hidden = !(full || playing || turned) || !idle;
-  var tip = document.querySelector('.tip');
+  setRow('dock', (full || playing || turned) && idle);
+  var tip = document.querySelector('.plan-line.tip');
   if (tip) tip.hidden = !idle;
   $('dock').classList.toggle('stop-only', !full);
   // One line: what stands in the way, or with the options open what Record will do.
   var wrong = full || s.storage_error || app.tab === 'mix' && app.linkDown ? problem() : '', options = full && !stage && app.recordOpen;
-  $('planLine').hidden = !idle || !(wrong || options);
+  setRow('planLine', idle && (wrong || options));
+  videoLine(phase, song, wrong || options);
   $('planLine').classList.toggle('problem', Boolean(wrong));
   $('recPanel').hidden = !options || !idle;
   $('camBtn').hidden = !stage;
@@ -2673,7 +2957,7 @@ function keepPlace() {
   var now = document.activeElement, was = app.keys && app.hadFocus;
   function works(b) { return b.offsetParent && !b.disabled; }
   if (!was || now !== was && now !== document.body || now === was && works(was)) return;
-  if (!$('dock').contains(was) && !$('takeBar').contains(was) && !$('cover').contains(was)) return;
+  if (!$('dock').contains(was) && !$('takeBar').contains(was) && !$('cover').contains(was) && !$('coverLine').contains(was)) return;
   var next = [was, $('takeStop'), $('takeKeep'), $('play')].filter(works)[0];
   if (next) next.focus({preventScroll:true});
 }
@@ -2752,7 +3036,7 @@ function openCameraDialog() {
   function look() {
     clearTimeout(timer);
     if (!$('camText') || !$('backdrop').classList.contains('open')) return;
-    request('/api/camera').then(show).catch(function() {}).then(function() { clearTimeout(timer); timer = setTimeout(look, 1500); });
+    (seen() ? request('/api/camera').then(show) : Promise.resolve()).catch(function() {}).then(function() { clearTimeout(timer); timer = setTimeout(look, 1500); });
   }
   function show(c) {
     if (!$('camText')) return;
@@ -2970,9 +3254,11 @@ function applyIncomingState(next) {
     }
   }
   if (!next.connected) app.queued=null;
-  if (app.queued && app.queued.type === 'selectPatch' && !next.tracks.some(function(t) {
-    return app.queued.track===t.index && app.queued.expectedName===t.raw_name;
-  })) {app.queued=null; notify('The Live set changed. Queue the sound again.');}
+  if (app.queued && app.queued.type === 'selectPatch') {
+    var meant = next.tracks.filter(function(t) { return t.identity === app.queued.identity; })[0];
+    if (meant) app.queued = trackIntent(meant, {type:'selectPatch', exclusive:app.queued.exclusive, label:app.queued.label});
+    else { app.queued = null; notify('The Live set changed. Queue the sound again.'); }
+  }
   app.state=next;
   if (app.linkDown) { app.linkDown=false; app.viewSignature=null; Song.link(true); setText('newsSay', 'Connected again.'); }
   // With a live stream, clock events say where Live is. Only a start, a stop or a new tempo can't wait for one.
@@ -2999,19 +3285,20 @@ function draw() {
     app.stale = false;
     var tracks = app.state.tracks || [];
     var mix = app.state.mix_tracks || [];
-    var isLevel = function(k) { return k === 'volume' || k.indexOf('send_') === 0; };
-    var levels = JSON.stringify(tracks.concat(mix).map(function(t) {
+    var isLevel = function(k) { return k === 'volume' || k === 'pan' || k.indexOf('send_') === 0; };
+    var levels = JSON.stringify([app.state.automation, app.state.undo, tracks.concat(mix).map(function(t) {
       return [Object.keys(t).filter(isLevel).map(function(k) { return t[k]; }),
         (t.macros || []).map(function(m) { return m.value; })];
-    }));
+    })]);
     var flat = function(t) {
       var copy = Object.assign({}, t);
       Object.keys(copy).filter(isLevel).forEach(function(k) { copy[k] = 0; });
       return copy;
     };
-    // Everything except the position, which changes all the time, and the levels.
+    // Everything except the position, which changes all the time, the levels, and what the rows at the bottom draw by themselves.
     var layout = JSON.stringify(Object.assign({}, app.state, {
-      song_time: 0, count_in: 0, tempo: 0, is_playing: 0, run: 0, version: 0, clap_id: 0,
+      song_time: 0, count_in: 0, tempo: 0, is_playing: 0, run: 0, version: 0, clap_id: 0, camera: 0, takes: 0,
+      automation: !app.state.automation, undo: !app.state.undo,
       mix_tracks: mix.map(flat),
       tracks: tracks.map(function(t) {
         return Object.assign(flat(t), {macros: (t.macros || []).map(function(m) { return Object.assign({}, m, {value: 0}); })});
@@ -3031,7 +3318,6 @@ function draw() {
     }
   }
   renderRail();
-  updateTake();
 }
 
 // Only what changed since the state this phone has. If something is missing, ask for everything.
@@ -3076,8 +3362,11 @@ function stale(page) {
   return page !== app.page && takePhase() === 'idle' && !app.dragging && !typing && !$('backdrop').classList.contains('open');
 }
 
+// Whether somebody can see the page. A phone in the pocket asks for nothing: the live stream brings everything when it comes back.
+function seen() { return document.visibilityState === 'visible'; }
+
 function resync() {
-  if (app.fetching) return;
+  if (app.fetching || !seen()) return;
   app.fetching = true;
   app.missed = null;
   clearTimeout(app.resyncTimer);
@@ -3097,6 +3386,7 @@ function resync() {
 }
 
 function showNotice(state) {
+  if (app.dragging) return;  // It would move the fader under the finger.
   var text = state.recovered !== app.noticeRead && state.recovered || '';  // A save problem is in the status line.
   $('rigNotice').style.display = text ? 'flex' : 'none';
   if ($('noticeText').textContent !== text) $('noticeText').textContent = text;
@@ -3119,7 +3409,7 @@ function linkLost() {
 function startPollingFallback() {
   if (app.pollFallback) return;
   app.pollFallback = setInterval(function() {
-    if (app.sseOk) return;
+    if (app.sseOk || !seen()) return;
     request('/api/state?songs=1', {}, 1400).then(function(state) {
       if (!app.sseOk) applyIncomingState(state);  // The live stream is back and knows more.
     }).catch(function() {});
@@ -3166,14 +3456,16 @@ function connectSSE() {
 
 // A phone that walks out of range gets no error, only silence. The PC sends something every 3 seconds.
 setInterval(function() {
-  if (document.visibilityState !== 'visible' || Date.now() - app.lastEventMs < 8000) return;
+  if (!seen() || Date.now() - app.lastEventMs < 8000) return;
   linkLost();
   connectSSE();
 }, 1000);
 
 // iOS Safari drops SSE silently when backgrounded or locked -> cleanly recycle on wake
 document.addEventListener('visibilitychange', function() {
-  if (document.visibilityState === 'visible') {
+  // A finger can't hold a fader of a page that is gone, and its end would never come.
+  if (!seen()) Array.prototype.forEach.call(document.querySelectorAll('[role=slider]'), function(el) { if (el.letGo) el.letGo(); });
+  if (seen()) {
     connectSSE();
   } else if (app.sseObj) {
     app.sseObj.close();

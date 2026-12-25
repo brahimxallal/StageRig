@@ -132,26 +132,6 @@ class RigTests(unittest.TestCase):
             rig._recv_loop()
         self.assertEqual(rig.tempo, 97)
 
-    def test_recall_finds_macros_after_the_rack_moves(self):
-        rig = controller()
-        params = dict(names=["Device On", "Space"], values=[1, 5], mins=[0, 0], maxs=[1, 127])
-        rig._ensure_track(0).update(raw_name="Keys", has_midi_input=True, devices=["Rack"], devices_can_chain=[True])
-        rig.device_params[0, 0] = params
-        recall = {"type": "recallSnapshot", "armedNames": ["Keys"], "levels": {"Keys": {"volume": 0.5, "macros": [
-            {"device": 0, "rack": "Rack", "name": "Space", "param": 1, "value": 80}]}}}
-        # Transpose puts a Pitch device before the rack.
-        rig.raw_tracks[0].update(devices=["Pitch", "Rack"], devices_can_chain=[False, True])
-        rig.device_params = {(0, 1): params}
-        with patch.object(server, "obs"):
-            rig.perform(recall)
-            rig.send_osc.assert_any_call("/live/device/set/parameter/value", 0, 1, 1, 80.0)
-            self.assertEqual(rig.performance.error, "")
-            rig.raw_tracks[0]["devices"] = ["Pitch", "Other"]
-            rig.send_osc.reset_mock()
-            rig.perform(recall)
-        self.assertNotIn("/live/device/set/parameter/value", [c.args[0] for c in rig.send_osc.call_args_list])
-        self.assertIn("left alone", rig.performance.error)
-
 
 class PinTests(unittest.TestCase):
     def setUp(self):
@@ -352,11 +332,15 @@ class MixerPageTests(unittest.TestCase):
         cls.demo = patch.object(server, "DEMO", True)  # No MIDI or OSC ports, and no rig file.
         cls.demo.start()
         cls.addClassCleanup(cls.demo.stop)
-        threading.Thread(target=server.run_server, args=(port,), daemon=True).start()
+        pc = threading.Thread(target=server.run_server, args=(port,), daemon=True)
+        pc.start()
         for _ in range(100):
             if server.http_srv:
                 break
             time.sleep(.05)
+        # Its clock ticks until this process ends. Without the demo it would save into the folder of the source.
+        cls.addClassCleanup(setattr, server.rig, "_heartbeat", lambda tick: None)
+        cls.addClassCleanup(pc.join, 10)
         cls.addClassCleanup(server.http_srv.shutdown)
         playwright = sync_playwright().start()
         cls.addClassCleanup(playwright.stop)

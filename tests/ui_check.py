@@ -20,12 +20,20 @@ import server
 
 SHOTS = Path(sys.argv[1]) if len(sys.argv) > 1 else None
 ERRORS = []  # Script errors of every page.
-OVERFLOW = """Array.from(document.querySelectorAll('.shell,.rail,.bus-bar,.ch-strip,.ch-list,.balance,.passage,.pad-grid,.buses,.part-pane,.dialog,.console,.take-bar,.song,.lists,.chart,.next,.dock,body'))
+OVERFLOW = """Array.from(document.querySelectorAll('.shell,.rail,.bus-bar,.ch-strip,.ch-list,.balance,.passage,.pad-grid,.buses,.part-pane,.dialog,.console,.take-bar,.song,.lists,.chart,.next,.dock,.mix-foot,body'))
     .filter(e => e.scrollWidth > e.clientWidth + 2).map(e => e.className || e.tagName)"""
 
 
 def watch(page):
+    """No page may have a script error, and no tap may reach another track than the one it meant."""
+    def meant(request):
+        if request.method == "POST" and request.url.endswith("/api/perform"):
+            tap = request.post_data_json or {}
+            if "track" in tap and not (tap.get("identity") and tap.get("expectedName")):
+                ERRORS.append(f"A track by its place alone: {tap}")
+
     page.on("pageerror", lambda e: ERRORS.append(str(e.stack)))
+    page.on("request", meant)
     return page
 
 
@@ -125,7 +133,7 @@ def direct(page):
     octaves = [f"section[aria-label={bus}] .stepper button:{side}-child" for bus in ("Upper", "Lower") for side in ("first", "last")]
     song = ["#repeat", "[data-act=whole]", "[data-act=section]", "#tShift", "#tBalance", "#tSound", "#options", "#play", "#record"]
     for tab, names in (("#tabPerform", octaves + ["#layerBtn", "#queueBtn", ".scene-btn.add", "#camBtn", "#play", "#record"]),
-                       ("#tabMix", [".v-fader", ".ch-btn.solo", ".ch-btn.mute", ".ch-open"]), ("#tabSong", song)):
+                       ("#tabMix", [".v-fader", ".ch-btn.solo", ".ch-btn.mute", ".ch-open", "#autoWrite"]), ("#tabSong", song)):
         page.click(tab)
         if tab == "#tabSong" and not page.locator("#songChart").is_visible():
             page.locator(".pick", has_text="Harbour Lights").click()
@@ -386,6 +394,11 @@ def every_size(page, state, large=False):
     page.wait_for_selector(".pad")
 
 
+def said(page):
+    """What the line of the video says and offers, as far as it can be seen."""
+    return page.evaluate("""$('coverLine').hidden ? [] : Array.from($('coverLine').children).filter(e => e.offsetWidth && e.textContent).map(e => e.textContent)""")
+
+
 def status(page):
     """One line names the one thing to fix, and the video of a kept take is followed to the end."""
     page.click("#tabSong")
@@ -403,16 +416,35 @@ def status(page):
     cover = dict(key="k9", state="making", preview=0, text="Making the video, 10 %", sound_ms=0, style="studied", mix=0,
                  again=False)
     line = page.locator("#coverLine")
+    page.click("#tabSong")
     page.evaluate(camera, {"state": "sending", "film": "Saving the video, 40 %"})
-    assert line.inner_text().strip() == "Saving the video, 40 %" and line.is_disabled()
+    assert said(page) == ["Saving the video", "40 %"], said(page)
     page.evaluate(camera, {"state": "done", "cover": cover})
-    assert line.inner_text().strip() == "Making the video, 10 %"
+    assert said(page) == ["Making the video"], said(page)
     assert page.text_content("#filmSay") == "Making the video."  # Without the percent.
     page.evaluate(camera, {"state": "done", "cover": dict(cover, state="failed", again=True, text="It did not work.")})
+    assert said(page) == ["It did not work.", "Try again", "Close"] == [*said(page)[:1], *reversed(said(page)[:0:-1])], said(page)
     with page.expect_request(lambda r: r.url.endswith("/api/perform") and r.post_data_json["type"] == "coverSound"):
-        page.click("#coverLine:has-text('Try again')")
+        line.get_by_role("button", name="Try again").click()
+    # A film that never came, and one whose sound is missing. Nothing more comes, so Close takes the line away, also after a reload.
+    lost = {"state": "gone", "take": 7, "film": "No video of this take. The camera phone was closed."}
+    for tab in ("#tabPerform", "#tabMix", "#tabSong"):
+        page.click(tab)
+        page.evaluate(camera, lost)
+        assert said(page) == [lost["film"], "Close"], said(page)
+    long = "Video saved, but without the sound of Live. Live did not answer, so close and reopen Ableton Live once before the next take."
+    page.evaluate(camera, dict(lost, state="done", film=long))
+    page.set_viewport_size({"width": 320, "height": 568})
+    drawn(page)
+    assert page.evaluate("$('lineText').scrollHeight <= $('lineText').clientHeight + 1"), "Why the video has no sound can't be read to its end."
+    page.set_viewport_size({"width": 390, "height": 844})
+    line.get_by_role("button", name="Close").click()
+    assert line.is_hidden() and page.evaluate("JSON.parse(localStorage.getItem('stagerig_take')).left") == 7
+    page.evaluate(camera, dict(lost, take=8))
+    assert line.is_visible()  # The next one is told again.
     page.evaluate("app.state.camera = null; updateTake()")
     assert line.is_hidden()
+    page.click("#tabPerform")
 
 
 def names_and_sizes(page):
@@ -718,11 +750,11 @@ def mixer(page):
                     Array.from(c.querySelectorAll('.ch-open')).every(p => p.getBoundingClientRect().bottom <= end + 1);
                 c.scrollTop = 0; return ok; }"""), f"A channel's button is out of reach at {width}x{height}."
     # Every send and knob of the open channel can be reached, and it stays open on the way to another tab and back.
-    last = strip.locator(".ch-list .h-bar").last
+    last = strip.locator(".ch-del")
     for width, height in ((568, 320), (390, 844)):
         page.set_viewport_size({"width": width, "height": height})
         last.scroll_into_view_if_needed()
-        assert page.evaluate(AWAY, [".ch-list .h-bar:last-child"]) == [], f"{width}x{height}: the last knob is out of reach."
+        assert page.evaluate(AWAY, [".ch-del"]) == [], f"{width}x{height}: the end of the channel is out of reach."
     page.click("#tabPerform")
     page.click("#tabMix")
     assert strip.locator(".ch-list").count() == 1, "The open channel closed by itself."
@@ -1609,7 +1641,7 @@ def chords_later(browser, base):
     page.click("#tSound")
     page.wait_for_selector("#panel [data-act=mute]")
     acts = page.evaluate("Array.from(new Set(Array.from(document.querySelectorAll('#panel button')).map(b => b.dataset.act)))")
-    assert acts == ["wrong", "mute", "pitch", "reveal"], acts
+    assert acts == ["wrong", "mute", "pitch", "reveal", "gone"], acts
     assert page.locator("#panel a").all_inner_texts() == ["Audio (WAV)"]
     assert "Its tempo, bars and key can be changed when the chords are there." in page.inner_text("#panel")
     look(page, "chords-later-settings")
@@ -2652,6 +2684,470 @@ def stage_camera(browser, base):
     page.close()
 
 
+def demo_camera(browser, base):
+    """The camera of the demo comes, films and answers like the real one, so everything that shows it can be tried without a phone."""
+    rig = server.rig
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+    page.wait_for_selector(".pad")
+    get, post = "path => fetch(path).then(r => r.json())", """body => fetch('/api/camera', {method:'POST', headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(body)}).then(r => r.json())"""
+    assert page.evaluate(get, "/api/camera") == {"on": False} and page.evaluate("app.state.camera") is None
+    assert page.evaluate(post, {"do": "on"}) == {"ok": True}
+    page.wait_for_function("app.state.camera && !app.state.camera.here && !app.state.camera.ready && app.state.camera.text")
+    told = page.evaluate(get, "/api/camera")
+    assert told["on"], sorted(told)
+    assert page.evaluate("fetch('/api/camera/code.svg').then(r => r.status)") == 200
+    rig.camera.comes, rig.camera.SENDS, rig.camera.STEP = 0, 1, 1.5  # Its phone is there, and it hurries.
+    page.wait_for_function("app.state.camera.ready && app.state.camera.here && !app.state.camera.text")
+
+    # A take is filmed from before the count-in to its end. Then its video goes through its four steps, and both sounds can be heard.
+    page.evaluate("perform({type:'recordTake', bars:0, from:'start', clapper:false, film:true})")
+    page.wait_for_function("app.state.take === 'recording' && app.state.camera.state === 'filming'")
+    page.wait_for_timeout(1500)
+    page.evaluate("perform({type:'stopTake'})")
+    seen = []
+    until(lambda: seen.append(page.evaluate("app.state.camera.cover && [app.state.camera.cover.step, app.state.camera.cover.sounds.length]"))
+          or seen[-1] == ["", 2], 30)
+    assert [step for step, _ in sorted({tuple(s): n for n, s in enumerate(seen) if s}.items(), key=lambda s: s[1])] == [
+        ("audio", 1), ("levels", 1), ("frame", 2), ("export", 2), ("", 2)], seen
+    cover = page.evaluate("app.state.camera.cover")
+    assert (cover["state"], cover["text"], cover["sound"], cover["seen"]) == ("ready", "Video ready", "master", False), cover
+    assert page.evaluate("app.state.takes[0].video && app.state.camera.take === app.state.takes[0].id")
+    rig.perform({"type": "keepTake"})
+    # What it shows is a film that this browser can play.
+    film = page.evaluate("""async key => { const plan = await (await fetch('/api/cover/' + key + '/plan')).json(), video = document.createElement('video');
+        video.src = '/api/cover/' + key + '/preview?sound=raw&n=1#t=1';
+        await new Promise((done, bad) => { video.onseeked = done; video.onerror = () => bad(video.error); });
+        return [video.duration, video.currentTime, plan.plans.normal[0].end, Object.keys(plan.plans)]; }""", cover["key"])
+    assert abs(film[0] - film[2]) < .01 and film[1] == 1 and film[3] == ["normal", "downbeats", "studied"], film
+
+    # Another sound only writes the video anew, another edit frames it again.
+    for tap, step in (({"type": "coverAudio", "sound": "raw"}, "export"), ({"type": "coverStyle", "style": "normal", "mix": 0}, "frame")):
+        rig.perform(tap)
+        page.wait_for_function("step => app.state.camera.cover.step === step", arg=step)
+        rig.camera.last.since = 0
+        page.wait_for_function("app.state.camera.cover.state === 'ready'")
+    cover = page.evaluate("app.state.camera.cover")
+    assert (cover["sound"], cover["style"]) == ("raw", "normal"), cover
+    rig.perform({"type": "coverSeen", "key": cover["key"]})
+    page.wait_for_function("app.state.camera.cover.seen")
+
+    # The mix changes after the take, so the take is another one now. Live plays it once more for the video, if nobody stops it.
+    rig.perform({"type": "setParam", "track": 0, "param": "volume", "value": .5})
+    page.wait_for_function("app.state.takes[0].edited")
+    for whole in (False, True):
+        rig.perform({"type": "recapture", "id": page.evaluate("app.state.takes[0].id")})
+        page.wait_for_function("takePhase() === 'playing'")
+        if not whole:
+            rig.perform({"type": "stopTake"})
+            page.wait_for_function("app.state.performance_error.startsWith('The video keeps the sound it had.')")
+            assert page.evaluate("app.state.takes[0].edited && !app.state.camera.cover.step")
+    page.wait_for_function("!app.state.takes[0].edited && app.state.camera.cover.step === 'audio' && !app.state.camera.cover.seen", timeout=15000)
+    rig.perform({"type": "keepTake"})
+    rig.raw_tracks[0]["volume"] = .85
+    page.evaluate(post, {"do": "off"})
+    page.wait_for_function("app.state.camera === null")
+    page.close()
+
+
+def film_take(page, seconds=2, **camera):
+    """The camera of the demo is there and films a take, which this phone starts. camera: how fast it goes on, or how far it is."""
+    rig = server.rig
+    rig.camera = server.DemoCamera(rig)
+    vars(rig.camera).update(comes=0, SENDS=.5, STEP=1.5)
+    vars(rig.camera).update(camera)
+    rig._schedule_broadcast()
+    page.wait_for_function("app.state.camera && app.state.camera.ready")
+    page.evaluate("takePrefs.film = true; takePrefs.bars = 0; takePrefs.from = 'start'; takePrefs.clapper = false; updateTake()")
+    tap(page, "#record")
+    page.wait_for_function("app.state.take === 'recording'")
+    page.wait_for_timeout(1000 * seconds)
+    page.click("#takeStop")
+    page.wait_for_function("takePhase() !== 'recording'")
+
+
+def camera_gone(page):
+    server.rig.perform({"type": "stop"})
+    server.rig.perform({"type": "keepTake"})
+    server.rig.camera = None
+    server.rig._schedule_broadcast()
+    page.wait_for_function("app.state.camera === null && app.state.take === 'idle'")
+
+
+# Where the pads of Stage are.
+PADS = """() => Array.from(document.querySelectorAll('.pad')).map(e => { const r = e.getBoundingClientRect(); return [r.top, r.left, r.width, r.height].map(Math.round).join(' '); }).join('\\n')"""
+
+
+# Notes with every picture what can be seen and heard of the video: which sound, where it is, whether it stands still, and how many are heard.
+WATCH_VIDEO = """() => { window.looks = []; const look = () => { const all = Array.from(document.querySelectorAll('#coverView video')), v = $('coverVideo');
+    looks.push([(/sound=(\\w+)/.exec(v.currentSrc) || [])[1], v.currentTime, v.paused, v.readyState, getComputedStyle(v).visibility,
+        all.filter(e => !e.paused && !e.muted).length]); requestAnimationFrame(look); }; look(); }"""
+
+
+def two_sounds(browser, base):
+    """The better sound and Live's own lie side by side at the video. A tap changes between them at the same place, and nothing stops for it."""
+    rig = server.rig
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
+    page.set_default_timeout(8000)
+    page.goto(base + "/")
+    page.wait_for_selector(".pad")
+    film_take(page, 7, STEP=1000)
+    page.wait_for_selector("#cover", state="visible")  # It opens by itself on the phone that filmed.
+    group = page.get_by_role("group", name="Sound")
+    master, raw = group.locator("button").nth(0), group.locator("button").nth(1)
+    playing = "want => { const v = $('coverVideo'); return !v.paused && v.readyState > 2 && v.currentSrc.includes('sound=' + want); }"
+    heard = "want => { const v = $('coverVideo'); return v.readyState > 1 && v.currentSrc.includes('sound=' + want); }"
+    pressed = "Array.from(document.querySelectorAll('#coverSounds button')).map(b => b.getAttribute('aria-pressed') === 'true')"
+    # The better sound is still being made. Its button says so, and Live's own is heard until then.
+    page.wait_for_function(heard, arg="raw")
+    assert [b.inner_text().split("\n") for b in (master, raw)] == [["Auto-Master", "Getting ready"], ["Raw", "As Live played it"]], group.inner_text()
+    assert page.evaluate(pressed) == [True, False]
+    page.wait_for_function("Cover.made")
+    page.locator("#coverPlace").fill("1")
+    page.wait_for_function("$('coverVideo').currentTime === Cover.from + 1")
+    rig.camera.STEP = .01  # Now everything is there. The video stands still, so it changes at once.
+    page.wait_for_function(heard, arg="master")
+    assert master.inner_text().split("\n")[1] == "Louder, you in front" and page.evaluate("$('coverVideo').currentTime - Cover.from") == 1
+    look(page, "two-sounds")
+    # Sideways every button is in sight beside the picture, and on the smallest phone the picture stays while the buttons move.
+    page.set_viewport_size({"width": 844, "height": 390})
+    drawn(page)
+    assert page.evaluate("$('cover').scrollHeight <= $('cover').clientHeight"), "A button of the video is cut off sideways."
+    page.set_viewport_size({"width": 568, "height": 320})
+    for place in ("0", "$('cover').scrollHeight"):
+        page.evaluate(f"$('cover').scrollTop = {place}")
+        drawn(page)
+        assert page.evaluate("""() => { const v = $('coverView').getBoundingClientRect(), c = $('cover').getBoundingClientRect();
+            return v.top >= c.top - 1 && v.bottom <= c.bottom + 1; }"""), "The picture of the video is not in sight."
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.evaluate(ENLARGE)
+    drawn(page)
+    cut = page.evaluate("""Array.from(document.querySelectorAll('.cover-styles button')).filter(b => { const r = document.createRange();
+        r.selectNodeContents(b.firstChild); return r.getBoundingClientRect().right > b.getBoundingClientRect().right; }).map(b => b.textContent)""")
+    assert not cut, f"{cut} can't be read with large text."
+    page.reload()
+    page.wait_for_selector(".pad")
+    page.wait_for_function("app.state.camera && takePhase() !== 'loading'")
+    page.evaluate("Cover.open(); updateTake()")
+    page.wait_for_function(heard, arg="master")
+
+    # While it plays: the same place, never a gap, never both at once.
+    page.locator("#coverPlace").fill("0")
+    page.click("#coverPlay")
+    page.wait_for_function(playing, arg="master")
+    for button, sound in ((raw, "raw"), (master, "master")):
+        page.evaluate(WATCH_VIDEO)
+        with page.expect_request(lambda r: r.url.endswith("/api/perform") and r.post_data_json == {**r.post_data_json, "type": "coverAudio", "sound": sound}):
+            button.click()
+        page.wait_for_function(playing, arg=sound)
+        page.wait_for_timeout(150)
+        seen = page.evaluate("looks.splice(0)")
+        assert not [row for row in seen if row[2] or row[3] < 2 or row[4] != "visible" or row[5] != 1], f"{sound}: {seen}"
+        jumps = [b[1] - a[1] for a, b in zip(seen, seen[1:])]
+        assert min(jumps) > -.6 and max(jumps) < .6, f"{sound}: it went to another place: {jumps}"
+        assert page.evaluate(pressed) == [sound == "master", sound == "raw"] and page.evaluate("$('coverPlay').classList.contains('on')")
+        page.wait_for_function("want => app.state.camera.cover.sound === want", arg=sound)
+    page.locator("#coverPlace").fill("0")  # On a busy PC it may be near its end by now.
+    page.wait_for_function(playing, arg="master")
+    # However often it changes, each picture is drawn once.
+    page.evaluate("window.draws = 0; window.pictures = 0; const zoom = Cover.zoom; Cover.zoom = second => { draws++; return zoom.call(Cover, second); };"
+                  "const count = () => { pictures++; requestAnimationFrame(count); }; count()")
+    page.wait_for_timeout(500)
+    assert page.evaluate("draws <= pictures * 1.3"), page.evaluate("[draws, pictures]")
+    page.locator("#coverPlace").fill("0")
+    page.wait_for_function(playing, arg="master")
+    # Two taps at once: the last one counts, also when the network takes its time with the first one.
+    page.evaluate("""() => { const ask = request; request = (...what) => { request = ask;
+        return new Promise(done => setTimeout(done, 200)).then(() => ask(...what)); }; }""")
+    page.evaluate("document.querySelectorAll('#coverSounds button')[1].click(); document.querySelectorAll('#coverSounds button')[0].click()")
+    page.wait_for_timeout(900)
+    seen = page.evaluate("Array.from(document.querySelectorAll('#coverView video')).map(v => [v.id, v.paused, v.readyState, v.currentTime - Cover.from, v.currentSrc])"
+                         ".concat([[Cover.to - Cover.from, Cover.wait]])")
+    assert rig.camera.wish["sound"] == "master" and page.evaluate(pressed) == [True, False], "The first of two taps came last and won."
+    assert page.evaluate(playing, "master") and page.evaluate("$('coverNext').paused"), seen
+    # The PC's news of a tap may come after its answer. The mark never goes back for that.
+    put, rig._put = rig._put, lambda *news: threading.Timer(.2, put, news).start()
+    page.evaluate("""() => { const first = document.querySelector('#coverSounds button');
+        window.marks = []; new MutationObserver(() => marks.push(first.getAttribute('aria-pressed'))).observe(first, {attributes:true}); }""")
+    raw.click()
+    page.wait_for_timeout(100)
+    master.click()
+    page.wait_for_timeout(700)
+    rig._put = put
+    marks = page.evaluate("marks.slice(marks.indexOf('false')).filter((m, i, all) => m !== all[i - 1])")
+    assert marks == ["false", "true"], marks
+
+    # Another phone chose. What plays goes on as it is, and the change waits for the next stop.
+    page.evaluate("document.querySelector('#coverView video').loop = document.querySelectorAll('#coverView video')[1].loop = true")
+    rig.perform({"type": "coverAudio", "sound": "raw"})
+    page.wait_for_function(pressed + "[1]")
+    assert page.evaluate(playing, "master")
+    page.click("#coverPlay")
+    page.wait_for_function(heard, arg="raw")
+    # A phone that loads slowly: the place moves and the video plays before the other sound is there. Then it is there at the right place.
+    held = []
+    page.route("**/preview?sound=master*", lambda route: held.append(route))
+    page.evaluate("Cover.close(); Cover.open()")  # So it forgot the other sound.
+    master.click()
+    page.locator("#coverPlace").fill("1.5")
+    page.click("#coverPlay")
+    page.wait_for_timeout(300)
+    assert page.evaluate(playing, "raw") and held, held
+    page.evaluate(WATCH_VIDEO)
+    held.pop().continue_()
+    page.unroute("**/preview?sound=master*")
+    page.wait_for_function(playing, arg="master")
+    page.wait_for_timeout(100)
+    seen = page.evaluate("looks.splice(0)")
+    jumps = [b[1] - a[1] for a, b in zip(seen, seen[1:])]
+    assert min(jumps) > -.3 and max(jumps) < .3 and not [row for row in seen if row[2] or row[5] != 1], seen
+    page.click("#coverPlay")
+    raw.click()
+    page.wait_for_function(heard, arg="raw")
+    # A tap that didn't arrive counts for nothing: the PC still has the other sound.
+    page.route("**/api/perform", lambda route: route.abort())
+    master.click()
+    page.wait_for_function("$('toast').classList.contains('show')")
+    page.wait_for_function(pressed + "[1]")
+    page.wait_for_function(heard, arg="raw")
+    page.unroute("**/api/perform")
+    page.wait_for_function("!app.linkDown")
+
+    # A phone that can't show the camera's video plays the finished one, and gets it anew when its sound is another one.
+    page.evaluate("Cover.cant = Cover.now().key; Cover.shown = ''; updateTake()")
+    finished = "() => { const v = $('coverVideo'); return Cover.finished && v.readyState > 1 && v.currentSrc.includes('/video?'); }"
+    page.wait_for_function(finished)
+    with page.expect_request("**/api/cover/*/video?*"):
+        master.click()
+        page.wait_for_function("app.state.camera.cover.sound === 'master'")
+    page.wait_for_function(finished)
+    # An older PC knows one sound, and one that could not make the better one offers none.
+    page.evaluate(f"({NEWS})(s => {{ s.camera.cover.sounds = ['raw']; s.camera.cover.state = 'ready'; }})")
+    page.wait_for_function("document.querySelector('#coverSounds button').disabled")
+    assert master.inner_text().split("\n")[1] == "Not available"
+    page.evaluate(f"({NEWS})(s => {{ delete s.camera.cover.sounds; delete s.camera.cover.sound; }})")
+    group.wait_for(state="hidden")
+    page.click("#coverClose")
+    camera_gone(page)
+    page.close()
+
+
+def tracker(browser, base):
+    """After Keep one line on every tab follows the video, until the finished one was saved or closed. No pad moves for it."""
+    rig = server.rig
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
+    page.set_default_timeout(8000)
+    page.goto(base + "/")
+    page.wait_for_selector(".pad")
+    line, tabs = page.locator("#coverLine"), ("#tabPerform", "#tabMix", "#tabSong")
+
+    def at(step, part=.4):  # The PC is in this step of the video.
+        rig.camera.last.since = time.monotonic() - rig.camera.STEP * (step + part)
+        rig.camera.tick()
+        page.wait_for_function("step => app.state.camera.cover.step === step", arg=("audio", "levels", "frame", "export", "")[step])
+
+    film_take(page, SENDS=1000, STEP=1000)
+    page.wait_for_function("app.state.camera.state === 'sending'")
+    assert line.is_hidden()  # First comes Keep or Redo.
+    rig.camera.last.since -= 400
+    tap(page, "#takeKeep")
+    page.wait_for_function("app.state.take === 'idle'")
+    page.wait_for_function("$('lineStep').textContent === '40 %'")
+    for tab in tabs:
+        page.click(tab)
+        assert said(page) == ["Saving the video", "40 %"], f"{tab}: {said(page)}"
+    # The four steps in the PC's words, and a bar that never goes back from one to the next.
+    page.click("#tabPerform")
+    rig.camera.last.since -= 1000
+    rig.camera.tick()
+    page.wait_for_function("app.state.camera.cover")
+    pads, bars, high = page.evaluate(PADS), [], set()
+    page.add_style_tag(content=".bar { transition:none !important }")
+    for step, words in enumerate(("Capturing the sound", "Setting the levels", "Framing", "Writing the video")):
+        at(step)
+        page.wait_for_function("words => $('lineText').textContent === words", arg=words)
+        assert said(page) == [words, f"{step + 1} of 4", "Watch"] and page.is_hidden("#cover"), said(page)
+        assert page.text_content("#filmSay") == f"{words}, step {step + 1} of 4."
+        bars.append(page.evaluate("new DOMMatrix(getComputedStyle(document.querySelector('#coverLine .bar')).transform).a"))
+        high.add(line.bounding_box()["height"])
+        assert page.evaluate(PADS) == pads, f"A pad moved with the words {words!r}."
+    assert [round(bar, 2) for bar in bars] == [.1, .35, .6, .85], bars
+    assert len(high) == 1 and high.pop() >= 44
+    # A phone that was locked, and one that loads the page anew, show where it is now.
+    page.evaluate(HIDDEN, True)
+    at_once = rig.camera.last.since = time.monotonic() - rig.camera.STEP * 1.2
+    rig.camera.tick()
+    page.evaluate(HIDDEN, False)
+    page.wait_for_function("$('lineText').textContent === 'Setting the levels'")
+    page.reload()
+    page.wait_for_function("window.app && app.state.camera && $('lineText').textContent === 'Setting the levels'")
+    assert at_once and said(page) == ["Setting the levels", "2 of 4", "Watch"], said(page)
+    page.click("#tabMix")
+    look(page, "tracker-mixer")
+    page.click("#tabPerform")
+    look(page, "tracker-stage")
+    # What the PC waits for stands there without moving anything, on a small phone too, and a problem comes first.
+    page.set_viewport_size({"width": 320, "height": 568})
+    drawn(page)
+    pads = page.evaluate(PADS)
+    for text in ("The video goes on when Live stops", "The video goes on after this take", "The video of an earlier take comes first",
+                 "Video saved. The finished video comes when the download tools are ready."):
+        page.evaluate(f"text => ({NEWS})(s => {{ s.camera.cover.state = 'wait'; s.camera.cover.text = text; }})", text)
+        drawn(page)
+        assert said(page)[0] == text and page.evaluate("$('lineText').scrollHeight <= $('lineText').clientHeight + 1"), f"{text!r} is cut."
+        assert page.evaluate(PADS) == pads, f"A pad moved with the words {text!r}."
+    page.evaluate(f"({NEWS})(s => {{ s.storage_error = 'Your saved rig is damaged.'; }})")
+    drawn(page)
+    assert line.is_hidden() and page.inner_text("#planLine") == "Your saved rig is damaged."
+    page.evaluate(f"({NEWS})(s => {{ s.storage_error = ''; }})")
+    # That the camera phone is away counts for the next take. While the film still comes from it, it counts now.
+    page.click("#tabSong")
+    away = "The camera phone does not answer."
+    page.evaluate(f"away => ({NEWS})(s => {{ s.camera.text = away; s.camera.ready = s.camera.here = false; }})", away)
+    drawn(page)
+    assert line.is_visible() and page.is_hidden("#planLine")
+    page.evaluate(f"({NEWS})(s => {{ s.camera.state = 'sending'; s.camera.cover = null; }})")
+    drawn(page)
+    assert line.is_hidden() and page.inner_text("#planLine") == away
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.reload()
+    page.wait_for_selector(".pad")
+
+    # Closed while it is being made, it goes on. The finished one can be saved with one tap, or watched.
+    page.wait_for_function("!$('coverLine').hidden")
+    line.get_by_role("button", name="Watch").click()
+    page.wait_for_selector("#cover", state="visible")
+    assert line.is_hidden()
+    page.click("#coverClose")
+    at(4)
+    page.wait_for_function("$('lineText').textContent === 'Video ready'")
+    assert said(page) == ["Video ready", "Save video", "Watch"], said(page)
+    page.click("#tabSong")
+    look(page, "tracker-songs")
+    page.click("#tabPerform")
+    line.get_by_role("button", name="Watch").click()
+    page.click("#tabMix")  # Another tab closes the preview, but that is no answer.
+    assert said(page)[0] == "Video ready" and not rig.camera.last.seen
+    page.click("#tabPerform")
+    # A file that is gone keeps the page. The tap was an answer all the same.
+    page.route("**/video?save", lambda route: route.fulfill(status=404, json={"error": "gone"}))
+    here = page.url
+    line.get_by_role("link", name="Save video").click()
+    page.wait_for_function("$('coverLine').hidden")
+    page.wait_for_timeout(200)
+    assert page.url == here and page.is_visible(".pad"), page.url
+    page.unroute("**/video?save")
+    until(lambda: rig.camera.last.seen)
+    page.click("#tabSong")
+    rig.camera.last.seen = False
+    rig.camera.tick()
+    page.wait_for_function("$('lineText').textContent === 'Video ready' && !$('coverLine').hidden")
+    page.click("#tabPerform")
+    # Another phone closes it. Here a player may be at the pads, so the line waits for the next tab.
+    pads = page.evaluate(PADS)
+    rig.perform({"type": "coverSeen", "key": rig.camera.last.key})
+    page.wait_for_function("app.state.camera.cover.seen")
+    assert page.evaluate(PADS) == pads and line.is_visible(), "Another phone moved the pads of this one."
+    page.click("#tabMix")
+    assert line.is_hidden()
+    page.click("#tabPerform")
+    pads = page.evaluate(PADS)
+    rig.perform({"type": "coverStyle", "style": "normal", "mix": 0})  # And a new wish of another phone brings it there with the next tab.
+    page.wait_for_function("app.state.camera.cover.seen === false")
+    assert page.evaluate(PADS) == pads and line.is_hidden(), "Another phone moved the pads of this one."
+    page.click("#tabSong")
+    assert said(page)[1] == "3 of 4", said(page)
+    page.click("#tabPerform")
+    at(4)
+    page.wait_for_function("$('lineText').textContent === 'Video ready'")
+    # Saved with one tap, from a keyboard too. The line is done, at once and on every tab.
+    link = line.get_by_role("link", name="Save video")
+    link.focus()
+    page.evaluate("app.keys = true")
+    with page.expect_download() as got:
+        page.keyboard.press("Enter")
+    assert got.value.suggested_filename.endswith(".webm"), got.value.suggested_filename
+    page.wait_for_function("$('coverLine').hidden && document.activeElement !== document.body")
+    until(lambda: rig.camera.last.seen)
+    page.wait_for_function("app.state.camera.cover.seen")
+    for tab in tabs:
+        page.click(tab)
+        assert line.is_hidden(), tab
+    # The same from the preview: Close is an answer once the video is finished and the take is kept.
+    rig.perform({"type": "coverStyle", "style": "studied", "mix": 0})
+    page.wait_for_function("!$('coverLine').hidden")
+    line.get_by_role("button", name="Watch").click()
+    at(4)
+    page.wait_for_function("$('coverText').textContent === 'Video ready'")
+    page.click("#coverClose")
+    until(lambda: rig.camera.last.seen)
+    page.wait_for_function("$('coverLine').hidden")
+    camera_gone(page)
+    page.close()
+
+
+def edited_take(browser, base):
+    """The mix changed after the take. The page says so where there is room, and Live plays the take once more only after a tap."""
+    rig = server.rig
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
+    page.set_default_timeout(8000)
+    page.goto(base + "/")
+    page.wait_for_selector(".pad")
+    line = page.locator("#coverLine")
+    film_take(page, STEP=.01)
+    page.wait_for_function("app.state.camera.cover && app.state.camera.cover.state === 'ready'")
+    page.wait_for_selector("#cover", state="visible")
+    # Before Keep, Close only puts the video out of the way.
+    page.click("#coverClose")
+    tap(page, "#takeKeep")
+    page.wait_for_function("app.state.take === 'idle' && !$('coverLine').hidden")
+    assert said(page) == ["Video ready", "Save video", "Watch"], said(page)
+    line.get_by_role("button", name="Watch").click()
+    page.wait_for_selector("#cover", state="visible")
+    rig.perform({"type": "setParam", "track": 0, "param": "volume", "value": .5})
+    page.wait_for_function("app.state.takes[0].edited")
+    # In the preview it stands instead of "Video ready", with the button beside Save video.
+    again = page.locator("#coverRecapture")
+    page.wait_for_function("$('coverText').textContent === 'Live set edited'")
+    assert again.is_visible() and "once more" in page.inner_text("#coverHint"), page.inner_text("#coverHint")
+    look(page, "edited-preview")
+    page.set_viewport_size({"width": 844, "height": 390})
+    drawn(page)
+    assert page.evaluate("$('cover').scrollHeight <= $('cover').clientHeight"), "A button of the video is cut off sideways."
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.click("#coverClose")
+    # Outside only on Songs, and never while something plays.
+    for tab, words in (("#tabPerform", []), ("#tabMix", []), ("#tabSong", ["Live set edited", "Re-capture audio"])):
+        page.click(tab)
+        page.wait_for_function("words => $('coverLine').hidden === !words.length", arg=words)
+        assert said(page) == words, f"{tab}: {said(page)}"
+    look(page, "edited-songs")
+    tap(page, "#play")
+    page.wait_for_function("Clock.playing() && $('coverLine').hidden")
+    tap(page, "#play")
+    page.wait_for_function("!Clock.playing() && !$('coverLine').hidden")
+    # A tap: Live plays the take, Stop stands there, and the video goes through its steps once more. Two taps are one.
+    page.evaluate(SENT.replace("sent.push", "ask(url, options, ms); sent.push"))
+    page.evaluate("$('lineAct').click(); $('lineAct').click()")
+    page.wait_for_function("takePhase() === 'playing'")
+    assert page.evaluate("sent.map(s => [s.type, s.id])") == [["recapture", page.evaluate("app.state.takes[0].id")]], page.evaluate("sent")
+    assert line.is_hidden() and page.inner_text("#takeListen") == "Stop"
+    rig.camera.STEP = 1000
+    page.wait_for_function("takePhase() === 'review' && app.state.camera.cover.step === 'audio'", timeout=15000)
+    assert not page.evaluate("app.state.takes[0].edited")
+    page.reload()
+    page.wait_for_selector(".pad")
+    page.wait_for_function("takePhase() === 'review'")
+    tap(page, "#takeKeep")
+    page.wait_for_function("!$('coverLine').hidden")
+    assert said(page) == ["Capturing the sound", "1 of 4", "Watch"], said(page)
+    rig.raw_tracks[0]["volume"] = .85
+    camera_gone(page)
+    page.close()
+
+
 def stage_messages(browser, base):
     """A message on Stage hides neither Go nor the saved sounds nor what stands below them."""
     page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
@@ -2720,6 +3216,535 @@ def two_fingers(browser, base):
     page.wait_for_function("!app.state.tracks[0].mute")
     assert page.evaluate("clicks") == 1, "One tap counted twice."
     sounds_on(page)
+    page.close()
+
+
+# What the page sends to Live, with the time of each message. The PC would answer the same.
+SENT = """() => { window.sent = []; const ask = request; request = (url, options, ms) => {
+    if (url !== '/api/perform') return ask(url, options, ms);
+    sent.push(Object.assign({at: performance.now()}, JSON.parse(options.body)));
+    return new Promise(done => setTimeout(() => done({ok: true}), 2)); }; }"""
+# A phone that is locked, or shows another app, and comes back.
+HIDDEN = """hidden => { Object.defineProperty(document, 'visibilityState', {value: hidden ? 'hidden' : 'visible', configurable: true});
+    document.dispatchEvent(new Event('visibilitychange')); }"""
+
+
+# Another state from the PC, which only this page gets.
+NEWS = """change => { const s = JSON.parse(JSON.stringify(app.state)); change(s); applyIncomingState(s); }"""
+
+
+def queued(browser, base):
+    """A queued sound stays the same track of Live when tracks move, and is dropped when it is gone."""
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+    page.wait_for_selector(".pad")
+    page.evaluate(SENT)
+    sound = page.evaluate("app.state.tracks[2]")
+    page.click("#queueBtn")
+    page.locator(f'.pad[data-index="{sound["index"]}"]').click()
+    page.wait_for_selector("#go")
+    # A new track in front moves every place by one. The one that is there now has the same name.
+    page.evaluate(f"({NEWS})(s => {{ s.tracks.concat(s.mix_tracks).forEach(t => t.index++); s.tracks[1].raw_name = s.tracks[2].raw_name; }})")
+    drawn(page)
+    assert page.locator(".pad.queued").get_attribute("data-index") == str(sound["index"] + 1), "Another pad says Queued."
+    page.click("#go")
+    page.wait_for_function("sent.length === 1")
+    tap = page.evaluate("sent[0]")
+    assert [tap[k] for k in ("track", "identity", "expectedName")] == [sound["index"] + 1, sound["identity"], sound["raw_name"]], tap
+    # Another track with its name, at its place, is not the one that was meant.
+    page.locator(".pad").nth(2).click()
+    page.wait_for_selector("#go")
+    page.evaluate(f"({NEWS})(s => {{ s.tracks[2].identity = 'new'; }})")
+    page.wait_for_selector("#go", state="detached")
+    assert page.inner_text("#toast") == "The Live set changed. Queue the sound again."
+    page.close()
+
+
+def once(browser, base):
+    """What must not happen twice carries a key. Without an answer the page asks once more, and nothing happens twice."""
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
+    page.set_default_timeout(5000)
+    page.add_init_script("delete Crypto.prototype.randomUUID")  # Like every page on plain http.
+    page.goto(base + "/")
+    page.wait_for_selector(".pad")
+    asked, way = [], []  # What the page asked for, and what becomes of the next requests on their way.
+
+    def ask(route):
+        asked.append((route.request.post_data_json["type"], route.request.headers.get("idempotency-key", ""), route.request.post_data))
+        what = way.pop(0) if way else ""
+        if what == "answer lost":  # The PC did it, and nobody hears of it.
+            route.fetch()
+        if what == "held":
+            held.append(route)
+        elif what:
+            route.abort()
+        else:
+            route.continue_()
+
+    def twice(kind):
+        """Asked for twice with one key, and one step of the take on the PC."""
+        until(lambda: len(asked) == 2 or page.evaluate("0"))
+        assert asked[0][0] == kind and asked[0] == asked[1], asked
+        assert re.fullmatch("[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}", asked[0][1]), asked
+        assert not page.locator("#toast.show").count(), page.inner_text("#toast")
+        asked.clear()
+
+    held = []
+    page.route("**/api/perform", ask)
+    way.append("held")
+    tap(page, "#record")
+    until(lambda: held or page.evaluate("0"))
+    held[0].fetch()
+    page.evaluate("app.sseOk = false")  # The live stream may be gone as well. The PC knows a tap by its words, too.
+    held.pop().abort()
+    title(page, "Recording")
+    twice("recordTake")
+    page.evaluate("app.sseOk = true")
+    for kind, button, then in (("stopTake", "#takeStop", "Your take"), ("retake", "#takeRedo", "Recording"), ("stopTake", "#takeStop", "Your take")):
+        page.wait_for_function("!app.takeBusy && Date.now() - app.takeSince > 420")
+        way.append("answer lost")
+        tap(page, button)
+        title(page, then)
+        twice(kind)
+    page.wait_for_function("!app.takeBusy && Date.now() - app.takeSince > 420")
+    tap(page, "#takeKeep")
+    idle(page)
+    assert [a[:2] for a in asked] == [("keepTake", "")], asked
+    asked.clear()
+    for kind in ("deleteTrack", "recapture"):
+        way.append("answer lost")
+        page.evaluate("type => perform({type: type})", kind)
+        assert asked[0][0] == kind and asked[0][1] and asked[0] == asked[1], asked
+        asked.clear()
+    # Lost twice: then he has to look for himself.
+    page.wait_for_function("!$('toast').classList.contains('show')")
+    page.wait_for_function("!$('record').disabled")
+    way += ["lost", "lost"]
+    page.click("#record")
+    page.wait_for_function("$('toast').classList.contains('show')")
+    assert page.inner_text("#toast") in (page.evaluate("GONE"), "The PC is busy. Your tap may still count, so look before you tap again."), page.inner_text("#toast")
+    assert [a[0] for a in asked] == ["recordTake"] * 2, asked
+    # A take that Panic has overtaken must not begin afterwards.
+    asked.clear()
+    page.wait_for_function("!app.takeBusy && !$('record').disabled")
+    way.append("held")
+    page.click("#record")
+    until(lambda: held or page.evaluate("0"))
+    panic(page)
+    held.pop().abort()
+    page.wait_for_function("!app.takeBusy")
+    assert [a[0] for a in asked] == ["recordTake", "panic"], f"A take that nobody waits for any more: {asked}"
+    page.close()
+
+
+# Where everything on the Mixer stands, however far it is scrolled.
+SPOTS = """() => { const all = document.querySelector('.channels'); return Array.from(document.querySelectorAll('.rail, .channels, .ch-strip, .v-fader, .mix-foot, #autoWrite')).map(e => {
+    const r = e.getBoundingClientRect(); return [e.id || e.className, r.left + (all !== e && all.contains(e) ? all.scrollLeft : 0), r.top, r.width, r.height].join(' '); }).join('\\n'); }"""
+
+
+def drag(page, name, by):
+    """A finger on a slider, from its value on. It stays there. Returns what lets it go."""
+    drawn(page)
+    fingers, slider = page.context.new_cdp_session(page), page.locator(f'[role=slider][aria-label="{name}"]')
+    slider.evaluate("e => e.scrollIntoView({block: 'nearest', inline: 'nearest'})")
+    page.wait_for_timeout(300)
+    box = slider.bounding_box()
+    low, high, now = (float(slider.get_attribute("aria-value" + end)) for end in ("min", "max", "now"))
+    part, up = (now - low) / (high - low), box["height"] > box["width"]
+    x, y = (box["x"] + box["width"] / 2, box["y"] + 12 + (1 - part) * (box["height"] - 24)) if up else (box["x"] + part * box["width"], box["y"] + box["height"] / 2)
+    for kind, at in (("touchStart", 0), ("touchMove", by / 2), ("touchMove", by)):
+        fingers.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [{"x": x + (0 if up else at), "y": y + (at if up else 0)}]})
+    return lambda: fingers.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+
+
+def mixer_row(browser, base):
+    """Auto Write always shows where Live can do it. What comes and goes beside it has a place of its own, so nothing moves."""
+    rig = server.rig
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+    page.click("#tabMix")
+    auto, again, undo = page.locator("#autoWrite"), page.locator("#reenable"), page.locator("#undoLive")
+    # Off until somebody wants it. The first time a few words say what it does.
+    assert auto.get_attribute("aria-pressed") == "false" and auto.inner_text().split() == ["Auto", "Write", "Off"], auto.inner_text()
+    hint = page.locator(".mix-foot .tip")
+    assert "records" in hint.inner_text() and not again.is_visible() and not undo.is_visible()
+    look(page, "mixer-row")
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.evaluate(f"({NEWS})(s => {{ s.automation.overridden = true; }})")
+    again.wait_for()
+    page.evaluate("updateTake()")
+    assert hint.is_hidden() and page.evaluate("$('autoWrite').offsetWidth * 2.5 < innerWidth"), "The hint stands beside the buttons."
+    page.evaluate(f"({NEWS})(s => {{ s.automation.overridden = false; }})")
+    hint.wait_for()
+    before = page.evaluate(SPOTS)
+    auto.focus()
+    page.keyboard.press("Enter")
+    page.wait_for_selector("#autoWrite[aria-pressed=true]")
+    assert rig.get_snapshot()["automation"]["auto"] and not hint.count(), "The hint stays after the first tap."
+    assert auto.inner_text().split()[-1] == "On" and page.evaluate("document.activeElement.id") == "autoWrite"
+    # It never hides: every tab says it, beside a Solo.
+    chip = page.locator("#soloChip")
+    assert chip.inner_text() == "Auto Write"
+    page.click("#tabPerform")
+    rig.perform({"type": "setParam", "track": 0, "param": "solo", "value": True})
+    page.wait_for_function("$('soloChip').textContent === 'Solo, Auto Write'")
+    for width, height in SIZES:
+        check(page, f"auto-write-{width}x{height}", width, height)
+        assert page.evaluate("$('soloChip').scrollWidth <= $('soloChip').parentNode.clientWidth"), f"{width}: its words are wider than the tab."
+    # The words that come with it need room, so the top row is measured again.
+    page.set_viewport_size({"width": 568, "height": 320})
+    page.evaluate(f"({NEWS})(s => {{ s.automation.auto = s.mix_tracks[0].solo = false; }})")
+    page.wait_for_function("$('soloChip').hidden && document.querySelector('.rail').className === 'rail'")
+    page.evaluate(f"({NEWS})(s => {{ s.automation.auto = s.mix_tracks[0].solo = true; }})")
+    page.wait_for_function("!$('soloChip').hidden")
+    assert page.evaluate("document.querySelector('.rail').scrollWidth <= innerWidth"), "The top row is wider than the screen."
+    page.set_viewport_size({"width": 390, "height": 844})
+    rig.perform({"type": "setParam", "track": 0, "param": "solo", "value": False})
+    page.click("#tabMix")
+    auto.click()
+    page.wait_for_selector("#autoWrite[aria-pressed=false]")
+    assert chip.is_hidden() and not rig.get_snapshot()["automation"]["auto"]
+    page.reload()
+    page.click("#tabMix")
+    assert auto.count() and not hint.count(), "The hint came again."
+
+    # A move stops what the song has written there. The button for that comes while the finger is still down, and nothing moves.
+    before, level = page.evaluate(SPOTS), rig.raw_tracks[3]["volume"]
+    lift = drag(page, "Warm Pad volume", 40)
+    page.wait_for_selector("#reenable")
+    page.evaluate(f"({NEWS})(s => {{ s.undo = {{id:1, text:'Delete Organ'}}; }})")  # Another phone has deleted a track.
+    drawn(page)
+    assert undo.is_visible() and undo.inner_text().split() == ["Undo", "Delete", "Organ"], "The offer waits for the finger."
+    assert page.evaluate(SPOTS) == before, "The mixer moved under a finger."
+    lift()
+    page.wait_for_function("!app.dragging")
+    assert again.inner_text() == "Re-enable automation" and rig.raw_tracks[3]["volume"] != level
+    look(page, "mixer-overridden")
+    page.set_viewport_size({"width": 390, "height": 844})
+    again.click()
+    page.wait_for_selector("#reenable", state="hidden")
+    assert rig.raw_tracks[3]["volume"] == level and page.evaluate(SPOTS) == before, "What the song has written did not take over."
+
+    # While a finger holds a fader no row comes or goes: neither a notice above nor the one with Stop below.
+    lift = drag(page, "Grand Piano volume", 20)
+    rig.perform({"type": "play"})
+    page.wait_for_function("Clock.playing()")
+    page.evaluate(f"({NEWS})(s => {{ s.recovered = 'Your saved sounds are back.'; }})")
+    drawn(page)
+    assert page.evaluate(SPOTS) == before, "A row came while a finger held a fader."
+    lift()
+    page.wait_for_function("!$('dock').hidden && $('rigNotice').offsetHeight")
+    page.click("#noticeOk")
+    rig.perform({"type": "stop"})
+    page.wait_for_function("$('dock').hidden")
+    # A finger that only rests on a fader sends nothing. What has waited for it comes all the same.
+    page.evaluate("""() => { const fader = document.querySelector('.v-fader');
+        fader.setPointerCapture = () => {};
+        fader.dispatchEvent(new PointerEvent('pointerdown', {pointerId:9, button:0, clientY:9999, bubbles:true})); }""")
+    camera = "s.camera = {ready:true, here:true, text:'', film:'Saving the video, 40 %', state:'sending', take:1, cover:null}"
+    page.evaluate(f"({NEWS})(s => {{ {camera}; }})")
+    drawn(page)
+    assert page.evaluate("app.dragging") == 1 and page.locator("#coverLine").is_hidden(), "A line came while a finger held a fader."
+    page.evaluate("document.querySelector('.v-fader').letGo()")
+    assert page.locator("#coverLine").is_visible(), "What has waited for the finger never came."
+    page.evaluate(f"({NEWS})(s => {{ s.camera = null; }})")
+    page.wait_for_function("$('coverLine').hidden")
+    # With large text the row wraps, and everything in it and in the tab can still be read or tapped.
+    page.evaluate(f"({NEWS})(s => {{ s.automation = {{auto:true, armed:false, overridden:true}}; s.undo = {{id:1, text:'Delete Grand Piano'}}; s.mix_tracks[0].solo = true; }})")
+    page.wait_for_selector("#undoLive")
+    page.evaluate(ENLARGE)
+    for width, height in ((320, 568), (390, 844), (844, 390)):
+        page.set_viewport_size({"width": width, "height": height})
+        drawn(page)
+        cut = page.evaluate("""() => { const inside = (e, box) => { const r = e.getBoundingClientRect(), b = box.getBoundingClientRect();
+                return r.left >= b.left - 1 && r.right <= b.right + 1 && r.top >= b.top - 1 && r.bottom <= b.bottom + 1; };
+            return Array.from(document.querySelectorAll('.mix-foot > *')).filter(b => b.scrollWidth > b.clientWidth + 1 || b.scrollHeight > b.clientHeight + 1 || !inside(b, document.body))
+                .concat(inside($('soloChip'), $('tabMix')) ? [] : [$('soloChip')]).map(e => e.id || e.className); }""")
+        assert not cut, f"Large text at {width}x{height}: {cut} does not fit."
+        assert page.locator(".v-fader").first.bounding_box()["height"] >= 60, f"Large text at {width}x{height} leaves no fader."
+        page.evaluate("notify('Finish the fader move first.')")  # A message covers no row, and sideways, where the row is a column, it stays at the bottom.
+        said, row = page.locator("#toast").bounding_box(), page.locator(".mix-foot").bounding_box()
+        assert said["y"] > height / 2 and (width > height or said["y"] + said["height"] <= row["y"]), f"{width}x{height}: the message is at {said}, the row at {row}."
+    # A script from before version 3 can none of it, so the faders have the room.
+    page.evaluate(f"({NEWS})(s => {{ s.automation = s.undo = null; }})")
+    page.wait_for_selector(".mix-foot", state="detached")
+    page.close()
+
+
+def channel_tools(browser, base):
+    """Pan and Delete track are in the pane of their channel. What is deleted can come back."""
+    rig = server.rig
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+    page.click("#tabMix")
+    strip = page.get_by_role("group", name="Grand Piano, Upper")
+    strip.locator(".ch-open").click()
+    page.wait_for_function("document.querySelectorAll('.ch-list .h-bar').length > 3")
+    page.locator(".ch-open").first.click()  # Two channels are open, and each says its own reason.
+    assert page.evaluate("new Set(Array.from(document.querySelectorAll('.ch-list .help'), e => e.id)).size") == 2
+    page.locator(".ch-open").first.click()
+    names = strip.locator(".ch-list > :not([hidden])").evaluate_all("all => all.map(e => e.getAttribute('aria-label') || e.textContent)")
+    assert names == ["Grand Piano send Reverb", "Grand Piano send Delay", "Grand Piano pan", "Arm Grand Piano", "Instrument Rack",
+                     "Grand Piano Tone", "Grand Piano Drive", "Grand Piano Space", "Grand Piano Motion", "Delete Grand Piano"], names
+    look(page, "channel-tools")
+    page.set_viewport_size({"width": 390, "height": 844})
+
+    # The middle is drawn from the middle, and a finger finds it again.
+    pan = strip.get_by_role("slider", name="Grand Piano pan")
+    drawing = """e => { const t = e.querySelector('.h-bar-track').getBoundingClientRect(), f = e.querySelector('.h-bar-fill').getBoundingClientRect();
+        return [(f.left - t.left) / t.width, (f.right - t.left) / t.width].map(n => Math.round(n * 100)); }"""
+    assert [pan.get_attribute("aria-value" + end) for end in ("min", "max", "now", "text")] == ["-1", "1", "0.000", "Centre"]
+    for value, said, drawn_as in ((-.5, "25 left", [25, 50]), (1, "50 right", [50, 100])):
+        rig.perform({"type": "setParam", "track": 1, "param": "pan", "value": value})
+        page.wait_for_function("said => document.querySelector('[aria-label=\"Grand Piano pan\"]').getAttribute('aria-valuetext') === said", arg=said)
+        assert pan.locator(".num").inner_text() == said and pan.evaluate(drawing) == drawn_as, f"{value}: {pan.evaluate(drawing)}"
+    kept = page.evaluate("(window.kept = document.querySelector('.ch-strip'), true)")
+    rig.perform({"type": "setParam", "track": 1, "param": "pan", "value": -.5})
+    page.wait_for_function("document.querySelector('[aria-label=\"Grand Piano pan\"]').getAttribute('aria-valuetext') === '25 left'")
+    assert kept and page.evaluate("kept.isConnected"), "A new pan drew the mixer again."
+    width = pan.bounding_box()["width"]
+    drag(page, "Grand Piano pan", width / 4 + 3)()
+    until(lambda: rig.raw_tracks[1]["pan"] == 0 or page.evaluate("0"))  # Three pixels beside the middle.
+    pan.focus()
+    page.keyboard.press("ArrowRight")
+    until(lambda: rig.raw_tracks[1]["pan"] == .02 or page.evaluate("0"))
+    page.keyboard.press("ArrowLeft")
+    until(lambda: rig.raw_tracks[1]["pan"] == 0 or page.evaluate("0"))
+
+    # Delete track: off with the reason beside it while Live plays or records. The question belongs to the moment before.
+    delete = strip.get_by_role("button", name="Delete Grand Piano")
+    why = strip.locator(".ch-del + .help")
+    assert delete.inner_text() == "Delete track" and delete.is_enabled() and why.is_hidden()
+    delete.click()
+    assert delete.inner_text() == "Delete?"
+    rig.perform({"type": "play"})
+    page.wait_for_function("document.querySelector('.ch-del').disabled && document.querySelector('.ch-del').textContent === 'Delete track'", timeout=1500)
+    assert why.is_visible() and why.inner_text() == "Stop Live first." and delete.get_attribute("aria-describedby") == why.get_attribute("id")
+    look(page, "delete-off")
+    page.set_viewport_size({"width": 390, "height": 844})
+    rig.perform({"type": "stop"})
+    page.wait_for_function("!document.querySelector('.ch-del').disabled && document.querySelector('.ch-del').textContent === 'Delete track'")
+    for kind, off in (("play", True), ("stop", False)):  # Also when nothing was asked and nothing else has changed.
+        rig.perform({"type": kind})
+        page.wait_for_function("off => document.querySelector('.ch-del').disabled === off", arg=off)
+    for phase, off in (("countIn", True), ("recording", True), ("review", False)):
+        page.evaluate(f"({NEWS})(s => {{ s.take = '{phase}'; s.take_info = {{playing:false}}; }})")
+        page.wait_for_function("off => document.querySelector('.ch-del').disabled === off", arg=off)
+    page.evaluate(f"({NEWS})(s => {{ s.take = 'idle'; s.take_info = null; }})")
+    # A finger on a fader holds the screen still, so a question could not show, and a second tap would delete unasked.
+    lift = drag(page, "Suitcase volume", 20)
+    page.evaluate("document.querySelector('.ch-del').click()")
+    page.wait_for_timeout(450)
+    page.evaluate("document.querySelector('.ch-del').click()")
+    lift()
+    page.wait_for_function("!app.dragging")
+    assert not page.evaluate("app.asking") and 1 in rig.raw_tracks
+    rig.raw_tracks[0]["volume"] = .85
+    delete.dblclick()
+    assert delete.inner_text() == "Delete?" and 1 in rig.raw_tracks, "A double tap deleted a track."
+    look(page, "delete-asks")
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.wait_for_timeout(450)
+    if delete.inner_text() != "Delete?":  # The pictures took longer than the question waits.
+        delete.click()
+        page.wait_for_timeout(450)
+    delete.click()
+    undo = page.locator("#undoLive")
+    undo.wait_for()
+    assert 1 not in rig.raw_tracks and undo.inner_text().split("\n") == ["Undo", "Delete Grand Piano"], undo.inner_text()
+    assert page.inner_text("#newsSay") == "Grand Piano deleted. Undo brings it back."
+    look(page, "mixer-undo")
+    page.set_viewport_size({"width": 390, "height": 844})
+    undo.click()
+    strip.wait_for()
+    assert [t["raw_name"] for t in rig.raw_tracks.values()][:3] == ["Suitcase", "Grand Piano", "Dirty Clav"] and undo.is_hidden()
+    # What must stay can't be deleted. Everything that Live pans has it, and Main stays locked with all it has.
+    page.evaluate(f"""({NEWS})(s => {{ const row = (index, role) => ({{index, identity:'x/' + index, role, name:role, volume:.6, pan:0, color:'#bbb'}});
+        s.mix_tracks = [row(40, 'backing'), row(41, 'group'), row(-2, 'return'), row(-1, 'main'), Object.assign(row(42, 'audio'), {{removable:true, send_a:0}})]; }})""")
+    page.wait_for_selector("[data-role=main]")
+    assert page.locator(".ch-open").all_inner_texts() == ["Pan", "Pan", "Pan", "Pan", "Sends"], page.locator(".ch-open").all_inner_texts()
+    for role, inside in (("backing", ["pan"]), ("main", ["pan"]), ("audio", ["send Reverb", "pan", "Delete audio"])):
+        page.locator(f"[data-role={role}] .ch-open").click()
+        told = page.locator(f"[data-role={role}] .ch-list > [aria-label]").evaluate_all("all => all.map(e => e.getAttribute('aria-label'))")
+        assert [n.replace(role + " ", "") if not n.startswith("Delete") else n for n in told] == inside, f"{role}: {told}"
+    main = page.locator("[data-role=main]")
+    assert main.locator("[role=slider]").evaluate_all("all => all.map(e => e.inert)") == [True, True]
+    main.locator(".main-lock").click()
+    assert main.locator("[role=slider]").evaluate_all("all => all.map(e => e.inert)") == [False, False]
+    page.close()
+
+
+def faders(browser, base):
+    """What Live hears of a finger on a slider: up to 60 values a second, always the last one, and when the finger came and left."""
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True))
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+    page.click("#tabMix")
+    page.locator(".ch-open").nth(1).click()
+    page.wait_for_function("document.querySelectorAll('.ch-list .h-bar').length > 2")
+    page.wait_for_timeout(400)  # It scrolls until the open channel is in sight.
+    page.evaluate(SENT)
+    fingers = page.context.new_cdp_session(page)
+
+    def touch(kind, *at):
+        fingers.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [{"x": at[0], "y": at[1]}] if at else []})
+
+    def told():
+        return page.evaluate("sent.map(m => [m.touch, m.value])")
+
+    def last():
+        """The last thing Live hears: the finger is gone, and the value is the one on the screen."""
+        page.wait_for_function("sent.length && sent[sent.length - 1].touch === 0 && !app.dragging")
+        page.wait_for_timeout(60)
+        assert [m[0] for m in told()].count(0) == 1, f"The finger left more than once: {told()}"
+        return told()[-1][1]
+
+    volume, knob = '[aria-label="Grand Piano volume"]', '[aria-label="Grand Piano Tone"]'
+    # Quick moves, by keyboard because it can be faster than a screen.
+    page.evaluate("""name => new Promise(done => { const fader = document.querySelector(name); let left = 60; window.begun = performance.now();
+        const timer = setInterval(() => { fader.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowDown', bubbles: true}));
+            if (!--left) { clearInterval(timer); setTimeout(done, 80); } }, 8); })""", volume)
+    times, shown = page.evaluate("sent.map(m => m.at)"), page.evaluate("name => Number(document.querySelector(name).getAttribute('aria-valuenow'))", volume)
+    close = min(b - a for a, b in zip(times, times[1:]))
+    rate = 1000 * (len(times) - 1) / (times[-1] - times[0])
+    assert close > 15.5 and 30 <= rate <= 61, f"{rate:.0f} values a second, two of them {close:.1f} ms apart."
+    assert abs(told()[-1][1] - shown) < .001, f"Live got {told()[-1][1]}, and the fader shows {shown}."
+
+    for name, across in ((volume, False), (knob, True)):
+        page.locator(name).scroll_into_view_if_needed()
+        box, value = page.locator(name).bounding_box(), page.evaluate("""name => { const e = document.querySelector(name), n = a => Number(e.getAttribute(a));
+            return (n('aria-valuenow') - n('aria-valuemin')) / (n('aria-valuemax') - n('aria-valuemin')); }""", name)
+        at = ((box["x"] + value * box["width"], box["y"] + box["height"] / 2) if across else
+              (box["x"] + box["width"] / 2, box["y"] + 12 + (1 - value) * (box["height"] - 24)))
+
+        def slide(by):
+            return (at[0] + by, at[1]) if across else (at[0], at[1] + by)
+
+        for end in ("touchEnd", "touchCancel", "hidden"):
+            page.evaluate("sent.length = 0")
+            touch("touchStart", *slide(0))
+            for step in (4, 8, 12):
+                touch("touchMove", *slide(step))
+            page.wait_for_function("sent.length > 1")
+            if end == "touchEnd":  # The finger rests, and Live hears once a second that it is still there.
+                page.wait_for_timeout(100)
+                moves = len(told())
+                page.wait_for_timeout(2100)
+                assert told()[moves:] == [told()[moves - 1]] * 2, f"{name}: a finger that rests says {told()[moves:]}."
+            assert {m[0] for m in told()} == {1}, f"{name}: {told()}"
+            if end == "hidden":
+                page.evaluate(HIDDEN, True)
+            else:
+                touch(end)
+            value = last()
+            assert value == told()[-2][1], f"{name}, {end}: the finger left at {told()[-2][1]}, and Live got {value}."
+            if end == "hidden":
+                page.evaluate(HIDDEN, False)
+                touch("touchMove", *slide(30))
+                page.wait_for_timeout(60)
+                assert told()[-1] == [0, value], "A finger moves a fader that the page has let go."
+                touch("touchEnd")
+            touch("touchStart", *slide(12))  # Back to where it was.
+            touch("touchMove", *slide(0))
+            touch("touchEnd")
+            page.wait_for_function("!app.dragging")
+            page.wait_for_timeout(60)
+        # A finger that never meets the value moves nothing, so Live hears nothing of it.
+        page.evaluate("sent.length = 0")
+        touch("touchStart", *slide(-60 if across or value > .5 else 60))
+        touch("touchMove", *slide(-62 if across or value > .5 else 62))
+        touch("touchEnd")
+        page.wait_for_timeout(60)
+        assert not told(), f"{name}: {told()}"
+
+    # Something that makes a held fader another size does not change its value.
+    page.evaluate("sent.length = 0")
+    box = page.locator(volume).bounding_box()
+    value = float(page.get_attribute(volume, "aria-valuenow"))
+    x, y = box["x"] + box["width"] / 2, box["y"] + 12 + (1 - value) * (box["height"] - 24)
+    touch("touchStart", x, y)
+    page.wait_for_function("app.dragging === 1")
+    value = page.get_attribute(volume, "aria-valuenow")
+    page.evaluate("document.querySelector('.mixer-page').style.paddingTop = '60px'")
+    assert page.locator(volume).bounding_box()["y"] > box["y"] + 20
+    touch("touchMove", x + 2, y)
+    page.wait_for_timeout(60)
+    assert page.get_attribute(volume, "aria-valuenow") == value, "A strip above a held fader changed its value."
+    touch("touchEnd")
+    page.close()
+
+
+def light(browser, base):
+    """What the page does not do: lay itself out for every level, write what stays the same, build a tab for a percent, or ask while nobody looks."""
+    rig = server.rig
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+    page.click("#tabMix")
+    page.locator(".ch-open").nth(1).click()
+    page.wait_for_function("document.querySelectorAll('.ch-list .h-bar').length > 2")
+    # A level moves the fill and the cap, and nothing gets another size.
+    looks = """name => { const e = document.querySelector(name), track = e.querySelector('.v-track, .h-bar-track').getBoundingClientRect(),
+        fill = e.querySelector('.v-fill, .h-bar-fill'), box = fill.getBoundingClientRect(), cap = e.querySelector('.v-cap'), up = track.height > track.width;
+        const at = cap && cap.getBoundingClientRect();
+        return {size: [fill.offsetWidth, fill.offsetHeight], part: up ? box.height / track.height : box.width / track.width,
+            cap: at && (track.bottom - (at.top + at.bottom) / 2) / track.height}; }"""
+    track = next(i for i, t in rig.raw_tracks.items() if t["raw_name"] == "Grand Piano")
+    for name, param in (('[aria-label="Grand Piano volume"]', "volume"), ('[aria-label="Grand Piano send Reverb"]', "send_a")):
+        seen = []
+        for value in (.25, .75):
+            rig.perform({"type": "setParam", "track": track, "param": param, "value": value})
+            page.wait_for_function("([name, value]) => Number(document.querySelector(name).getAttribute('aria-valuenow')) === value", arg=[name, value])
+            seen.append(page.evaluate(looks, name))
+            assert abs(seen[-1]["part"] - value) < .02 and (param != "volume" or abs(seen[-1]["cap"] - value) < .02), f"{name} at {value}: {seen[-1]}"
+        assert seen[0]["size"] == seen[1]["size"], f"{name} gets another size with every level: {seen}"
+    # While a song plays nothing on the Mixer changes, so nothing is written there.
+    rig.perform({"type": "play"})
+    page.wait_for_function("Clock.playing() && !$('dock').hidden && !justTurned()")
+    page.wait_for_timeout(700)
+    wrote = page.evaluate("""() => new Promise(done => { const wrote = new Set();
+        const look = new MutationObserver(list => list.forEach(m => {  // The same attribute again costs nothing.
+            if (!m.attributeName || m.oldValue !== m.target.getAttribute(m.attributeName))
+                wrote.add((m.target.id || m.target.className || m.target.parentNode && m.target.parentNode.id) + ' ' + (m.attributeName || m.type));
+        }));
+        look.observe(document.body, {subtree: true, childList: true, characterData: true, attributes: true, attributeOldValue: true});
+        setTimeout(() => { look.disconnect(); done(Array.from(wrote)); }, 1200); })""")
+    assert not wrote, f"Every tick of the clock writes what stays the same: {wrote}"
+    rig.perform({"type": "stop"})
+    page.wait_for_function("!Clock.playing()")
+    # Every percent of a video changes its own line only.
+    for tab, thing in (("#tabMix", ".ch-strip"), ("#tabPerform", ".pad")):
+        page.click(tab)
+        page.wait_for_selector(thing)
+        page.evaluate("""thing => { window.kept = document.querySelector(thing); window.draws = 0;
+            [10, 20, 30].forEach(p => applyIncomingState(Object.assign({}, app.state, {camera: {ready: true, here: true, text: '', film: '', state: 'done', take: 1,
+                cover: {key: 'k', state: 'making', preview: 0, text: 'Writing the video, ' + p + ' %', step: 'export', percent: p, sound_ms: 0,
+                    style: 'studied', mix: 0, again: false, sound: 'raw', sounds: [], job: 0, seen: false}}}))); }""", thing)
+        drawn(page)
+        assert page.evaluate("kept.isConnected"), f"{thing}: a percent of the video drew the tab again."
+    page.close()
+
+    # A phone in the pocket asks nothing.
+    page = browser.new_context(viewport={"width": 390, "height": 844}).new_page()
+    page.set_default_timeout(5000)
+    page.add_init_script("""window.EventSource = undefined; const soon = ms => ms === 1500 ? 100 : ms, wait = setTimeout, every = setInterval;
+        window.setTimeout = (what, ms) => wait(what, soon(ms)); window.setInterval = (what, ms) => every(what, soon(ms));""")
+    page.goto(base + "/")
+    page.wait_for_selector(".pad")
+    asked = []
+    page.on("request", lambda r: asked.append(r.url.split("/api/")[-1]))
+    page.click("#camBtn")
+    until(lambda: {"camera", "state?songs=1"} <= set(asked) or page.evaluate("0"))
+    page.evaluate(HIDDEN, True)
+    page.wait_for_timeout(200)  # What was on its way comes back.
+    asked.clear()
+    page.wait_for_timeout(500)
+    assert not asked, f"A page that nobody sees asks for {set(asked)}."
+    page.evaluate(HIDDEN, False)
+    until(lambda: {"camera", "state?songs=1"} <= set(asked) or page.evaluate("0"))
     page.close()
 
 
@@ -2809,7 +3834,7 @@ def first_taps(browser, base):
 
     # A sound that is on stays on, and says how to turn it off.
     for bus in page.evaluate("app.state.buses.map(b => b.id)"):  # One sound per keyboard.
-        page.evaluate("bus => { var t = app.state.tracks.find(t => t.bus === bus); if (t) trigger({type:'selectPatch', track:t.index, expectedName:t.raw_name, exclusive:true}, t.name); }", bus)
+        page.evaluate("bus => { var t = app.state.tracks.find(t => t.bus === bus); if (t) trigger(trackIntent(t, {type:'selectPatch', exclusive:true}), t.name); }", bus)
     page.wait_for_timeout(300)
     page.locator('.pad[aria-pressed="true"]').first.click()
     assert "Layer" in toast(), "A tap on a sound that is on says nothing."
@@ -2971,6 +3996,81 @@ def heard(browser, base):
     page.close()
 
 
+def deleted(browser, base):
+    """A song is deleted on its own page, with two taps. It leaves the list, Live and this PC, and its takes are asked about."""
+    rig, songs = server.rig, server.rig.songs
+    rig.perform({"type": "stop"})
+    songs.do({"do": "close"})
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+    song_tab(page)
+    gone, panel = page.locator("#panel [data-act=gone]"), page.locator("#panel")
+
+    def settings(name):
+        if page.is_visible("#songBack"):
+            page.click("#songBack")
+        page.locator(".pick", has_text=name).click()
+        page.wait_for_function("name => $('songTitle').textContent === name", arg=name)
+        page.wait_for_timeout(420)
+        if not gone.is_visible():  # The panel stays open while the list is looked at.
+            page.click("#tSound")
+        gone.wait_for()
+
+    def sure():
+        gone.click()
+        page.wait_for_timeout(450)  # An answer counts from 0.4 s on.
+        gone.click()
+
+    # One tap only asks, the second one of a double tap is no answer, and no answer is a no.
+    settings("Glass Elevator")
+    assert gone.inner_text() == "Delete song" and "A deleted song leaves every list, Live and this PC." in panel.inner_text()
+    gone.scroll_into_view_if_needed()
+    place = gone.bounding_box()
+    gone.dblclick()
+    assert gone.inner_text() == "Delete?" and gone.bounding_box() == place, "The question moved away from the finger."
+    assert "Delete Glass Elevator?" in page.text_content("#say")
+    look(page, "delete")
+    gone.filter(has_text="Delete song").wait_for()
+    sure()
+    page.wait_for_selector("#songForm", state="visible")
+    page.wait_for_function("!$('lists').textContent.includes('Glass Elevator')")
+
+    # What Live plays stays, and the page says why.
+    songs.do({"do": "play", "item": next(s["id"] for s in songs.home()["set"]["songs"] if s["title"] == "Cold Coffee")})
+    page.wait_for_function("$('songState').textContent === 'Playing'")
+    settings("Cold Coffee")
+    sure()
+    page.wait_for_function("document.body.innerText.includes('Live is playing. Stop it first.')")
+    assert songs.active["title"] == "Cold Coffee" and page.is_visible("#songTitle")
+    rig.perform({"type": "stop"})
+
+    # A song with a take asks once more, with the words of Live. Whoever leaves is not one tap away from deleting it.
+    rig.perform({"type": "recordTake", "bars": 0})
+    until(lambda: rig.performance.take == "recording", 5)
+    rig.perform({"type": "stopTake"})
+    until(lambda: rig.performance.take == "review", 5)
+    rig.perform({"type": "keepTake"})
+    idle(page)
+    settings("Cold Coffee")
+    gone.scroll_into_view_if_needed()
+    place = gone.bounding_box()
+    sure()
+    gone.filter(has_text="Delete anyway").wait_for()
+    assert "This song has 1 take. It stays in Live, muted." in panel.inner_text() and gone.bounding_box() == place
+    look(page, "delete-takes")
+    page.click("#tSound")
+    page.click("#tSound")
+    assert gone.inner_text() == "Delete song"
+    sure()
+    gone.filter(has_text="Delete anyway").wait_for()
+    page.wait_for_timeout(450)
+    gone.click()
+    page.wait_for_function("!$('lists').textContent.includes('Cold Coffee')")
+    assert songs.active is None and page.locator("#songForm").is_visible()
+    page.close()
+
+
 def by_keyboard(browser, base):
     """Nobody who uses a keyboard is thrown back to the start of the page, and the chart is one stop."""
     page = watch(browser.new_page(viewport={"width": 390, "height": 844}))
@@ -3097,7 +4197,7 @@ def answers(browser, base):
     # Wait for the actual range probe, which can take longer than 500 ms on a busy PC.
     with page.expect_event("requestfailed", predicate=lambda req: "/preview" in req.url
                            and req.headers.get("range") == "bytes=0-99"):
-        page.click("#coverLine")
+        page.click("#lineAct")
     assert len(asked) == 2 and page.inner_text("#coverText") == "Making the video, 10 %", asked
     page.wait_for_function("$('coverText').textContent.startsWith('This phone can’t show the camera’s video.')")
     page.close()
@@ -3764,13 +4864,24 @@ def main():
         by_keyboard(browser, base)
         stage_transport(browser, base)
         stage_camera(browser, base)
+        demo_camera(browser, base)
+        two_sounds(browser, base)
+        tracker(browser, base)
+        edited_take(browser, base)
         stage_messages(browser, base)
         two_fingers(browser, base)
+        queued(browser, base)
+        once(browser, base)
+        mixer_row(browser, base)
+        channel_tools(browser, base)
+        faders(browser, base)
+        light(browser, base)
         deliberate(browser, base)
         first_taps(browser, base)
         heard(browser, base)
         setlists(browser, base)
         answers(browser, base)
+        deleted(browser, base)
         assert not ERRORS, ERRORS
         browser.close()
     print("UI check passed.")

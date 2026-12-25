@@ -67,6 +67,10 @@
 .acts button { text-align:center; border-right:var(--edge) }
 .acts button:last-child { border-right:0 }
 .note { margin:0; padding:12px; color:var(--ink-2); font-size:14px; border-bottom:var(--edge) }
+/* What Live says about the takes of a song stands in the place of the other words, so the button below stays where it is. */
+.leaves { display:grid }
+.leaves > span { grid-area:1 / 1 }
+.leaves > span:not(:last-child) { visibility:hidden }
 @media (min-width:520px) {
   .top { display:flex; border-bottom:var(--edge) }
   .top > div { flex:1; min-width:0; border-bottom:0 }
@@ -281,6 +285,8 @@
 .acts.five { grid-template-columns:repeat(5,minmax(0,1fr)) }
 .acts output { display:flex; align-items:center; justify-content:center; font-size:18px; font-weight:600; border-right:var(--edge) }
 .song button[aria-pressed=true] { background:var(--surface-active); outline:2px solid var(--ink-1); outline-offset:-2px }
+.song .acts button.ask { background:var(--surface-active); outline:2px solid var(--kill); outline-offset:-2px }
+.song .acts button.ask:focus-visible { outline:3px solid currentColor; outline-offset:-7px }
 .song button[aria-pressed=true]:focus-visible,.song .passage .sections button[aria-pressed=true]:focus-visible { outline:3px solid currentColor; outline-offset:-7px }
 .acts button { padding:4px }
 /* A press shows at once, also on a phone that can't vibrate. */

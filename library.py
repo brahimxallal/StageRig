@@ -1399,6 +1399,11 @@ class Library:
         with self.lock:
             return self._finished(version)
 
+    def drafts_of(self, version):
+        """The drafts whose place this song takes. Live may still have one of them."""
+        with self.lock:
+            return [vid for vid, v in self.data["versions"].items() if is_draft(v) and self._finished(vid) == version]
+
     def drafts(self):
         """The songs that wait for their chords, the one used last first. A finished one still counts while a list means the
         draft: the PC went off before that was noted."""
@@ -2094,10 +2099,20 @@ class Library:
         if not self.read_only:
             self._edit_lists(change)
 
+    def rows_of(self, version):
+        """The rows of all lists that mean this version."""
+        return [row["id"] for lid in self.lists() for row in self.items(lid["id"]) if row["version"] == version]
+
+    def drop(self, rows):
+        """The rows of a deleted song leave their lists. Undo can't bring it back, because its file is gone."""
+        def change():
+            for entry in self.data["setlists"].values():
+                entry["items"] = [row for row in entry["items"] if row["id"] not in rows]
+        self._edit_lists(change)
+
     def finish(self, draft):
         """The rows of a draft now mean its finished song. Returns that, "" while there is none."""
-        done = self.finished(draft)
-        rows = [row["id"] for lid in self.lists() for row in self.items(lid["id"]) if row["version"] == draft]
+        done, rows = self.finished(draft), self.rows_of(draft)
         if done and rows:
             self.set_rows(rows, version=done)
         return done

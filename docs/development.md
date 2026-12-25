@@ -35,7 +35,7 @@ GitHub Actions runs these on every change. On Windows it also builds the two fil
 | `api.py`, `openapi.json` | The one shape of every answer, taps that count once, and the description of the API |
 | `connectivity.py` | The way to the phones and the way to the internet, looked at separately |
 | `performance.py` | Locators, recording, transpose and demo timeline |
-| `stagerig_bridge.py`, `stagerig_take.py`, `stagerig_takes.py`, `stagerig_sound.py`, `stagerig_follow.py` | Run inside Live next to AbletonOSC: the bridge, recording, the book of takes, Live's sound for a video, and following the set |
+| `stagerig_bridge.py`, `stagerig_take.py`, `stagerig_takes.py`, `stagerig_sound.py`, `stagerig_follow.py`, `stagerig_live.py` | Run inside Live next to AbletonOSC: the bridge, recording, the book of takes, Live's sound for a video, following the set, and what belongs to the song and to Automation Arm |
 | `set_songs.py`, `live_picture.py`, `demo_take.py` | Song starts and ends, the set as the phones see it, and recording in the demo |
 | `new_version.py`, `self_update.py` | Look for a newer Third Hand, and download, check and install it when nobody needs Third Hand |
 | `ableton_setup.py`, `osc_bundle.py` | Find Live and install a verified AbletonOSC |
@@ -44,5 +44,5 @@ GitHub Actions runs these on every change. On Windows it also builds the two fil
 | `ui.html`, `song.js`, `song.css`, `band.html`, `connect.html`, `pair.html` | Controller, band view, pairing window and PIN page |
 | `awake.js` | Keeps phone screens on |
 | `camera.py`, `camera.html`, `camera.js`, `mediabunny.mjs` | The camera phone: its videos on the PC, its page, and the library that writes them |
-| `cover.py`, `scripts/cover_*.py` | Get Live's sound of a filmed take, line it up with the video, choose where the picture moves in, and make the finished video |
+| `cover.py`, `scripts/cover_*.py`, `scripts/mastering.py` | Get Live's sound of a filmed take, line it up with the video, choose where the picture moves in, make the sound as loud as other videos, and make the finished video |
 | `scripts/ThirdHand.iss` | Windows installer |

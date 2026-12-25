@@ -845,7 +845,9 @@ class SecureTests(PageCase):
 
     def test_the_players_phone_runs_the_camera_too(self):
         self.addCleanup(server.camera_off)
-        self.assertEqual(self.answer("POST", "/api/camera", {"do": "on"})[0], 400)  # The demo has none.
+        self.assertEqual(self.answer("POST", "/api/camera", {"do": "on"}), (200, {"ok": True}))
+        self.assertIsNone(server.camera_srv)  # In the demo a stand-in answers, and no port opens.
+        self.assertEqual(self.answer("POST", "/api/camera", {"do": "off"}), (200, {"ok": True}))
         no_demo = patch.object(server, "DEMO", False)
         no_demo.start()
         self.addCleanup(no_demo.stop)

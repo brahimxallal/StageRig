@@ -8,6 +8,7 @@ import time
 import wave
 from pathlib import Path
 
+from api import Refused
 from demo_take import DemoTake
 from library import own_folder
 from set_songs import find_songs, song_at, take_plan
@@ -31,10 +32,17 @@ def _prepare_click():
             raise ValueError("Move the existing StageRig-sync-48k.wav before using the guide.")
 
 
-_BOOK_TAPS = {"openTake": "open", "renameTake": "rename", "deleteTake": "delete", "undoTake": "undelete"}
+# What the script in Live says about the song, and what AbletonOSC calls it. The rest of the program reads the latter.
+_FACTS = {"playing": "is_playing", "recording": "record_mode", "click": "metronome", "tempo": "tempo", "beat": "current_song_time",
+          "top": "signature_numerator", "bottom": "signature_denominator", "root": "root_note", "scale": "scale_name"}
+_LISTENED = ("beat", "record_mode", "metronome", "tempo", "is_playing")  # AbletonOSC reports these when it was told to.
+UPDATE = "Close Ableton Live and open it again to finish the update."
+_BOOK_TAPS = {"openTake": "open", "renameTake": "rename", "deleteTake": "delete", "undoTake": "undelete",
+              "recapture": "recapture"}
 _TAKE_TAPS = ("recordTake", "retake", "stopTake", "keepTake", "replayTake")
 FILM_WAIT = 5  # Seconds the camera phone has for its first picture.
 FADE = 1.0     # Seconds that a take of only a part goes on after its last bar. The video fades out there.
+STEMS_WAIT = 3  # Seconds that the parts of a sound may take. After that the video gets the whole mix alone.
 _TAKE_RANK = {"countIn": 0, "recording": 1, "playing": 2, "review": 2, "idle": 3}
 
 
@@ -55,6 +63,7 @@ class Performance:
         self.take_step = self._rolls = 0
         self._take_id = 0
         self._span = (0.0, -1.0, "")  # start, end and song of the take
+        self._view = "arrangement"    # Where Live records it. "session": into the slots of the Session
         self._waiting = None          # A record or redo that Live has not answered with a take yet.
         self._tapped = None           # The last stop, keep or replay: (action, id, deadline)
         self._choices = {}            # id: (flash, keep at the end)
@@ -65,11 +74,14 @@ class Performance:
         self._film = None             # The film of the running take: [film, take id, take has begun]
         self._filmed = None, None     # The last film that was kept, and its take.
         self._sounds = {}             # Takes whose sound we still ask Live for: id: [film, times asked]
+        self._stems = {}              # Sounds that are here, but not all of their parts: id: what take_sound() will get
+        self._again = 0               # The take whose sound Live records once more, for the video that it has
         self.book = None              # The takes that Live's set remembers, newest first. None: not told yet.
         self._deleted = 0             # The take that was deleted last. Only that one can come back from the phone.
         self._opening = 0             # An older take that Live was asked to open.
         self._away = {}               # Videos that have to follow their takes: number: deleted or not
         self.film_failed = ""         # Why the camera didn't start. The player decides how to go on.
+        self.keys, self.new_keys = {}, False  # Song: [key, {keyboard: octave}] as the player left it, and whether the file is older.
         self.reset()
         if demo:
             self.book = []
@@ -84,6 +96,13 @@ class Performance:
         self._query_tick = 0
         self._bridge_until = self._take_until = 0.0
         self._status_alone = 0
+        self.script = None            # What the script in Live says about itself. None until we know.
+        self._answered = None         # When Live answered for the first time without a word of it
+        self.view = ""                # What Live shows: "session" or "arrangement"
+        self._tells = False           # The script tells everything about the song by itself. An older one has to be asked.
+        self._listens, self._silent = False, 0
+        self._cue_key, self._cue_parts = None, (None, {})
+        self._told_update = False
         self._count_end = 0.0
         self._located = None          # (id, beat, until): the place just asked for.
         self._play_id = 0
@@ -93,6 +112,8 @@ class Performance:
         self.root, self.scale = None, ""
         self.can_shift = False
         self._forget_shift()
+        self._song = None             # The song that key and octaves belong to, "" without one. None until Live has told us.
+        self.keys.pop("", None)
         self._sent = None
         self.numerator = self.denominator = 4
         self.locators = []
@@ -108,9 +129,29 @@ class Performance:
     def _send(self, address, *args):
         (self._demo.send if self.demo else self.rig.send_osc)(address, *args)
 
+    @property
+    def old_script(self):
+        """Live still runs a script from before version 3. It knows tracks only by their place."""
+        return self.script is not None and not self.script["script"]
+
+    @property
+    def can(self):
+        """What the script in Live can do there. One from before version 3 can nothing of it."""
+        return self.script["can"] if self.script else ()
+
+    def need(self, what):
+        """Refuse what the script in Live can't do, with what helps."""
+        if self.script is None or not self.rig.picture:
+            raise Refused("Still reading your Live set. Try again in a moment.", "waiting_for_live", 503, retry=1)
+        if what not in self.can:
+            if self.old_script or self.update_waits:
+                raise Refused(UPDATE, "waiting_for_live", 503, retry=2)
+            raise ValueError("This version of Ableton Live can't do that.")
+
     # --- Transpose and octave ---
     # One key for the whole rig and one octave per keyboard. The Live set stores them in the devices named
     # Third Hand Pitch, so they are read from there first and come back when a set is opened again.
+    # They belong to the song that is on. What the player chose for a song is kept on this PC.
 
     def _forget_shift(self):
         self.transpose = None      # None until Live has told us.
@@ -142,36 +183,67 @@ class Performance:
 
     def sync_shift(self, arming=(), again=False):
         """Give armed sounds the shift of their keyboard, and keep every earlier Third Hand Pitch in line."""
-        if self.demo or not self.bridge or not self.can_shift or self.transpose is None:
+        if not self.rig.picture or not self.bridge or not self.can_shift or self.transpose is None:
             return
-        message, wanted, missing, stale = [], {}, [], False
+        if self.old_script and not again:
+            return  # The script of version 2.1 knows tracks only by place. Only a tap may be worth that risk.
+        wanted = self._wanted(self.transpose, self.octaves, arming)
+        if not wanted:
+            self._sent = None
+            return
+        message = [n for index, want in wanted.items() for n in (index, *want)]
+        if message == self._sent and not again:
+            return  # Live refused this one. Wait for the player to change something.
+        self._sent = message
+        self._number += 1
+        self._pending = (self._number, time.monotonic() + 3, wanted)
+        self._send("/stagerig/shift", self._number, *(message if self.old_script else [self._wish(wanted)]))
+
+    def _wanted(self, key, octaves, arming=()):
+        """{track: (key, octave)} of all sounds that need our effect or have it already. Empty if all of them are right."""
+        wanted, stale = {}, False
         for track in self.rig.shift_tracks() or ():
             index = track["index"]
-            want = (self.transpose, self.octaves.get(track["bus"], 0))
+            want = (key, octaves.get(track["bus"], 0))
             have = self._shifts.get(index, False)
             if have is None:
                 continue  # Drums keep their notes.
             if have is False:
                 if want == (0, 0) or not (track["arm"] or index in arming):
                     continue
-                missing.append(index)
             stale = stale or have != want
             wanted[index] = want
-            message += (index, *want)
-        if not stale:
-            self._sent = None
+        return wanted if stale else {}
+
+    def _wish(self, wanted):
+        controls = self.rig.picture.controls
+        rows = [[controls[index, "arm"], *want] for index, want in wanted.items()]
+        return json.dumps({"i": self.rig.picture.instance, "v": rows}, separators=(",", ":"))
+
+    def tuned(self, song):
+        """What Live has to change for the key and the octaves of a song. The request that loads it takes this along, so that
+        its first note is in tune already. "" if there is nothing to change."""
+        wanted = self.rig.picture and self._wanted(*self.keys.get(song, (0, {})))
+        text = self._wish(wanted) if wanted else ""
+        return text if len(text) < 1500 else ""  # One packet has to take it all. More than a hundred sounds follow right after.
+
+    def song_is_on(self, song):
+        """Which song is on in Live, "" for none. A song starts at 0, or where the player left it."""
+        if song == self._song or self.transpose is None or self.recording or self.old_script:
+            return  # Live tells it again every second.
+        first, self._song = self._song is None, song
+        if first and song not in self.keys:
+            return self._keep_shift()  # The set was saved like this.
+        self.transpose, octaves = self.keys.get(song, (0, {}))
+        self.octaves = dict(octaves)
+        self.sync_shift()
+        self.rig._schedule_broadcast()
+
+    def _keep_shift(self):
+        if self._song is None:
             return
-        if message == self._sent and not again:
-            return  # Live refused this one. Wait for the player to change something.
-        self._sent = message
-        self._number += 1
-        self._pending = (self._number, time.monotonic() + 3, wanted)
-        self._send("/stagerig/shift", self._number, *message)
-        for index in () if getattr(self.rig, "follows", False) else missing:
-            # A new device moves every rack one slot. Nothing may touch the old slots meanwhile.
-            for key in [k for k in self.rig.device_params if k[0] == index]:
-                del self.rig.device_params[key]
-            self._send("/live/track/get/devices/name", index)
+        self.keys[self._song] = [self.transpose, {bus: octave for bus, octave in self.octaves.items() if octave}]
+        self.new_keys = True
 
     def _step(self, intent, value, limit):
         if intent.get("reset") is True:
@@ -184,11 +256,13 @@ class Performance:
     def _change_shift(self, intent):
         if not self.demo:
             if not self.bridge:
-                raise ValueError("Close Ableton Live and open it again, then try once more. If it stays, open Third Hand on the PC.")
+                raise Refused("Close Ableton Live and open it again, then try once more. If it stays, open Third Hand on the PC.",
+                              "waiting_for_live", 503, retry=2)
             if not self.can_shift:
-                raise ValueError("Close and reopen Ableton Live once. If this stays, open Third Hand on the PC.")
-            if self.transpose is None:
-                raise ValueError("Still reading your Live set. Try again in a moment.")
+                raise Refused("Close and reopen Ableton Live once. If this stays, open Third Hand on the PC.",
+                              "waiting_for_live", 503, retry=2)
+            if self.transpose is None or not self.rig.picture:
+                raise Refused("Still reading your Live set. Try again in a moment.", "waiting_for_live", 503, retry=1)
         self.error = ""
         # Phones send steps, so quick taps and two phones add up.
         if intent["type"] == "transpose":
@@ -198,6 +272,7 @@ class Performance:
             if not any(t["bus"] == bus for t in self.rig.shift_tracks() or ()):
                 raise ValueError("This keyboard is no longer in the Live set.")
             self.octaves[bus] = self._step(intent, self.octaves.get(bus, 0), 4)
+        self._keep_shift()
         self.sync_shift(again=True)
 
     def has_drums_only(self, indices):
@@ -292,7 +367,7 @@ class Performance:
             "take_step": self.take_step,
             "takes": self._takes_view(),
             "take_info": None if self.take == "idle" else
-            {"playing": self.playing, "song": song, "start": start, "end": None if end < 0 else end},
+            {"playing": self.playing, "song": song, "start": start, "end": None if end < 0 else end, "view": self._view},
             "plan": plan and {"song": plan["name"], "start": plan["start"],
                               "end": None if plan["end"] < 0 else plan["end"], "sure": plan["sure"]},
             "can_record": self.can_record,
@@ -304,24 +379,57 @@ class Performance:
             "can_shift": self.can_shift and (self.demo or self.bridge),
             "transpose": self.transpose if self.demo or self.bridge else None,
             "performance_error": self.error,
+            "live": self._live(),
         }
+
+    def _live(self):
+        """What runs in Live, and what the phones may offer there. None until it is known."""
+        if not self.rig.connected or self.script is None:  # The demo has no script either.
+            return None
+        version = self.script["live"] or [int(number) for number in self.live_version.split(".") if number]
+        return {"script": self.script["script"], "major": version[0] if version else 0, "version": ".".join(map(str, version)),
+                "view": self.view, "can": self.script["can"], "update": UPDATE if self.update_waits else ""}
+
+    def script_health(self):
+        """The same for /api/health, with the errors that the script survived."""
+        live, script = self._live(), self.script or {}
+        state = "silent" if live is None else "restart_live" if self.update_waits else "ok" if live["script"] else "old"
+        return dict(live or {}, state=state, faults=script.get("faults", 0), last_fault=script.get("fault", ""))
+
+    @property
+    def update_waits(self):
+        """The newest script lies on the disk, but Live still runs another one. Only a restart of Live changes that."""
+        done = getattr(self.rig, "osc_install", {})
+        return bool(self.script is not None and done.get("fingerprint") and self.script.get("files") != done["fingerprint"]
+                    and done.get("status") in ("already_installed", "updated", "installed_offline", "live_running"))
 
     # --- Messages from Live ---
 
     def sync(self):
         self._clip_parts = self._book_parts = (0, {})  # A restarted Live counts its readings from the start again.
+        self._tells, self._listens, self._silent = False, False, 0
         self._send("/stagerig/stat*")
         self._send("/stagerig/t*kes")  # Not "takes": an older bridge would answer that with an error.
         self._send("/stagerig/clips")
         self._send("/stagerig/return*")
         self._send("/stagerig/soun*")
-        self._send("/live/song/start_listen/beat")
-        self._send("/live/song/start_listen/record_mode")
-        self._send("/live/song/start_listen/metronome")
-        self._send("/live/song/get/metronome")
-        self._send("/live/application/get/version")
-        self._send("/live/song/get/cue_points")
-        self._send("/live/song/get/current_song_time")
+
+    def _ask_osc(self):
+        """With an older script, or with AbletonOSC alone, Live has to be asked for everything about the song."""
+        self._silent += 1
+        if self._silent == 1:
+            return  # The first answer of a newer one may still be on its way.
+        if not self._listens:
+            self._listens = True
+            for what in _LISTENED:
+                self._send("/live/song/start_listen/" + what)
+        for what in ("current_song_time", "record_mode", "is_playing"):
+            self._send("/live/song/get/" + what)
+        if self._silent % 3 == 2:
+            if not self.live_version:
+                self._send("/live/application/get/version")
+            for what in ("cue_points", "root_note", "scale_name", "signature_numerator", "signature_denominator", "metronome"):
+                self._send("/live/song/get/" + what)
 
     def poll(self):
         """Once a second. Returns True if the phones need a new picture."""
@@ -340,30 +448,46 @@ class Performance:
         send = self._send
         if self.book is None and self._has_takes and self._query_tick % 3 == 0:
             send("/stagerig/t*kes")
-        send("/live/song/get/current_song_time")
-        send("/live/song/get/record_mode")
-        send("/live/song/get/is_playing")
         for take_id in list(self._sounds):
             self._ask_sound(take_id)
+        for take_id in list(self._stems):
+            self._ask_stems(take_id)
         # An unmatched wildcard on stock AbletonOSC is silent.
         send("/stagerig/stat*")  # AbletonOSC '*' matches one or more characters.
+        if not self._tells:
+            self._ask_osc()
         if self._query_tick % 3 == 0:
-            if not self.live_version:
-                send("/live/application/get/version")
-            send("/stagerig/return*")
             if not self.can_sound:
                 send("/stagerig/soun*")
-            for prop in ("cue_points", "root_note", "scale_name", "signature_numerator",
-                         "signature_denominator", "metronome"):
-                send("/live/song/get/" + prop)
             if not getattr(self.rig, "follows", False):
+                send("/stagerig/return*")
                 send("/live/song/get/track_data", 0, -1, "track.group_track")
         self._query_tick += 1
+        if self.update_waits and not self._told_update:
+            self._told_update, self.error = True, UPDATE
+            return True
         if self._pending and now >= self._pending[1]:
             self._forget_shift()
             self.error = "Live didn't confirm the change. Check the transpose value."
             return True
         return changed or self.take == "countIn"
+
+    def unpack(self, address, args):
+        """The script puts into one packet what AbletonOSC sends in nine. Returns those: [(address, args)]."""
+        if address == "/stagerig/stat_live":
+            facts = json.loads(args[1])
+            if facts["cues"] != self._cue_key:
+                self._send("/stagerig/cues")
+            return [("/live/song/get/" + what, [facts[name]]) for name, what in _FACTS.items() if name in facts]
+        if address == "/stagerig/cues":
+            data = json.loads(args[1])
+            key, got = self._cue_parts
+            got = {**(got if key == data["key"] else {}), data["part"]: data["cues"]}
+            self._cue_parts = data["key"], got
+            if len(got) == data["parts"]:
+                self._cue_key = data["key"]
+                return [("/live/song/get/cue_points", [x for part in sorted(got) for cue in got[part] for x in cue])]
+        return []
 
     def receive(self, address, args):
         try:
@@ -373,6 +497,11 @@ class Performance:
             return False
 
     def _receive(self, address, args):
+        if self.script is None and address in ("/stagerig/status", "/live/song/get/record_mode"):
+            # Not after some answers: at the start several come at once, and can get lost together.
+            self._answered = self._answered or time.monotonic()
+            if time.monotonic() - self._answered > 2:
+                self._know_script({})
         if address == "/live/application/get/version":
             version = f"{int(args[0])}.{int(args[1])}"
             changed = self.live_version != version
@@ -423,6 +552,24 @@ class Performance:
                 self.denominator = int(args[0])
             return before != (self.root, self.scale, self.numerator, self.denominator)
 
+        if address == "/stagerig/stat_script":
+            return self._know_script(json.loads(args[1]))
+        if address == "/stagerig/stat_live":
+            before, self.view = self.view, str(json.loads(args[1])["view"])
+            self._tells = True
+            if self._listens:  # It was late. Now everything comes twice.
+                self._listens = False
+                for what in _LISTENED:
+                    self._send("/live/song/stop_listen/" + what)
+            return before != self.view
+        if address == "/stagerig/stat_shift":
+            picture, data = self.rig.picture, json.loads(args[1])
+            if not picture or data["i"] != picture.instance:
+                return False
+            place = {control: index for (index, _), control in picture.controls.items()}
+            before = self.transpose, dict(self.octaves)
+            self._read_shift([n for number, *shift in data["v"] if number in place for n in (place[number], *shift)])
+            return before != (self.transpose, self.octaves)
         if address == "/stagerig/stat_take":
             return self._read_take(args)
         if address == "/stagerig/clips":
@@ -431,6 +578,8 @@ class Performance:
             return self._read_book(args)
         if address == "/stagerig/sound":
             return self._read_sound(args)
+        if address == "/stagerig/stems":
+            return self._read_stem(args)
         if address == "/stagerig/set":
             # A new picture of the set: the clips may have moved with the tracks. The caller reads on.
             if json.loads(args[1])["part"] == 1:
@@ -444,7 +593,7 @@ class Performance:
             self._bridge_until = time.monotonic() + 4
             self.can_import, self.can_insert_pitch = bool(args[1]), bool(args[2])
             self.can_shift = len(args) >= 8 and args[7] == 2
-            if self.can_shift:
+            if self.can_shift and self.old_script:
                 self._read_shift(args[8:])
             slots_changed = False
             if len(args) >= 7:
@@ -471,6 +620,12 @@ class Performance:
                 self._pending = None
             return True
         return False
+
+    def _know_script(self, said):
+        before, self.script = self.script, {"script": "", "live": None, "can": [], **said}
+        if self.script["live"]:
+            self.live_version = ".".join(map(str, self.script["live"][:2]))
+        return before != self.script
 
     def _read_position(self, beat):
         if not math.isfinite(beat):
@@ -515,7 +670,8 @@ class Performance:
         got = dict(got) if data["key"] == key else {}
         got[data["part"]] = [
             {"id": int(t["id"]), "name": str(t["name"])[:60], "at": int(t["at"]), "song": str(t["song"]), "gone": bool(t["gone"]),
-             "start": float(t["start"]), "end": float(t["end"]), "on": bool(t["on"])} for t in data["takes"]]
+             "start": float(t["start"]), "end": float(t["end"]), "on": bool(t["on"]),
+             "edited": bool(t.get("edited")), "view": str(t.get("view", ""))} for t in data["takes"]]
         self._book_parts = data["key"], got
         if len(got) < data["parts"]:
             return False
@@ -542,7 +698,8 @@ class Performance:
         song = span["song"] if span else ""
         return [{**{key: take[key] for key in ("id", "name", "at", "start", "end", "on", "gone")},
                  "open": take["id"] == self._take_id and self.take == "review",
-                 "video": bool(camera and camera.has_video(take["id"]))}
+                 "video": bool(camera and camera.has_video(take["id"])),
+                 **{key: take[key] for key in ("edited", "view") if take[key]}}
                 for take in self.book if take["song"] == song and (not take["gone"] or take["id"] == self._deleted)]
 
     def _book_tap(self, kind, intent):
@@ -553,9 +710,11 @@ class Performance:
         if self._busy():
             raise ValueError("Finish the take first.")
         more = ()
-        if kind == "openTake":
+        if kind in ("openTake", "recapture"):
             if self.rig.is_playing and not self.playing:
                 raise ValueError("Stop playback first.")
+            if kind == "recapture":
+                self._capture_again(number)
             self._move_on()
             self._opening = number
             self._over.discard(number)
@@ -571,6 +730,7 @@ class Performance:
     def _read_take(self, args):
         """The bridge says where the take stands. Its word counts, unless it is older than what we know."""
         ok, take_id, state, start, end, wait, message = args[:7]
+        view = str(args[7]) if len(args) > 7 else "arrangement"  # An older bridge knows only that one.
         start, end, wait = float(start), float(end), float(wait)
         if ok != 1 or state not in _TAKE_RANK or not all(map(math.isfinite, (start, end, wait))):
             return False
@@ -596,13 +756,13 @@ class Performance:
             if state != "idle" and not opened and (late or take_id in self._over):
                 return changed
 
-        previous = (self.take, self.playing, self._take_id, self._span)
+        previous = (self.take, self.playing, self._take_id, self._span, self._view)
         song = self._span[2]
         if waiting:
             song = waiting["song"]
         elif take_id != self._take_id or not take_id:
             song = self._song_name(start)
-        self._span = (start, end, song)
+        self._span, self._view = (start, end, song), view
         if state == "idle":
             self._over.update(i for i in (take_id, self._take_id) if i)
         elif self.take in ("countIn", "recording") and self._take_id and take_id != self._take_id and not waiting:
@@ -625,7 +785,7 @@ class Performance:
             self._told.add((take_id, state))
             self.error = message
             changed = True
-        return changed or previous != (self.take, self.playing, self._take_id, self._span)
+        return changed or previous != (self.take, self.playing, self._take_id, self._span, self._view)
 
     def _set_take(self, take, playing, take_id):
         if (take, playing, take_id) != (self.take, self.playing, self._take_id):
@@ -659,7 +819,11 @@ class Performance:
         if self._waiting and number == self._waiting["id"]:
             self._give_up(message)
         elif self._tapped and number == self._tapped[1]:
-            self._tapped = None
+            what, camera, self._tapped = self._tapped[0], self.rig.camera, None
+            if what[0] == "recapture":
+                self._sounds.pop(what[1], None)
+            elif what[0] == "open" and camera and camera.has_video(what[1]):
+                self._filmed = camera.show_take(what[1]), what[1]  # Live has only the last takes, but its video is here.
             self.error = message
         elif self._located and number == self._located[0]:
             self._located = None
@@ -715,15 +879,34 @@ class Performance:
             self.rig.camera.cut(film, False)
         self.take_step += 1
 
+    # --- The sound of a film ---
+    # Live records the whole mix, and next to it each instrument, the song and the effects on their own if it can.
+
+    def _capture_again(self, number):
+        """Live is about to play this take once more, so that the video it has gets the sound that Live makes now."""
+        camera = self.rig.camera
+        film = camera and camera.has_video(number) and camera.show_take(number)
+        if not film:
+            raise ValueError("This take has no video.")
+        self._again, self._sounds[number] = number, [film, 0]
+
     def _ask_sound(self, number):
         film, asked = self._sounds[number]
+        if number == self._again and self.playing:
+            return  # Live still plays the take for it.
         if not self.can_sound or asked >= 15:
             del self._sounds[number]
-            self.rig.camera.no_sound(film, "Live did not answer." if self.can_sound else
-                                     "Close and reopen Ableton Live once. If this stays, open Third Hand on the PC.")
+            self._no_sound(number, film, "Live did not answer." if self.can_sound else
+                           "Close and reopen Ableton Live once. If this stays, open Third Hand on the PC.")
             return
         self._sounds[number][1] += 1
         self._send("/stagerig/sound", number)
+
+    def _no_sound(self, number, film, why):
+        if number == self._again:
+            self.error = "The video keeps the sound it had. " + why
+        else:
+            self.rig.camera.no_sound(film, why)
 
     def _read_sound(self, args):
         """Where Live put the sound of a filmed take, or why there is none."""
@@ -736,18 +919,48 @@ class Performance:
             return False
         report = json.loads(text)
         film, _ = self._sounds.pop(number)
-
-        def have():
-            self._send("/stagerig/sound", number, 1)
         if "why" in report:
-            self.rig.camera.no_sound(film, str(report["why"])[:100])
-            have()
-        else:
-            # Both clocks are the one of Windows. If they ever aren't, the way of this message is the only link.
-            lag = now - float(report["now"])
-            song = self._prepared()
-            self.rig.camera.take_sound(film, report, 0.0 if -.001 < lag < .5 else lag, have, lambda: self._bar_lines(song))
+            self._no_sound(number, film, str(report["why"])[:100])
+            self._have_sound(number)
+            return True
+        # Both clocks are the one of Windows. If they ever aren't, the way of this message is the only link.
+        lag = now - float(report["now"])
+        count = max(0, min(int(report.pop("parts", 0)), 64))
+        self._stems[number] = dict(film=film, report=report, ahead=0.0 if -.001 < lag < .5 else lag, song=self._prepared(),
+                                   missing=set(range(count)), parts={}, until=time.monotonic() + STEMS_WAIT)
+        self._ask_stems(number)
         return True
+
+    def _ask_stems(self, number):
+        """The parts come one by one, because they don't fit into one packet. The video doesn't wait long for them."""
+        sound = self._stems[number]
+        late = sound["missing"] and time.monotonic() >= sound["until"]
+        if sound["missing"] and not late:
+            for place in sorted(sound["missing"]):
+                self._send("/stagerig/stems", number, place)
+            return
+        del self._stems[number]
+        parts, report = sound["parts"], sound["report"]
+        if parts and not late:
+            report["stems"] = [parts[place] for place in sorted(parts)]
+        self.rig.camera.log("take-sound", parts=len(parts), late=bool(late), alone=str(report.pop("alone", ""))[:100])
+        self.rig.camera.take_sound(sound["film"], report, sound["ahead"], lambda: self._have_sound(number),
+                                   lambda: self._bar_lines(sound["song"]))
+
+    def _read_stem(self, args):
+        number, place, text = args[1:4]
+        sound = self._stems.get(number)
+        if not sound or place not in sound["missing"]:
+            return False
+        sound["parts"][place] = json.loads(text)
+        sound["missing"].discard(place)
+        if not sound["missing"]:
+            self._ask_stems(number)
+        return True
+
+    def _have_sound(self, number):
+        """Live can take its extra tracks away again."""
+        self._send("/stagerig/sound", number, 1)
 
     def _bar_lines(self, song):
         """The bars of a song that keeps its own free timing, as soon as it was heard. None: they are those of Live. This may read

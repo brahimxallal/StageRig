@@ -428,7 +428,7 @@
     },
     "/api/song/delete": {
       "post": {
-        "summary": "Takes a song out of Live and deletes it on this PC",
+        "summary": "Takes a song out of every list and out of Live, and deletes it on this PC",
         "security": [{"player": []}],
         "parameters": [{"$ref": "#/components/parameters/key"}],
         "requestBody": {
@@ -438,7 +438,8 @@
               "schema": {
                 "type": "object",
                 "required": ["rendition"],
-                "properties": {"rendition": {"type": "string", "description": "Number of the saved song"}}
+                "properties": {"rendition": {"type": "string", "description": "Number of the saved song"},
+                               "agree": {"type": "string", "description": "details.agree of the refusal before, once the player said yes"}}
               }
             }
           }
