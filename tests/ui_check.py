@@ -90,7 +90,7 @@ def direct(page):
     assert not page.locator(".tip").count(), "The hint came back."
     octaves = [f"section[aria-label={bus}] .stepper button:{side}-child" for bus in ("Upper", "Lower") for side in ("first", "last")]
     song = ["#repeat", "[data-act=whole]", "[data-act=section]", "#tShift", "#tBalance", "#tSound", "#options", "#play", "#record"]
-    for tab, names in (("#tabPerform", octaves + ["#layerBtn", "#queueBtn", ".scene-btn.add"]),
+    for tab, names in (("#tabPerform", octaves + ["#layerBtn", "#queueBtn", ".scene-btn.add", "#camBtn", "#play", "#record"]),
                        ("#tabMix", [".v-fader", ".ch-btn.solo", ".ch-btn.mute", ".ch-open"]), ("#tabSong", song)):
         page.click(tab)
         if tab == "#tabSong" and not page.locator("#songChart").is_visible():
@@ -1152,6 +1152,8 @@ def titles(browser, base):
     songs._tell()
     page.wait_for_selector("#nextLine .open")
     assert page.inner_text("#nextLine .open").split("\n") == ["Next, C, 70 BPM, Live version", "Harbour Lights"]
+    page.evaluate("notify('Not sent. Try again.')")
+    assert page.evaluate("$('toast').getBoundingClientRect().bottom <= $('nextLine').getBoundingClientRect().top"), "A message hides the next song."
     page.click("#songBack")
 
     # With the phone's larger text the names in the list take more lines, but no name fills the screen, and the chart
@@ -1598,7 +1600,7 @@ def double_taps(page, base):
     page.set_viewport_size({"width": 390, "height": 844})
     on = "app.state.tracks.filter(t => t.arm).map(t => t.index).join()"
     sounds = page.evaluate(on)
-    for tab, at in (("#tabPerform", (60, 195, 340)), ("#tabMix", (60, 340)), ("#tabSong", (190,))):
+    for tab, at in (("#tabPerform", (190,)), ("#tabMix", (60, 340)), ("#tabSong", (190,))):
         page.click(tab)
         page.wait_for_timeout(100)
         for x in at:
@@ -2072,6 +2074,128 @@ def stays_true(browser, base):
     page.close()
 
 
+# The pads that a finger can't hit well, or that stand below the edge of the screen.
+SMALL_PADS = """() => { const room = document.querySelector('.buses').getBoundingClientRect();
+    return Array.from(document.querySelectorAll('.pad')).map(p => [p.textContent, p.getBoundingClientRect()])
+        .filter(([, r]) => r.height < 56 || r.top < room.top - 1 || r.bottom > room.bottom + 1)
+        .map(([name, r]) => name + ' ' + Math.round(r.height) + ' high at ' + Math.round(r.top)); }"""
+
+
+def stage_transport(browser, base):
+    """Stage plays and records by itself: all of the song in Live, whatever is chosen or read on Songs."""
+    songs = server.rig.songs
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+    sent = []
+    page.on("request", lambda r: sent.append(r.post_data_json) if r.url.endswith("/api/perform") else None)
+    songs.do({"do": "play", "item": next(s["id"] for s in songs.home()["set"]["songs"] if s["title"] == "Northbound"), "go": "stop"})
+    page.click("#tabSong")
+    page.wait_for_function("$('songState') && $('songState').textContent === 'Ready in Live'")
+    page.locator('#sectionStrip [data-act="section"]', has_text="Chorus").first.click()
+    page.click("#options")
+    assert page.inner_text("#playText") == "Play once" and page.is_visible("#recPanel")
+
+    page.click("#tabPerform")
+    assert page.locator("#dock button:visible").all_inner_texts() == ["Camera", "Play\nNorthbound", "Record"]
+    assert page.is_hidden("#recPanel") and page.is_hidden("#planLine"), "Record settings of Songs stand on Stage."
+    tap(page, "#play")
+    page.wait_for_function("Clock.playing()")
+    assert sent[-1] == {"type": "play"} and not page.evaluate("app.state.looping"), f"Stage plays a part: {sent[-1]}"
+    assert page.locator("#dock button:visible").all_inner_texts() == ["Camera", "Stop\nNorthbound", "Record\nstop first"]
+    assert page.is_disabled("#record")
+    tap(page, "#play")
+    page.wait_for_function("!Clock.playing()")
+
+    tap(page, "#record")
+    title(page, "Recording", 15000)
+    assert (sent[-1]["type"], sent[-1]["part"]) == ("recordTake", None), "Stage records the part that is chosen on Songs."
+    assert page.is_hidden("#dock")
+    tap(page, "#takeStop")
+    title(page, "Keep this take?", 20000)
+    tap(page, "#takeRedo")
+    title(page, "Recording", 15000)
+    tap(page, "#takeStop")
+    title(page, "Keep this take?", 20000)
+    tap(page, "#takeKeep")
+    idle(page)
+    page.wait_for_function("$('toast').textContent === 'Take kept. Find it on Songs, in Record settings.'")
+
+    # A song that is only read on Songs is not the one that Stage plays.
+    page.click("#tabSong")
+    page.wait_for_selector("#recPanel")
+    assert page.is_visible("#from") and "Chorus" not in page.inner_text("#takeHelp"), "The list records a part that it doesn't show."
+    page.wait_for_timeout(450)  # The second tap of a double tap opens nothing.
+    page.locator("#lists .pick", has_text="Paper Lanterns").first.click()
+    page.wait_for_function("Song.other()")
+    assert page.inner_text("#playWhat") == "Paper Lanterns"
+    page.click("#tabPerform")
+    assert page.inner_text("#playWhat") == "Northbound"
+
+    # The pads have room beside all of it, also on the smallest phone and sideways.
+    for width, height in ((320, 568), (390, 844), (568, 320), (640, 320), (740, 300), (844, 390)):
+        page.set_viewport_size({"width": width, "height": height})
+        drawn(page)
+        assert not page.evaluate(SMALL_PADS), f"{width}x{height}: {page.evaluate(SMALL_PADS)}"
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.close()
+
+
+def stage_camera(browser, base):
+    """The camera's button on Stage says how the camera phone is, and no news of it moves a pad."""
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+    page.wait_for_selector(".pad")
+    before = page.locator(".pad").first.bounding_box()
+    away = "The camera phone is not connected."
+    for told, name in ((None, "Camera"), ({"ready": True}, "Camera Ready"), ({"here": False, "text": away}, "Camera Connect"),
+                       ({"here": True, "text": "The camera phone is full."}, "Camera Check")):
+        page.evaluate("""c => { app.state.camera = c && Object.assign({ready:false, text:'', film:'', state:'', take:0, cover:null}, c);
+            updateTake(); }""", told)
+        assert page.get_by_role("button", name=name, exact=True).is_visible(), page.inner_text("#camBtn")
+        assert page.locator(".pad").first.bounding_box() == before, f"{name} moved the pads."
+        if told:  # What needs a look stands out.
+            bright = page.evaluate("getComputedStyle($('camWhat')).color !== getComputedStyle($('camBtn')).color")
+            assert bright == (name != "Camera Ready"), name
+    page.click("#camBtn")
+    page.wait_for_function("$('backdrop').classList.contains('open') && $('camText')")
+    page.keyboard.press("Escape")
+    page.click("#tabSong")
+    assert page.is_hidden("#camBtn") and page.is_visible("#options")
+    # Without Live there is one thing to do on Stage, and this is neither.
+    page.click("#tabPerform")
+    page.evaluate("app.state.connected = false; render()")
+    assert page.is_hidden("#dock")
+    page.close()
+
+
+def stage_messages(browser, base):
+    """A message on Stage hides neither Go nor the saved sounds nor what stands below them."""
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+    page.wait_for_selector(".pad")
+    over = """row => $('toast').classList.contains('show') && document.querySelector(row).getBoundingClientRect().height > 0
+        && $('toast').getBoundingClientRect().bottom > document.querySelector(row).getBoundingClientRect().top"""
+    for width, height in ((390, 844), (844, 390)):
+        page.set_viewport_size({"width": width, "height": height})
+        drawn(page)
+        for _ in range(2):  # On and off again.
+            page.click("#layerBtn")
+            assert not page.evaluate(over, ".strip-row"), f"{width}x{height}: a message hides the saved sounds."
+        page.click("#queueBtn")
+        page.locator('.pad[aria-pressed="false"]').first.click()
+        page.wait_for_selector("#go")
+        page.evaluate("notify('Not sent. Try again.')")
+        assert not page.evaluate(over, ".step-footer"), f"{width}x{height}: a message hides Go."
+        page.click("#drop")
+        page.click("#queueBtn")
+    page.evaluate("app.state.take = 'review'; app.state.take_info = {song: 'Northbound'}; render(); notify('Not sent. Try again.')")
+    assert page.is_visible("#takeBar") and not page.evaluate(over, ".strip-row"), "While a take waits, a message hides the saved sounds."
+    page.close()
+
+
 def two_fingers(browser, base):
     """While one finger holds a fader, a tap of another one counts. A browser makes no click for it."""
     page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True))
@@ -2090,8 +2214,10 @@ def two_fingers(browser, base):
         return box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
 
     page.evaluate("window.clicks = 0; document.addEventListener('click', () => clicks++, true)")
-    x, y = middle(".ch-strip:nth-child(3) .v-fader")
-    for target, taps, done in ((".ch-strip:nth-child(2) .mute", 1, "app.state.tracks[1].mute"),
+    # By their names: with a song in Live its own channel stands first.
+    mute = '[aria-label="Mute Suitcase"]'
+    x, y = middle('[aria-label="Grand Piano volume"]')
+    for target, taps, done in ((mute, 1, "app.state.tracks[0].mute"),
                                ("#panicBtn", 2, "app.state.tracks.every(t => !t.arm)")):
         tap = middle(target)
         touch("touchStart", hold=(x, y))
@@ -2108,8 +2234,8 @@ def two_fingers(browser, base):
         page.wait_for_function("app.dragging === 0")
         page.wait_for_timeout(100)
     page.evaluate("window.clicks = 0")
-    page.touchscreen.tap(*middle(".ch-strip:nth-child(2) .mute"))
-    page.wait_for_function("!app.state.tracks[1].mute")
+    page.touchscreen.tap(*middle(mute))
+    page.wait_for_function("!app.state.tracks[0].mute")
     assert page.evaluate("clicks") == 1, "One tap counted twice."
     sounds_on(page)
     page.close()
@@ -2260,7 +2386,7 @@ def first_taps(browser, base):
     page.click('#panel [data-act="speed"][data-value="slow"]')
     assert "Keep or redo" in toast(), "Practice tempo is dead without a word."
     over = page.evaluate("$('toast').getBoundingClientRect().bottom - $('takeBar').getBoundingClientRect().top")
-    assert over <= 0, "A message covers the take bar."
+    assert -40 < over <= 0, "A message covers the take bar, or stands far from it."
     page.click("#tSound")
     page.wait_for_function("!$('takeKeep').disabled && Date.now() - app.takeSince > 450")  # Not the second tap of a double tap.
     page.click("#takeKeep")
@@ -3145,6 +3271,9 @@ def main():
         kept(browser, base)
         stays_true(browser, base)
         by_keyboard(browser, base)
+        stage_transport(browser, base)
+        stage_camera(browser, base)
+        stage_messages(browser, base)
         two_fingers(browser, base)
         deliberate(browser, base)
         first_taps(browser, base)

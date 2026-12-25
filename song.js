@@ -1488,6 +1488,9 @@ var Song = (function() {
     if (chart && drawn.by !== undefined && drawn.by !== shift()) build(); else tools();
     pick(); list();
   }
+  // True while the chart is on the screen. Only there a part that is chosen counts, or a song that is just read.
+  function onChart() { return Boolean(root && root.isConnected && chart && view === 'chart'); }
+
   // Once the top row of the page has found its own height, in the same frame.
   window.addEventListener('resize', function() { requestAnimationFrame(function() { fit(); paint(); }); });
   setInterval(function() { if (root && root.isConnected) paint(); }, 50);
@@ -1500,7 +1503,7 @@ var Song = (function() {
     mount: mount, now: onNow, library: refresh, transport: transport, name: chordName,
     fit: function() { fit(); paint(); },
     // What Play starts, or what plays.
-    title: function() { return viewing && view === 'chart' && chart && !plays() ? chart.title : now.active ? now.active.title : ''; },
+    title: function() { return viewing && onChart() && !plays() ? chart.title : now.active ? now.active.title : ''; },
     live: function() { return now.active ? now.active.title : ''; },
     close: function() { if (panel) open(panel); },
     // From the keyboard, back to the button that opened it.
@@ -1509,7 +1512,7 @@ var Song = (function() {
       if (panel && root && root.isConnected) { open(panel); land(id(button)); }
     },
     // What Record takes of the song, if it is not all of it: for the PC, and in words.
-    part: function() { return part && (view === 'chart' || now.active && now.active.rendition === part.song) ? part : null; },
+    part: function() { return onChart() ? part : null; },
     partText: function() { return partText() + ', ' + plural(Math.round((part.end - part.start) * 60 / chart.bpm), 'second'); },
     partBars: partText,
     // The chart on the screen is not Live's song. Play then starts it, and Record opens it first.
@@ -1521,7 +1524,6 @@ var Song = (function() {
       play(line ? line.id : viewing.rendition, 'stop').then(function(r) { if (!r) after = null; });
     },
     link: function(ok) { linked = ok; if (root) { ask(); paint(); } },
-    // True while the chart is on the screen: the bottom row changes with it.
-    onChart: function() { return Boolean(root && root.isConnected && chart && view === 'chart'); }
+    onChart: onChart
   };
 })();

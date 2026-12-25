@@ -18,6 +18,7 @@ To install Third Hand, see the [README](../README.md).
 - **Mixer** shows the active backing track, instruments, audio tracks, groups, returns and Main. Scroll sideways for more channels. Each channel has its fader, Solo and Mute, with Live's own dB values. **Sends and FX** opens the sends, Arm and the instrument's own controls inside that channel, and **Close** puts them away. While something is on Solo, the **Mixer** tab says so, and a tap on it takes you to that channel. A channel whose sound is on says **On**. Tap **Unlock Main** before changing the output level. It locks again after 10 seconds without a touch. A fader moves only after your finger crosses its current position, so levels don't jump. What you change in Live shows on the phone at once.
 - **Transpose:** one key for every keyboard, up to 11 semitones up or down, with **−** and **+** in the top bar of every tab.
 - **Octave:** each keyboard has its own **−** and **+** above its sounds, up to 4 octaves up or down. Third Hand finds the keyboards from your Live set.
+- **Play, Record and the camera** are at the bottom of **Stage**. There they take the whole song. **Songs** has Play and Record too, for the part you choose on a chart.
 - **Record:** one tap. The take starts at the beginning of the song, or at the playhead if you choose, and stops at the end of the song or when you press Stop. It then plays back, with **Keep** or **Redo**. After Redo you hear only the new take. The old one is kept on a muted track named **Third Hand kept**. Redo several times and you get several of those tracks. If Third Hand cannot save a copy, it stops before recording. The sync mark in **Record settings**, a screen flash and a click, helps you line up a video from your own camera.
 - **Takes:** open **Songs**, **Record settings** and **Takes** for every take of the song. Takes from version 2.1.0 or before stay in your Live set, but not in this list. **Play** or **Watch** brings one back into the song, and you choose Keep or Redo again. Under **More** you change its name or delete it. A deleted take is only muted in Live, and **Undo** brings it back.
 - **Band view:** a second QR code gives your band a read-only page with the current section, chords and beat.
@@ -62,11 +63,11 @@ Searches go to YouTube, and so does what you type in the song field, for suggest
 
 ## Filming with a second phone
 
-1. On the phone you play with, open **Songs**, **Record settings**, **Camera phone** and tap **Turn on the camera**. Windows asks once on the PC to allow the connection. The Third Hand window on the PC has the same under **Camera**.
+1. On the phone you play with, tap **Camera** at the bottom of **Stage** and then **Turn on the camera**. Windows asks once on the PC to allow the connection. The Third Hand window on the PC has the same under **Camera**.
 2. Scan the code with the phone that will film. It has to be in the same Wi-Fi as the PC. Bluetooth is too slow for video.
 3. Safari warns you once, because the page comes from your PC and not from the internet. Tap **Show Details**, then visit the website, and allow the camera.
 
-From then on, Record films the take as well. The camera starts first, so the video covers the whole take. If the Wi-Fi drops, the phone films on and sends the rest later, so keep its page open until it says Ready. An iPhone needs iOS 16.4 or newer.
+From then on, Record films the take as well. The button on **Stage** says **Ready** once the phone can film, and **Check** when something is wrong. Tap it to see what. The camera starts first, so the video covers the whole take. If the Wi-Fi drops, the phone films on and sends the rest later, so keep its page open until it says Ready. An iPhone needs iOS 16.4 or newer.
 
 The camera films in 4K (3840 x 2160) at 30 pictures a second. The page tries that out before it says Ready. If the camera or the phone can't do it, it films in Full HD, and both the phone and the Third Hand window say so. In a slow Wi-Fi, the picture gets less sharp but none is left out, and the rest of the video arrives after the take. If the Wi-Fi is gone for the whole take, the phone's memory holds at least four minutes. After that the video ends early, and Third Hand says so. Nothing is stored on the phone.
 
@@ -96,7 +97,7 @@ The camera page uses an encrypted connection with a certificate that your PC mak
 | :--- | :--- |
 | Bluetooth | Pair the phone, turn on its Bluetooth tethering or Personal Hotspot, then choose **Connect using > Access point** in Windows. |
 | Hotspot | Use the PC's Mobile Hotspot or the phone's. Internet access isn't needed. |
-| USB | Turn on USB tethering, or run `scripts/USB-Bridge.ps1` for Android with ADB. |
+| USB | Turn on USB tethering. |
 | Wi-Fi | Join the same private network as the PC. |
 
 **No QR scanner?** In the Third Hand window on the PC, open **Can't scan? Connect manually**. Type the address in the phone's browser and enter the PIN. The PIN changes each time Third Hand starts, and works while that window is open and for 5 minutes after.

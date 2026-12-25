@@ -6,6 +6,8 @@
 - **Takes** under Record settings lists every take of the song. Play or watch one again, change its edit, give it a name, or
   delete it and undo that. The videos stay with their takes. Takes from before this version stay in your Live set, but not
   in this list.
+- Play, Record and the camera are on **Stage** too. There they take the whole song. The camera's button says Ready, or Check
+  when something is wrong.
 - Practice tempo in Song settings slows a song down with one tap, also a song that isn't open yet. Quick taps add up.
   The button shows the tempo while it is changed.
 - Record works while a part loops. Stop is on every tab while something plays.
@@ -65,6 +67,8 @@
 - With large text on the phone the current chord and the count-in stay on the screen, also when you hold the phone sideways.
 - The current chord no longer jumps on a phone when you tap Play or when the connection drops.
 - On a small phone every button of the video is in reach.
+- In the list of songs, Record takes the whole song. It took the part that was chosen on a chart before, without saying so.
+- Eight sounds fit a small phone that is held sideways.
 - A question mark no longer stands for a chord. A bar without one shows a long dash, and N.C. in the exported sheets.
 - The count-in names the first chord and section of the part you record.
 - Without a connection the Mixer says so, and Panic says when it did not reach the PC.

@@ -513,7 +513,7 @@
   button:focus-visible, a:focus-visible, summary:focus-visible { outline:3px solid currentColor; outline-offset:-4px }
   .field input,.field select,textarea { font-size:16px; min-width:0; width:100%; border-radius:0 }
   textarea { padding:12px; resize:vertical; background:var(--canvas); color:var(--ink-1); font-family:var(--font-mono); border:1px solid var(--hairline-strong); user-select:text; -webkit-user-select:text }
-  .toast { max-width:92vw; width:max-content; font-size:14px; bottom:64px; bottom:calc(64px + env(safe-area-inset-bottom)) }  /* Above the bottom row, so Stop and Go keep their names. */
+  .toast { max-width:92vw; width:max-content; font-size:14px; bottom:64px; bottom:calc(64px + env(safe-area-inset-bottom)) }
   .step-footer .step-btn { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
   .cue-row { display:flex; align-items:stretch; border-bottom:1px solid var(--hairline); background:var(--surface); min-height:64px }
   .cue-row.current { border-left:5px solid var(--accent); background:var(--surface-active) }
@@ -587,7 +587,7 @@
   .takes .cta { min-height:48px; min-width:64px }
   .takes .more { flex:1 1 100%; display:grid; gap:8px }
   .takes-none { margin:0; font-size:15px; line-height:1.4; color:var(--ink-2) }
-  /* The bottom row of the Songs tab: what a tap on Record will do, and the transport. */
+  /* The bottom rows of Stage and Songs: what stands in the way of Record, or what it will do, and the transport. */
   .plan-line { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-shrink:0; min-height:44px; padding:4px 12px; border:0; border-top:1px solid var(--hairline); background:var(--surface); color:var(--ink-2); font:500 13px/1.3 var(--font-ui); text-align:left; cursor:pointer }
   .plan-line b { color:var(--ink-1); font-size:14px; flex-shrink:0 }
   div.plan-line { cursor:default }
@@ -614,7 +614,8 @@
   .dock #play small { width:0; min-width:100%; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; color:var(--ink-2) }
   .dock #record small[hidden] { display:none }
   .dock #record small { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; width:0; min-width:100% }
-  .dock #options { flex:.6 1 auto; font-weight:600; color:var(--ink-2) }
+  .dock #options,.dock #camBtn { flex:.6 1 auto; font-weight:600; color:var(--ink-2) }
+  .dock #camWhat.wrong { color:var(--accent) }
   /* A song that downloads shows on its tab, wherever the player is. */
   .rail-btn.busy { position:relative }
   .rail-btn.failed { color:var(--ink-1); border-top:3px solid var(--kill) }
@@ -651,7 +652,8 @@
   /* A small phone: every name of the lower keyboard stays in sight too. */
   @media(max-width:639px) and (max-height:700px) {
     .pad-grid,.buses.cols-2 .pad-grid,.buses.cols-3 .pad-grid { grid-auto-rows:minmax(min-content,1fr) }
-    .pad { min-height:72px; padding:8px 12px }
+    .pad { min-height:56px; padding:8px 12px }
+    .pad-name { margin:0 }
   }
   @media(max-height:480px) and (min-width:560px) {
     .rail { flex-wrap:nowrap }
@@ -662,8 +664,9 @@
     .rail-spacer { display:none }
     .tempo-btn { flex:1 1 auto }
     .rail-btn.kill { flex:0 0 auto; padding:0 16px }
-    .pad-grid { grid-auto-rows:minmax(82px,1fr) }
-    .pad { padding:8px 10px; min-height:82px }
+    .buses.cols-2 { grid-template-columns:repeat(2,minmax(0,1fr)) }  /* Side by side every pad is in sight. */
+    .pad-grid { grid-auto-rows:minmax(56px,1fr) }
+    .pad { padding:8px 10px; min-height:56px }
     .pad-name { font-size:19px; margin:4px 0 0 }
     /* A short screen has no height to spare: the three buttons of a channel stand in one row. */
     .ch-strip { grid-template-columns:minmax(0,1fr) minmax(56px,min-content); grid-template-areas:"name name" "bus bus" "fader fader" "db db" "acts open"; grid-template-rows:auto auto minmax(0,1fr) auto minmax(44px,auto); min-width:168px; max-width:200px; min-height:0; padding:8px; gap:4px }
@@ -685,6 +688,11 @@
   }
   @media(max-height:480px) { .plan-line.tip { min-height:32px; padding-block:0; font-size:13px } }
   @media(max-height:360px) { .plan-line.tip { display:none } }
+  /* Sideways in a browser with its bars there is room for the pads, and nothing to spare. */
+  @media(max-height:360px) and (min-width:560px) {
+    .pad-name { margin:0 }
+    .dock > button { min-height:44px }
+  }
   @media(max-width:359px) {
     .dock > button { font-size:13px }
     .rail .stepper .value { min-width:40px }
@@ -756,7 +764,7 @@
     <label id="clapLabel" class="check"><input type="checkbox" id="clapper">Sync mark for your own camera: screen flash and click</label>
     <button id="takesOpen" class="cta" type="button" hidden>Takes</button><button id="camera" class="cta" type="button">Camera phone</button><button id="toStart" class="cta" type="button">Back to start</button><button id="metro" class="cta" type="button" aria-pressed="false">Metronome</button>
   </div>
-  <div id="dock" class="dock" role="group" aria-label="Transport" hidden><div id="nextLine" class="next" hidden></div><button id="options" type="button" aria-expanded="false">Record settings</button><button id="play" type="button"><span id="playText">Play</span><small id="playWhat"></small></button><button id="record" class="record" type="button">Record<small id="recordWhat" hidden></small></button></div>
+  <div id="dock" class="dock" role="group" aria-label="Transport" hidden><div id="nextLine" class="next" hidden></div><button id="camBtn" type="button" hidden>Camera<small id="camWhat"></small></button><button id="options" type="button" aria-expanded="false">Record settings</button><button id="play" type="button"><span id="playText">Play</span><small id="playWhat"></small></button><button id="record" class="record" type="button">Record<small id="recordWhat" hidden></small></button></div>
   <div id="takeBar" class="take-bar" hidden>
     <div class="take-info">
       <span id="takeCount" class="take-count num"></span>
@@ -836,8 +844,9 @@ function uiPref(key, fallback) {
 function notify(msg) {
   var el = document.getElementById('toast');
   el.textContent = msg;
-  // Above the bottom row, or above the take bar, which is taller.
-  el.style.bottom = $('takeBar').hidden ? '' : innerHeight - $('takeBar').getBoundingClientRect().top + 8 + 'px';
+  // Above all rows at the bottom, so Go, Stop and the saved sounds keep their names.
+  var row = Array.prototype.filter.call(document.querySelectorAll('.strip-row,.step-footer,#dock,#takeBar'), function(n) { return n.offsetParent; })[0];
+  el.style.bottom = row ? innerHeight - row.getBoundingClientRect().top + 8 + 'px' : '';
   el.classList.add('show');
   clearTimeout(app.toastTimer);
   app.toastTimer = setTimeout(function() { el.classList.remove('show'); }, Math.max(1600, msg.length * 70));  // Time to read it.
@@ -2172,6 +2181,7 @@ function problem() {
   if (!s.connected) return 'Open Ableton Live to record.';
   if (s.storage_error) return s.storage_error;
   if (!s.can_record) return 'Close and reopen Ableton Live once, then record. If this stays, open Third Hand on the PC.';
+  if (app.tab === 'perform') return '';  // The pads and the camera's button show the rest. A line for it would move the pads.
   if (s.tracks.length && !s.tracks.concat(s.mix_tracks || []).some(function(t) { return t.arm; })) return 'No sound is on. Tap one on Stage to record.';
   return camera && camera.text || '';
 }
@@ -2602,7 +2612,7 @@ function justTurned() {
   return Date.now() - app.playSince < 400;
 }
 
-// The take bar, and on the Songs tab the bottom row and the recording options.
+// The take bar, and the bottom row of Stage and Songs with the recording options.
 function updateTake() {
   var s = app.state, phase = takePhase(), idle = phase === 'idle', song = app.tab === 'song';
   var chart = song && Song.onChart(), playing = Clock.playing();
@@ -2612,16 +2622,22 @@ function updateTake() {
   updateTakeBar();
   // Stop turns into Play, or its row goes. For a moment a second tap does nothing, and nothing takes its place.
   var turned = justTurned();
-  // While a take runs, its bar has the controls. Away from the songs, only Stop shows, while something plays.
-  var full = song || app.tab === 'setlist';
+  // While a take runs, its bar has the controls. The Mixer has only Stop, while something plays, and Stage without Live too.
+  var stage = app.tab === 'perform', full = stage ? s.connected && !app.linkDown : app.tab !== 'mix';
   $('dock').hidden = !(full || playing || turned) || !idle;
   $('dock').classList.toggle('stop-only', !full);
   // One line: what stands in the way, or with the options open what Record will do.
-  var wrong = full || s.storage_error || app.tab === 'mix' && app.linkDown ? problem() : '', options = full && app.recordOpen;
+  var wrong = full || s.storage_error || app.tab === 'mix' && app.linkDown ? problem() : '', options = full && !stage && app.recordOpen;
   $('planLine').hidden = !idle || !(wrong || options);
   $('planLine').classList.toggle('problem', Boolean(wrong));
   $('recPanel').hidden = !options || !idle;
-  var off = Boolean(app.takeBusy) || !s.connected || app.linkDown, part = chart && Song.part();
+  $('camBtn').hidden = !stage;
+  $('options').hidden = stage;
+  // Its state stands on the button, so on Stage no line comes and goes for it.
+  var camera = s.camera, look = !camera ? '' : camera.ready ? 'Ready' : camera.here === false ? 'Connect' : camera.text && 'Check';
+  setText('camWhat', look);
+  $('camWhat').classList.toggle('wrong', look !== 'Ready');
+  var off = Boolean(app.takeBusy) || !s.connected || app.linkDown, part = Song.part();
   var own = part && !Song.other();  // Of the song in Live, not of one that is only read.
   // A part that is being rehearsed can go straight to recording.
   $('record').disabled = off || !s.can_record || playing && !own;
@@ -2765,7 +2781,7 @@ function openCameraDialog() {
       look();
     });
 }
-$('camera').onclick = openCameraDialog;
+$('camera').onclick = $('camBtn').onclick = openCameraDialog;
 
 function openSettingsDialog() {
   request('/api/health', {}, 1500).catch(function() { return null; }).then(function(h) {
@@ -2839,12 +2855,12 @@ function render() {
     if (target) target.focus({preventScroll:true});
   }
   app.renderedTab=app.tab;
-  updateTake();  // The bottom row belongs to the Songs tab.
+  updateTake();  // Every tab has its own bottom row.
 }
 
 $('tabSong').onclick = function() { haptic(8); app.tab = 'song'; render(); };
 $('takeStop').onclick=function(){takeCommand('stopTake');};
-$('takeKeep').onclick=function(){takeCommand('keepTake', false, 'Take kept. Find it in Record settings.');};
+$('takeKeep').onclick=function(){takeCommand('keepTake', false, 'Take kept. Find it ' + (app.tab === 'song' ? '' : 'on Songs, ') + 'in Record settings.');};
 $('takeRedo').onclick=function(){takeCommand('retake');};
 $('takeListen').onclick=function(){
   if (Date.now() - app.listenSince < 400) return;  // A tap meant for what stood here a moment ago.

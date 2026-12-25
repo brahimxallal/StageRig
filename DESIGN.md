@@ -24,25 +24,25 @@ zero decorative gradients, and zero all-caps micro-label spam.
 - Full-bleed viewport (`100dvh`) split by 1px hairlines. Every interactive target >= 44px, real `<button>`
   or `role="slider"` semantics, visible `:focus-visible` ring, and `prefers-reduced-motion` support.
 ## First use
-- What a player changes while playing is on the screen itself, at every size, and works where it is tapped: the key, full screen and Panic in the top row of every tab, each octave above its sounds, Layer, Queue and the saved sounds below them, a fader, Solo and Mute on every channel, and Loop and the parts of a song above its chords.
+- What a player changes while playing is on the screen itself, at every size, and works where it is tapped: the key, full screen and Panic in the top row of every tab, each octave above its sounds, Layer, Queue and the saved sounds below them, the camera, Play and Record at the bottom of Stage, a fader, Solo and Mute on every channel, and Loop and the parts of a song above its chords.
 - What opens, opens in place. The sends, Arm and the knobs of a channel open inside that channel, and the bars of a chosen part below its name. The button that was tapped stays under the finger, and the same button or All closes it. No button leads to another page for something that belongs here.
 - Calmer never means fewer controls. A control is not taken away or moved behind another button to tidy a page: it gets smaller, joins its group, or opens in place. `direct()` in `tests/ui_check.py` holds the list.
 - Only what is set once is behind a named button: Song settings, Record settings, Settings, and the menu beside the song field.
 - What is on never hides. A moved key or octave shows between its two buttons, Layer and Queue on their own buttons, a chosen part by its name and on Play and Record, a muted instrument, pitch or tempo on Song settings, a solo in its channel and on the Mixer tab, and On at the channel of a sound that plays.
 - There is one mixer, the Mixer tab. Songs has one level, the song's own track, under Balance: a small box beside its button that lies over the bars, so nothing moves and the chord stays in sight. Open Mixer in it leads to that track in the Mixer.
 - One tap never costs the music: Stop ignores a second tap for 0.4 seconds, and while a song plays, another song asks "Switch?", a bar "Jump?" and To start and Back to start "Restart?", for longer than a double tap. Panic asks "Again" for 2.5 seconds, as the key asks "Reset?", and holding it for 0.4 seconds works too. Panic and another tab take back what still waits to start. What can't be undone asks first.
-- A message stays 70 ms per letter, at least 1.6 seconds, and sits above the bottom row.
+- A message stays 70 ms per letter, at least 1.6 seconds, and sits above the rows at the bottom.
 - The capo and the chosen part belong to the recording, so every version of a song keeps them.
 - Everyday words: On, not Armed. Save these sounds, not Snapshot. A hint shows once and goes after the first tap.
 ## Song pages
 - Three tabs: Stage, Mixer, Songs. What isn't needed for playing is in the menu beside the song field. `song.css` uses the tokens of the page that loads it and brings no colours of its own.
 - The current chord keeps one size and one place for the whole song, set by its widest chord. State changes never move it.
-- One row at the bottom: Record settings, Play and Record. The next song joins it only when there is something to tap.
+- One row at the bottom of Stage and Songs: Play and Record, after the camera on Stage and after Record settings on Songs. A chosen part counts on the chart that shows it. Everywhere else both take the whole song. In the Mixer only Stop is there, while something plays. The next song joins the row on a chart, when there is something to tap.
 - While anything plays, counts in or records, Stop is on every tab. Panic is always one small button in the top row, never a row of its own. When a large text leaves no room, the word beside the tempo goes first, then Panic shows its sign, then full screen stands beside the tabs. Stop never waits for an answer, and both say when they did not arrive.
 - In a part that repeats, Up next is the chord the music really goes to.
 - A tap on its name chooses a part. Its bars open below it, with one bar more or less and a wave with two handles for any other range. There is no second way to choose bars. My view stands beside Balance and Song settings, and names the key the player reads while the chords are shifted.
 - On a small phone or with large text the whole chart scrolls. The chord stays at the top and the tools at the bottom, sideways at the right of the chord. What a tool opens comes into sight, and closed, the chart is back at its place.
-- One status line names the one thing to fix. It is hidden while all is well.
+- One status line names the one thing to fix. It is hidden while all is well. On Stage the pads show which sounds are on and the camera's button says Ready, Connect or Check, so no news of them moves a pad. A pad is at least 56 px high, and two keyboards with four sounds each fit a phone of 320 x 568, sideways too.
 - A song has a short name in one line, and in the line below stands which recording it is, like Live version. What an uploader adds to a title is left out, what belongs to the name stays, and Song settings and files have it whole. A phone's larger text gives a name more lines, but never the place of the chord.
 - What happens now, like Playing or Ready in Live, has a line of its own below the facts of the song. Sideways it stands first, and facts that don't fit are left out. So the chord below never moves.
 - One line per song and one button: Play, Stop, Get or Try again. While a song downloads, its line shows the step, the percent and a thin bar, and only those change.
