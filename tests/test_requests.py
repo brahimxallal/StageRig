@@ -42,7 +42,6 @@ class Live:
         self.files, self.active, self.done, self.inbox = {}, None, [], []
         self.loads, self.sent, self.code, self.slow, self.deaf = [], [], {}, False, False
         self.takes, self.can = 0, ["remove"]
-        self.worked = ""  # The file on whose track the player has worked in Live
 
     def send(self, address, *args):
         self.sent.append((address, *args))
@@ -93,8 +92,6 @@ class Live:
             self.active = None
         elif do == "remove":
             code = "" if not self.takes or "takes" in order["agree"] else "takes"
-            if order["file"] == self.worked and "changed" not in order["agree"]:
-                code = "changed"
             if not code:
                 self.files.pop(order["file"], None)
                 self.active = None if self.active and self.active["file"] == order["file"] else self.active

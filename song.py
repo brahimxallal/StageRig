@@ -994,7 +994,7 @@ class Songs:
         if not isinstance(version, str) or not isinstance(agree, str) or self.library.version(version) is None:
             raise ValueError("Choose the song again.")
         version = self.library.finished(version) or version
-        songs = (version, *self.library.drafts_of(version))  # The finished one first: while it asks, the track that is on stays.
+        songs = (*self.library.drafts_of(version), version)
         rows = [row for one in songs for row in self.library.rows_of(one)]
         for one in songs:
             self._delete(one, agree)

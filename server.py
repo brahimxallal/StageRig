@@ -46,7 +46,7 @@ from performance import Performance
 from qr_svg import qr_svg
 from song import Songs
 
-VERSION = "2.1.1"
+VERSION = "3.0.0"
 RELEASE = VERSION + " beta 1"
 OWN_PITCH = "Third Hand Pitch", "StageRig Pitch"  # The same names as in stagerig_bridge.py, which runs inside Live.
 DEMO = False
@@ -2373,7 +2373,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _camera_host(self, known) -> str:
         """Where a phone finds the page of the camera. The address by which this phone came surely works in its network."""
         asked = self.headers.get("Host", "").rpartition(":")[0].lower()
-        return asked if asked in known else next(iter(home_addresses()), "")
+        return asked if asked in known else next(iter(camera_addresses()), "")
 
     def _send_profile(self):
         """What makes an iPhone trust the camera's page. That phone isn't paired yet, so it only has to be in the network of this PC."""
@@ -2858,7 +2858,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             qs = urllib.parse.parse_qs(parsed.query)
             base = qs.get("text", [""])[0]
             role = qs.get("role", ["control"])[0]
-            if role == "camera" and rig.camera and base in home_addresses():
+            if role == "camera" and rig.camera and base in camera_addresses():
                 self._send_bytes(qr_svg(f"https://{base}:{camera_port()}/pair/{rig.camera.code}").encode("utf-8"),
                                  "image/svg+xml; charset=utf-8")
                 return
@@ -2871,14 +2871,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/camera":
             told, web = {name: value for name, value in camera_window().items() if name != "folder"}, camera_srv
             if told["on"]:
-                here = self._camera_host(home_addresses())
+                here = self._camera_host(camera_addresses())
                 told.update(url=here and f"https://{here}:{camera_port()}", setup=here and f"http://{here}:{HTTP_PORT}/camera-setup",
                             names=web.names() if web else [], pin=self.server.show_pins(["camera"])["camera"],
                             hint=web.hint(self.client_address[0]) if web else "")  # demo: no web
             self._send_json(told)
             return
         if path in ("/api/camera/code.svg", "/api/camera/setup.svg"):
-            here = self._camera_host(home_addresses())
+            here = self._camera_host(camera_addresses())
             if rig.camera and here:  # A phone sends nothing that stands behind a #. The page there puts it into the way on.
                 to = f"https://{here}:{camera_port()}/pair/"
                 if path == "/api/camera/setup.svg":
@@ -3355,7 +3355,7 @@ def camera_port() -> int:
     return HTTP_PORT + 2  # The next one belongs to the demo.
 
 
-def home_addresses() -> list:
+def camera_addresses() -> list:
     """Where the camera phone finds this PC."""
     return [way["ip"] for way in for_video(cached_endpoints(HTTP_PORT))]
 
@@ -3375,7 +3375,7 @@ def _camera_on() -> dict:
                     lambda: rig.connected and rig.is_playing, hardware)
     # The tracker of a video, and who fetches the package for its sound.
     camera.covers.jobs, camera.covers.tools = jobs, getattr(rig.songs, "studio", None)
-    camera.whip = Whip(camera, Path(RUNTIME_DIR, "mediamtx"), lambda: camera.covers.tools, home_addresses,
+    camera.whip = Whip(camera, Path(RUNTIME_DIR, "mediamtx"), lambda: camera.covers.tools, camera_addresses,
                        lambda program: ensure_firewall(program=program), camera_port())
     camera.stage = lambda: {"countIn": "count_in", "recording": "recording"}.get(
         "countIn" if rig.performance._film_wait else rig.performance.take, "")
@@ -3419,12 +3419,12 @@ def camera_window() -> dict:
     """What the Third Hand window shows."""
     camera, web = rig.camera, camera_srv
     if isinstance(camera, DemoCamera):  # demo
-        return dict(camera.window(), port=camera_port(), addresses=home_addresses(), firewall_ok=True)
+        return dict(camera.window(), port=camera_port(), addresses=camera_addresses(), firewall_ok=True)
     if not camera or not web:
         return {"on": False}
     if {way["ip"] for way in cached_endpoints(HTTP_PORT)} != set(web.addresses):
         web.wake.set()  # The certificates have to know a new address before a phone comes that way.
-    return dict(camera.window(), port=camera_port(), addresses=home_addresses(), firewall_ok=check_firewall_ok(camera_port()))
+    return dict(camera.window(), port=camera_port(), addresses=camera_addresses(), firewall_ok=check_firewall_ok(camera_port()))
 
 
 def quit_now(by_player: bool = False) -> None:

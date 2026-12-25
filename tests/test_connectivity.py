@@ -130,7 +130,7 @@ class WaysTests(unittest.TestCase):
                     patch.object(server.subprocess, "check_output", side_effect=AssertionError("a process")):
                 rows = server.cached_endpoints(8765)
                 self.assertEqual([row["kind"] for row in rows], kinds)
-                self.assertEqual(server.home_addresses(), camera)
+                self.assertEqual(server.camera_addresses(), camera)
                 self.assertTrue(set(row["ip"] for row in rows) >= set(camera))
 
     def test_a_row_says_what_the_pairing_window_shows(self):
