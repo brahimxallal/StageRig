@@ -6,8 +6,6 @@
 - **Takes** under Record settings lists every take of the song. Play or watch one again, change its edit, give it a name, or
   delete it and undo that. The videos stay with their takes. Takes from before this version stay in your Live set, but not
   in this list.
-- Levels in the song chart has the same channels and controls as the Mixer, with every send, the parameters of a sound
-  and Live's own dB values.
 - Practice tempo in Song settings slows a song down with one tap, also a song that isn't open yet. Quick taps add up.
   The button shows the tempo while it is changed.
 - Record works while a part loops. Stop is on every tab while something plays.
@@ -16,8 +14,10 @@
 ### Changed
 - Calmer screens, with everything you use while playing still in its place on every size of screen: the key and full screen
   in the top bar of every tab, each octave above its sounds, and Layer, Queue and your saved sounds below them.
-- Every channel of the Mixer and of Levels has its fader, Solo and Mute. **Sends and FX** opens the rest inside that channel,
-  and nothing else on the page moves away.
+- Every channel of the Mixer has its fader, Solo and Mute. **Sends and FX** opens the rest inside that channel, with every
+  send and the parameters of a sound, and nothing else on the page moves away.
+- There is one mixer, the **Mixer** tab. **Balance** takes the place of Levels in the song chart: the level of the song's own
+  track in a small box beside its button, while the chord stays in sight. **Open Mixer** leads to everything else.
 - The parts of a song stand above its chords. Tap one, and its bars open right below it to change them: drag on the waveform,
   or take one bar more or less. **All** plays the whole song again.
 - Panic is one small button on every screen. It takes a second tap, or holding it for a moment, so a slip never stops the
@@ -25,8 +25,8 @@
 - Main in the Mixer locks again after 10 seconds without a touch.
 - While a song plays, another song asks "Switch?", a bar "Jump?" and To start or Back to start "Restart?", so neither a
   stray tap nor a double tap can cut it off.
-- A solo shows on the Mixer tab from everywhere, and a tap there takes you to it. The Mixer and Levels say which sounds are on, and a chart says when a part
-  loops or an instrument of the recording is off.
+- A solo shows on the Mixer tab from everywhere, and a tap there takes you to it. The Mixer says which sounds are on, and a chart
+  says when a part loops or an instrument of the recording is off.
 - Before a song plays, its chart shows the chord it starts with.
 - Song titles are short and stay in one line. What uploaders add to them, like "(Official Music Video)" or "[Lyrics]", is left
   out, and a live or acoustic recording says so in the line below. Song settings shows the whole title, and files keep it.
@@ -47,7 +47,8 @@
 - The band page loads itself again after an update.
 - Muting drums or vocals works on a PC with little free memory. It needs about 1 GB instead of 4.7 GB then and takes
   longer. What is done is kept if it stops.
-- Levels looks like the Mixer: the same colours, fader and buttons. On a sideways phone it no longer covers the chord.
+- With a phone's larger text, My view, Balance and Song settings stay in reach while the song plays, and what they open
+  comes into sight.
 - A double tap on Stop starts nothing and changes no sound.
 - Muting an instrument or changing the pitch keeps Song settings open, and keeps the chosen part and the capo, on the
   band page too.
@@ -56,7 +57,8 @@
 - On slow Wi-Fi Stop works at once, and without a connection it says that it did not arrive.
 - Panic no longer says that all sounds are off when Live doesn't answer.
 - A song title you typed stays in the field when it didn't reach the PC.
-- The chart keeps its place when you close Song settings, Levels or a chord you corrected.
+- The chart keeps its place when you close Song settings, Balance or a chord you corrected.
+- **Record settings** opens with the first tap while Song settings or My view is open.
 - A mute that is cancelled or fails is no longer shown as done.
 - Reading another chart while a song plays can no longer stop that song with Record.
 - A tap beside a dialog keeps the notes you typed, and Panic works there too.

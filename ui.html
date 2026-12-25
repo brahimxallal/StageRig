@@ -281,47 +281,6 @@
   .ch-list .h-bar { background:var(--canvas); touch-action:pan-y }
   .ch-device { padding:4px 0; font-size:11px; color:var(--ink-2); overflow-wrap:anywhere }
   .ch-btn[aria-expanded=true] { background:var(--surface-active); border-color:var(--hairline-strong); color:var(--ink-1) }
-  /* Levels in the song chart: the same channels and controls, one below the other. */
-  #quickLevels { max-height:34vh }
-  @media(max-height:480px) and (min-width:520px) { #quickLevels { max-height:none } }
-  /* On a phone Levels takes the place of the bars, and the chord stays above the thumb. */
-  @media(min-height:481px) and (max-width:519px) {
-    .chart.levels:not(.open) .map { display:none }
-    .chart.levels:not(.open) { grid-template-rows:auto minmax(0,1fr) auto auto auto }
-    .chart.levels .over,.chart.levels .passage { min-height:0; display:flex; flex-direction:column }
-    .chart.levels .passage { flex:1 }
-    .chart.levels #quickLevels { flex:1; min-height:0; max-height:none }
-    .chart.levels .beats { flex-shrink:0 }
-  }
-  /* The chart has its own button styles. In Levels they look as in the Mixer. */
-  #quickLevels .ch-btn { padding:0 8px; border:1px solid var(--hairline); color:var(--ink-2); font-size:11px; font-weight:700; text-align:center; outline-width:0 }
-  #quickLevels .ch-btn:focus-visible { outline-width:3px }
-  #quickLevels .ch-btn.mute-on { background:var(--accent); border-color:var(--accent); color:var(--accent-ink) }
-  #quickLevels .ch-btn.arm-on { background:var(--kill); border-color:var(--kill); color:var(--kill-ink) }
-  .lv { display:flex; flex-wrap:wrap; align-content:start; gap:4px; min-width:0; padding-left:4px; border-left:4px solid var(--tone,var(--hairline)) }  /* Large text puts the buttons below the fader. */
-  .lv .gain,.lv .lv-none { flex:1 1 128px; min-width:0 }
-  @media(max-width:370px) {  /* Beside three buttons the name gets a line of its own. */
-    .gain.volume { flex-wrap:wrap; align-content:center; gap:0 8px }
-    .gain.volume span:first-child { flex:1 0 100% }
-    .gain.volume .lv-on { margin-left:0 }
-    .gain.volume b { margin-left:auto }
-  }
-  .lv .gain[aria-disabled=true] { opacity:.55 }
-  /* The volume is a fader in the colour of its track, with the cap of the Mixer lying on its side. */
-  .gain.volume i i { background:var(--tone,var(--accent)) }
-  .gain.volume i i::before, .gain.volume i i::after { content:""; position:absolute }
-  .gain.volume i i::before { right:-6px; top:-5px; width:10px; height:12px; border:1px solid var(--hairline-strong); background:var(--surface-active) }
-  .gain.volume i i::after { right:-1px; top:-2px; width:2px; height:8px; background:var(--ink-1) }
-  .gain .lv-on { flex:none; margin-left:auto; font-size:12px; font-weight:700 }
-  .lv .lv-none { align-self:center; padding:0 10px; font-size:13px }
-  .lv .lv-acts { flex:0 1 auto; display:flex; flex-wrap:wrap; gap:4px }
-  .lv .lv-acts .ch-btn { flex:1 0 auto; min-width:44px; height:auto }
-  .lv .main-lock { min-width:104px }
-  .lv .lv-acts .ch-open { flex:0 0 auto; width:56px; min-width:-webkit-min-content; min-width:min-content; padding:0 4px }
-  .lv .ch-more { flex:1 0 100%; min-width:0 }
-  .lv .ch-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(104px,1fr)); gap:4px }
-  .lv .ch-list .ch-btn { height:auto }
-  .lv .ch-device { grid-column:1 / -1; padding:4px 0 0 }
   .ch-strip[data-role=backing] .ch-bus { color:var(--accent); font-weight:700 }
   .ch-color { position: absolute; top: 0; left: 0; right: 0; height: 4px; }
   .ch-name { flex-shrink: 0; font-size: 13px; font-weight: 700; text-align: center; width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: var(--sp-1); }
@@ -1244,7 +1203,7 @@ function longNames() {
   box.classList.toggle('long', Array.prototype.some.call(box.querySelectorAll('.ch-name'), function(n) { return n.scrollWidth > n.clientWidth + 1; }));
 }
 window.addEventListener('resize', longNames);
-// Both mixers, the Mixer tab and Levels in the song chart, are built from the functions below.
+// The Mixer tab and the balance of a song are built from the functions below.
 var CONTROLS = /^(volume|mute|solo|send_.)$/;
 // A track keeps its identity when it moves or gets a new name. Its index belongs to whatever sits there now.
 function chId(t) { return t.identity || t.index; }
@@ -1284,16 +1243,13 @@ function levelSlider(el, t, param, draw, vertical) {
     function(v) { if (t.role === 'main') keepMainOpen(); return levelIntent(t, param, v); },
     vertical);
 }
-// Whether its sound is on, as a word, in both mixers. It follows Live without a redraw.
+// Whether its sound is on, as a word. It follows Live without a redraw.
 function onMark(t, draw) {
   var id = chId(t), el = document.createElement('span');
   el.setAttribute('data-live', '');
-  if (!draw) el.className = 'lv-on';
   el.sync = function() {
-    var now = findTrack(id), on = Boolean(now && now.arm);
-    if (draw) return draw(on, el);
-    el.hidden = !on;
-    el.textContent = 'On';
+    var now = findTrack(id);
+    draw(Boolean(now && now.arm), el);
   };
   el.sync();
   return el;
@@ -1483,7 +1439,7 @@ function bindSlider(el, key, min, max, read, draw, intent, vertical) {
   el.sync();
 }
 
-// Fader, Solo and Mute are always there, in both mixers. The sends of a channel, and Arm and the knobs of an instrument, open in that
+// Fader, Solo and Mute are always there. The sends of a channel, and Arm and the knobs of an instrument, open in that
 // channel only and close at the same button, so nothing else on the page moves away.
 function inside(t) { return [sendKeys(t).length && 'Sends', t.pad && 'FX'].filter(Boolean).join(' and '); }
 function isOpen(t) { return Boolean(app.open[chId(t)] && inside(t)); }
@@ -1504,7 +1460,7 @@ function openButton(t) {
     if (!now) return;
     now.focus({preventScroll:true});
     var calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    now.closest('.ch-strip, .lv').scrollIntoView({block:'nearest', inline:'nearest', behavior:calm ? 'auto' : 'smooth'});
+    now.closest('.ch-strip').scrollIntoView({block:'nearest', inline:'nearest', behavior:calm ? 'auto' : 'smooth'});
   });
   return button;
 }
@@ -2724,7 +2680,12 @@ document.addEventListener('touchend', function(e) {
   });
 }, {capture:true, passive:false});
 
-$('options').onclick = function() { app.recordOpen = !app.recordOpen; if (app.recordOpen && app.tab === 'song') Song.close(); updateTake(); };
+$('options').onclick = function() {
+  var open = !app.recordOpen;
+  if (open && app.tab === 'song') Song.close();
+  app.recordOpen = open;
+  updateTake();
+};
 // Any other tap while Record waits for Live to stop takes the recording back: Stop, Play, another tab or Panic.
 document.addEventListener('click', function() { clearInterval(app.recordNext); }, true);
 $('record').onclick = function() {
@@ -2856,7 +2817,7 @@ function render() {
   if (app.redraw) return;
   var ws = document.getElementById('workspace');
   if (app.renderedTab !== app.tab) app.mainUntil = 0;  // Main is locked again on the next visit.
-  if (app.tab === 'song' && $('songForm')) { Song.levels(); updateLevels(); return updateTake(); }  // Keeps what is typed.
+  if (app.tab === 'song' && $('songForm')) { Song.balance(); updateLevels(); return updateTake(); }  // Keeps what is typed.
   var SCROLLS = '.buses,.channels,.ch-list,.cue-list,.scene-strip,.song-list,.part-grid', offsets = {};
   function place(n) { return n.classList[0] + (n.dataset.id || ''); }
   Array.prototype.forEach.call(ws.querySelectorAll(SCROLLS), function(n) { offsets[place(n)] = [n.scrollLeft, n.scrollTop]; });
@@ -2909,6 +2870,7 @@ document.addEventListener('keydown',function(e){
     }
     return;
   }
+  if (e.key === 'Escape') Song.escape();
   if(e.code==='Space' && app.queued && !e.repeat && !/INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) {
     e.preventDefault(); fireQueued();
   }

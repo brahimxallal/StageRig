@@ -341,7 +341,7 @@ def browser():
 
 @unittest.skipUnless(browser(), "needs Playwright and STAGERIG_BROWSER")
 class MixerPageTests(unittest.TestCase):
-    """The Mixer tab and Levels in the song chart, in a real page on the demo."""
+    """The Mixer tab and the balance of a song, in a real page on the demo."""
 
     @classmethod
     def setUpClass(cls):
@@ -363,6 +363,7 @@ class MixerPageTests(unittest.TestCase):
         chromium = playwright.chromium.launch(executable_path=browser())
         cls.addClassCleanup(chromium.close)
         cls.page = chromium.new_page(viewport={"width": 390, "height": 844})
+        cls.page.set_default_timeout(5000)
         cls.base = f"http://127.0.0.1:{port}/"
 
     def setUp(self):
@@ -370,53 +371,46 @@ class MixerPageTests(unittest.TestCase):
         self.page.wait_for_selector(".pad")
         self.page.wait_for_function("app.sseOk")
 
-    def levels(self):
-        """A song chart with Levels open."""
+    def balance(self):
+        """The chart of the song in Live, with its Balance open."""
+        songs = server.rig.songs
+        songs._make_active(5)
+        songs._tell()
+        self.addCleanup(songs.do, {"do": "close"})
         self.page.click("#tabSong")
-        self.page.wait_for_selector("#songInput")
-        self.page.evaluate("if (!document.querySelector('#tLevels')) "
-                           "document.querySelector('.row .pick').click()")
-        self.page.wait_for_selector("#tLevels")
-        if self.page.get_attribute("#tLevels", "aria-expanded") != "true":
-            self.page.click("#tLevels")
-        self.page.wait_for_selector("#quickLevels .gain")
+        self.page.wait_for_function("document.querySelector('#songForm') && app.state.mix_tracks[0].role === 'backing'")
+        self.page.evaluate("if (!document.querySelector('.map .bar')) document.querySelector('.pick[data-value=i_5]').click()")
+        self.page.click("#tBalance")
+        self.page.wait_for_selector("#balance .gain")
 
-    def shown(self, strip):
-        return self.page.evaluate("""s => Array.from(document.querySelectorAll(s), row => [
-            Array.from(row.querySelectorAll('[role=slider]'), el => el.getAttribute('aria-valuetext')),
-            Array.from(row.querySelectorAll('[aria-pressed]'), el => el.textContent + el.getAttribute('aria-pressed'))
-              .sort()])""", strip)
+    def test_songs_has_one_fader_and_it_is_the_one_of_the_mixer(self):
+        self.addCleanup(server.rig.raw_tracks[100].__setitem__, "color", server.rig.raw_tracks[100]["color"])
+        server.rig.raw_tracks[100]["color"] = "#4A90D9"  # Not the page's own colour.
+        self.balance()
+        self.assertEqual(self.page.locator("#song [role=slider]:not(.edge)").count(), 1)  # The edges choose the bars.
+        self.assertEqual(self.page.locator("#song .solo, #song .mute, #song .ch-open, #song .ch-strip").count(), 0)
+        fader = self.page.get_by_role("slider", name="Backing track volume")
+        self.assertEqual(fader.get_attribute("aria-valuetext"), "0.0 dB")
+        server.rig.perform({"type": "setParam", "track": 100, "param": "volume", "value": .55})  # Another phone moves it.
+        self.page.wait_for_function("document.querySelector('#balance .gain').getAttribute('aria-valuetext') === '-12.0 dB'")
+        bar = "document.querySelector('#balance .gain i i')"
+        self.assertAlmostEqual(self.page.evaluate(f"{bar}.getBoundingClientRect().width / {bar}.parentNode.getBoundingClientRect().width"), .55, 2)
+        self.assertEqual(self.page.evaluate(f"getComputedStyle({bar}).backgroundColor"), "rgb(74, 144, 217)")
+        fader.press("PageUp")
+        self.assertEqual(fader.get_attribute("aria-valuetext"), "-8.0 dB")
+        self.page.click("#tabMix")
+        self.page.wait_for_function("document.querySelector('[data-role=backing] [role=slider]').getAttribute('aria-valuetext') === '-8.0 dB'")
+        self.assertEqual(round(server.rig.raw_tracks[100]["volume"], 4), .65)
+        self.assertEqual({round(t["volume"], 4) for i, t in server.rig.raw_tracks.items() if i < 8}, {.85, .8, .75})  # And nothing else.
 
-    def test_both_mixers_show_the_same(self):
-        server.rig.perform({"type": "setParam", "track": 1, "param": "volume", "value": .55})
-        server.rig.perform({"type": "setParam", "track": 1, "param": "solo", "value": True})
-        self.addCleanup(server.rig.perform, {"type": "setParam", "track": 1, "param": "solo", "value": False})
-        self.page.wait_for_function("app.state.tracks[1].solo")
+    def test_the_mixer_follows_what_another_phone_changes(self):
+        for param, name in (("solo", "Solo"), ("mute", "Mute")):
+            self.addCleanup(server.rig.perform, {"type": "setParam", "track": 1, "param": param, "value": False})
         self.page.click("#tabMix")
         self.page.wait_for_selector(".ch-strip")
-        # Closed or open, and an open channel is open in both.
-        for more in (False, True):
-            self.page.click("#tabMix")
-            if more:
-                self.page.locator(".ch-open").nth(1).click()
-            self.same(more)
-        # Another phone changes a switch while Levels is open.
-        server.rig.perform({"type": "setParam", "track": 1, "param": "mute", "value": True})
-        self.addCleanup(server.rig.perform, {"type": "setParam", "track": 1, "param": "mute", "value": False})
-        self.page.wait_for_selector(".lv:nth-child(2) [aria-pressed=true]:has-text('Mute')", timeout=3000)
-
-    def same(self, more):
-        full = self.shown(".ch-strip")
-        self.assertEqual([len(sliders) > 1 for sliders, _ in full[:3]], [False, more, False])  # Only the one that was opened.
-        self.levels()
-        small = self.shown(".lv")
-        self.assertEqual(len(small), len(full))
-        for one, other in zip(small, full):
-            self.assertEqual(sorted(one[0], key=str), sorted(other[0], key=str))  # A knob has no text.
-            self.assertEqual(one[1], other[1])  # Arm, Mute and Solo
-        self.assertIn("-12.0 dB", small[1][0])
-        self.assertIn("Solotrue", small[1][1])
-        self.assertIn("Solofalse", small[0][1])  # Every channel has its Solo.
+        for param, name in (("solo", "Solo"), ("mute", "Mute")):
+            server.rig.perform({"type": "setParam", "track": 1, "param": param, "value": True})
+            self.page.wait_for_selector(f".ch-strip:nth-child(2) [aria-pressed=true]:has-text('{name}')", timeout=3000)
 
     def hold(self, selector):
         """A finger goes down on a slider and moves a little past its current value."""
@@ -429,23 +423,27 @@ class MixerPageTests(unittest.TestCase):
         self.page.mouse.move(x - box["width"] * .1, y)
 
     def test_a_held_fader_survives_news_about_the_song_and_the_set(self):
-        self.levels()
-        self.hold("#quickLevels .gain >> nth=0")
-        self.page.evaluate("window.held = document.querySelector('#quickLevels .gain')")
-        # The chart is drawn again, and a track gets a new name. Neither may take the fader away.
+        self.balance()
+        songs, row = server.rig.songs, server.rig.raw_tracks[3]
+        self.addCleanup(row.__setitem__, "raw_name", row["raw_name"])
+        self.hold("#balance .gain")
+        self.page.evaluate("window.held = document.querySelector('#balance .gain')")
+        # The chart is drawn again, a track gets a new name, and Live opens another song. None of it takes the fader away.
         self.page.evaluate("document.querySelector('[data-act=section]').click()")
-        self.addCleanup(server.rig.raw_tracks[3].__setitem__, "raw_name", server.rig.raw_tracks[3]["raw_name"])
-        server.rig.raw_tracks[3]["raw_name"] = "Renamed"
-        server.rig.raw_tracks[2]["mute"] = True
-        self.addCleanup(server.rig.raw_tracks[2].__setitem__, "mute", False)
-        server.rig._broadcast_now()
-        self.page.wait_for_function("app.state.tracks[2].mute")
-        self.page.wait_for_timeout(100)
+        row["raw_name"] = "Renamed"
+        songs._make_active(6)
+        songs._tell()
+        self.page.wait_for_function("app.state.mix_tracks[0].name === 'Harbour Lights' && app.state.tracks[3].name === 'Renamed'")
+        self.page.wait_for_timeout(100)  # Long enough for the page to draw it.
         self.assertTrue(self.page.evaluate("held.isConnected"))
-        self.page.wait_for_selector(".lv:nth-child(3) [aria-pressed=true]", timeout=2000)  # Others still follow.
+        self.assertEqual(server.rig.raw_tracks[100]["volume"], .85)  # The finger holds the fader of the song before.
         self.page.mouse.up()
         self.page.wait_for_function("app.dragging === 0", timeout=3000)
-        self.page.wait_for_selector(".lv span:text('Renamed')", timeout=3000)
+        # Then the fader is the one of the song that is on now.
+        self.page.wait_for_function("!held.isConnected && document.querySelector('#balance .gain')", timeout=3000)
+        self.assertTrue(self.page.evaluate("document.activeElement === document.querySelector('#balance .gain')"))  # The keyboard goes on there.
+        self.page.locator("#balance .gain").press("PageDown")
+        self.page.wait_for_function("app.state.mix_tracks[0].volume === .75", timeout=3000)
 
     def test_main_opens_with_its_button_and_locks_again(self):
         self.page.evaluate("""app.state.mix_tracks = [{index:-1, identity:'m', role:'main', name:'Main', color:'#888',

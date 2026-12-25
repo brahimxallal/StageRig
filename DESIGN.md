@@ -29,7 +29,7 @@ zero decorative gradients, and zero all-caps micro-label spam.
 - Calmer never means fewer controls. A control is not taken away or moved behind another button to tidy a page: it gets smaller, joins its group, or opens in place. `direct()` in `tests/ui_check.py` holds the list.
 - Only what is set once is behind a named button: Song settings, Record settings, Settings, and the menu beside the song field.
 - What is on never hides. A moved key or octave shows between its two buttons, Layer and Queue on their own buttons, a chosen part by its name and on Play and Record, a muted instrument, pitch or tempo on Song settings, a solo in its channel and on the Mixer tab, and On at the channel of a sound that plays.
-- The wave of a part and Levels take turns. On a phone Levels takes the place of the parts and the bars.
+- There is one mixer, the Mixer tab. Songs has one level, the song's own track, under Balance: a small box beside its button that lies over the bars, so nothing moves and the chord stays in sight. Open Mixer in it leads to that track in the Mixer.
 - One tap never costs the music: Stop ignores a second tap for 0.4 seconds, and while a song plays, another song asks "Switch?", a bar "Jump?" and To start and Back to start "Restart?", for longer than a double tap. Panic asks "Again" for 2.5 seconds, as the key asks "Reset?", and holding it for 0.4 seconds works too. Panic and another tab take back what still waits to start. What can't be undone asks first.
 - A message stays 70 ms per letter, at least 1.6 seconds, and sits above the bottom row.
 - The capo and the chosen part belong to the recording, so every version of a song keeps them.
@@ -40,7 +40,8 @@ zero decorative gradients, and zero all-caps micro-label spam.
 - One row at the bottom: Record settings, Play and Record. The next song joins it only when there is something to tap.
 - While anything plays, counts in or records, Stop is on every tab. Panic is always one small button in the top row, never a row of its own. When a large text leaves no room, the word beside the tempo goes first, then Panic shows its sign, then full screen stands beside the tabs. Stop never waits for an answer, and both say when they did not arrive.
 - In a part that repeats, Up next is the chord the music really goes to.
-- A tap on its name chooses a part. Its bars open below it, with one bar more or less and a wave with two handles for any other range. There is no second way to choose bars. My view stands beside Levels and Song settings, and names the key the player reads while the chords are shifted.
+- A tap on its name chooses a part. Its bars open below it, with one bar more or less and a wave with two handles for any other range. There is no second way to choose bars. My view stands beside Balance and Song settings, and names the key the player reads while the chords are shifted.
+- On a small phone or with large text the whole chart scrolls. The chord stays at the top and the tools at the bottom, sideways at the right of the chord. What a tool opens comes into sight, and closed, the chart is back at its place.
 - One status line names the one thing to fix. It is hidden while all is well.
 - A song has a short name in one line, and in the line below stands which recording it is, like Live version. What an uploader adds to a title is left out, what belongs to the name stays, and Song settings and files have it whole. A phone's larger text gives a name more lines, but never the place of the chord.
 - What happens now, like Playing or Ready in Live, has a line of its own below the facts of the song. Sideways it stands first, and facts that don't fit are left out. So the chord below never moves.

@@ -1444,9 +1444,9 @@ class RigController:
                     continue  # Old bridge without audio controls.
                 identity = f"{picture.instance}/{picture.controls[index, keys[0]]}"
             else:
-                if row.get("role") or not row["has_midi_input"] and not DEMO:
+                if not DEMO and (row.get("role") or not row["has_midi_input"]):
                     continue  # Legacy OSC cannot identify managed audio safely.
-                keys = ["volume", "mute", "solo", *self._sends()]
+                keys = ["volume"] if role == "backing" else ["volume", "mute", "solo", *self._sends()]
                 identity = f"osc/{index}/{row['raw_name']}"
             channels.append(dict(index=index, identity=identity, role=role, name=row["raw_name"],
                                  color=row["color"], **{key: row[key] for key in keys},

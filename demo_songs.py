@@ -26,6 +26,7 @@ SONGS = (
     ("Last Train Home Again", "Nine Foot Wave", 0, "major", 128),
 )
 UNSAVED = {1: "new", 2: "missing"}  # Every other song is saved and offline.
+TRACK = 100  # The track of the song that is on, far from the player's own.
 ASKS, FREE, THREE = 13, 12, 3       # "Borrowed Time" asks, "Mercy Lane" has no steady tempo, "Paper Lanterns" is in 6/8.
 # One row of bars: (semitones above the tonic, bass, quality) for each chord in the bar.
 ROWS = (
@@ -57,6 +58,8 @@ class DemoSongs:
         self.seq, self.rev = 0, 1
         self.changed = lambda what: None
         self.active, self.next = None, None
+        self.track = rig._ensure_track(TRACK)  # Never taken out: other threads walk over the tracks.
+        self.track.update(role="private", has_midi_input=False)
         self.edits, self.keys = {}, {}  # By song: the player's chords and key.
         self.mixes = {}                 # By song: what "change" asked for.
         self.made = {}                  # The same by version, because a change counts from the one that was tapped.
@@ -436,6 +439,7 @@ class DemoSongs:
         self.active = dict({k: song[k] for k in keep}, by_hand=False, follows=False, why="", coming=None)
         self.next = None
         self.inside.add(i)
+        self.track.update(raw_name=self.active["title"], role="backing", volume=.85)
         self.rig.tempo = self.active["bpm"]
         if self.play_next:
             self.rig.performance._demo._run(self.play_next == "play")
@@ -545,6 +549,8 @@ class DemoSongs:
 
     def _do_close(self, body):
         self.active = None
+        self.track["role"] = "private"
+        self.rig._schedule_broadcast(immediate=True)
         return self._tell(reply=True)
 
     def _do_check(self, body):

@@ -678,6 +678,26 @@ class DemoTests(Clock):
         self.wait(10)
         self.assertAlmostEqual(self.p.song_time, 10 * self.rig.tempo / 60)
 
+    def test_the_song_of_the_demo_has_its_own_channel_like_in_live(self):
+        songs, was = server.DemoSongs(self.rig), {"index", "identity", "role", "name", "color"}
+        self.rig.send_slots_ok = {0: True, 1: True}
+        with patch.object(server, "DEMO", True):
+            self.assertNotIn("backing", [c["role"] for c in self.rig._mix_tracks()])
+            seen, walk = set(), iter(self.rig.raw_tracks)
+            next(walk)
+            for i, name in ((5, "Cold Coffee"), (6, "Harbour Lights")):
+                songs._make_active(i)
+                next(walk)  # Panic walks over the tracks while another thread opens a song.
+                channel, *others = self.rig._mix_tracks()
+                self.rig.raw_tracks[channel["index"]]["volume"] = .5  # Turned down, only for this song.
+                self.assertEqual((channel["role"], channel["name"], channel["volume"]), ("backing", name, .85))
+                self.assertEqual(set(channel) - was, {"volume"})  # Live gives it no Mute, Solo or sends.
+                self.assertEqual([c["role"] for c in others], ["instrument"] * 8)
+                seen.add(channel["identity"])
+            self.assertEqual(len(seen), 2)  # Another song is another track.
+            songs.do({"do": "close"})
+            self.assertNotIn("backing", [c["role"] for c in self.rig._mix_tracks()])
+
     def test_the_demo_shows_a_long_title_short_and_still_finds_its_song(self):
         songs = server.DemoSongs(self.rig)
         full = "Harbour Lights (Live at the Old Mill, the Long Version)"

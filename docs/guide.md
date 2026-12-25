@@ -46,7 +46,7 @@ Open **Songs**, type a title and tap **Get**. Typing mistakes are fine, and a li
 - You can mute instruments, change the key, and type your own chord over a wrong one. To practice slower, stop and use **Practice tempo** in **Song settings**. A few quick taps add up, and a song that isn't open yet opens first. **Original** brings the tempo back.
 - **Choose a part.** Tap its name above the chords. Its bars open right below: drag across the waveform, or tap where the part starts and where it ends. **−1 bar** and **+1 bar** move the end you touched last. Tap **All** for the whole song again.
 - **My view** writes the chords for your instrument or for a capo. It changes nothing in Live.
-- **Rehearse and record.** Check the bars and times above the waveform. Tap **Play once**, or **Loop** to hear it again and again, then **Record**. You don't have to stop first. The take uses the same range. Tap **Levels** for the same channels and controls as in the Mixer while the chart stays open.
+- **Rehearse and record.** Check the bars and times above the waveform. Tap **Play once**, or **Loop** to hear it again and again, then **Record**. You don't have to stop first. The take uses the same range. Tap **Balance** to make the song louder or quieter while its chart stays open. **Open Mixer** in it leads to all other levels.
 - **If a new song takes a while**, watch the progress label. Open **Song settings** after preparation to see the time spent downloading, finding beats and working out chords.
 - Chords, key, tempo and sections are estimates, so check them before a gig.
 - A saved song opens again without internet.

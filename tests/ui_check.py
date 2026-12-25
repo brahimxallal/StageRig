@@ -20,7 +20,7 @@ import server
 
 SHOTS = Path(sys.argv[1]) if len(sys.argv) > 1 else None
 ERRORS = []  # Script errors of every page.
-OVERFLOW = """Array.from(document.querySelectorAll('.shell,.rail,.bus-bar,.ch-strip,.ch-list,.lv,.passage,.pad-grid,.buses,.part-pane,.dialog,.console,.take-bar,.song,.lists,.chart,.next,.dock,body'))
+OVERFLOW = """Array.from(document.querySelectorAll('.shell,.rail,.bus-bar,.ch-strip,.ch-list,.balance,.passage,.pad-grid,.buses,.part-pane,.dialog,.console,.take-bar,.song,.lists,.chart,.next,.dock,body'))
     .filter(e => e.scrollWidth > e.clientWidth + 2).map(e => e.className || e.tagName)"""
 
 
@@ -89,7 +89,7 @@ def direct(page):
     page.wait_for_selector(".pad")
     assert not page.locator(".tip").count(), "The hint came back."
     octaves = [f"section[aria-label={bus}] .stepper button:{side}-child" for bus in ("Upper", "Lower") for side in ("first", "last")]
-    song = ["#repeat", "[data-act=whole]", "[data-act=section]", "#tShift", "#tLevels", "#tSound", "#options", "#play", "#record"]
+    song = ["#repeat", "[data-act=whole]", "[data-act=section]", "#tShift", "#tBalance", "#tSound", "#options", "#play", "#record"]
     for tab, names in (("#tabPerform", octaves + ["#layerBtn", "#queueBtn", ".scene-btn.add"]),
                        ("#tabMix", [".v-fader", ".ch-btn.solo", ".ch-btn.mute", ".ch-open"]), ("#tabSong", song)):
         page.click(tab)
@@ -914,16 +914,6 @@ def exact(page):
     part = page.evaluate("Song.part()")
     numbers = page.locator(".bar.chosen small").all_inner_texts()
     assert page.inner_text("#recordWhat") == f"bars {numbers[0]} to {numbers[-1]}", page.inner_text("#recordWhat")
-    page.click("#tLevels")
-    look(page, "levels")
-    for width, height in ((320, 568), (390, 844)):
-        page.set_viewport_size({"width": width, "height": height})
-        drawn(page)
-        assert page.evaluate("""() => { const r = document.querySelector('#quickLevels .gain').getBoundingClientRect(), at =
-            document.elementFromPoint(r.left + 40, r.top + r.height / 2); return !!at && !!at.closest('.gain'); }"""), "Levels is covered."
-        assert not page.locator("#railWave").is_visible(), "Two tools at once crowd the chart."
-    page.click("#tLevels")
-    assert not page.locator("#quickLevels").is_visible() and page.locator("#railWave").is_visible(), "The chosen part is gone."
     for width, height in ((320, 568), (390, 844), (844, 340), (568, 320)):
         page.set_viewport_size({"width": width, "height": height})
         drawn(page)
@@ -1177,12 +1167,15 @@ def titles(browser, base):
     page.set_viewport_size({"width": 390, "height": 844})
     row.click()
     page.wait_for_selector(".map .bar")
+    drawn(page)
+    room = page.evaluate("[$('map').clientHeight, $('songChart').scrollHeight - $('songChart').clientHeight]")
+    assert room[0] >= 110 or room[1] > 0, f"A chart opened with {room[0]} pixels for its bars, and nothing scrolls."
     middle = songs.chart(songs.active["rendition"])["end"] / 2
     for state, beat in (("ready", None), ("count-in", 0.0), ("playing", middle)):
         if state == "count-in":
             tap(page, "#play")
             page.wait_for_function("Clock.playing()")
-        for width, height in ((320, 568), (390, 844), (667, 375), (844, 390), (768, 1024), (1280, 800)) + ((568, 320),) * (state != "ready"):
+        for width, height in ((320, 568), (390, 844), (568, 320), (667, 375), (844, 390), (768, 1024), (1280, 800)):
             if beat is not None:
                 songs._seek(beat)
                 page.wait_for_function("on => Boolean(document.querySelector('.bar.at')) === on", arg=state == "playing")
@@ -1262,6 +1255,273 @@ def steady(browser, base):
     page.wait_for_function(CHORD)
     assert page.inner_text("#where") == "Count-in"
     tap(page, "#play")
+    songs.do({"do": "close"})
+    page.close()
+
+
+# Everything of the chart that a player looks at or taps, and where it stands.
+CHART = "['title', 'passage', 'hero', 'nowChord', 'map', 'tools', 'play', 'record'].map(i => JSON.stringify($(i).getBoundingClientRect())).join() + $('map').scrollTop"
+# A finger scrolls the bars, or the whole chart on a small phone.
+SCROLLED = """() => { $('map').dispatchEvent(new PointerEvent('pointerdown'));
+    ($('songChart').classList.contains('flow') ? $('songChart') : $('map')).scrollTop = 40; }"""
+# What is wrong with the open Balance: off the screen, over something that is needed, or hard to tap.
+BALANCE = """() => { const box = e => e.getBoundingClientRect(), it = $('balance'), r = box(it), bad = [], song = box($('song'));
+    if (r.left < 0 || r.right > innerWidth || r.top < song.top || r.bottom > song.bottom) bad.push('it leaves the song');
+    if (it.scrollWidth > it.clientWidth || it.scrollHeight > it.clientHeight) bad.push('something is cut');
+    for (const i of ['tBalance', 'play']) {
+        const o = box($(i));
+        if (r.left < o.right - 1 && o.left < r.right - 1 && r.top < o.bottom - 1 && o.top < r.bottom - 1) bad.push('it covers ' + i);
+    }
+    for (const e of it.querySelectorAll('[role=slider], button')) {
+        const b = box(e), at = document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2), name = e.textContent;
+        if (b.width < 44 || b.height < 44) bad.push(name + ' is small');
+        if (!at || !e.contains(at)) bad.push(name + ' is covered');
+        for (const t of e.querySelectorAll('span, b')) if (t.scrollWidth > t.clientWidth + 1) bad.push(name + ' is cut');
+    }
+    return bad; }"""
+
+
+def cold_coffee(browser, base):
+    """The chart of the song that is on in Live, with its own track in the mixer."""
+    songs = server.rig.songs
+    songs._make_active(5)
+    songs._tell()
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+    page.wait_for_selector(".pad")
+    page.click("#tabSong")
+    page.click('.pick[data-value="i_5"]')
+    page.wait_for_function("$('songState').textContent === 'Ready in Live' && app.state.mix_tracks[0].role === 'backing'")
+    return page
+
+
+def balance(browser, base):
+    """The level of the song's own track opens beside its button, over the bars, and nothing else moves."""
+    rig, songs = server.rig, server.rig.songs
+    page = cold_coffee(browser, base)
+    button, box = page.locator("#tBalance"), page.locator("#balance")
+    sizes = ((320, 568), (360, 740), (390, 844), (667, 375), (844, 390), (768, 1024), (1280, 800), (568, 320))
+
+    # At every size it opens over the chart, where nothing moves, and the same button closes it again.
+    for large in ("", "-large"):
+        if large:
+            page.evaluate(ENLARGE)
+        for width, height in sizes:
+            page.set_viewport_size({"width": width, "height": height})
+            drawn(page)
+            assert not large or page.evaluate("$('songChart').classList.contains('big')")
+            page.evaluate(SCROLLED)
+            drawn(page)
+            place, chord = page.evaluate(CHART), page.evaluate(CHORD)
+            for state in ("open", "shut", "open"):
+                button.click()
+                drawn(page)
+                assert page.evaluate(CHART) == place, f"{width}x{height}{large} {state}: the chart moved."
+                assert box.is_visible() == (state == "open")
+            assert page.evaluate(CHORD) or not chord, f"{width}x{height}{large}: the chord is covered."
+            check(page, f"balance{large}-{width}", width, height)
+            bad = page.evaluate(BALANCE)
+            assert not bad, f"{width}x{height}{large}: {bad}"
+            assert button.inner_text() == "Close" and button.get_attribute("aria-expanded") == "true"
+            button.click()
+        # The level is set while the song plays, by ear, and the player goes on reading.
+        button.click()
+        page.click("#tFollow")
+        tap(page, "#play")
+        page.wait_for_function("Clock.playing()")
+        for width, height in sizes:
+            songs._seek(20.0)  # The bar that is on begins here, so the next one can't put right what turning the phone moved.
+            page.wait_for_function("document.querySelector('.bar.at') && Math.abs(Clock.read() - 20) < 2")
+            drawn(page)
+            page.set_viewport_size({"width": width, "height": height})
+            drawn(page)
+            bad = page.evaluate(BALANCE)
+            assert not bad and page.evaluate(CHORD), f"{width}x{height}{large} playing: {bad or 'the chord is covered.'}"
+        tap(page, "#play")
+        page.wait_for_function("!Clock.playing()")
+        rig.perform({"type": "toStart"})
+        button.click()
+    songs.do({"do": "close"})
+    page.close()
+
+
+def balance_use(browser, base):
+    """Balance stays open for the song, closes for whatever takes its place, and leads to the Mixer, which has all other levels."""
+    rig, songs = server.rig, server.rig.songs
+    page = cold_coffee(browser, base)
+    button, box, fader = page.locator("#tBalance"), page.locator("#balance"), page.get_by_role("slider", name="Backing track volume")
+    button.click()
+    look(page, "balance")
+    tap(page, "#play")
+    page.wait_for_function("Clock.playing()")
+    assert box.is_visible() and not page.evaluate(BALANCE), page.evaluate(BALANCE)
+    tap(page, "#play")
+    page.wait_for_function("!Clock.playing()")
+    for other, there in (("#tSound", "#panel"), ("#tShift", "#panel"), ("#options", "#recPanel")):
+        page.click(other)
+        assert box.is_hidden() and page.locator(there).is_visible(), f"{other} took a second tap, or left Balance open."
+        page.click(other)
+        assert box.is_hidden() and page.locator(there).is_hidden(), f"Balance came back after {other}."
+        button.click()
+        assert box.is_visible()
+    # Escape closes what is open and goes back to its button.
+    for tool, inside in (("#tBalance", "#balance"), ("#tSound", "#panel"), ("#tShift", "#panel")):
+        if page.locator(inside).is_hidden():
+            page.click(tool)
+        page.locator(inside).locator("[role=slider], button").first.focus()
+        page.keyboard.press("Escape")
+        assert page.locator(inside).is_hidden() and "#" + page.evaluate("document.activeElement.id") == tool, f"Escape did not close {tool}."
+    # So does another tab, also while the song plays and the chart comes back by itself.
+    for state in ("ready", "playing"):
+        button.click()
+        page.click("#tabPerform")
+        page.click("#tabSong")
+        page.evaluate("if (!$('songChart').offsetParent) document.querySelector('.pick[data-value=i_5]').click()")
+        assert box.is_hidden() and button.inner_text() == "Balance", f"{state}: another tab did not close it."
+        tap(page, "#play")
+        page.wait_for_function("playing => Clock.playing() === playing", arg=state == "ready")
+
+    # A chart that is only read has no level of its own. The words say why, and go when the song is on.
+    button.click()
+    page.click("#songBack")
+    page.click('.pick[data-value="i_6"]')
+    page.wait_for_function("$('songTitle').textContent === 'Harbour Lights'")
+    button.click()
+    assert fader.count() == 0 and "Live" in box.inner_text(), box.inner_text()
+    assert not page.evaluate(BALANCE), page.evaluate(BALANCE)
+    songs._make_active(6)
+    songs._tell()
+    fader.wait_for()
+
+    # Open Mixer leads to the same track: in sight, with the focus on it, also when the Mixer would show a Solo far away.
+    page.set_viewport_size({"width": 320, "height": 568})
+    rig.perform({"type": "setParam", "track": 7, "param": "solo", "value": True})
+    page.wait_for_selector("#soloChip")
+    page.click("#balance button")
+    page.wait_for_selector(".channels")
+    drawn(page)
+    assert page.evaluate("""() => { const e = document.activeElement, r = e.getBoundingClientRect(); return e.getAttribute('role') === 'slider' &&
+        Boolean(e.closest('[data-role=backing]')) && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; }"""), "Open Mixer lost the track."
+    rig.perform({"type": "setParam", "track": 7, "param": "solo", "value": False})
+    rig.perform({"type": "stop"})
+    songs.do({"do": "close"})
+    page.close()
+
+
+def in_reach(browser, base):
+    """With a phone's larger text the chart scrolls as a whole. Its tools stay in reach, and what they open comes into sight and stays."""
+    songs, tools = server.rig.songs, ["#tShift", "#tBalance", "#tSound"]
+    # A song that begins with its first bar, as most do, opens at the top of its chart. The browser would keep a chart it has seen.
+    real = songs.chart
+
+    def no_pickup(*which):
+        chart = real(*which)
+        return dict(chart, start=0.0, sections=[[0.0, *chart["sections"][0][1:]], *chart["sections"][1:]])
+    with patch.object(songs, "chart", no_pickup):
+        page = cold_coffee(browser, base)
+        for large, sizes in ((False, ((320, 568),)), (True, ((320, 568), (390, 844)))):
+            if large:
+                page.evaluate(ENLARGE)
+            for width, height in sizes:
+                state = f"{width}x{height}, large text: {large}"
+                page.set_viewport_size({"width": width, "height": height})
+                page.click("#tabMix")  # A tab that is opened again begins empty.
+                page.click("#tabSong")
+                page.click('.pick[data-value="i_5"]')
+                page.wait_for_selector("#bar0.at", state="attached")
+                drawn(page)
+                away = page.evaluate(AWAY, tools + ["#songBack", "#songStart", "#repeat", "[data-act=whole]"])
+                assert not away and page.evaluate(CHORD), f"{state}: {away or 'the first chord'} is out of sight when a song opens."
+                place = page.evaluate(CHART)
+                for size in ((height, width), (width, height)):  # Turned, and back.
+                    page.set_viewport_size({"width": size[0], "height": size[1]})
+                    drawn(page)
+                assert page.evaluate(CHART) == place, f"{state}: the chart opened at another place than it keeps."
+                part = page.locator('#sectionStrip [data-act="section"]').first
+                was = part.bounding_box()
+                part.click()
+                drawn(page)
+                assert part.bounding_box() == was, f"{state}: the part left the finger that tapped it."
+                assert not page.evaluate(AWAY, ['[data-act=nudge][data-step="1"]']), f"{state}: what the part opens is out of sight."
+                page.click("[data-act=whole]")
+                page.wait_for_timeout(450)  # For so long a tap on a row counts as the second half of a double tap.
+        page.close()
+    page = cold_coffee(browser, base)
+    page.evaluate(ENLARGE)
+    # What opens before the song plays comes into sight too, and the chart is back at its place when it closes.
+    for width, height in ((320, 568), (390, 844), (667, 375), (568, 320)):
+        page.set_viewport_size({"width": width, "height": height})
+        drawn(page)
+        page.evaluate(SCROLLED)
+        drawn(page)
+        place = page.evaluate(CHART)
+        for less in (56, 0):  # The bars of a phone's browser come and go.
+            page.set_viewport_size({"width": width, "height": height - less})
+            drawn(page)
+        assert page.evaluate(CHART) == place, f"{width}x{height}: the bars of the browser moved the chart."
+        for tool in ("#tSound", "#tShift"):
+            page.click(tool)
+            drawn(page)
+            seen = page.evaluate("() => { const r = $('panel').firstElementChild.getBoundingClientRect(); return $('panel').contains(document.elementFromPoint(r.left + 20, r.top + 8)); }")
+            assert seen, f"{width}x{height}: {tool} opened out of sight."
+            if tool == "#tShift":  # A capo writes every chord anew.
+                page.click('[data-act=capo][data-step="1"]')
+                page.click('[data-act=capo][data-step="-1"]')
+                drawn(page)
+            page.click(tool)
+            drawn(page)
+            assert page.evaluate(CHART) == place, f"{width}x{height}: the chart lost its place when {tool} closed."
+        # A bar that the arrow keys reach never lies behind the chord or the tools.
+        page.focus("#bar1")
+        for key in ["ArrowDown"] * 12 + ["ArrowUp"] * 10:
+            page.keyboard.press(key)
+            assert page.evaluate("() => { const e = document.activeElement, r = e.getBoundingClientRect(); return e.matches('.bar') && [r.top + 4, r.bottom - 4].every(y => e.contains(document.elementFromPoint(r.left + 6, y))); }"), \
+                f"{width}x{height}: {key} led to a bar that is covered."
+    page.click("#tFollow")
+    tap(page, "#play")
+    page.wait_for_function("Clock.playing()")
+    # The first thing in the panel, between the chord and the bottom of the chart.
+    begins = """() => { const e = $('panel').firstElementChild, r = e.getBoundingClientRect(), at = document.elementFromPoint(r.left + 20, r.top + 8);
+        return Boolean(at && e.contains(at)) && Math.round(r.top); }"""
+    for width, height in ((320, 568), (390, 844), (667, 375), (568, 320)):
+        page.set_viewport_size({"width": width, "height": height})
+        songs._seek(20.0)  # In the middle of the song, where the music scrolled away from the top.
+        page.wait_for_function("document.querySelector('.bar.at') && Math.abs(Clock.read() - 20) < 8")
+        drawn(page)
+        away = page.evaluate(AWAY, tools + ["#nowChord", "#play"])
+        assert not away, f"{width}x{height}: {away} are out of reach while the song plays."
+        gap = page.evaluate("() => $('toolRow').getBoundingClientRect().bottom - $('hero').getBoundingClientRect().bottom")
+        assert height > width or abs(gap) < 1 or not page.evaluate("$('songChart').classList.contains('flow')"), f"{width}x{height}: bars show between the chord and the tools."
+        for tool in ("#tSound", "#tShift"):
+            page.click(tool)
+            drawn(page)
+            check(page, f"reach-{tool[1:]}-{width}", width, height)
+            top = page.evaluate(begins)
+            assert top and page.evaluate(CHORD), f"{width}x{height}: {tool} opened out of sight."
+            was = page.evaluate("document.querySelector('.bar.at').id")
+            songs._seek(songs.rig.performance.song_time + 8)
+            page.wait_for_function("was => document.querySelector('.bar.at').id !== was", arg=was)
+            assert page.evaluate(begins) == top, f"{width}x{height}: the music moved the open {tool}."
+            page.click(tool)
+            page.wait_for_function(CHORD)
+            page.wait_for_function("""() => { const b = document.querySelector('.bar.at').getBoundingClientRect(), h = $('hero').getBoundingClientRect(),
+                side = b.left >= h.right - 1; return side || b.top >= h.bottom - 2 && b.top < $('dock').getBoundingClientRect().top; }""")
+    tap(page, "#play")
+    page.wait_for_function("!Clock.playing()")
+    # What adjusts a chosen part can take more rows there than the screen has, but is never wider, and nothing covers it once it is scrolled to.
+    page.set_viewport_size({"width": 568, "height": 320})
+    page.locator('#sectionStrip [data-act="section"]').last.click()  # The one with the longest times.
+    for state in ("ready", "playing"):
+        drawn(page)
+        assert not page.evaluate(OVERFLOW), f"{state}: {page.evaluate(OVERFLOW)} is wider than a low phone with large text."
+        for tool in ("#repeat", "[data-act=whole]", '[data-act=nudge][data-step="1"]', "#railWave .edge.from", "#railWave .edge.to"):
+            if state == "ready":  # They rest while the part plays.
+                page.locator(tool).scroll_into_view_if_needed()
+                assert not page.evaluate(AWAY, [tool]), f"{tool} is out of reach with large text on a low phone."
+        tap(page, "#play")
+        page.wait_for_function("play => Clock.playing() === play", arg=state == "ready")
+    page.click("[data-act=whole]")
     songs.do({"do": "close"})
     page.close()
 
@@ -1487,14 +1747,6 @@ def same_song(browser, base):
     assert page.inner_text("#bar1 .in") == reading, "The capo is gone."
     now = page.evaluate("Song.part()")
     assert (now["start"], now["end"]) == (part["start"], part["end"]) and now["song"] != part["song"], "The chosen part is gone."
-    # Levels keeps the chord in sight, and every channel its own three buttons.
-    page.click("#tLevels")
-    for width, height in ((320, 568), (390, 844), (844, 390), (667, 375)):
-        page.set_viewport_size({"width": width, "height": height})
-        drawn(page)
-        away = page.evaluate(AWAY, [f"#quickLevels .lv:first-child {b}" for b in (".gain", ".solo", ".mute", ".ch-open")] + ["#nowChord"])
-        assert not away, f"{width}x{height}: Levels hides {away}."
-    page.click("#tLevels")
     # The parts by name also on a small and on a sideways phone, and All brings them back on a very low one.
     for width, height in ((320, 568), (667, 375), (844, 390)):
         page.set_viewport_size({"width": width, "height": height})
@@ -1570,6 +1822,7 @@ def slips(browser, base):
             const n = c.querySelector('.ch-name').getBoundingClientRect(), b = c.getBoundingClientRect();
             return n.left >= b.left - 1 && n.right <= b.right + 1; })"""), f"{width}x{height}: names of channels overlap."
     page.set_viewport_size({"width": 390, "height": 844})
+    drawn(page)  # The page looks at its names once it has the new size.
     assert page.evaluate("""Array.from(document.querySelectorAll('.ch-name')).every(n => n.scrollHeight <= n.clientHeight + 1 && n.scrollWidth <= n.clientWidth + 1)
         && new Set(Array.from(document.querySelectorAll('.v-fader')).map(f => f.getBoundingClientRect().top)).size === 1"""), "A long name is cut, or its fader stands lower."
     # The channel in sight stays when all of them change their size.
@@ -1650,21 +1903,9 @@ def kept(browser, base):
     assert band.inner_text("#bar1 .in") == theirs, "The band lost its capo."
     band.close()
 
-    # Song settings takes the place of Levels, also while the song plays.
+    # A chart that is only read neither stops the song that plays nor speaks for it.
     tap(page, "#play")
     page.wait_for_function("Clock.playing()")
-    opened(page, "#tLevels", "#quickLevels")
-    page.click("#tSound")
-    for width, height in ((844, 390), (667, 375), (390, 844), (320, 568)):
-        page.set_viewport_size({"width": width, "height": height})
-        drawn(page)
-        assert page.is_visible("#panel") and page.is_hidden("#quickLevels"), f"{width}x{height}: Levels lies over Song settings."
-    page.click("#tSound")
-    assert page.is_visible("#quickLevels"), "Levels did not come back."
-    page.set_viewport_size({"width": 390, "height": 844})
-    page.click("#tLevels")
-
-    # A chart that is only read neither stops the song that plays nor speaks for it.
     playing = songs.active["title"]
     page.click("#songBack")
     page.locator(".row", has_text="Paper Lanterns").locator(".pick").click()
@@ -1810,24 +2051,17 @@ def stays_true(browser, base):
     page.click("#tSound")
     assert abs(page.evaluate("$('map').scrollTop") - place) < 2, "The chart jumped."
 
-    # An open channel is open in both mixers, with the same sends and knobs.
-    opened(page, "#tLevels", "#quickLevels")
-    knobs = "Array.from(document.querySelectorAll('.ch-list [role=slider]')).map(c => c.getAttribute('aria-label') + c.querySelector('.num').textContent)"
-    button = page.locator("#quickLevels .ch-open").nth(1)
+    # A channel opens in its place, and the focus stays at the button that opened it.
+    page.click("#tabMix")
+    button = page.locator(".ch-strip .ch-open").nth(1)
     for width, height in ((320, 568), (844, 390), (390, 844)):
         page.set_viewport_size({"width": width, "height": height})
         button.click()
-        page.wait_for_function("document.querySelectorAll('#quickLevels .ch-list [role=slider]').length > 2")
+        page.wait_for_function("document.querySelectorAll('.ch-list [role=slider]').length > 2")
         assert page.evaluate("document.activeElement.textContent") == "Close"
-        look(page, f"levels-open-{width}")
-        levels = page.evaluate(knobs)
+        look(page, f"channel-open-{width}")
         button.click()
         assert page.evaluate("document.activeElement.className").startswith("ch-btn ch-open") and not page.locator(".ch-list").count()
-    button.click()
-    page.click("#tabMix")
-    page.wait_for_selector(".ch-strip .ch-list")
-    assert levels and page.evaluate(knobs) == levels, "The two mixers show other knobs."
-    page.locator(".ch-strip .ch-open").nth(1).click()
     # Sideways the Mixer still says which sounds are on.
     for width, height in ((844, 390), (667, 375), (568, 320)):
         page.set_viewport_size({"width": width, "height": height})
@@ -2155,7 +2389,7 @@ def by_keyboard(browser, base):
         page.keyboard.press(key)
         assert page.evaluate("document.activeElement.id") == bar, f"{key} went to the wrong bar."
     for target in ("#tSound", "#panel [data-act=editing]", "#bar2", "#panel [data-act=cancelEdit]", "#tEdit", "#tSound", "#panel [data-act=keyPanel]",
-                   "#panel [data-act=sound]", "#tShift", "#tShift", "#tLevels", "#quickLevels .ch-open", "#quickLevels .ch-open", "#tLevels",
+                   "#panel [data-act=sound]", "#tShift", "#tShift", "#tBalance", "#tBalance",
                    '#sectionStrip [data-value="1"]', '[data-act=nudge][data-step="1"]', "[data-act=whole]"):
         press(target)
     page.click("#tabPerform")
@@ -2902,6 +3136,9 @@ def main():
         songs(browser, base)
         titles(browser, base)
         steady(browser, base)
+        balance(browser, base)
+        balance_use(browser, base)
+        in_reach(browser, base)
         whole(browser, base)
         same_song(browser, base)
         slips(browser, base)
