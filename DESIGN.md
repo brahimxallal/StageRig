@@ -12,6 +12,8 @@ zero decorative gradients, and zero all-caps micro-label spam.
 - **Daylight Aluminum (`light`)**: Canvas `#E6E4DE`, Surface `#F2F0EB`, Active `#FFFFFF`, Hairline `#C8C4BA`,
   Primary Ink `#141517` (16.2:1), Secondary Ink `#52514C` (7.0:1), Accent International Orange `#C23E0A` (5.0:1),
   Kill Red `#C62828` (5.6:1 w/ `#FFFFFF`).
+- **Meters**: quiet, loud and over are `#16A34A`, `#F5B700` and `#F04438` on dark, `#0F6B32`, `#B57200` and `#A31515` on light.
+  They differ in brightness too, so nobody has to tell green from amber.
 
 ## Typography & Copy
 - Display & Controls: `Space Grotesk` (served offline from `/fonts/`).
@@ -29,14 +31,16 @@ zero decorative gradients, and zero all-caps micro-label spam.
 - Only `transform` and `opacity` move. Colours change at once. Looks for a mouse stand in `@media (hover:hover)`, because a
   finger would leave them behind.
 ## First use
-- What a player changes while playing is on the screen itself, at every size, and works where it is tapped: the key, full screen and Panic in the top row of every tab, each octave above its sounds, Layer, Queue and the saved sounds below them, the camera, Play and Record at the bottom of Stage, a fader, Solo and Mute on every channel, and Loop and the parts of a song above its chords.
-- What opens, opens in place. The sends, Arm and the knobs of a channel open inside that channel, and the bars of a chosen part below its name. The button that was tapped stays under the finger, and the same button or All closes it. No button leads to another page for something that belongs here.
+- What a player changes while playing is on the screen itself, at every size, and works where it is tapped: the key, full screen and Panic in the top row of every tab, each octave above its sounds, Layer, Queue and the saved sounds below them, the camera, Play and Record at the bottom of Stage, a fader, Reverb, Delay, Solo and Mute on every channel, Undo and Redo below them, and Loop and the parts of a song above its chords.
+- What opens, opens in place. Pan, Arm, more sends than two and the knobs of a sound open inside its channel, and the bars of a chosen part below its name. The button that was tapped stays under the finger, and the same button or All closes it. No button leads to another page for something that belongs here.
 - Calmer never means fewer controls. A control is not taken away or moved behind another button to tidy a page: it gets smaller, joins its group, or opens in place. `direct()` in `tests/ui_check.py` holds the list.
 - Where a browser has no full screen, its button says in one line what helps. From the Home Screen the page is full already, so the button is gone.
 - Only what is set once is behind a named button: Song settings, Record settings, Settings, and the menu beside the song field.
 - What is on never hides. A moved key or octave shows between its two buttons, Layer and Queue on their own buttons, a chosen part by its name and on Play and Record, a muted instrument, pitch or tempo on Song settings, a solo in its channel and on the Mixer tab, Auto Write on its switch and on the Mixer tab, and On at the channel of a sound that plays.
 - There is one mixer, the Mixer tab. Songs has one level, the song's own track, under Balance: a small box beside its button that lies over the bars, so nothing moves and the chord stays in sight. Open Mixer in it leads to that track in the Mixer.
-- One row stands below the channels, sideways beside them: the switch Auto Write, and the places for Re-enable automation and Undo. Those stay empty until there is something to do, so no channel moves for them. While a finger holds a fader, nothing comes, goes or moves on the whole page.
+- One row stands below the channels, sideways beside them: Undo, Redo, the switch Auto Write, and the place for Re-enable automation. That place stays empty until there is something to do, so no channel moves for it. While a finger holds a fader, nothing but the meters comes, goes or moves on the whole page.
+- Every channel has a dB meter beside its fader, on the fader's own scale, so 0 dB is at one height for both. It shows left and right, and a line keeps the highest level for a moment. The whole ladder is lit from the start and what covers it moves, so no level costs a layout. The PC is asked for levels only while the Mixer is in sight, and a channel out of sight is not drawn. With less motion the meters move four times a second.
+- Holding a name picks its channel, and a tap on other names picks them too. One fader then moves all of them by as many dB. Main never goes along.
 - One tap never costs the music: Stop ignores a second tap for 0.4 seconds, and while a song plays, another song asks "Switch?", a bar "Jump?" and To start and Back to start "Restart?", for longer than a double tap. Panic asks "Again" for 2.5 seconds, as the key asks "Reset?", and holding it for 0.4 seconds works too. Panic and another tab take back what still waits to start.
 - What can't be undone asks first, in the place of the tap: the button says "Delete?" for 2.5 seconds, and a second tap does it, but not the second one of a double tap. Never ask with a box of the browser. It stops the whole page, and Panic with it.
 - While Live plays, counts in or records, what can't be undone is off, with the reason beside it, or it asks. Panic and Stop are never off: beside an open dialog a tap on them counts too, the camera's sheet leaves both free on every phone, and the preview of a video shows Stop as soon as something plays.

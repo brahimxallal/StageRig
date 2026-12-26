@@ -5,6 +5,7 @@ It takes the same messages and answers with the same reports, so the demo phones
 
 import base64
 import json
+import math
 import secrets
 import struct
 import tempfile
@@ -36,28 +37,74 @@ PICTURES = [base64.b64decode(picture) for picture in (
 class DemoLive:
     """What the script in Live can do with the mixer, for the demo without Live."""
 
-    CAN = ["automation", "gestures", "remove", "undo", "pan"]
+    CAN = ["automation", "gestures", "levels", "remove", "undo", "pan"]
 
     def __init__(self, rig):
         self.rig = rig
-        self.auto = False
+        self.auto, self.number = False, 0
         self.written = {(3, "volume"): .85}  # The automation of the song: the level of one track
         self.over = set()                    # What a move has switched off
-        self.gone, self.number = None, 0     # The track that Undo brings back, and the number of that offer
+        self.done, self.undone = [], []      # The steps that Undo and Redo know, the newest last: see _step()
+        self.sounding = False
 
     def state(self):
         return {"live": {"script": "demo", "major": 12, "version": "12.3", "view": "arrangement", "can": self.CAN, "update": ""},
                 "automation": {"auto": self.auto, "armed": False, "overridden": bool(self.over)},
-                "undo": self.gone and {"id": self.number, "text": "Delete " + self.gone[1]["raw_name"]}}
+                **{name: {"on": bool(steps), "id": steps[-1]["id"] if steps else 0, "text": steps[-1]["text"] if steps else ""}
+                   for name, steps in (("undo", self.done), ("redo", self.undone))}}
+
+    def sound(self):
+        """Somebody looks at the meters, so they move until nobody does."""
+        def run():
+            while self.rig.levels.eyes:
+                self.rig.levels.put(self.levels())
+                time.sleep(.04)
+            self.sounding = False
+        if not self.sounding:
+            self.sounding = True
+            threading.Thread(target=run, name="demo-levels", daemon=True).start()
+
+    def levels(self):
+        """How loud the sounds that are on would be while a song plays, each in a rhythm of its own."""
+        with self.rig.lock:
+            rows, beat, shown = self.rig.raw_tracks, time.monotonic() * self.rig.tempo / 60, {}
+            alone = any(row["solo"] for row in rows.values())
+            for index, row in rows.items():
+                if not self.rig.is_playing or not row["arm"] or row["mute"] or alone and not row["solo"]:
+                    continue
+                fader = 40 * row["volume"] - 34 if row["volume"] > .4 else 130 * row["volume"] - 70
+                struck = math.exp(-3 * (beat * (1 + index % 3) / 2 % 1))
+                loud = fader - 4 - index % 4 * 2 + 16 * (struck - 1)
+                shown[index] = [round(max(-70, loud - less), 1) for less in (0, 2 * math.sin(beat / 4 + index) ** 2)]
+            return shown
 
     def changed(self, index, what, value):
-        """A phone has moved something. A recording keeps the move while Auto Write is on. Else what is written there stops."""
-        self.gone = None  # Live's Undo would take back this change first.
+        """A phone moves something. A recording keeps the move while Auto Write is on. Else what is written there stops."""
+        if what not in ("arm", "solo"):  # Those are no steps in Live's Undo.
+            last, now = self.done[-1] if self.done else {"at": -1}, time.monotonic()
+            if last["at"] < 0 or now - last["at"] > .5:
+                last = self._step(at=now)
+            last["at"], self.undone = now, []
+            last["values"][index, what] = (last["values"].get((index, what), [self._value(index, what)])[0], value)
         self.rig.performance._demo.edited()
         if self.auto and self.rig.is_recording():
             self.written[index, what] = value
         elif (index, what) in self.written:
             self.over.add((index, what))
+
+    def _step(self, at=-1, text="", track=None):
+        """A step for Undo: values before and after, or a track that went. A finger that goes on moving goes on with its step."""
+        self.number += 1 if text else 0
+        self.done.append({"id": self.number if text else 0, "text": text, "at": at, "values": {}, "track": track})
+        self.undone = []
+        return self.done[-1]
+
+    def _value(self, index, what, value=None):
+        """What a control shows. Give a value to change it."""
+        place, key = (self.rig.device_params[index, what[0]]["values"], what[1]) if isinstance(what, tuple) else (self.rig.raw_tracks[index], what)
+        if value is not None:
+            place[key] = value
+        return place[key]
 
     def perform(self, intent):
         """Do what only the script can. Returns False if this is something else."""
@@ -72,12 +119,19 @@ class DemoLive:
             row = self.rig._meant(self.rig._mix_tracks(), intent)
             if intent.get("name") != row["name"] or not row.get("removable"):
                 raise Refused(live_picture.GONE, "stale")
-            self.gone, self.number = (row["index"], tracks.pop(row["index"])), self.number + 1
-        elif kind == "undoLive":
-            if not self.gone or intent.get("id") != self.number:
-                raise Refused("Something else was changed in Live since then. Use Undo in Live.", "stale")
-            index, track = self.gone
-            self.rig.raw_tracks, self.gone = dict(sorted([*tracks.items(), (index, track)])), None
+            self._step(text="Delete " + row["name"], track=(row["index"], tracks.pop(row["index"])))
+        elif kind in ("undoLive", "redoLive"):
+            here, there = (self.done, self.undone)[::1 if kind == "undoLive" else -1]
+            if not here or intent.get("id") != here[-1]["id"]:
+                raise Refused(live_picture.OLDER, "stale")
+            step = here.pop()
+            there.append(dict(step, at=-1))
+            for (index, what), values in step["values"].items():
+                self._value(index, what, values[kind == "redoLive"])
+            if step["track"] and kind == "redoLive":
+                tracks.pop(step["track"][0])
+            elif step["track"]:
+                self.rig.raw_tracks = dict(sorted([*tracks.items(), step["track"]]))
         else:
             return False
         return True

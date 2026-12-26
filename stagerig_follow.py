@@ -23,12 +23,17 @@ VALUES = 250    # The most values in one step.
 PART = 7800     # The most text in one part of the picture. Packets stay below 8 KB.
 QUIET = 5       # Seconds without a question from Third Hand until it counts as closed.
 HOLD = 2.5      # Seconds without a sign of a finger until it counts as gone. A phone that holds still repeats itself.
+LOOK = 0.04     # Seconds between two looks at the meters, while a phone shows them
+LEASE = 3       # Seconds until a question for the meters is too old to go on
+STEPS = 0.25    # Seconds between two looks at what Undo and Redo could do
 SENDS = 12      # Live has no more returns than this.
 SCALE = 100     # Steps of a fader for which Live is asked what it would show.
 
 OWN = "Third Hand Pitch", "StageRig Pitch"  # The same names as in stagerig_bridge.py.
 GONE = "The Live set just changed. Try again."
-OLDER = "Something else was changed in Live since then. Use Undo in Live."
+OLDER = "Something else was changed in Live just now. Tap again if you still want to."
+NEWER = "That took back something newer in Live. Tap Undo again."
+STAYS = "Stop Live first. This would take a track away."
 
 
 def _main_device(devices):
@@ -155,9 +160,15 @@ class Follow:
         self.asked = None       # When Third Hand last asked for anything.
         self.fingers = []       # The controls that a finger on a phone holds
         self.written = None     # When a phone last changed something, until that is a step of Live's Undo
-        self.news = False       # Automation Arm, Re-Enable Automation, Auto Write or the offer to undo changed.
-        self.offer = None       # The deleted track that Live's Undo would bring back: (number, name, all names before, when)
-        self.undoing = None     # An Undo that Live is doing: (number of the request, names it has to bring back, until)
+        self.news = False       # Automation Arm, Re-Enable Automation, Auto Write, or what Undo and Redo would do changed.
+        self.offer = None       # The deleted track that Live's Undo would bring back: (number, name, names then, when, names now)
+        self.again = None       # The one that Live's Redo would delete again, told in the same way
+        self.steps_told = 0, 0  # Whether Live's Undo and Redo have something to do, as Third Hand knows it
+        self.steps_due = 0.0    # When we look at them next. Live tells nobody that they have changed.
+        self.undoing = None     # What Live is doing for a tap on Undo or Redo. See _look_at_undo().
+        self.metered = None     # When Third Hand last asked how loud the tracks are
+        self.looked = 0.0       # When we last looked
+        self.loud = None        # What it knows of them. None: nothing yet
         self.busy = lambda: ""  # Why the tracks have to stay as they are, for the player
         self.hush = lambda: None  # Ends the notes of a sound that goes off
         self.listening = self.runs = self.steps = 0
@@ -167,14 +178,14 @@ class Follow:
     def handlers(self):
         return {"/stagerig/stat_follow": self._status, "/stagerig/set": self._ask, "/stagerig/put": self._put,
                 "/stagerig/remove": self._remove, "/stagerig/undo": self._undo, "/stagerig/reenable": self._reenable,
-                "/stagerig/auto": self._auto}
+                "/stagerig/auto": self._auto, "/stagerig/meters": self._meters}
 
     def step(self):
         now = time.perf_counter()
         self._tidy(now)
         if self.undoing is not None:
             self._look_at_undo(now)
-        if self.offer is not None and self._why_not(song_of(self.manager)):
+        if (self.offer or self.again) and self._why_not(song_of(self.manager)):
             self.forget_offer()  # What is recorded now is a step of its own.
         self.steps += 1
         if now - self.since >= 1:
@@ -183,6 +194,10 @@ class Follow:
         if self.asked is None or now - self.asked > QUIET:
             return  # Third Hand is closed. What changes meanwhile stays noted.
         self._send_values(now)
+        self._send_levels(now)
+        if now >= self.steps_due:
+            self.steps_due = now + STEPS
+            self.news = self.news or self.steps_told != self._undo_and_redo(song_of(self.manager))
         if self.news:
             self.news = False
             self.say("/stagerig/stat_follow", *self._facts())
@@ -212,9 +227,33 @@ class Follow:
         return self._facts()
 
     def _facts(self):
-        song, offer = song_of(self.manager), self.offer or (0, "")
+        song, offer, again = song_of(self.manager), self.offer or (0, ""), self.again or (0, "")
+        self.steps_told = self._undo_and_redo(song)
         return (1, self.instance, self.count, self.listening, self.runs, self.longest, 1, int(self.guard.auto), self.guard.count,
-                offer[0], offer[1], int(self.guard.armed(song)), int(bool(getattr(song, "re_enable_automation_enabled", False))))
+                *offer[:2], int(self.guard.armed(song)), int(bool(getattr(song, "re_enable_automation_enabled", False))),
+                *self.steps_told, *again[:2])
+
+    def _meters(self, song, args):
+        """A phone shows how loud every track is. Third Hand says so once a second, and gets the whole of it again."""
+        self.metered, self.loud = time.perf_counter(), None
+
+    def _send_levels(self, now):
+        """The meters of all tracks that aren't silent, in thousandths of their height in Live. Live waits meanwhile, so only on demand."""
+        if self.metered is None or now - self.metered > LEASE or now - self.looked < LOOK:
+            return
+        self.looked, loud = now, []
+        for row in self.rows:
+            number = row.facts and row.facts["c"].get("volume")
+            if number:
+                try:
+                    both = [round(1000 * level) for level in (row.track.output_meter_left, row.track.output_meter_right)]
+                except (RuntimeError, TypeError):
+                    continue  # It is gone, or has just lost its instrument. The next picture says so.
+                if any(both):
+                    loud.append([number, *both])
+        if loud != self.loud:
+            self.loud = loud
+            self.say("/stagerig/meters", 1, json.dumps({"i": self.instance, "v": loud}, separators=(",", ":")))
 
     def _tidy(self, now):
         """End the touch of a finger that is gone, and make the last move a step of its own in Live's Undo."""
@@ -297,7 +336,7 @@ class Follow:
         song.end_undo_step()
         if row.track != None:  # noqa: E711
             raise ValueError("Live didn't delete the track.")
-        self.offer, self.news = (next(self.numbers), wish["name"], names, time.perf_counter()), True
+        self.offer, self.again, self.news = (next(self.numbers), wish["name"], names, time.perf_counter(), self._names(song)), None, True
         return (1, args[0])
 
     def _why_not(self, song):
@@ -310,33 +349,66 @@ class Follow:
     def _names(song):
         return [plain(track.name) for track in song.tracks]
 
-    # --- Undo ---
-    # Live's Undo takes back the last step of anybody, and nobody can ask it which one that is. So it is offered only for a
-    # deleted track, until anything else is seen to change. What a script can't see, like a note that was moved, shows
-    # afterwards: the track isn't back, and then Redo restores what was taken away by mistake.
+    # --- Undo and Redo ---
+    # They are Live's own, for the last step of anybody, and nobody can ask Live which one that is. Only a track that was deleted
+    # from a phone has its name on the button, until anything else is seen to change. What a script can't see, like a note that was
+    # moved, shows afterwards: the track isn't back, and the phone says why.
+
+    @staticmethod
+    def _undo_and_redo(song):
+        return int(bool(getattr(song, "can_undo", False))), int(bool(getattr(song, "can_redo", False)))
 
     def forget_offer(self):
-        self.offer, self.news = None, self.news or self.offer is not None
+        self.offer, self.again, self.news = None, None, self.news or bool(self.offer or self.again)
+
+    def _offer_is_old(self, now):
+        """What moves in Live in the first second is the deleted track itself, or what came back with it."""
+        known = self.offer or self.again
+        return known is not None and now - known[3] > 1
 
     def _undo(self, song, args):
         wish = json.loads(args[1])
-        if wish["i"] != self.instance or self.offer is None or wish["id"] != self.offer[0] or self._names(song) == self.offer[2]:
-            raise ValueError(OLDER)  # The names: the player has just used Undo in Live, and the news of it is on its way.
+        redo = bool(wish.get("redo"))
+        known = self.again if redo else self.offer
+        if wish["i"] != self.instance:
+            raise ValueError(GONE)
+        # The names: the player has just used Undo in Live, and the news of it is on its way.
+        if wish.get("id") and (known is None or wish["id"] != known[0] or self._names(song) == known[2]):
+            raise ValueError(OLDER)
         if self._why_not(song):
             raise ValueError(self._why_not(song))
-        self.undoing = args[0], self.offer[2], time.perf_counter() + .5
-        self.forget_offer()
-        song.undo()
+        if self.fingers:
+            raise ValueError("Let go of the faders first.")
+        if not self._undo_and_redo(song)[redo]:
+            raise ValueError("There is nothing to %s in Live." % ("redo" if redo else "undo"))
+        if self.undoing is not None:
+            self._look_at_undo(float("inf"))  # A second quick tap. The first one is done by now.
+        song.end_undo_step()  # The last move may still be open.
+        self.written = None
+        now = time.perf_counter()
+        # Then the other button would do that same step the other way round.
+        turned = known and (next(self.numbers), known[1], known[4], now, known[2])
+        self.offer, self.again, self.news = (turned, None, True) if redo else (None, turned, True)
+        self.undoing = args[0], redo, known, song.is_playing and [*song.tracks, *song.return_tracks], now + .5
+        (song.redo if redo else song.undo)()
 
     def _look_at_undo(self, now):
-        number, names, limit = self.undoing
-        song = song_of(self.manager)
-        back = self._names(song) == names
-        if back or now > limit:
-            self.undoing = None
-            if not back:
-                song.redo()
-            self.say("/stagerig/undo", int(back), number, "" if back else OLDER)
+        """Live does it a moment later. Did it do what the button said? And while it plays, no track may go."""
+        number, redo, known, playing, limit = self.undoing
+        song, said = song_of(self.manager), None
+        if playing and any(track == None for track in playing):  # noqa: E711
+            (song.undo if redo else song.redo)()
+            self.offer, self.again = (None, known) if redo else (known, None)
+            said = STAYS
+        elif known and self._names(song) == known[2] or not known and not playing:
+            said = ""
+        elif now > limit:
+            said = NEWER if known else ""
+            if known:
+                self.forget_offer()
+        if said is not None:
+            self.undoing, self.news = None, True
+            self.say("/stagerig/undo", int(not said), number, said)
 
     # --- Listeners ---
 
@@ -372,8 +444,7 @@ class Follow:
                 values.append([number, control.read()])
             except Exception:
                 continue  # Deleted. The next picture is without it.
-            if self.offer is not None and control.writes and now - self.offer[3] > 1 \
-                    and getattr(control.thing, "automation_state", 0) != 1:
+            if control.writes and self._offer_is_old(now) and getattr(control.thing, "automation_state", 0) != 1:
                 self.forget_offer()  # Somebody moved it in Live.
         if values:
             self._post("/stagerig/values", v=values)
@@ -458,8 +529,8 @@ class Follow:
         shape = (names, sorted(self.scale), [(row.group, row.facts) for row in rows])
         if shape == self.shape and not self.wanted:
             return
-        if shape != self.shape and self.offer is not None and time.perf_counter() - self.offer[3] > 1:
-            self.forget_offer()  # Before that it was the deleted track itself.
+        if shape != self.shape and self._offer_is_old(time.perf_counter()):
+            self.forget_offer()
         self.wanted = False
         head = len(json.dumps(names)) + len(json.dumps(self.scale)) + 100
         parts, room = [[]], PART - head

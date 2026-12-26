@@ -8,8 +8,13 @@
 - New networks hear the chords. Where nobody plays there is a long dash, never a question mark.
 - Third Hand looks once at what the PC can do and uses it for new songs and for videos. While Live plays or records, heavy
   work waits.
+- Every channel of the Mixer has its own dB meter, left and right, on the same scale as its fader. It is green, yellow from
+  -6 dB and red from 0 dB.
+- **Reverb** and **Delay**, the first two sends of your set, are knobs in every channel of the Mixer.
+- Hold a track name in the Mixer and tap others. Then one fader moves them all, and the balance between them stays.
+- **Undo** and **Redo** in the Mixer are Live's own, for every change in your set.
 - **Auto Write** in the Mixer lets Live write your moves while it records. It is off at first, so a fader only changes the
-  level. **Re-enable automation** and **Undo** stand beside it, and each channel has pan.
+  level. **Re-enable automation** stands beside it, and each channel has pan.
 - **Delete track** in the Mixer and **Delete song** in Song settings. Both ask first.
 - Takes work in Live's Session view too. Redo deletes the last take of every armed track and starts with the count-in again.
 - The finished video comes with two sounds. **Auto-Master** is as loud as other videos and puts you in front, **Raw** is what
@@ -33,8 +38,8 @@
 ### Changed
 - Calmer screens, with everything you use while playing still in its place on every size of screen: the key and full screen
   in the top bar of every tab, each octave above its sounds, and Layer, Queue and your saved sounds below them.
-- Every channel of the Mixer has its fader, Solo and Mute. **Sends and FX** opens the rest inside that channel, with every
-  send and the parameters of a sound, and nothing else on the page moves away.
+- Every channel of the Mixer has its fader, Solo and Mute. **Pan and FX** opens the rest inside that channel, with further
+  sends and the parameters of a sound, and nothing else on the page moves away.
 - There is one mixer, the **Mixer** tab. **Balance** takes the place of Levels in the song chart: the level of the song's own
   track in a small box beside its button, while the chord stays in sight. **Open Mixer** leads to everything else.
 - The parts of a song stand above its chords. Tap one, and its bars open right below it to change them: drag on the waveform,

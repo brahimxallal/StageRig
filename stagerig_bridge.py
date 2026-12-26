@@ -105,7 +105,8 @@ def _script(files, faults, parts, manager, song, args):
     mixer = song.master_track.mixer_device  # Every set has it.
     able = dict(automation=hasattr(song, "session_automation_record") and hasattr(song, "re_enable_automation"),
                 gestures=hasattr(mixer.volume, "begin_gesture"), pan=hasattr(mixer, "panning"), remove=hasattr(song, "delete_track"),
-                undo=hasattr(song, "undo") and hasattr(song, "redo"))
+                undo=all(hasattr(song, name) for name in ("undo", "redo", "can_undo", "can_redo")),
+                levels=hasattr(song.master_track, "output_meter_left"))
     names = [name for name, can in able.items() if can]
     for part in parts:
         names += part.can() if hasattr(part, "can") else ()  # What else a part can do here.

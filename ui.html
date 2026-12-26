@@ -26,6 +26,9 @@
     --kill: #C62828;
     --kill-ink: #FFFFFF;
     --live: #22C55E;
+    --level: #16A34A;  /* The three colours of a dB meter. They differ in brightness too, for whoever can't tell green from amber. */
+    --loud: #F5B700;
+    --over: #F04438;
     --layer: #FF6B2C;
     --layer-ink: #111214;
     --focus: #F5B700;
@@ -45,6 +48,9 @@
     --kill: #C62828;
     --kill-ink: #FFFFFF;
     --live: #15803D;
+    --level: #0F6B32;
+    --loud: #B57200;
+    --over: #A31515;
     --layer: #C23E0A;
     --layer-ink: #FFFFFF;
     --focus: #C23E0A;
@@ -252,7 +258,7 @@
   .scene-del.ask,.part-del.ask,.ch-del.ask { width: auto; padding: 0 var(--sp-3); border: 2px solid var(--kill); background: var(--surface-active); color: var(--ink-1); font-size: 13px; font-weight: 700; }
 
   .channels { display: flex; background: var(--canvas); overflow-x: auto; min-height: 0; }
-  /* Below the channels: Auto Write, and beside it what comes and goes. Each has a place of its own, so nothing moves for it. */
+  /* Below the channels: Undo, Redo and Auto Write. What comes and goes has a place of its own, so nothing moves for it. */
   .mix-foot { display:grid; grid-template-columns:repeat(auto-fit,minmax(5.8em,1fr)); flex-shrink:0; border-top:1px solid var(--hairline); background:var(--surface); font-size:13px; line-height:1.2 }
   .mix-foot > button { min-height:48px; min-width:0; padding:0 4px; border:0; border-right:1px solid var(--hairline); background:transparent; color:var(--ink-1); font:inherit; font-weight:700; cursor:pointer }
   .mix-foot > button:active { background:var(--surface-press) }
@@ -261,27 +267,26 @@
   .mix-foot small { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; font-size:12px; font-weight:500; color:var(--ink-2); overflow:hidden; overflow-wrap:anywhere }
   .mix-foot > button[aria-pressed=true] small { color:inherit }
   .mix-foot .free { visibility:hidden }
-  .mix-foot .tip { grid-column:span 2; align-self:center; margin:0; padding:4px 12px; color:var(--ink-2) }
+  .mix-foot #apart { grid-column:1 / -1; border-right:0; border-bottom:1px solid var(--hairline) }
   /* A channel: its name, the fader, Solo and Mute. What it holds besides opens beside the fader, which stays where it is. */
   .ch-strip {
     position:relative; flex:1; min-width:112px; max-width:152px; min-height:100%; min-height:max(100%,280px); padding:12px 8px; gap:4px 12px;
     display:grid; justify-items:center; align-items:center; grid-template-columns:minmax(0,1fr);
-    grid-template-areas:"name" "bus" "fader" "db" "acts" "open"; grid-template-rows:auto auto minmax(100px,1fr) auto minmax(44px,auto) minmax(44px,auto);
-    background:var(--canvas); border-right:1px solid var(--hairline);
+    grid-template-areas:"head" "sends" "fader" "db" "acts" "open"; grid-template-rows:auto auto minmax(100px,1fr) auto minmax(44px,auto) minmax(44px,auto);
+    --strip:var(--canvas); background:var(--strip); border-right:1px solid var(--hairline);
   }
   .ch-strip.open {
     flex:none; width:296px; max-width:none; grid-template-columns:minmax(0,1fr) 168px;
-    grid-template-areas:"name more" "bus more" "fader more" "db more" "acts more" "open more"; background:var(--surface);
+    grid-template-areas:"head more" "sends more" "fader more" "db more" "acts more" "open more"; --strip:var(--surface);
   }
-  .ch-strip .ch-name { grid-area:name }
-  .ch-strip .ch-bus { grid-area:bus }
+  .ch-strip .ch-head { grid-area:head; align-self:stretch; justify-self:stretch; display:flex; flex-direction:column; align-items:center; gap:4px; margin:-8px -8px -4px; padding:8px 8px 4px }
   .ch-strip .v-fader { grid-area:fader; height:100%; min-height:0 }
   .ch-strip .ch-db { grid-area:db }
   .ch-strip .ch-actions { grid-area:acts }
   .ch-strip .ch-open { grid-area:open; width:100%; height:100% }
-  .ch-strip[data-role=main] { background:var(--surface) }
+  .ch-strip[data-role=main] { --strip:var(--surface) }
   .ch-strip .main-lock { grid-area:acts; width:100%; min-height:44px }
-  .ch-strip .v-fader[aria-disabled=true] { opacity:.55 }
+  .ch-strip .v-fader[aria-disabled=true] > :not([class^=meter]) { opacity:.55 }
   .ch-strip .v-none { grid-area:fader; align-self:center; font-size:11px; color:var(--ink-2) }
   .ch-strip .ch-more { grid-area:more; position:relative; width:100%; align-self:stretch }  /* Many knobs scroll here and never make the channel taller. */
   .ch-strip .ch-list { position:absolute; top:0; right:0; bottom:0; left:0; overflow-y:auto; overscroll-behavior:contain; display:flex; flex-direction:column; gap:4px }
@@ -294,6 +299,33 @@
   #health { white-space:pre-line }
   .ch-btn[aria-expanded=true] { background:var(--surface-active); border-color:var(--hairline-strong); color:var(--ink-1) }
   .ch-strip[data-role=backing] .ch-bus { color:var(--ink-1); font-weight:700 }
+  /* Hold a name, and its fader moves together with others. A line grows below it while the finger waits. */
+  .ch-pick { position:relative; min-height:44px; border:0; background:transparent; color:inherit; font:inherit; touch-action:manipulation; -webkit-touch-callout:none; cursor:pointer }
+  .ch-pick[aria-pressed=true] { background:var(--accent) }
+  .ch-strip .ch-pick[aria-pressed=true] > span { color:var(--accent-ink) }
+  .ch-pick[aria-pressed=true] ~ .v-fader .v-cap { background:var(--accent); border-color:var(--accent) }
+  .ch-pick[aria-pressed=true] ~ .v-fader .v-cap::after { background:var(--accent-ink) }
+  @media(prefers-reduced-motion:no-preference) {
+    .ch-pick::after { content:""; position:absolute; left:0; right:0; bottom:0; height:2px; background:var(--accent); transform:scaleX(0); transform-origin:left }
+    .ch-pick.holding::after { transform:none; transition:transform 350ms linear 100ms }  /* As long as HOLD */
+  }
+  /* The first two sends, mostly Reverb and Delay, stand in the channel itself. A finger turns them by moving up or down.
+     While it does, the knob says its value in the place of its name. */
+  .ch-sends { grid-area:sends; align-self:start; width:100%; display:grid; grid-template-columns:repeat(auto-fit,minmax(44px,1fr)); gap:4px; font-size:11px }
+  .ch-sends:empty { height:calc(1.4em + 48px) }  /* So the faders beside it stay level. */
+  .knob { min-width:0; height:calc(1.4em + 48px); display:flex; flex-direction:column; align-items:center; gap:4px; padding:4px 0; color:var(--ink-2); touch-action:pan-x; cursor:ns-resize }
+  .knob span { max-width:100%; line-height:1.4; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+  .knob svg { flex:none; width:36px; height:36px; fill:none; stroke:var(--hairline-strong); stroke-width:3 }
+  .knob .knob-fill { stroke:var(--accent) }
+  .knob .knob-hand { stroke:var(--ink-1) }
+  .knob .num,.knob.held .knob-name { display:none }
+  .knob.held .num { display:block; color:var(--ink-1); font-weight:600 }
+  .knob:focus-visible .knob-name { display:none }  /* By itself: an iPhone from before iOS 15.4 leaves out the whole rule. */
+  .knob:focus-visible .num { display:block; color:var(--ink-1); font-weight:600 }
+  @media(hover:hover) {
+    .knob:hover .knob-name { display:none }
+    .knob:hover .num { display:block; color:var(--ink-1); font-weight:600 }
+  }
   .ch-color { position: absolute; top: 0; left: 0; right: 0; height: 4px; }
   .ch-name { flex-shrink: 0; font-size: 13px; font-weight: 700; text-align: center; width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: var(--sp-1); }
   .ch-bus { flex-shrink: 0; font-size: 11px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
@@ -324,6 +356,22 @@
     border: 1px solid var(--hairline-strong); pointer-events: none;
   }
   .v-cap::after { content: ""; position: absolute; left: 6px; right: 6px; top: 50%; height: 2px; margin-top: -1px; background: var(--ink-1); }
+  /* How loud a track is: a bar for each side, beside the fader and on its scale. The whole ladder is lit from the start. What covers
+     it goes up and down, so no level costs a layout. */
+  .metered .v-fader { justify-content:flex-start; padding-left:calc(25% - 3px) }
+  .meter,.meter-scale { position:absolute; top:12px; bottom:12px; right:calc(25% - 9px); width:16px; pointer-events:none }
+  .meter { display:flex; gap:2px }
+  .muted .meter { opacity:.4 }
+  .meter-bar { position:relative; flex:1; overflow:hidden; background:linear-gradient(to top,var(--level) 70%,var(--loud) 70%,var(--loud) 85%,var(--over) 85%) }
+  .meter-bar::after { content:""; position:absolute; top:0; right:0; bottom:0; left:0; background:repeating-linear-gradient(to top,transparent 0,transparent 3px,var(--strip) 3px,var(--strip) 4px) }
+  .meter-rest,.meter-peak { position:absolute; top:0; right:0; bottom:0; left:0 }
+  .meter-rest { background:var(--hairline) }
+  .meter-peak { z-index:1 }
+  .meter-peak::after { content:""; position:absolute; top:100%; left:0; right:0; height:3px; background:var(--level) }
+  .meter-peak[data-zone=loud]::after { background:var(--loud) }
+  .meter-peak[data-zone=over]::after { background:var(--over) }
+  .meter-scale { right:calc(25% + 11px); font:500 11px/1 var(--font-mono); text-align:right; color:var(--ink-2) }
+  .meter-scale span { position:absolute; right:0; transform:translateY(50%) }
   .ch-db { width: 100%; height: 1.4em; font-size: 12px; font-weight: 600; line-height: 1.4; text-align: center; color: var(--ink-2); contain: strict; }
   .ch-actions { display: flex; flex-wrap: wrap; gap: var(--sp-1); width: 100%; }  /* Large text wraps. */
   .ch-actions .ch-btn { flex: 1 1 0; min-width: min-content; height: auto; padding: 0 2px; }
@@ -503,7 +551,7 @@
   .rare > * + * { margin-top:12px }
   .mixer-page { flex:1; min-height:0; display:flex; flex-direction:column }
   .mixer-page .channels { flex:1 }
-  .channels .ch-name { margin:var(--sp-1) -6px 0; width:auto; min-width:0; justify-self:stretch }  /* A name of two words fits. */
+  .channels .ch-name { margin:var(--sp-1) -6px 0; width:auto; min-width:0; align-self:stretch }  /* A name of two words fits. */
   .channels.long .ch-name { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; white-space:normal; overflow-wrap:anywhere; line-height:1.2; height:2.4em }  /* All of them, so the faders stay level. */
   .workspace>.scene-strip { flex:none }
   .scene-del,.part-del,.q-btn,.ch-btn,.pane-action,.h-bar { min-width:44px; min-height:44px }
@@ -730,20 +778,22 @@
     .pad { padding:8px 10px; min-height:56px }
     .pad-name { font-size:19px; margin:4px 0 0 }
     /* A short screen has no height to spare: the three buttons of a channel stand in one row. */
-    .ch-strip { grid-template-columns:minmax(0,1fr) minmax(56px,min-content); grid-template-areas:"name name" "bus bus" "fader fader" "db db" "acts open"; grid-template-rows:auto auto minmax(0,1fr) auto minmax(44px,auto); min-width:168px; max-width:200px; min-height:0; padding:8px; gap:4px }
-    .ch-strip.open { width:352px; grid-template-columns:minmax(0,1fr) minmax(56px,min-content) 176px; grid-template-areas:"name name more" "bus bus more" "fader fader more" "db db more" "acts open more" }
+    .ch-strip { grid-template-columns:minmax(0,1fr) minmax(56px,min-content); grid-template-areas:"head head" "fader sends" "db sends" "acts open"; grid-template-rows:auto minmax(0,1fr) auto minmax(44px,auto); min-width:168px; max-width:200px; min-height:0; padding:8px; gap:4px }
+    .ch-strip.open { width:352px; grid-template-columns:minmax(0,1fr) minmax(56px,min-content) 176px; grid-template-areas:"head head more" "fader sends more" "db sends more" "acts open more" }
+    .ch-sends { align-self:center }
+    .channels:not(.sends) .v-fader,.channels:not(.sends) .ch-db { grid-column:1 / 3 }
     .ch-strip .main-lock { grid-column:1 / -1 }
     .channels { align-items:stretch }
-    .ch-strip.on { background:var(--surface-active) }  /* Its sound is on. */
-    .ch-strip .v-fader { padding:10px 0 }
+    .ch-strip.on { --strip:var(--surface-active) }  /* Its sound is on. */
+    .ch-strip .v-fader { padding-top:10px; padding-bottom:10px }
+    .meter,.meter-scale { top:10px; bottom:10px }
     .ch-strip .ch-db { font-size:11px; text-align:center; white-space:nowrap }
     .h-bar-top .num { white-space:nowrap }
     .channels.long .ch-name { display:block; white-space:nowrap; height:auto }
     /* The row of the Mixer is a column at the right, so the faders keep their height. */
     .mixer-page { flex-direction:row }
-    .mix-foot { width:6.6em; grid-template-columns:minmax(0,1fr); grid-template-rows:repeat(3,minmax(min-content,5.6em)); border-top:0; border-left:1px solid var(--hairline) }
+    .mix-foot { width:6.6em; grid-template-columns:minmax(0,1fr); grid-auto-rows:minmax(min-content,5.6em); border-top:0; border-left:1px solid var(--hairline) }
     .mix-foot > button { border-right:0; border-bottom:1px solid var(--hairline) }
-    .mix-foot .tip { grid-column:auto; grid-row:span 2; align-self:start; padding:8px 4px }
   }
   @media(max-height:480px) {
     /* One line, so that pads stay in sight above the take bar. */
@@ -883,6 +933,9 @@ var app = {
   editMode: false,
   queueMode: false,
   open: {},  // The channels whose sends and knobs are open, in both mixers.
+  picked: {},  // The tracks whose faders move together, see takeAlong().
+  faders: {},  // The fader of each track in the Mixer
+  leads: null,  // The one that a finger holds, and that takes the others along
   met: {},
   queued: null,
   locatorMode: true,
@@ -954,17 +1007,22 @@ function applyTheme(theme) {
   if (meta) meta.content = valid === 'light' ? '#E6E4DE' : '#111214';
 }
 
-// What Live would show for a fader position, from the table its script sends. The position is Live's own value.
+// The dB of a fader position, from the table that Live's script sends. The position is Live's own value.
+function dbAt(v, table) {
+  var at = v * (table.length - 1), i = Math.floor(at + 1e-6), low = table[i], high = table[Math.min(i + 1, table.length - 1)];
+  if (low === null) {
+    if (high === null || at - i < 1e-3) return -Infinity;
+    low = high;
+  }
+  return low + (high - low) * Math.max(0, at - i);
+}
+// What Live would show there.
 function levelText(param, v) {
   if (param === 'pan') { v = Math.round(50 * v); return v ? Math.abs(v) + (v < 0 ? ' left' : ' right') : 'Centre'; }
   var volume = param === 'volume', table = app.state.scale && app.state.scale[volume ? 'volume' : 'send'];
   if (table) {
-    var at = v * (table.length - 1), i = Math.floor(at + 1e-6), low = table[i], high = table[Math.min(i + 1, table.length - 1)];
-    if (low === null) {
-      if (high === null || at - i < 1e-3) return '-inf dB';
-      low = high;
-    }
-    return (low + (high - low) * Math.max(0, at - i)).toFixed(1).replace(/^-(?=0\.0$)/, '') + ' dB';
+    var db = dbAt(v, table);
+    return db === -Infinity ? '-inf dB' : db.toFixed(1).replace(/^-(?=0\.0$)/, '') + ' dB';
   }
   if (!volume) return Math.round(v * 100) + ' %';
   if (v <= 0) return '-inf dB';
@@ -982,7 +1040,7 @@ function tapKey() {
     return (c ^ crypto.getRandomValues(new Uint8Array(1))[0] & 15 >> c / 4).toString(16);
   });
 }
-var ONCE = /^(recordTake|retake|stopTake|deleteTrack|recapture)$/;  // What must not happen twice.
+var ONCE = /^(recordTake|retake|stopTake|deleteTrack|undoLive|redoLive|recapture)$/;  // What must not happen twice.
 var TAKES = /Take$|^(retake|play|stop|toStart|panic)$/;  // What changes whether Live plays or records.
 
 function perform(intent) {
@@ -1453,13 +1511,178 @@ function updateLevels() {
   });
 }
 
+// Hold the name of a track, tap the names of others, and one finger moves all their faders by the same number of dB, as Live
+// does with several selected tracks. A track keeps its distance to the others also where the scale ends, so a fade to the bottom
+// and back brings the balance back. One that was silent has no distance: it stays silent, and moves nobody when it comes up.
+var HOLD = 450;
+function volumeAt(v) {
+  var table = app.state.scale && app.state.scale.volume;
+  return table ? dbAt(v, table) : v <= 0 ? -Infinity : v < .4 ? 130 * v - 70 : 40 * v - 34;  // Without it the low part is a guess.
+}
+function placeOf(db) {
+  var low = 0, high = 1;
+  if (db < volumeAt(.01)) return 0;
+  for (var i = 0; i < 16; i++) {
+    var middle = (low + high) / 2;
+    if (volumeAt(middle) < db) low = middle; else high = middle;
+  }
+  return high;
+}
+// A finger or a key moves the fader of one track. Returns the moves of the others, for the same request.
+function takeAlong(id, value, held) {
+  var picked = app.picked, led = app.leads === id;
+  if (!picked[id] || app.leads !== null && !led) return null;  // Another finger leads, so this one moves its own fader alone.
+  app.leads = held ? id : null;
+  Object.keys(picked).forEach(function(one) {  // Somebody may have moved one of them alone. Then it has a new distance.
+    var at = app.faders[one].shown();
+    if (!(Math.abs(at - picked[one].at) < .001) || one !== String(id) && picked[one].db === -Infinity) picked[one] = {db: volumeAt(at), at: at};
+  });
+  var from = picked[id].db, to = volumeAt(value || .01);
+  picked[id] = {db: from !== -Infinity ? to : led && !held ? volumeAt(value) : from, at: value};
+  if (from === -Infinity) return null;
+  return Object.keys(picked).map(function(one) {
+    var db = picked[one].db + to - from, place = value ? placeOf(db) : 0, move = one !== String(id) && app.faders[one].follow(place, held);
+    if (move) picked[one] = {db: db, at: place};
+    return move;
+  }).filter(Boolean);
+}
+function pick(ids) {
+  if (app.dragging) return;  // Nothing comes or goes under a finger.
+  ids.forEach(function(id) { if (app.picked[id]) delete app.picked[id]; else app.picked[id] = {}; });
+  haptic(20);
+  Array.prototype.forEach.call($('workspace').querySelectorAll('.ch-pick,.mix-foot'), function(e) { e.sync(); });
+}
+function pickButton(t) {
+  var id = chId(t), button = document.createElement('button'), timer = 0, x, y, done = false;
+  button.type = 'button';
+  button.className = 'ch-pick';
+  button.setAttribute('aria-label', t.name + ', move its fader together with others');
+  button.sync = function() { button.setAttribute('aria-pressed', String(Boolean(app.picked[id]))); };
+  function leave() {
+    clearTimeout(timer);
+    timer = 0;
+    button.classList.remove('holding');
+  }
+  button.onpointerdown = function(e) {
+    leave();
+    x = e.clientX;
+    y = e.clientY;
+    done = false;
+    if (e.button !== 0 || app.dragging) return;
+    button.classList.add('holding');
+    timer = setTimeout(function() {
+      leave();
+      done = button.isConnected;
+      if (done) pick([id]);
+    }, HOLD);
+  };
+  button.onpointermove = function(e) { if (timer && Math.abs(e.clientX - x) + Math.abs(e.clientY - y) > 8) leave(); };
+  button.onpointerup = button.onpointercancel = button.onpointerleave = leave;
+  button.oncontextmenu = function(e) { e.preventDefault(); };  // Some phones open a menu for a long touch.
+  button.onclick = function(e) {
+    if (done) done = false;  // The finger that has just picked it leaves.
+    else if (e.detail && !Object.keys(app.picked).length) notify(TOGETHER);
+    else pick([id]);
+  };
+  button.sync();
+  return button;
+}
+var TOGETHER = 'Hold a track name to move several faders together.';
+
+// How loud every track is, left and right, as its meter in Live. The PC is asked only while the Mixer is in sight, and nothing is
+// drawn while nothing moves. A bar rises at once and falls softly. Its peak stays for a moment, and for longer when it went over.
+var Meters = (function() {
+  var line = null, quiet = 0, frame = 0, last = 0, bars = [], was = {}, calm = matchMedia('(prefers-reduced-motion: reduce)');
+  var sight = window.IntersectionObserver && new IntersectionObserver(function(list) {
+    list.forEach(function(one) {
+      one.target.bars.forEach(function(bar) {
+        bar.away = !one.isIntersecting;
+        show(bar);
+      });
+    });
+  });
+  function next() { frame = calm.matches ? setTimeout(function() { draw(performance.now()); }, 250) : requestAnimationFrame(draw); }
+  function hear(levels) {
+    var now = performance.now();
+    clearTimeout(quiet);
+    if (Object.keys(levels).length) quiet = setTimeout(function() { hear({}); }, 2500);  // A line that is dead shows no level that stands still.
+    bars.forEach(function(bar) {
+      var is = bar.is, db = (levels[bar.track] || [])[bar.side];
+      is.to = db === undefined ? 0 : placeOf(db);
+      if (is.to >= is.top) {
+        is.top = is.to;
+        is.until = now + (is.top > .849 ? 4000 : 1200);
+      }
+    });
+    if (frame || !bars.some(function(bar) { return bar.is.at !== bar.is.to || bar.is.top > bar.is.to; })) return;
+    last = now;
+    next();
+  }
+  function draw(now) {
+    var gone = Math.max(0, Math.min(100, now - last)), moves = false;
+    last = now;
+    bars.forEach(function(bar) {
+      var is = bar.is;
+      if (is.at === is.to && is.top === is.to) return;
+      is.at += (is.to - is.at) * (calm.matches ? 1 : 1 - Math.exp(-gone / (is.to > is.at ? 12 : 160)));
+      if (Math.abs(is.to - is.at) < .001) is.at = is.to;
+      if (now > is.until) is.top = Math.max(is.to, is.top - (calm.matches ? 1 : gone / 1500));
+      show(bar);
+      moves = moves || is.at !== is.to || is.top > is.to;
+    });
+    frame = 0;
+    if (moves) next();
+  }
+  function show(bar) {
+    if (bar.away) return;  // Out of sight. It is drawn when it comes back.
+    var is = bar.is, zone = is.top > .849 ? 'over' : is.top > .699 ? 'loud' : '';
+    bar.rest.style.transform = 'translateY(' + (-100 * is.at).toFixed(2) + '%)';
+    bar.peak.style.transform = 'translateY(' + (-100 * is.top).toFixed(2) + '%)';
+    if (bar.peak.dataset.zone !== zone) bar.peak.dataset.zone = zone;
+  }
+  return {
+    clear: function() {
+      bars = [];
+      if (sight) sight.disconnect();
+    },
+    there: function() { return ((app.state.live || {}).can || []).indexOf('levels') >= 0; },
+    add: function(fader, t) {
+      fader.insertAdjacentHTML('beforeend', '<div class="meter-scale" aria-hidden="true">' + [0, 12, 24, 48].map(function(db) {
+        return '<span style="bottom:' + (100 * placeOf(-db)).toFixed(1) + '%">' + db + '</span>';
+      }).join('') + '</div><div class="meter" aria-hidden="true"></div>');
+      fader.bars = [0, 1].map(function(side) {
+        var box = document.createElement('div'), key = t.index + ' ' + side;
+        box.className = 'meter-bar';
+        box.innerHTML = '<div class="meter-rest"></div><div class="meter-peak"></div>';
+        fader.lastChild.appendChild(box);
+        var bar = {track:t.index, side:side, rest:box.firstChild, peak:box.lastChild, is:was[key] || (was[key] = {at:0, to:0, top:0, until:0})};
+        bars.push(bar);
+        show(bar);
+        return bar;
+      });
+      if (sight) sight.observe(fader);
+    },
+    look: function(anew) {
+      var wanted = seen() && app.tab === 'mix' && bars.length && window.EventSource;
+      if (line && (anew || !wanted || line.readyState === 2)) {
+        line.close();
+        line = null;
+        hear({});
+      }
+      if (!wanted || line) return;
+      line = new EventSource('/api/levels');
+      line.addEventListener('levels', function(e) { hear(JSON.parse(e.data)); });
+    }
+  };
+})();
+
 // One open request per control, so that a later move never overtakes an earlier one, and less than 60 of them in a second.
 // Live hears once a second that a finger rests on it, and the last value says that the finger has left.
 function sendMove(move) {
   clearTimeout(move.timer);
   move.timer = 0;
   var touch = move.held ? 1 : 0, news = move.value !== move.sent || touch !== move.touch;
-  if (move.busy || !news && !touch) return;
+  if (move.busy || move.led || !news && !touch) return;
   var wait = move.lastTs + (news ? 17 : 1000) - Date.now();
   if (wait > 0) {
     move.timer = setTimeout(function() { sendMove(move); }, wait);
@@ -1469,7 +1692,12 @@ function sendMove(move) {
   move.sent = move.value;
   move.touch = touch;
   move.lastTs = Date.now();
-  perform(Object.assign(move.intent(move.sent), {touch: touch})).then(function() {
+  var intent = move.intent(move.sent), along = (move.along || []).filter(function(other) { return other.led; });
+  if (along.length) intent = {type:'setLevels', levels:[move].concat(along).map(function(one) {
+    var level = one.intent(one.value);
+    return {track:level.track, identity:level.identity, value:level.value};
+  })};
+  perform(Object.assign(intent, {touch: touch})).then(function() {
     move.busy = false;
     sendMove(move);
     updateLevels();
@@ -1477,7 +1705,7 @@ function sendMove(move) {
 }
 
 function bindSlider(el, key, min, max, read, draw, intent, vertical) {
-  var active = null, caught = false, prior, shown, box, span = max - min;
+  var active = null, caught = false, prior, shown, box, from, span = max - min;
   el.setAttribute('aria-orientation',vertical ? 'vertical' : 'horizontal');
   el.setAttribute('aria-valuemin',min);
   el.setAttribute('aria-valuemax',max);
@@ -1500,19 +1728,32 @@ function bindSlider(el, key, min, max, read, draw, intent, vertical) {
     }
     show(move ? move.value : live);
   };
-  function apply(value, held) {
+  function moved(value, held) {
     var move = app.moves[key] || (app.moves[key] = {sent: null, touch: 0, lastTs: 0, busy: false, timer: 0});
     move.intent = intent;
     move.value = Math.min(max, Math.max(min, value));
     move.held = held;
+    move.led = false;
     move.until = Date.now() + 500;
+    return move;
+  }
+  function apply(value, held) {
+    var move = moved(value, held);
+    move.along = el.along && el.along(move.value, held);
     show(move.value);
     sendMove(move);
   }
+  el.shown = function() { return shown; };
+  el.follow = function(value, held) {  // Another fader takes this one along, and its request says so.
+    if (active !== null || read() === undefined) return null;  // Its own finger decides, or its track is gone.
+    var move = moved(value, held);
+    move.led = true;
+    show(move.value);
+    return move;
+  };
   function settle() {
-    var move = app.moves[key];
-    move.held = false;
-    move.until = Date.now() + 500;
+    var move = moved(app.moves[key].value, false);
+    move.along = el.along && el.along(move.value, false);
     sendMove(move);
     updateLevels();
     setTimeout(updateLevels, 520);
@@ -1528,6 +1769,7 @@ function bindSlider(el, key, min, max, read, draw, intent, vertical) {
   };
   function move(e) {
     if (active !== e.pointerId || read() === undefined) return;  // Its track may be gone.
+    if (el.travel) return turn(e.clientX, e.clientY);
     var ratio = vertical ? 1 - (e.clientY-box.top-12)/Math.max(1,box.height-24) : (e.clientX-box.left)/Math.max(1,box.width);
     var value = min + ratio * span;
     if (Math.abs(value) < el.middle) value = 0;
@@ -1539,11 +1781,25 @@ function bindSlider(el, key, min, max, read, draw, intent, vertical) {
     if (!caught) return;
     apply(value, true);
   }
+  function turn(x, y) {  // A knob goes on from where it is, and at its end it answers the way back at once.
+    if (!caught) {
+      var up = Math.abs(y - from.y);
+      if (up < 4 || up <= Math.abs(x - from.x)) return;  // Sideways the finger moves the row of channels.
+      caught = true;
+      el.sync();
+      from = {y: y, value: shown};
+      el.classList.add('held');
+    }
+    var value = from.value + (from.y - y) / el.travel * span;
+    apply(value, true);
+    if (value !== shown) from = {y: y, value: shown};
+  }
   el.onpointerdown = function(e) {
     if (active !== null || e.button !== 0 || el.getAttribute('aria-disabled') === 'true') return;
     active = e.pointerId;
     caught = false;
     prior = NaN;
+    from = {x: e.clientX, y: e.clientY};
     app.dragging++;
     box = el.getBoundingClientRect();  // Only now: what appears above a held fader must not change its value.
     el.setPointerCapture(active);
@@ -1554,6 +1810,7 @@ function bindSlider(el, key, min, max, read, draw, intent, vertical) {
     if (active === null) return;
     active = null;
     app.dragging--;
+    el.classList.remove('held');
     if (caught) settle();
     if (app.dragging) return;
     showNotice(app.state);  // What has waited for the finger comes now.
@@ -1561,7 +1818,7 @@ function bindSlider(el, key, min, max, read, draw, intent, vertical) {
   };
   el.onpointerup = el.onpointercancel = el.onlostpointercapture = function(e) {
     if (e.pointerId !== active) return;
-    if (!caught && e.type === 'pointerup') notify('Slide across the current value to take control.');
+    if (!caught && e.type === 'pointerup') notify(el.travel ? 'Slide up or down to turn it.' : 'Slide across the current value to take control.');
     el.letGo();
   };
   el.sync();
@@ -1569,7 +1826,26 @@ function bindSlider(el, key, min, max, read, draw, intent, vertical) {
 
 // Fader, Solo and Mute are always there. The sends of a channel, and Arm and the knobs of an instrument, open in that
 // channel only and close at the same button, so nothing else on the page moves away.
-function inside(t) { return [sendKeys(t).length && 'Sends', t.pad && 'FX'].filter(Boolean).join(' and ') || (t.pan === undefined ? '' : 'Pan'); }
+// The first two sends stand above the fader. Only a third and more open with the rest.
+function inside(t) {
+  return [sendKeys(t).length > 2 ? 'Sends' : t.pan === undefined ? '' : 'Pan', t.pad && 'FX'].filter(Boolean).join(' and ');
+}
+var ARC = 61.26;  // Three quarters of a circle with a radius of 13
+function sendKnob(t, key) {
+  var el = document.createElement('div');
+  el.className = 'knob';
+  el.innerHTML = '<span class="knob-name">' + escAttr(sendName(key)) + '</span><span class="num"></span><svg viewBox="0 0 36 36" aria-hidden="true">' +
+    ['line', 'fill'].map(function(part) { return '<path class="knob-' + part + '" d="M8.81 27.19A13 13 0 1 1 27.19 27.19"/>'; }).join('') +
+    '<path class="knob-hand" d="M18 13V5"/></svg>';
+  var fill = el.querySelector('.knob-fill'), hand = el.querySelector('.knob-hand');
+  el.travel = 160;
+  levelSlider(el, t, key, function(v, text) {
+    el.children[1].textContent = text.replace(' dB', '');
+    fill.setAttribute('stroke-dasharray', ARC * v + ' 99');
+    hand.setAttribute('transform', 'rotate(' + (270 * v - 135) + ' 18 18)');
+  }, true);
+  return el;
+}
 function isOpen(t) { return Boolean(app.open[chId(t)] && inside(t)); }
 function openButton(t) {
   var id = chId(t), open = isOpen(t), button = document.createElement('button');
@@ -1609,7 +1885,7 @@ function channelMore(t) {
     el.querySelector('.h-bar-fill').style.transform = 'scaleX(' + Math.max(0, Math.min(1, part)) + ')';
     el.querySelector('.num').textContent = text;
   }
-  sendKeys(t).forEach(function(key) {
+  sendKeys(t).slice(2).forEach(function(key) {
     var el = bar(sendName(key));
     levelSlider(el, t, key, function(v, text) { paint(el, v, text); });
   });
@@ -1649,7 +1925,7 @@ function channelMore(t) {
   if (t.removable) {
     var del = deleteButton('ch-btn ch-del', 'track ' + id, t.name, function() {
       perform(trackIntent(findTrack(id) || t, {type:'deleteTrack', name:t.raw_name})).then(function(ok) {
-        if (ok) setText('newsSay', t.name + ' deleted. Undo brings it back.');
+        if (ok) setText('newsSay', t.name + ' deleted.' + (app.state.undo ? ' Undo brings it back.' : ''));
       });
     }, 'Delete track');
     del.setAttribute('data-live', '');
@@ -1666,38 +1942,56 @@ function channelMore(t) {
   }
   return box;
 }
-// Auto Write is always there where Live can do it. The other two come only when there is something to do, each in its own place,
-// so nothing moves for them. They come while a finger still holds the fader that stopped the automation.
+// Undo, Redo and Auto Write are always there where Live can do them. Re-enable automation comes only when there is something to
+// do, in a place of its own, so nothing moves for it. It comes while a finger still holds the fader that stopped the automation.
+// Above them stands which faders move together, while some do.
 function mixerRow() {
   var row = document.createElement('div');
-  if (!app.state.automation && !app.state.undo) return null;
   row.className = 'mix-foot';
   row.setAttribute('data-live', '');
-  row.innerHTML = '<button type="button" id="autoWrite" aria-label="Auto Write">Auto Write<small></small></button>' +
-    '<p class="tip">Writes your moves into the song while Live records.</p>' +
-    '<button type="button" id="reenable">Re-enable automation</button><button type="button" id="undoLive">Undo<small></small></button>';
+  row.innerHTML = '<button type="button" id="apart">Done<small></small></button>' +
+    '<button type="button" id="undoLive">Undo<small></small></button><button type="button" id="redoLive">Redo<small></small></button>' +
+    '<button type="button" id="autoWrite" aria-label="Auto Write">Auto Write<small></small></button>' +
+    '<button type="button" id="reenable">Re-enable automation</button>';
+  var apart = row.querySelector('#apart');
+  apart.onclick = function() { pick(Object.keys(app.picked)); };
   function cell(id, tap) {
     var button = row.querySelector('#' + id);
     bindTap(button, function() { haptic(10); perform(tap()); });
     return button;
   }
-  var auto = cell('autoWrite', function() { met('auto'); return {type:'autoWrite', on:auto.getAttribute('aria-pressed') !== 'true'}; });
+  var auto = cell('autoWrite', function() {
+    var on = auto.getAttribute('aria-pressed') !== 'true';
+    if (on && !app.met.auto) notify('While Live records, your moves are written into the song.');
+    if (on) met('auto');
+    return {type:'autoWrite', on:on};
+  });
   var again = cell('reenable', function() { return {type:'reenableAutomation'}; });
-  var back = cell('undoLive', function() { return {type:'undoLive', id:app.state.undo && app.state.undo.id}; });
+  // Live's own Undo and Redo. What it is stands there only where somebody knows it. The number says which text was tapped.
+  var steps = ['undo', 'redo'].map(function(kind) {
+    var button = cell(kind + 'Live', function() {
+      Object.keys(app.moves).forEach(function(key) { app.moves[key].until = 0; });  // The faders follow Live at once.
+      return {type:kind + 'Live', id:app.state[kind] && app.state[kind].id};
+    });
+    return function() {
+      var step = app.state[kind], stop = app.state.recording && kind === 'undo' ? 'Stop the recording first' : '';
+      button.hidden = !step;
+      button.disabled = !step || !step.on || Boolean(app.state.recording);
+      button.lastChild.textContent = step && step.on ? app.state.recording ? stop : step.text : '';
+    };
+  });
   row.sync = function() {
-    var automation = app.state.automation, undo = app.state.undo, tip = row.querySelector('.tip');
-    var free = !(automation && automation.overridden) && !undo;
-    if (tip) tip.hidden = !free;
-    again.hidden = back.hidden = Boolean(tip && free);
+    var automation = app.state.automation, together = Object.keys(app.picked).length;
+    apart.hidden = !together;
+    apart.lastChild.textContent = together > 1 ? together + ' faders move together' : 'Tap other names too';
     again.className = automation && automation.overridden ? '' : 'free';
-    back.className = undo ? '' : 'free';
-    back.disabled = Boolean(app.state.recording);
-    back.lastChild.textContent = !undo ? '' : back.disabled ? 'Stop the recording first' : undo.text;
+    again.hidden = !automation;
+    row.hidden = !together && !automation && !app.state.undo;
     auto.hidden = !automation;
     auto.setAttribute('aria-pressed', String(Boolean(automation && automation.auto)));
     auto.lastChild.textContent = automation && automation.auto ? 'On' : 'Off';
+    steps.forEach(function(show) { show(); });
   };
-  if (app.met.auto) row.removeChild(row.querySelector('.tip'));
   row.sync();
   return row;
 }
@@ -1714,25 +2008,36 @@ function renderMixer(ws) {
   }
 
   var channels = document.createElement('div');
-  channels.className = 'channels';
+  var sends = tracks.some(function(t) { return sendKeys(t).length; }), metered = Meters.there();
+  channels.className = 'channels' + (sends ? ' sends' : '') + (metered ? ' metered' : '');
+  app.faders = {};
+  app.leads = null;
 
   for (var ti = 0; ti < tracks.length; ti++) {
     (function(t) {
       var ch = document.createElement('div');
-      ch.className = 'ch-strip' + (isOpen(t) ? ' open' : '');
+      ch.className = 'ch-strip' + (isOpen(t) ? ' open' : '') + (t.mute ? ' muted' : '');
       ch.dataset.role = t.role || 'instrument';
       ch.title = t.name;
       ch.setAttribute('role', 'group');
       ch.setAttribute('aria-label', t.name + ', ' + t.bus);
-      ch.innerHTML =
-        '<span class="ch-color" style="background:' + escAttr(t.color) + '" aria-hidden="true"></span>' +
-        '<span class="ch-name">' + escAttr(t.name) + '</span>';
+      ch.innerHTML = '<span class="ch-color" style="background:' + escAttr(t.color) + '" aria-hidden="true"></span>';
+      var head = t.volume === undefined || t.role === 'main' ? document.createElement('div') : pickButton(t);
+      head.classList.add('ch-head');
+      head.innerHTML = '<span class="ch-name">' + escAttr(t.name) + '</span>';
+      ch.appendChild(head);
       var place = onMark(t, function(on, el) {
         el.textContent = (on ? 'On / ' : '') + t.bus;
         ch.classList.toggle('on', on);
       });
       place.className = 'ch-bus';
-      ch.appendChild(place);
+      head.appendChild(place);
+      if (sends) {
+        var turns = document.createElement('div');
+        turns.className = 'ch-sends';
+        sendKeys(t).slice(0, 2).forEach(function(key) { turns.appendChild(sendKnob(t, key)); });
+        ch.appendChild(turns);
+      }
 
       var vf = document.createElement('div');
       vf.className = 'v-fader';
@@ -1764,6 +2069,11 @@ function renderMixer(ws) {
           ride.style.transform = 'translateY(' + -100 * v + '%)';
           dbEl.textContent = text;
         }, true);
+        if (metered) Meters.add(vf, t);
+        if (t.role !== 'main') {
+          app.faders[chId(t)] = vf;
+          vf.along = function(value, held) { return takeAlong(chId(t), value, held); };
+        }
       }
       ch.appendChild(vf);
       ch.appendChild(dbEl);
@@ -1783,9 +2093,13 @@ function renderMixer(ws) {
   var page = document.createElement('div');
   page.className = 'mixer-page';
   page.appendChild(channels);
-  var row = mixerRow();
-  if (row) page.appendChild(row);
+  Object.keys(app.picked).forEach(function(id) { if (!app.faders[id]) delete app.picked[id]; });  // Its track is gone.
+  page.appendChild(mixerRow());
   ws.appendChild(page);
+  if (!app.met.together && Object.keys(app.faders).length > 1) {
+    notify(TOGETHER);
+    met('together');
+  }
   longNames();
 }
 
@@ -3269,6 +3583,7 @@ function render() {
   var focused = Array.prototype.indexOf.call(ws.querySelectorAll('button,[tabindex]'),document.activeElement);
   var name = focused >= 0 && document.activeElement.id;
   ws.innerHTML = '';
+  Meters.clear();
   if (app.tab === 'perform') renderPerform(ws);
   else if (app.tab === 'mix') renderMixer(ws);
   else if (app.tab === 'song') Song.mount(ws, false);
@@ -3283,6 +3598,7 @@ function render() {
     if (target) target.focus({preventScroll:true});
   }
   app.renderedTab=app.tab;
+  Meters.look();
   updateTake();  // Every tab has its own bottom row.
 }
 
@@ -3575,6 +3891,7 @@ function connectSSE() {
     return;
   }
   Clock.reset();
+  Meters.look(true);
   var es = new EventSource('/api/events?songs=1');
   app.sseObj = es;
   app.lastEventMs = Date.now();
@@ -3609,6 +3926,7 @@ setInterval(function() {
 document.addEventListener('visibilitychange', function() {
   // A finger can't hold a fader of a page that is gone, and its end would never come.
   if (!seen()) Array.prototype.forEach.call(document.querySelectorAll('[role=slider]'), function(el) { if (el.letGo) el.letGo(); });
+  if (!seen()) Meters.look();
   if (seen()) {
     connectSSE();
   } else if (app.sseObj) {

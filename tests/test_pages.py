@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -128,6 +129,7 @@ class PageCase(unittest.TestCase):
         with self.rig.sse_lock:
             for q in self.rig.sse_clients:
                 q.put_nowait(server.Message(""))
+        self.rig.levels.put({"the end": []})
 
     def request(self, method, path, body=None, who="control", headers=None):
         """"pc" is this computer, "control" and "band" are paired phones, anything else is a stranger."""
@@ -273,16 +275,44 @@ class StreamTests(PageCase):
                 self.rig._broadcast_now()  # Live stands still and says the same again.
             self.assertEqual([bytes_of(p) for p in phones], [0, 0])
 
+    def test_how_loud_every_track_is_has_a_stream_of_its_own(self):
+        """Only what is newest counts, and Live hears of it only as long as somebody looks."""
+        levels = self.rig.levels
+        with patch.object(self.rig, "ask_levels") as ask:
+            phone = http.client.HTTPConnection("127.0.0.1", self.http.server_port, timeout=5)
+            phone.request("GET", "/api/levels", headers={"Host": "stage.test", "Cookie": "stagerig=" + self.http.pairing["control"]})
+            looking = phone.getresponse()
+            self.assertEqual(self.event(looking), ("levels", {}))
+            self.assertEqual((levels.eyes, ask.call_count), (1, 1))
+            levels.put({0: [-6.0, -9.5], -1: [0.0, 1.2]})
+            self.assertEqual(self.event(looking), ("levels", {"0": [-6.0, -9.5], "-1": [0.0, 1.2]}))
+            with levels.news:  # What came while a phone was slow, it never hears.
+                for loud in (-5.0, -4.0, -3.0):
+                    levels.put({0: [loud, loud]})
+            self.assertEqual(self.event(looking), ("levels", {"0": [-3.0, -3.0]}))
+            looking.close()
+            phone.close()
+            for loud in range(200):  # A phone that has left is noticed with the next word to it.
+                levels.put({0: [-loud, 0]})
+                time.sleep(.02)
+                if not levels.eyes:
+                    break
+            self.assertEqual(levels.eyes, 0)
+        quiet = levels.events(lambda: True, quiet=.01)
+        self.assertEqual([next(quiet).split()[1] for _ in range(3)], ["levels", "ping", "ping"])
+
     def test_an_unpaired_phone_loses_its_stream(self):
-        streams = [self.stream("/api/events?songs=1"), self.stream("/api/band/events", "band")]
+        streams = [self.stream("/api/events?songs=1"), self.stream("/api/band/events", "band"), self.stream("/api/levels")]
         with patch.object(server, "DEMO", True):
             self.http.rotate_pairing()
         self.songs.active = None
         self.songs.tell()
         self.play(3.0)
+        self.rig.levels.put({0: [-1.0, -1.0]})
         for response in streams:
             rest = response.read()  # Ends, and holds nothing that happened after.
             self.assertNotIn(b'"active":null', rest)
+            self.assertNotIn(b"-1.0", rest)
             self.assertNotIn(b"clock", rest)
 
 
@@ -554,6 +584,13 @@ class WindowTests(PageCase):
                 texts = {name: text for name, text in seen.items() if name != "diagnostics"}
                 self.assertEqual([text for text in texts.values() if self.NO_CHORE.search(text)], [])
                 self.assertNotIn("undefined", str(texts))
+
+    def test_an_iphone_that_does_not_know_focus_visible_loses_no_other_look(self):
+        """Safari before 15.4 leaves out the whole rule. A knob then showed its name and its value on top of each other."""
+        style = "".join(re.findall("<style>(.*?)</style>", (ROOT / "ui.html").read_text(encoding="utf-8"), re.S))
+        rules = [rule.split(",") for rule in re.findall(r"([^{}]+)\{", re.sub(r"/\*.*?\*/", "", style, flags=re.S)) if ":focus-visible" in rule]
+        self.assertGreater(len(rules), 3)
+        self.assertEqual([rule for rule in rules if not all(":focus-visible" in name for name in rule)], [])
 
     def test_no_page_and_no_message_sends_anybody_to_a_terminal(self):
         for name in ("camera_setup.html", "connect.html", "pair.html"):

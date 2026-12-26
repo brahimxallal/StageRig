@@ -518,6 +518,7 @@ class RigController:
     song_seq = library_rev = band_song = None  # What the phones have been told about songs.
     versions = None  # Brings Third Hand up to date. The demo never does.
     camera = None    # The camera phone, once somebody has turned it on.
+    levels = None    # How loud every track is, see live_picture.Levels
     script = None    # What the log knows about the script in Live
     guards = None, 0  # The script that held Automation Arm off, and how often the log knows of
     touched = -60.0  # When a phone last asked for something.
@@ -546,6 +547,7 @@ class RigController:
         self.num_tracks = 0
         self.send_slots_ok = {0: True, 1: True}
         self.last_track_sig = None
+        self.levels = live_picture.Levels()
         self.raw_tracks = {}
         self.device_params = {}
         self.live_scenes = []
@@ -1280,6 +1282,7 @@ class RigController:
                     part.tick()
             except Exception as exc:
                 obs.record_error(name, exc)  # The checks below matter more.
+        self.ask_levels()
         if DEMO:
             return
         self._log_script()
@@ -1323,6 +1326,17 @@ class RigController:
                 self.osc_install = ensure_ableton_osc_installed()
         if tick % 9 == 0 and self.connected:
             self._refresh_routings_and_devices()
+
+    def ask_levels(self) -> None:
+        """Live tells how loud its tracks are for three seconds more, if a phone shows it."""
+        if not self.levels or not self.levels.eyes:
+            return
+        if DEMO:  # demo
+            self.demo_live.sound()
+        elif self.follows and "levels" in self.performance.can:
+            self.send_osc("/stagerig/meters")
+        if time.monotonic() - self.levels.heard > 2.5:  # Live answers at once. No meter stands still without it.
+            self.levels.put({})
 
     def _log_script(self) -> None:
         """Which script runs in Live, and the errors that it survived."""
@@ -1518,7 +1532,8 @@ class RigController:
                 "mix_tracks": self._mix_tracks(),
                 "scale": self.picture.scale if self.picture else None,
                 "automation": self.picture.automation if self.picture and "automation" in self.performance.can else None,
-                "undo": self.picture.undo if self.picture and "undo" in self.performance.can else None,
+                **{name: getattr(self.picture, name) if self.picture and "undo" in self.performance.can else None
+                   for name in ("undo", "redo")},
                 "live_scenes": self.live_scenes,
                 "ui": self.data["ui"],
                 "trackMeta": self.data["trackMeta"],
@@ -1577,12 +1592,14 @@ class RigController:
             self.picture.put(changes)  # All of it or nothing. The phones see it once Live has done it.
             return
         for idx, what, value in changes:  # The demo, and Panic without a picture
+            if not isinstance(what, tuple) and not isinstance(value, bool):
+                value = round(value, 4)
             if DEMO:  # demo
                 self.demo_live.changed(idx, what, value)
             if isinstance(what, tuple):
                 self.device_params[idx, what[0]]["values"][what[1]] = value
             else:
-                self.raw_tracks[idx][what] = value if isinstance(value, bool) else round(value, 4)
+                self.raw_tracks[idx][what] = value
 
     def perform(self, intent: dict) -> dict:
         obs.inc("performs")
@@ -1608,7 +1625,7 @@ class RigController:
             return self.get_snapshot()
         if not self.connected and kind not in ("configure", "sync", "panic"):
             raise Refused("Waiting for Ableton Live. Open it on the PC, then try again.", "waiting_for_live", 503, retry=2)
-        if kind in ("selectPatch", "setParam", "setDeviceParam", "recallSnapshot") and not self.picture and not DEMO:
+        if kind in ("selectPatch", "setParam", "setDeviceParam", "setLevels", "recallSnapshot") and not self.picture and not DEMO:
             # Then there are only places, and those may belong to other tracks by now.
             raise Refused("Third Hand can't change your tracks right now. If this stays, close Ableton Live and open it again.",
                           "waiting_for_live", 503, retry=2)
@@ -1641,6 +1658,21 @@ class RigController:
             self._schedule_broadcast(immediate=True)
             return self.get_snapshot()
 
+        if kind == "setLevels":  # One finger moves the faders of several tracks.
+            levels = intent.get("levels")
+            if not isinstance(levels, list) or not 0 < len(levels) < 1000 or not all(isinstance(level, dict) for level in levels):
+                raise Refused("Reload this page, then try again.", "bad_request", 400)
+            with self.lock:
+                rows = self._mix_tracks()
+                wanted = [(self._meant(rows, level), self._number(level.get("value"))) for level in levels]
+                if not all("volume" in row for row, _ in wanted):  # All of them move or none.
+                    raise Refused(live_picture.GONE, "stale")
+                for row, value in wanted:
+                    move = self._move(intent, row["index"], "volume", value)
+            self._let_go(move)
+            self._schedule_broadcast(immediate=False)
+            return {"ok": True}
+
         if kind in ("setParam", "setDeviceParam"):
             what, value = intent.get("param"), self._number(intent.get("value"))
             if kind == "setDeviceParam":
@@ -1661,7 +1693,7 @@ class RigController:
                 self.request_device_params(int(intent["track"]), int(intent.get("device", 0)))
             return {"ok": True}
 
-        if DEMO and not (kind in ("deleteTrack", "undoLive") and self.is_recording()):  # demo
+        if DEMO and not (kind in ("deleteTrack", "undoLive", "redoLive") and self.is_recording()):  # demo
             with self.lock:
                 done = self.demo_live.perform(intent)
             if done:
@@ -1680,7 +1712,7 @@ class RigController:
                 obs.log("automation-tapped", reason=kind, on=intent.get("on"))
             return {"ok": True}
 
-        if kind in ("tapTempo", "setTempo", "deleteTrack", "undoLive") and self.is_recording():
+        if kind in ("tapTempo", "setTempo", "deleteTrack", "undoLive", "redoLive") and self.is_recording():
             raise Refused("Stop the recording first.", "recording")
 
         if kind == "deleteTrack":
@@ -1696,13 +1728,11 @@ class RigController:
                 obs.log("track-deleted", reason="tapped", role=row["role"])
             return {"ok": True}
 
-        if kind == "undoLive":
+        if kind in ("undoLive", "redoLive"):
             with self.lock:
                 self.performance.need("undo")
-                if not self.picture.undo or intent.get("id") != self.picture.undo["id"]:
-                    raise Refused("Something else was changed in Live since then. Use Undo in Live.", "stale")
-                self.picture.take_back()
-                obs.log("live-undone", reason="tapped")
+                self.picture.step(kind == "redoLive", intent.get("id"))
+                obs.log("live-undone" if kind == "undoLive" else "live-redone", reason="tapped")
             return {"ok": True}
 
         if kind == "tapTempo":
@@ -2652,7 +2682,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.wfile.write(data)
                 left -= len(data)
 
-    def _stream(self, songs=False, band=False):
+    def _stream(self, news):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache")
@@ -2661,7 +2691,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         self.close_connection = True  # So that a phone that was unpaired sees the end, and not a connection that says nothing.
         with contextlib.suppress(OSError):
-            for text in self._events(songs, band):
+            for text in news:
                 self.wfile.write(text.encode("utf-8"))
                 self.wfile.flush()
 
@@ -2708,7 +2738,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._send_bytes(data, kind + "; charset=utf-8", cache="no-cache", headers=(("ETag", tag),))
             return True
         if path == "/api/band/events" and role:
-            self._stream(songs=True, band=True)
+            self._stream(self._events(songs=True, band=True))
             return True
         band_chart = path == "/api/band/chart" and role
         if not (band_chart or role == "control" and (path == "/api/songs" or path.startswith("/api/songs/"))):
@@ -2931,10 +2961,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 state = dict(state, song=rig.song_now())
             self._send_json(state)
             return
+        if path == "/api/levels":
+            self._stream(rig.levels.events(lambda: self._role() == "control", asked=rig.ask_levels))
+            return
         if path in ("/api/events", "/api/ws"):
             songs = urllib.parse.parse_qs(parsed.query).get("songs") == ["1"]
             if path == "/api/events":
-                self._stream(songs)
+                self._stream(self._events(songs))
             else:
                 self._websocket(lambda gone: api.messages(self._events(songs, gone=gone)))
             return

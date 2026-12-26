@@ -236,7 +236,8 @@ class IdentityTests(MixerCase):
             dict(id=None, name=None), dict(id=[1], name={}), dict(on="yes"), dict(on=[]))]
         packets = [(), (1,), ("x",), (1.5,), (1, 5), (1, 5, 5, 5), *((1, text) for text in ("", "{", "{}", "[]", "null", "5")),
                    *((1, json.dumps(wish)) for wish in wishes)]
-        silent = ("/stagerig/panic", "/stagerig/set", "/stagerig/stems")  # A part of a sound that isn't there has no answer.
+        # A part of a sound that isn't there has no answer, and levels only come when there is something to hear.
+        silent = ("/stagerig/panic", "/stagerig/set", "/stagerig/stems", "/stagerig/meters")
         for address in [address for address in live.live.manager.osc_server.handlers if address.startswith("/stagerig/")]:
             for packet in packets:
                 answers.clear()
@@ -266,7 +267,7 @@ class HandshakeTests(MixerCase):
         everything = {"automation", "gestures", "pan", "remove", "undo"}
         for word, needs in (("automation", ("Song.session_automation_record", "Song.re_enable_automation")), ("pan", ("Mixer.panning",)),
                             ("gestures", ("Parameter.begin_gesture",)), ("remove", ("Song.delete_track",)),
-                            ("undo", ("Song.undo", "Song.redo"))):
+                            ("undo", ("Song.undo", "Song.redo", "Song.can_undo", "Song.can_redo"))):
             for lacks in needs:
                 with self.subTest(lacks):
                     said = self.live(self.set("Piano", version=(14, 0, 0), missing=(lacks,)))
@@ -562,7 +563,7 @@ class FaderTests(MixerCase):
         """With the real clock and a thread for each finger, as the web server has them."""
         rig, sent = server.RigController.__new__(server.RigController), []
         rig.lock, rig.performance = threading.RLock(), SimpleNamespace(error="")
-        rig.send_osc = lambda address, number, text: sent.append((time.perf_counter(), json.loads(text)["v"]))
+        rig.send_osc = lambda address, number, text: sent.append((time.perf_counter(), json.loads(text)["v"], dict(picture.moves)))
         picture = rig.picture = live_picture.LivePicture(rig, 1, 0)
         for n in range(6):
             picture.controls[n, "volume"], picture.places[n] = n, ({}, "volume")
@@ -578,10 +579,11 @@ class FaderTests(MixerCase):
         for thread in fingers:
             thread.join(20)
         self.assertLessEqual(len(sent), (sent[-1][0] - sent[0][0]) * 60 + 2)
-        self.assertLess(len(sent), 60)  # Six fingers with 30 moves and more, and they went together.
         last = {}
-        for _, values in sent:
+        for _, values, waiting in sent:
             last.update(values)
+            self.assertFalse(waiting)  # A packet takes along what every finger has.
+        self.assertLess(len(sent), sum(last.values()))  # So they need fewer packets than they made moves.
         self.assertEqual(last, {n: 30 + n for n in range(6)})
 
     def test_a_slow_finger_waits_for_nothing(self):
@@ -1044,9 +1046,89 @@ class DemoTests(MixerCase):
         self.refused("stale", 409, self.rig.perform, dict(type="setParam", track=2, identity="old", param="volume", value=.1))
         self.assertEqual(self.channels(self)["Dirty Clav"]["volume"], .5)
 
+    def test_what_is_on_sounds_while_a_song_plays(self):
+        rig, now = self.rig, [100.0]
+        sound = rig.demo_live.levels
+        first, second = [index for index, row in rig.raw_tracks.items() if row["arm"]][:2]
+        with patch.object(time, "monotonic", lambda: now[0]):
+            self.assertEqual(sound(), {})  # Nobody plays.
+            rig.is_playing = True
+            seen = []
+            for _ in range(50):
+                now[0] += .04
+                seen.append(sound())
+            self.assertEqual({index for one in seen for index in one}, {first, second})
+            heard = [one[first][0] for one in seen]
+            self.assertTrue(-40 < min(heard) < max(heard) - 6 < 0, (min(heard), max(heard)))
+            before, rig.raw_tracks[first]["volume"] = sound()[first][0], rig.raw_tracks[first]["volume"] - .25
+            self.assertAlmostEqual(sound()[first][0], before - 10, delta=.2)  # A meter shows what comes after the fader.
+            rig.raw_tracks[second]["solo"] = True
+            self.assertEqual(set(sound()), {second})
+            rig.raw_tracks[second]["mute"] = True
+            self.assertEqual(sound(), {})
+        # The levels run only while somebody looks at them, and only once for all.
+        with patch.object(server.threading, "Thread") as thread:
+            rig.ask_levels()
+            self.assertFalse(thread.called)
+            with rig.levels.watched():
+                rig.ask_levels()
+                rig.ask_levels()
+            self.assertEqual(thread.call_count, 1)
+
+    def test_undo_and_redo_take_back_and_repeat_what_the_phones_did(self):
+        now, seen = [100.0], []
+
+        def look():
+            shown, channels = self.rig.get_snapshot(), self.channels(self)
+            clav = channels.get("Dirty Clav")
+            seen.append((clav and clav["volume"], clav and clav["mute"], self.pads(self)["Warm Pad"]["macros"][0]["value"],
+                         *((shown[kind]["text"] or "on") if shown[kind]["on"] else "off" for kind in ("undo", "redo"))))
+        with patch("demo_take.time.monotonic", lambda: now[0]):
+            look()
+            before = seen[0]
+            pad = self.pads(self)["Warm Pad"]["index"]
+            for value in (.8, .6, .39996):  # One move of a finger
+                self.rig.perform(dict(type="setParam", track=2, param="volume", value=value))
+                now[0] += .1
+            for step in (dict(type="setParam", track=2, param="mute", value=True), dict(type="setDeviceParam", track=pad, device=0, param=1, value=99),
+                         dict(type="deleteTrack", track=2, name="Dirty Clav")):
+                now[0] += 2
+                self.rig.perform(step)
+            look()
+            for kind in ("undo",) * 4 + ("redo",) * 4:
+                self.rig.perform(dict(type=kind + "Live", id=self.rig.get_snapshot()[kind]["id"]))
+                look()
+            self.refused("stale", 409, self.rig.perform, dict(type="redoLive", id=0))
+            self.refused("stale", 409, self.rig.perform, dict(type="undoLive", id=0))  # The button says the name of the track.
+        volume, _, knob, *_ = before
+        steps = [(volume, False, knob), (.4, False, knob), (.4, True, knob), (.4, True, 99), (None, None, 99)]
+        self.assertEqual(before, (*steps[0], "off", "off"))
+        self.assertEqual([row[:3] for row in seen[1:]], [*steps[::-1], *steps[1:]])
+        self.assertEqual([row[3:] for row in seen[1:]], [("Delete Dirty Clav", "off"), ("on", "Delete Dirty Clav"), ("on", "on"), ("on", "on"),
+                                                         ("off", "on"), ("on", "on"), ("on", "on"), ("on", "Delete Dirty Clav"),
+                                                         ("Delete Dirty Clav", "off")])
+
+    def test_faders_that_move_together_are_one_step(self):
+        before = [self.channels(self)[name]["volume"] for name in ("Suitcase", "Dirty Clav")]
+        for value in (.5, .4):
+            self.rig.perform(dict(type="setLevels", levels=[dict(track=0, value=value), dict(track=2, value=value - .1)]))
+        self.assertEqual([self.channels(self)[name]["volume"] for name in ("Suitcase", "Dirty Clav")], [.4, .3])
+        self.rig.perform(dict(type="undoLive", id=0))
+        self.assertEqual([self.channels(self)[name]["volume"] for name in ("Suitcase", "Dirty Clav")], before)
+
+    def test_a_new_move_ends_redo(self):
+        self.rig.perform(dict(type="setParam", track=2, param="volume", value=.5))
+        self.rig.perform(dict(type="undoLive", id=0))
+        self.assertTrue(self.rig.get_snapshot()["redo"]["on"])
+        self.rig.perform(dict(type="setParam", track=2, param="volume", value=.3))
+        self.assertFalse(self.rig.get_snapshot()["redo"]["on"])
+
 
 class DeleteTests(MixerCase):
-    """A track is deleted from the phone, and comes back with Live's own Undo as long as that takes back nothing else."""
+    """A track is deleted from the phone, and Live's own Undo and Redo work from there too, for whatever was changed last."""
+
+    STOP = "Stop Live first. This would take a track away."
+    NEWER = "Something else was changed in Live just now. Tap again if you still want to."
 
     def delete(self, live, shown, **other):
         row = self.channels(live)[shown]
@@ -1056,7 +1138,71 @@ class DeleteTests(MixerCase):
         return [track.name for track in live.song.tracks]
 
     def undo(self, live):
-        return live.rig.get_snapshot()["undo"]
+        """What Undo would take back, as far as anybody knows. None if a page can't say it."""
+        offer = live.rig.get_snapshot()["undo"]
+        return offer if offer and offer["text"] else None
+
+    def buttons(self, live):
+        """What stands on Undo and on Redo. "off": there is nothing to do."""
+        return tuple((offer["text"] or "on") if offer["on"] else "off" for offer in map(live.rig.get_snapshot().get, ("undo", "redo")))
+
+    def tap(self, live, kind="undo"):
+        """A phone sends what its button says."""
+        live.do(kind + "Live", id=live.rig.get_snapshot()[kind]["id"])
+        live.run(.3)
+
+    def test_undo_and_redo_are_those_of_live(self):
+        """Every change counts, whoever made it: a finger on the phone, or the player at the PC."""
+        live = self.set("Piano", "Organ")
+        volume, name = live.song.tracks[0].mixer_device.volume, []
+        self.assertEqual(self.buttons(live), ("off", "off"))
+        for value in (.5, .3):
+            live.do("setParam", **live.meant(0), param="volume", value=value)
+            live.run(1)
+        live.song.by_hand(lambda: live.song.remember(name.clear, lambda: name.append("note")) or name.append("note"))
+        live.run(1)
+        self.assertEqual(self.buttons(live), ("on", "off"))
+        seen = []
+        for kind in ("undo", "undo", "undo", "redo", "redo", "redo"):
+            self.tap(live, kind)
+            shown = self.channels(live)["Piano"]["volume"]
+            self.assertEqual(shown, volume.value)
+            seen.append((shown, len(name), *self.buttons(live)))
+        self.assertEqual(seen, [(.3, 0, "on", "on"), (.5, 0, "on", "on"), (.85, 0, "off", "on"),
+                                (.5, 0, "on", "on"), (.3, 0, "on", "on"), (.3, 1, "on", "off")])
+        self.assertEqual((live.rig.performance.error, live.live.errors), ("", []))
+
+    def test_a_new_change_ends_redo(self):
+        live = self.set("Piano", "Organ")
+        self.delete(live, "Organ")
+        live.run(.3)
+        self.tap(live)
+        self.assertEqual(self.buttons(live), ("off", "Delete Organ"))
+        live.do("setParam", **live.meant(0), param="volume", value=.4)
+        live.run(.3)
+        self.assertEqual(self.buttons(live), ("on", "off"))
+
+    def test_where_there_is_nothing_to_do_nothing_is_asked(self):
+        live = self.set("Piano")
+        for kind in ("undo", "redo"):
+            self.assertEqual(self.refused("stale", 409, live.do, kind + "Live", id=0), "There is nothing to %s in Live." % kind)
+        self.assertEqual(self.changes(live), [])
+
+    def test_a_move_that_has_just_ended_is_taken_back_whole(self):
+        """Its step in Live is still open then."""
+        live = self.set("Piano")
+        for value, touch in ((.6, 1), (.5, 1), (.4, 0)):
+            live.do("setParam", **live.meant(0), param="volume", value=value, touch=touch)
+            live.run(.05)
+        self.tap(live)
+        self.assertEqual(live.song.tracks[0].mixer_device.volume.value, .85)
+
+    def test_nothing_is_taken_back_under_a_finger(self):
+        live = self.set("Piano")
+        live.do("setParam", **live.meant(0), param="volume", value=.5, touch=1)
+        live.run(.1)
+        self.tap(live)
+        self.assertEqual((live.rig.performance.error, live.song.tracks[0].mixer_device.volume.value), ("Let go of the faders first.", .5))
 
     def test_a_deleted_track_comes_back_with_undo(self):
         live = self.set("Piano", "Organ", "Bass")
@@ -1081,6 +1227,67 @@ class DeleteTests(MixerCase):
         live.run(2)
         self.assertEqual(sorted(self.pads(live)), ["Bass", "Organ", "Piano"])
         self.assertEqual(live.live.errors, [])
+
+    def test_redo_deletes_it_again_and_undo_brings_it_back_again(self):
+        live = self.set("Piano", "Organ")
+        self.delete(live, "Organ")
+        live.run(.3)
+        for _ in range(2):
+            self.assertEqual((self.names(live), self.buttons(live)), (["Piano"], ("Delete Organ", "off")))
+            self.tap(live)
+            self.assertEqual((self.names(live), self.buttons(live)), (["Piano", "Organ"], ("off", "Delete Organ")))
+            live.run(2)  # Everything that came with the track has been read by now.
+            self.assertEqual(self.buttons(live), ("off", "Delete Organ"))
+            self.tap(live, "redo")
+        self.assertEqual((live.rig.performance.error, live.live.errors), ("", []))
+
+    def test_two_quick_taps_take_back_two_steps_also_while_live_plays(self):
+        live = self.set("Piano")
+        for value in (.5, .3):
+            live.do("setParam", **live.meant(0), param="volume", value=value)
+            live.run(1)
+        live.song.begin(0.0)
+        live.run(.3)
+        for _ in range(2):
+            live.do("undoLive", id=0)
+            live.run(.1)
+        live.run(4)
+        self.assertEqual((live.song.tracks[0].mixer_device.volume.value, live.rig.performance.error), (.85, ""))
+
+    def test_no_track_goes_while_live_plays(self):
+        """Nobody can ask Live what its Undo and Redo would do. So the script looks, and puts it right at once."""
+        live = self.set("Piano", "Organ")
+        self.delete(live, "Organ")
+        live.run(.3)
+        self.tap(live)
+        live.song.begin(0.0)
+        live.run(.3)
+        self.tap(live, "redo")
+        live.run(.5)
+        self.assertEqual((self.names(live), live.rig.performance.error), (["Piano", "Organ"], self.STOP))
+        self.assertEqual(self.buttons(live), ("off", "Delete Organ"))
+        live.song.stop()
+        live.run(.3)
+        self.tap(live, "redo")
+        self.assertEqual(self.names(live), ["Piano"])
+
+    def test_no_return_goes_while_live_plays(self):
+        """Its reverb would fall silent in the middle of the song."""
+        live = self.set("Piano", returns=("A-Reverb",))
+        song = live.song
+        (reverb,) = song.return_tracks
+
+        def there(is_there):
+            for thing in reverb.whole():
+                thing.alive = is_there
+            song.return_tracks = [reverb] * is_there
+            song.changed("return_tracks")
+        song.by_hand(lambda: song.remember(lambda: there(False), lambda: there(True)))  # The player has just added it in Live.
+        song.begin(0.0)
+        live.run(1.5)
+        self.tap(live)
+        live.run(.5)
+        self.assertEqual((song.return_tracks, live.rig.performance.error), ([reverb], self.STOP))
 
     def test_a_deletion_that_got_lost_is_never_repeated(self):
         """The player hears of it, and may have changed his mind."""
@@ -1140,7 +1347,8 @@ class DeleteTests(MixerCase):
         live.song.put("record_mode", True)
         live.run(.2)
         self.assertEqual(self.refused("recording", 409, self.delete, live, "Organ"), "Stop the recording first.")
-        self.refused("recording", 409, live.do, "undoLive", id=offer["id"])
+        for kind in ("undoLive", "redoLive"):
+            self.assertEqual(self.refused("recording", 409, live.do, kind, id=offer["id"]), "Stop the recording first.")
         self.assertIsNone(self.undo(live))  # The recording is a step of its own.
         live.rig.performance.recording = False  # The phone was faster than the news from Live.
         live.rig.performance.take = "idle"
@@ -1176,7 +1384,7 @@ class DeleteTests(MixerCase):
                 change(live)
                 live.run(.3)
                 self.assertIsNone(self.undo(live))
-                self.refused("stale", 409, live.do, "undoLive", id=offer["id"])
+                self.assertEqual(self.refused("stale", 409, live.do, "undoLive", id=offer["id"]), self.NEWER)
 
     def test_the_offer_ends_when_the_takes_change_something_on_their_own(self):
         """They tidy their copies some time after the last tap."""
@@ -1202,8 +1410,8 @@ class DeleteTests(MixerCase):
             live.run(.1)
         self.assertTrue(self.undo(live))
 
-    def test_an_undo_that_takes_back_something_else_is_put_right(self):
-        """A script can't see that the player has moved a note. The track isn't back then, and the note goes back."""
+    def test_an_undo_that_takes_back_something_newer_says_so(self):
+        """A script can't see that the player has moved a note. The button named the track, and that isn't back then."""
         live = self.set("Piano", "Organ")
         self.delete(live, "Organ")
         live.run(1.5)
@@ -1214,8 +1422,10 @@ class DeleteTests(MixerCase):
         live.run(.2)
         self.assertEqual(notes, [])
         live.run(1)
-        self.assertEqual((notes, self.names(live), self.undo(live)), (["moved"], ["Piano"], None))
-        self.assertEqual(live.rig.performance.error, "Something else was changed in Live since then. Use Undo in Live.")
+        self.assertEqual((notes, self.names(live), self.buttons(live)), ([], ["Piano"], ("on", "on")))
+        self.assertEqual(live.rig.performance.error, "That took back something newer in Live. Tap Undo again.")
+        self.tap(live)
+        self.assertEqual(self.names(live), ["Piano", "Organ"])
 
     def test_the_offer_outlives_third_hand(self):
         live = self.set("Piano", "Organ")
@@ -1233,10 +1443,62 @@ class DeleteTests(MixerCase):
         self.assertNotIn("removable", self.channels(live)["Organ"])
         self.assertEqual(self.refused("waiting_for_live", 503, self.delete, live, "Organ"), performance.UPDATE)
         self.refused("waiting_for_live", 503, live.do, "undoLive", id=1)
-        live = self.set("Piano", "Organ", missing=("Song.undo",))
-        self.delete(live, "Organ")
+        for lacks in ("Song.undo", "Song.can_redo"):
+            live = self.set("Piano", "Organ", missing=(lacks,))
+            self.delete(live, "Organ")
+            live.run(.3)
+            self.assertEqual((self.names(live), *map(live.rig.get_snapshot().get, ("undo", "redo"))), (["Piano"], None, None))
+
+
+class TogetherTests(MixerCase):
+    """One finger moves the faders of several tracks."""
+
+    def levels(self, live, **values):
+        rows = self.channels(live)
+        return [dict(track=rows[name]["index"], identity=rows[name]["identity"], value=value) for name, value in values.items()]
+
+    def faders(self, live):
+        return [track.mixer_device.volume.value for track in live.song.tracks]
+
+    def test_all_go_in_one_packet_and_are_one_step_of_undo(self):
+        live = self.set("Piano", "Organ", "Bass")
+        for value, touch in ((.7, 1), (.6, 1), (.5, 0)):
+            live.do("setLevels", levels=self.levels(live, Piano=value, Bass=value - .1), touch=touch)
+            live.run(.1)
+        self.assertEqual(self.faders(live), [.5, .85, .4])
+        self.assertEqual([len(json.loads(row[2])["v"]) for row in live.sent if row[0] == "/stagerig/put"], [2, 2, 2])
+        live.run(2)
+        self.assertEqual([row["volume"] for row in self.channels(live).values()][:3], [.5, .85, .4])
+        live.do("undoLive", id=0)
         live.run(.3)
-        self.assertEqual((self.names(live), self.undo(live)), (["Piano"], None))
+        self.assertEqual(self.faders(live), [.85, .85, .85])
+        self.assertEqual((live.rig.performance.error, live.live.errors), ("", []))
+
+    def test_all_of_them_move_or_none(self):
+        live = self.set("Piano", "Organ", "Bass")
+        for wrong in (dict(identity="1/99999"), dict(track=7), dict(track=1)):
+            piano, bass = self.levels(live, Piano=.5, Bass=.4)
+            self.refused("stale", 409, live.do, "setLevels", levels=[piano, {**bass, **wrong}], touch=1)
+        live.run(.3)
+        self.assertEqual((self.changes(live), self.faders(live)), ([], [.85, .85, .85]))
+
+    def test_a_channel_without_a_fader_refuses(self):
+        live = self.set("Piano", "Organ")
+        silent = live.song.create_midi_track(2)
+        silent.name, silent.has_audio_output = "Notes", False
+        live.run(2)
+        self.assertNotIn("volume", self.channels(live)["Notes"])
+        self.refused("stale", 409, live.do, "setLevels", levels=self.levels(live, Piano=.5, Notes=.5))
+        live.run(.3)
+        self.assertEqual(self.faders(live)[0], .85)
+
+    def test_what_is_no_list_of_levels_is_refused(self):
+        live = self.set("Piano")
+        piano, = self.levels(live, Piano=.5)
+        for levels in (None, {}, [], "all", [None], [dict(piano, value=None)], [dict(piano, value=float("nan"))], [piano] * 1000):
+            self.refused("bad_request", 400, live.do, "setLevels", levels=levels)
+        self.refused("bad_request", 400, live.do, "setLevels", levels=[piano], touch="down")
+        self.assertEqual(self.changes(live), [])
 
 
 class UndoStepTests(MixerCase):

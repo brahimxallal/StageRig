@@ -220,6 +220,14 @@
         "responses": {"200": {"$ref": "#/components/responses/stream"}, "default": {"$ref": "#/components/responses/refused"}}
       }
     },
+    "/api/levels": {
+      "get": {
+        "summary": "How loud every track of the Mixer is, as long as this stays open",
+        "description": "Events named levels: the tracks that aren't silent, by their index, each with left and right in dB. Up to 25 a second, and a ping after three quiet seconds.",
+        "security": [{"player": []}],
+        "responses": {"200": {"$ref": "#/components/responses/stream"}, "default": {"$ref": "#/components/responses/refused"}}
+      }
+    },
     "/api/ws": {
       "get": {
         "summary": "The same over a WebSocket",

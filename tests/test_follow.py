@@ -9,6 +9,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
+import live_picture
 import server
 import stagerig_bridge
 import stagerig_follow
@@ -91,7 +92,7 @@ class Set:
         rig._schedule_broadcast = lambda immediate=False: None
         rig._retry_load = lambda: None
         rig.send_osc = self.leave
-        rig.performance = Performance(rig)
+        rig.performance, rig.levels = Performance(rig), live_picture.Levels()
         self.ticks, self.beat = 0, self.live.now
         rig.request_full_sync("startup")
 
@@ -407,6 +408,75 @@ class FollowTests(unittest.TestCase):
         live.run(8)
         self.assertFalse(live.rig.follows)
         self.assertIn("/live/song/get/track_names", [a for a, *_ in live.sent])
+
+    def test_how_loud_a_track_is_comes_only_while_a_phone_shows_it(self):
+        live = Set(self, ("Keys", "Bass")).run(1.5)
+        keys, bass = live.song.tracks
+        levels = live.rig.levels
+        self.assertIn("levels", live.rig.get_snapshot()["live"]["can"])
+
+        def loud(db):
+            return (db + 70) / 76  # What Live says for this many dB
+
+        def asked():
+            return sum(address == "/stagerig/meters" for address, *_ in live.sent)
+        keys.meters = loud(-6), loud(-9)
+        before = live.live.meters_read
+        live.run(3)
+        self.assertEqual((asked(), levels.shown, live.live.meters_read), (0, {}, before))
+        with levels.watched():
+            live.run(1.1)
+            self.assertEqual(levels.shown, {0: [-6.0, -9.0]})  # What is silent takes no room.
+            number = levels.number
+            live.run(2)
+            self.assertIn(levels.number - number, (1, 2, 3))  # The same again only says that the line is alive.
+            # Every fader has its meter, wherever the track stands, and each picture is whole.
+            bass.meters, live.song.return_tracks[1].meters, live.song.master_track.meters = (loud(0), loud(3)), (loud(-30), 0), (1, 1)
+            live.run(.1)
+            self.assertEqual(levels.shown, {0: [-6.0, -9.0], 1: [0.0, 3.0], -2: [-30.0, -70.0], -3: [6.0, 6.0]})
+            live.song.tracks.reverse()
+            live.song.changed("tracks")
+            live.run(3.5)
+            self.assertEqual({levels.shown[0][1], levels.shown[1][1]}, {3.0, -9.0})
+            self.assertEqual(live.rig.raw_tracks[0]["raw_name"], "Bass")
+            self.assertEqual(levels.shown[0], [0.0, 3.0])
+            # Not more than 25 pictures a second, and a second phone costs Live nothing.
+            with levels.watched():
+                number, questions = levels.number, asked()
+                for step in range(100):
+                    keys.meters = step / 100, .5
+                    live.run(.01)
+                self.assertTrue(20 <= levels.number - number <= 26, levels.number - number)
+                self.assertLessEqual(asked() - questions, 2)
+            # A track that is gone, or has just lost its instrument, costs the others nothing.
+            keys.meters, keys.has_audio_output, live.song.return_tracks[1].alive = (.5, .5), False, False
+            bass.meters = loud(-12), loud(-12)
+            live.run(.1)
+            self.assertEqual(levels.shown[0], [-12.0, -12.0])
+            self.assertNotIn(1, levels.shown)
+            # Silence is told too. When Live says nothing any more, no meter stands still.
+            for track in (bass, live.song.master_track):
+                track.meters = 0.0, 0.0
+            live.run(.1)
+            self.assertEqual(levels.shown, {})
+            bass.meters = 1, 1
+            live.run(.1)
+            self.assertEqual(levels.shown, {0: [6.0, 6.0]})
+            live.lost = 1
+            live.run(5)
+            self.assertEqual(levels.shown, {})
+            live.lost = 0
+        live.run(4)  # The last phone has left the Mixer.
+        before, questions = live.live.meters_read, asked()
+        live.run(3)
+        self.assertEqual((live.live.meters_read, asked()), (before, questions))
+
+    def test_a_script_without_levels_is_not_asked_for_them(self):
+        live = Set(self, ("Keys",), missing=("Track.output_meter_left",)).run(1.5)
+        self.assertNotIn("levels", live.rig.get_snapshot()["live"]["can"])
+        with live.rig.levels.watched():
+            live.run(3)
+        self.assertFalse([address for address, *_ in live.sent if address == "/stagerig/meters"])
 
     def test_a_big_set_fits_and_stays_light(self):
         live = Set(self, ["Synthesizer number %d" % n for n in range(60)])

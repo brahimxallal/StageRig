@@ -133,6 +133,8 @@ class RefusalTests(Case):
         for method, path, body, who, status, code in (
                 ("GET", "/api/state", None, "stranger", 401, "not_paired"),
                 ("GET", "/api/events", None, "stranger", 401, "not_paired"),
+                ("GET", "/api/levels", None, "stranger", 401, "not_paired"),
+                ("GET", "/api/levels", None, "band", 403, "forbidden"),
                 ("GET", "/api/band", None, "stranger", 401, "not_paired"),
                 ("GET", "/api/state", None, "band", 403, "forbidden"),
                 ("POST", "/api/perform", {"type": "panic"}, "stranger", 401, "not_paired"),

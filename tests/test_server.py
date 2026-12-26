@@ -298,7 +298,7 @@ class PageLogicTests(unittest.TestCase):
               app.state = {};
               return [exact, levelText('volume', v), levelText('send_a', v)];
             })));
-        """ % page_function("levelText")
+        """ % (page_function("dbAt") + page_function("levelText"))
         values = [0, .005, .2, .4, .4025, .55, .7, .85, .8501, 1]
         out = dict(zip(values, self.run_js(code, [table, values])))
         self.assertEqual([out[v][0] for v in (0, .2, .55, .7, .85, .8501, 1)],

@@ -147,13 +147,13 @@ class AutomationTests(ApiCase):
         control = stage.control("Keys")
         stage.put(control, .85)               # The value it already has
         stage.run(.2)
-        self.assertEqual((volume.automation_state, stage.facts()[-1]), (1, 0))
+        self.assertEqual((volume.automation_state, stage.facts()[12]), (1, 0))
         stage.put(control, .5)
         stage.run(.1)
-        self.assertEqual((volume.automation_state, stage.facts()[-1]), (2, 1))
+        self.assertEqual((volume.automation_state, stage.facts()[12]), (2, 1))
         self.assertEqual(stage.wish("/stagerig/reenable")[0], 1)
         stage.run(.1)
-        self.assertEqual((volume.automation_state, stage.facts()[-1]), (1, 0))
+        self.assertEqual((volume.automation_state, stage.facts()[12]), (1, 0))
 
     def test_what_one_move_did_is_told_also_when_others_came_with_it(self):
         stage = self.phone()
@@ -317,7 +317,7 @@ class LateTests(BassCase):
     """Third Hand asks for something before it has heard what has just changed in Live. The script checks it all again."""
 
     GONE = "The Live set just changed. Try again."
-    OLDER = "Something else was changed in Live since then. Use Undo in Live."
+    OLDER = "Something else was changed in Live just now. Tap again if you still want to."
 
     def test_nothing_that_was_meant_for_another_set_is_done(self):
         """There, the same number belongs to something else."""
@@ -345,8 +345,8 @@ class LateTests(BassCase):
             answer = stage.wish("/stagerig/undo", **{"id": offer, **other})
             stage.run(.1)
             return answer or stage.reply("/stagerig/undo")
-        for wrong in (dict(id=offer + 1), dict(i=stage.instance + 1)):
-            self.assertEqual((undo(**wrong), self.names()), ((0, stage.wishes, self.OLDER), ["Keys"]))
+        for wrong, said in ((dict(id=offer + 1), self.OLDER), (dict(i=stage.instance + 1), self.GONE)):
+            self.assertEqual((undo(**wrong), self.names()), ((0, stage.wishes, said), ["Keys"]))
         self.assertEqual((undo(), self.names()), ((1, stage.wishes, ""), ["Keys", "Bass"]))
         self.assertEqual((undo(), self.names()), ((0, stage.wishes, self.OLDER), ["Keys", "Bass"]))
 

@@ -1,14 +1,17 @@
 """The picture of the Live set, as stagerig_follow.py sends it from inside Live."""
 
+import contextlib
 import json
+import threading
 import time
 
 from api import Refused
 
 # To what a phone asked for
 ANSWERS = ("/stagerig/put", "/stagerig/remove", "/stagerig/undo", "/stagerig/reenable", "/stagerig/auto")
-ADDRESSES = ("/stagerig/stat_follow", "/stagerig/set", "/stagerig/values", *ANSWERS)
-GONE = "The Live set just changed. Try again."  # The bridge says the same.
+ADDRESSES = ("/stagerig/stat_follow", "/stagerig/set", "/stagerig/values", "/stagerig/meters", *ANSWERS)
+GONE = "The Live set just changed. Try again."  # The bridge says the same, and this too:
+OLDER = "Something else was changed in Live just now. Tap again if you still want to."
 NO_ANSWER = "Live didn't answer. Try again."
 SLOT = 1 / 60  # Seconds between two packets with the moves of all fingers. No phone shows more than that.
 LATE = 1.0     # Seconds until a change without an answer counts as lost. The script holds one back for 0.3 at most.
@@ -21,6 +24,49 @@ NOTES = {"lane": "This control follows automation in Live. It stays where you pu
 MIXER = {"volume": "volume", "pan": "pan", "arm": "arm", "mute": "mute", "solo": "solo",
          **{"send%d" % n: "send_" + chr(97 + n) for n in range(12)}}
 SWITCHES = ("arm", "mute", "solo")
+
+
+class Levels:
+    """How loud every track is right now, for the phones that show it: {track: [left, right]} in dB, without the silent ones.
+
+    Only the newest levels count. They never wait in a line, so a slow phone is never behind.
+    """
+
+    def __init__(self):
+        self.news = threading.Condition()
+        self.shown, self.number, self.eyes = {}, 0, 0
+        self.heard = float("-inf")  # When Live last said something about them
+
+    def put(self, shown):
+        self.heard = time.monotonic()
+        with self.news:
+            if shown or self.shown:  # Also the same again. Else nobody knows a steady tone from a dead line.
+                self.shown, self.number = shown, self.number + 1
+                self.news.notify_all()
+
+    @contextlib.contextmanager
+    def watched(self):
+        with self.news:
+            self.eyes += 1
+        try:
+            yield
+        finally:
+            with self.news:
+                self.eyes -= 1
+
+    def events(self, stays, asked=lambda: None, quiet=3.0):
+        """What one phone hears for as long as it stays. A ping tells silence from a dead line."""
+        known = -1
+        with self.watched():
+            asked()
+            while stays():
+                with self.news:
+                    if self.number == known:
+                        self.news.wait(quiet)
+                    number, shown = self.number, self.shown
+                if stays():
+                    yield "event: ping\ndata: 1\n\n" if number == known else f"event: levels\ndata: {json.dumps(shown)}\n\n"
+                known = number
 
 
 class LivePicture:
@@ -47,7 +93,8 @@ class LivePicture:
         self.can_rehearse = False
         self.automation = None      # {"auto", "armed", "overridden"}. None: a script from before version 3
         self.guards = 0             # How often the script had to hold Automation Arm off
-        self.undo = None            # {"id", "text"}: what Live's Undo would take back
+        # Live's own Undo and Redo: {"on", "id", "text"}. The text only where the script knows it. None: this Live can't
+        self.undo = self.redo = None
         self.scale = None           # The dB texts of Live's faders, see stagerig_follow.py.
         self.outputs = {}
         self.controls = {}          # (track, "volume") or (track, (device, parameter)): control
@@ -72,10 +119,19 @@ class LivePicture:
             changed = self._read_status(*args[2:6])
             if len(args) > 12:
                 auto, self.guards, offer, name, armed, overridden = args[7:13]
-                before = self.automation, self.undo
+                before = self.automation, self.undo, self.redo
                 self.automation = dict(auto=auto == 1, armed=armed == 1, overridden=overridden == 1)
-                self.undo = {"id": offer, "text": f"Delete {name}"} if offer else None
-                changed = changed or before != (self.automation, self.undo)
+                if len(args) > 16:
+                    self.undo, self.redo = ({"on": on == 1, "id": number, "text": f"Delete {track}" if number else ""}
+                                            for on, number, track in ((args[13], offer, name), (args[14], *args[15:17])))
+                changed = changed or before != (self.automation, self.undo, self.redo)
+        elif address == "/stagerig/meters":
+            told = json.loads(args[1])
+            if told["i"] == self.instance:
+                # Live's meters are even in dB from -70 to 6. So said people who measured them, and here nobody could.
+                at = {number: index for (index, what), number in self.controls.items() if what == "volume"}
+                self.rig.levels.put({at[number]: [round(.076 * level - 70, 1) for level in both] for number, *both in told["v"] if number in at})
+            return False
         else:
             packet = json.loads(args[1])
             if packet["i"] != self.instance:
@@ -158,9 +214,14 @@ class LivePicture:
         """Ask Live to delete one track. A control says which, the name that it is still the one on the phone."""
         self._ask("/stagerig/remove", id=control, name=name)
 
-    def take_back(self):
-        """Live's Undo, while it brings the deleted track back."""
-        self._ask("/stagerig/undo", id=self.undo["id"])
+    def step(self, redo, number):
+        """Live's own Undo or Redo. The number belongs to the text on the button, so it does that or nothing."""
+        button = self.redo if redo else self.undo
+        if not button or number != button["id"]:
+            raise Refused(OLDER, "stale")
+        if not button["on"]:
+            raise Refused("There is nothing to %s in Live." % ("redo" if redo else "undo"), "stale")
+        self._ask("/stagerig/undo", id=number, redo=int(redo))
 
     def _ask(self, address, values=None, first=None, **wish):
         now = time.monotonic()

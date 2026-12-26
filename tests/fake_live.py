@@ -421,7 +421,8 @@ class Routing(Thing):
 
 class Track(Thing):
     READ = ("name", "arm", "mute", "can_be_armed", "implicit_arm", "is_foldable", "has_midi_input", "has_audio_input",
-            "output_meter_level", "current_monitoring_state", "arrangement_clips", "take_lanes", "devices", "solo",
+            "output_meter_level", "output_meter_left", "output_meter_right", "current_monitoring_state", "arrangement_clips",
+            "take_lanes", "devices", "solo",
             "color", "group_track", "mixer_device", "input_routing_type", "input_routing_channel",
             "available_input_routing_types", "available_input_routing_channels", "clip_slots", "has_audio_output",
             "output_routing_type", "muted_via_solo", "playing_slot_index", "back_to_arranger", "is_grouped")
@@ -449,6 +450,7 @@ class Track(Thing):
         self.born = live.steps if hasattr(live, "steps") else 0
         self.has_audio_output = True  # Not so for a MIDI track without an instrument.
         self.lane = []  # What Mute has in the Arrangement
+        self.meters = 0.0, 0.0  # Left and right, from 0 to 1 as Live draws them
 
     is_grouped = property(lambda self: self.group_track is not None)
 
@@ -535,6 +537,15 @@ class Track(Thing):
         elif name == "mute" and value != self.mute and self.live.song.takes_down(self):
             self.lane.append((self.live.song.position, value))  # "Try recording automation for ... the Track Activator switch"
         super().put(name, value)
+
+    def meter(self, side):
+        if not self.has_audio_output:
+            raise RuntimeError("Tracks without audio output have no output meter.")
+        self.live.meters_read += side  # Whether Live has them at all is asked with the left one.
+        return self.meters[side]
+
+    output_meter_left = property(lambda self: self.meter(0))
+    output_meter_right = property(lambda self: self.meter(1))
 
     @property
     def output_meter_level(self):
@@ -681,7 +692,7 @@ class Song(Thing):
     READ = WRITE + ("master_track", "tracks", "return_tracks", "cue_points", "is_playing", "is_counting_in", "count_in_duration",
                     "signature_numerator", "signature_denominator", "is_ableton_link_enabled", "session_record",
                     "session_record_status",
-                    "re_enable_automation_enabled", "root_note", "scale_name", "scenes", "view")
+                    "re_enable_automation_enabled", "root_note", "scale_name", "scenes", "view", "can_undo", "can_redo")
     CALL = ("start_playing", "stop_playing", "continue_playing", "create_midi_track", "create_audio_track",
             "delete_track", "get_data", "set_data", "re_enable_automation", "begin_undo_step", "end_undo_step", "undo", "redo",
             "stop_all_clips", "create_scene", "delete_scene")
@@ -779,6 +790,9 @@ class Song(Thing):
         self.note_change()
         change()
         self.step_open = False
+
+    can_undo = property(lambda self: bool(self.undo and self.steps))
+    can_redo = property(lambda self: bool(self.undone))
 
     def take_back(self):
         """Undo: the last step goes, whoever made it."""
@@ -1232,7 +1246,7 @@ class FakeLive:
         self.recorded = "C:/Set/Samples/Recorded"
         self.missing = frozenset(missing)         # What this version of Live doesn't have, like "Song.start_time"
         self.now, self.steps, self.queue, self.timers = 1000.0, 0, [], []
-        self.reads = self.writes = self.calls = self.touches = 0
+        self.reads = self.writes = self.calls = self.touches = self.meters_read = 0
         self.break_at, self.break_late, self.broke, self.notifying = 0, False, None, False
         self.played = []                          # What the player plays: (beat, length, pitch)
         self.overridden = []                      # Parameters whose lane waits for Re-Enable Automation

@@ -20,7 +20,7 @@ Tap Record once on your phone. Third Hand plays the song in Ableton Live, films 
 The phone you play with also switches your sounds, mixes, and shows the chords while the song runs. Any iPhone or Android phone works, in its browser. Phones and PC talk directly over Wi-Fi, a hotspot, USB or Bluetooth, with no account and no cloud service.
 
 <p align="center">
-  <img src="docs/phones.png" alt="Three phone screens: the finished edit of a filmed take, pads for the sounds of a Live set, and a song with its chords" width="860" />
+  <img src="docs/phones.png" alt="Four phone screens: the finished edit of a filmed take, pads for the sounds of a Live set, the Mixer with a dB meter in every channel, and a song with its chords" width="860" />
 </p>
 
 ## Install
@@ -58,7 +58,7 @@ Third Hand keeps itself up to date and never updates while you play. If you'd ra
 - **Record** a whole song or only the bars you tap. The take stops by itself and plays back, and you keep it or redo it.
 - **Learn a song.** Type a title. Third Hand gets the recording, lines up its bars and shows the chords while it plays in Live.
 - **Switch sounds.** One pad for each instrument, grouped by keyboard. The new sound is armed before the old one goes off. You can also layer sounds, or queue one for a pedal.
-- **Mix.** Volume, sends, mute and the controls of your racks. A change in Live shows on the phone at once.
+- **Mix.** Volume with a dB meter, sends, mute and the controls of your racks. A change in Live shows on the phone at once.
 - **Transpose** every keyboard together, and set the octave of each one.
 - **Give your band a page** of their own with the section, the chords and the beat.
 

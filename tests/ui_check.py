@@ -134,7 +134,7 @@ def direct(page):
     octaves = [f"section[aria-label={bus}] .stepper button:{side}-child" for bus in ("Upper", "Lower") for side in ("first", "last")]
     song = ["#repeat", "[data-act=whole]", "[data-act=section]", "#tShift", "#tBalance", "#tSound", "#options", "#play", "#record"]
     for tab, names in (("#tabPerform", octaves + ["#layerBtn", "#queueBtn", ".scene-btn.add", "#camBtn", "#play", "#record"]),
-                       ("#tabMix", [".v-fader", ".ch-btn.solo", ".ch-btn.mute", ".ch-open", "#autoWrite"]), ("#tabSong", song)):
+                       ("#tabMix", [".knob", ".v-fader", ".ch-btn.solo", ".ch-btn.mute", ".ch-open", "#autoWrite"]), ("#tabSong", song)):
         page.click(tab)
         if tab == "#tabSong" and not page.locator("#songChart").is_visible():
             page.locator(".pick", has_text="Harbour Lights").click()
@@ -227,7 +227,7 @@ def stage(page, base):
     check(page, "song-list")
     page.click("#tabMix")
     page.locator(".ch-open").first.click()
-    assert page.locator(".ch-strip").first.locator(".h-bar-top span:first-child").all_inner_texts()[:2] == ["Reverb", "Delay"]
+    assert page.locator(".ch-strip").first.locator(".knob").all_inner_texts() == ["Reverb", "Delay"]
     check(page, "mixer-sends")
     page.locator(".ch-open").first.click()
     # The band view below shows the notes of the section at the playhead, so go back to it.
@@ -731,9 +731,11 @@ def mixer(page):
         }
     }"""), "Mixed faders have different scales or Main is unprotected."
     strip = page.locator(".ch-strip").nth(1)
-    assert strip.locator("button").all_inner_texts() == ["Solo", "Mute", "Sends and FX"]
+    says = strip.locator("button").all_inner_texts()
+    assert says == ["Grand Piano\nOn / Upper", "Solo", "Mute", "Pan and FX"], says
     for state in ("", "-open"):
         if state:
+            page.set_viewport_size({"width": 390, "height": 844})  # On the smallest screen the click would scroll to the button.
             fader = strip.locator(".v-fader").bounding_box()
             strip.locator(".ch-open").click()
             page.wait_for_function("document.querySelectorAll('.ch-list .h-bar').length > 2")  # Its knobs come from Live.
@@ -767,7 +769,7 @@ def mixer(page):
     page.click("#tabMix")
     assert strip.locator(".ch-list").count() == 1, "The open channel closed by itself."
     strip.locator(".ch-open").click()
-    assert not page.locator(".ch-list").count() and strip.locator(".ch-open").inner_text() == "Sends and FX"
+    assert not page.locator(".ch-list").count() and strip.locator(".ch-open").inner_text() == "Pan and FX"
 
 
 # Targets a finger can miss, and words that are cut off.
@@ -3040,9 +3042,9 @@ def safety(browser, base):
 
     # Undo takes a track back. Live can't do that while it records, so the button says so in its own place.
     page.click("#tabMix")
-    page.evaluate(f"({NEWS})(s => {{ s.undo = {{id: 7, text: 'Delete Warm Pad'}}; }})")
+    page.evaluate(f"({NEWS})(s => {{ s.undo = {{on: true, id: 7, text: 'Delete Warm Pad'}}; }})")
     undo = page.locator("#undoLive")
-    page.wait_for_function("$('undoLive').className !== 'free'")
+    page.wait_for_function("$('undoLive').textContent.includes('Warm Pad')")
     assert undo.is_enabled() and undo.inner_text() == "Undo\nDelete Warm Pad"
     page.evaluate(f"({NEWS})(s => {{ s.recording = true; s.is_playing = true; }})")
     drawn(page)
@@ -3850,32 +3852,41 @@ def drag(page, name, by):
 
 
 def mixer_row(browser, base):
-    """Auto Write always shows where Live can do it. What comes and goes beside it has a place of its own, so nothing moves."""
+    """Auto Write, Undo and Redo always show where Live can do it. What comes and goes beside them has a place of its own, so nothing moves."""
     rig = server.rig
     rig.perform({"type": "reenableAutomation"})  # Another check may have moved what the song has written.
+    rig.demo_live.done, rig.demo_live.undone = [], []
     page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
     page.set_default_timeout(5000)
     page.goto(base + "/")
     page.click("#tabMix")
-    auto, again, undo = page.locator("#autoWrite"), page.locator("#reenable"), page.locator("#undoLive")
-    # Off until somebody wants it. The first time a few words say what it does.
+    auto, again, undo, redo = (page.locator("#" + name) for name in ("autoWrite", "reenable", "undoLive", "redoLive"))
     assert auto.get_attribute("aria-pressed") == "false" and auto.inner_text().split() == ["Auto", "Write", "Off"], auto.inner_text()
-    hint = page.locator(".mix-foot .tip")
-    assert "records" in hint.inner_text() and not again.is_visible() and not undo.is_visible()
+    assert not again.is_visible() and [undo.inner_text(), redo.inner_text()] == ["Undo", "Redo"]
+    assert undo.is_disabled() and redo.is_disabled(), "There is nothing to take back yet."
     look(page, "mixer-row")
     page.set_viewport_size({"width": 390, "height": 844})
-    page.evaluate(f"({NEWS})(s => {{ s.automation.overridden = true; }})")
-    again.wait_for()
-    page.evaluate("updateTake()")
-    assert hint.is_hidden() and page.evaluate("$('autoWrite').offsetWidth * 2.5 < innerWidth"), "The hint stands beside the buttons."
-    page.evaluate(f"({NEWS})(s => {{ s.automation.overridden = false; }})")
-    hint.wait_for()
+    # They are Live's own, for every change. A move of a finger is one step.
+    volume = rig.raw_tracks[0]["volume"]
+    drag(page, "Suitcase volume", 60)()
+    page.wait_for_function("!$('undoLive').disabled")
+    moved = rig.raw_tracks[0]["volume"]
+    assert moved < volume and redo.is_disabled(), (volume, moved)
+    for button, level in ((undo, volume), (redo, moved), (undo, volume)):
+        button.click()
+        page.wait_for_function("level => app.state.tracks[0].volume === level", arg=level)
+        assert rig.raw_tracks[0]["volume"] == level
+    assert undo.is_disabled() and redo.is_enabled()
+    page.wait_for_function("level => document.querySelector('.v-fader').getAttribute('aria-valuenow') === level.toFixed(3)", arg=volume)
+    # The first time that Auto Write goes on, a sentence says what it does.
     before = page.evaluate(SPOTS)
     auto.focus()
     page.keyboard.press("Enter")
     page.wait_for_selector("#autoWrite[aria-pressed=true]")
-    assert rig.get_snapshot()["automation"]["auto"] and not hint.count(), "The hint stays after the first tap."
+    said = page.locator("#toast")
+    assert rig.get_snapshot()["automation"]["auto"] and "records" in said.inner_text(), said.inner_text()
     assert auto.inner_text().split()[-1] == "On" and page.evaluate("document.activeElement.id") == "autoWrite"
+    assert page.evaluate(SPOTS) == before, "Something moved for the sentence."
     # It never hides: every tab says it, beside a Solo.
     chip = page.locator("#soloChip")
     assert chip.inner_text() == "Auto Write"
@@ -3900,15 +3911,19 @@ def mixer_row(browser, base):
     assert chip.is_hidden() and not rig.get_snapshot()["automation"]["auto"]
     page.reload()
     page.click("#tabMix")
-    assert auto.count() and not hint.count(), "The hint came again."
+    auto.click()
+    page.wait_for_selector("#autoWrite[aria-pressed=true]")
+    assert "records" not in said.inner_text(), "The sentence came again."
+    auto.click()
+    page.wait_for_selector("#autoWrite[aria-pressed=false]")
 
     # A move stops what the song has written there. The button for that comes while the finger is still down, and nothing moves.
     before, level = page.evaluate(SPOTS), rig.raw_tracks[3]["volume"]
     lift = drag(page, "Warm Pad volume", 40)
     page.wait_for_selector("#reenable")
-    page.evaluate(f"({NEWS})(s => {{ s.undo = {{id:1, text:'Delete Organ'}}; }})")  # Another phone has deleted a track.
+    page.evaluate(f"({NEWS})(s => {{ s.undo = {{on:true, id:1, text:'Delete Organ'}}; }})")  # Another phone has deleted a track.
     drawn(page)
-    assert undo.is_visible() and undo.inner_text().split() == ["Undo", "Delete", "Organ"], "The offer waits for the finger."
+    assert undo.is_enabled() and undo.inner_text().split() == ["Undo", "Delete", "Organ"], "The offer waits for the finger."
     assert page.evaluate(SPOTS) == before, "The mixer moved under a finger."
     lift()
     page.wait_for_function("!app.dragging")
@@ -3944,8 +3959,8 @@ def mixer_row(browser, base):
     page.evaluate(f"({NEWS})(s => {{ s.camera = null; }})")
     page.wait_for_function("$('coverLine').hidden")
     # With large text the row wraps, and everything in it and in the tab can still be read or tapped.
-    page.evaluate(f"({NEWS})(s => {{ s.automation = {{auto:true, armed:false, overridden:true}}; s.undo = {{id:1, text:'Delete Grand Piano'}}; s.mix_tracks[0].solo = true; }})")
-    page.wait_for_selector("#undoLive")
+    page.evaluate(f"({NEWS})(s => {{ s.automation = {{auto:true, armed:false, overridden:true}}; s.undo = {{on:true, id:1, text:'Delete Grand Piano'}}; s.redo = {{on:true, id:2, text:'Delete Finger Bass'}}; s.mix_tracks[0].solo = true; }})")
+    page.wait_for_function("$('redoLive').textContent.includes('Bass')")
     page.evaluate(ENLARGE)
     for width, height in ((320, 568), (390, 844), (844, 390)):
         page.set_viewport_size({"width": width, "height": height})
@@ -3960,9 +3975,398 @@ def mixer_row(browser, base):
         said, row = page.locator("#toast").bounding_box(), page.locator(".mix-foot").bounding_box()
         assert said["y"] > height / 2 and (width > height or said["y"] + said["height"] <= row["y"]), f"{width}x{height}: the message is at {said}, the row at {row}."
     # A script from before version 3 can none of it, so the faders have the room.
-    page.evaluate(f"({NEWS})(s => {{ s.automation = s.undo = null; }})")
-    page.wait_for_selector(".mix-foot", state="detached")
+    page.evaluate(f"({NEWS})(s => {{ s.automation = s.undo = s.redo = null; }})")
+    page.wait_for_selector(".mix-foot", state="hidden")
     page.close()
+
+
+def press(page, name):
+    """A finger on the name of a channel. Returns what lets it go."""
+    drawn(page)
+    fingers, head = page.context.new_cdp_session(page), page.locator(f'.ch-pick[aria-label^="{name}"]')
+    head.evaluate("e => e.scrollIntoView({block: 'nearest', inline: 'nearest'})")
+    box = head.bounding_box()
+    at = {"x": box["x"] + box["width"] / 2, "y": box["y"] + box["height"] / 2}
+    fingers.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [at]})
+
+    def lift(by=0):
+        if by:
+            fingers.send("Input.dispatchTouchEvent", {"type": "touchMove", "touchPoints": [{**at, "x": at["x"] + by}]})
+        fingers.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    return lift
+
+
+def faders_together(browser, base):
+    """Hold the name of a track, tap others, and one finger moves all their faders. Their balance stays, also through silence."""
+    rig = server.rig
+    level, start = (lambda index: rig.raw_tracks[index]["volume"]), {0: .85, 1: .8, 2: .75, 3: .7}
+    for index, value in start.items():
+        rig.raw_tracks[index]["volume"] = value
+    rig.demo_live.done, rig.demo_live.undone = [], []
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True))
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+    page.click("#tabMix")
+    done, picked = page.locator("#apart"), "Array.from(document.querySelectorAll('.ch-pick[aria-pressed=true]')).map(e => e.querySelector('.ch-name').textContent)"
+
+    def same(*wanted):
+        """The rig, the news of it and the faders on the page agree."""
+        assert all(abs(level(index) - value) < .002 for index, value in enumerate(wanted)), (rig.raw_tracks, wanted)
+        shown = """() => Array.from(document.querySelectorAll('.v-fader')).slice(0, 4).map((e, i) => [app.state.tracks[i].volume, +e.getAttribute('aria-valuenow')])"""
+        for _ in range(60):
+            now = page.evaluate(shown)
+            if all(abs(here - value) < .003 for value, pair in zip(wanted, now) for here in pair):
+                return
+            page.wait_for_timeout(50)
+        raise AssertionError(f"{now} should be {wanted}")
+
+    def rested():
+        """The finger has left, and so has its last request."""
+        page.wait_for_function("!app.dragging && Object.keys(app.moves).every(key => !app.moves[key].busy && !app.moves[key].timer)")
+
+    # The first time a message says how it goes. A short tap says it again, and a finger that swipes picks nothing.
+    hint = "$('toast').textContent === 'Hold a track name to move several faders together.'"
+    assert page.evaluate(hint) and done.is_hidden()
+    page.evaluate("notify('')")
+    press(page, "Suitcase")()
+    page.wait_for_function(hint)
+    lift = press(page, "Suitcase")
+    lift(-60)
+    page.wait_for_timeout(600)
+    assert page.evaluate(picked) == [], "A swipe picked a track."
+    page.evaluate("document.querySelector('.channels').scrollLeft = 0")
+    # It counts while the finger is still down, and the finger that leaves changes nothing any more.
+    lift = press(page, "Suitcase")
+    page.wait_for_selector(".ch-pick[aria-pressed=true]", timeout=1500)
+    lift()
+    drawn(page)
+    assert page.evaluate(picked) == ["Suitcase"] and done.is_visible(), page.evaluate(picked)
+    page.locator('.ch-pick[aria-label^="Dirty Clav"]').tap()
+    assert page.evaluate(picked) == ["Suitcase", "Dirty Clav"] and done.inner_text().split("\n") == ["Done", "2 faders move together"], done.inner_text()
+    look(page, "mixer-together")
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert not page.locator("[data-role=main] .ch-pick").count(), "Main moves alone."
+
+    # Both go by the same number of dB, and the others stay. It is one step for Undo.
+    drag(page, "Suitcase volume", 60)()
+    rested()
+    down = start[0] - level(0)
+    assert .05 < down < .3 and abs(start[2] - level(2) - down) < .001 and (level(1), level(3)) == (.8, .7), rig.raw_tracks
+    same(level(0), .8, level(2), .7)
+    page.click("#undoLive")
+    page.wait_for_function("app.state.tracks[0].volume === .85")
+    same(.85, .8, .75, .7)
+    # A fade to the bottom and back. The balance comes back too, and it doesn't matter which of them leads.
+    drag(page, "Suitcase volume", 900)()
+    rested()
+    same(0, .8, 0, .7)
+    assert (level(0), level(2)) == (0, 0)
+    drag(page, "Dirty Clav volume", -300)()
+    rested()
+    page.wait_for_function("app.state.tracks[2].volume > .4")
+    assert level(2) > .45 and abs(level(0) - level(2) - .1) < .001, (level(0), level(2))
+    # One that is at the top stays there and falls back into its distance.
+    drag(page, "Dirty Clav volume", -900)()
+    rested()
+    same(1, .8, 1, .7)
+    drag(page, "Dirty Clav volume", 150)()
+    rested()
+    page.wait_for_function("app.state.tracks[2].volume < .9")
+    assert abs(level(0) - level(2) - .1) < .001, (level(0), level(2))
+
+    # Under a finger that holds one of them nobody comes or goes, and another finger moves its own fader alone.
+    for index, value in start.items():
+        rig.perform({"type": "setParam", "track": index, "param": "volume", "value": value})
+    same(.85, .8, .75, .7)
+    first = drag(page, "Suitcase volume", 40)
+    page.wait_for_timeout(200)  # Its last move has arrived too.
+    page.evaluate("document.querySelector('.ch-pick[aria-label^=\"Grand Piano\"]').click()")
+    assert page.evaluate(picked) == ["Suitcase", "Dirty Clav"], "The group changed under a finger."
+    held = level(0)
+    page.evaluate("""() => { const fader = document.querySelectorAll('.v-fader')[2], box = fader.getBoundingClientRect(), y = v => box.top + 12 + (1 - v) * (box.height - 24);
+        fader.setPointerCapture = () => {};
+        const send = (kind, v) => fader.dispatchEvent(new PointerEvent(kind, {pointerId:77, button:0, clientX:box.left + 5, clientY:y(v), bubbles:true}));
+        send('pointerdown', +fader.getAttribute('aria-valuenow')); send('pointermove', .5); send('pointerup', .5); }""")
+    page.wait_for_function("Math.abs(app.state.tracks[2].volume - .5) < .01")
+    assert level(0) == held, "The second finger took the fader of the first one along."
+    first()
+    rested()
+    drag(page, "Suitcase volume", 20)()
+    rested()
+    page.wait_for_function("app.state.tracks[2].volume < .49")
+    assert level(2) > .4 and abs((held - level(0)) - (.5 - level(2))) < .003, (held, level(0), level(2))  # Above .4 as many dB are as far everywhere.
+
+    # One that was silent when it was picked stays silent, and moves nobody when it comes up.
+    rig.perform({"type": "setParam", "track": 3, "param": "volume", "value": 0})
+    page.wait_for_function("app.state.tracks[3].volume === 0")
+    page.locator('.ch-pick[aria-label^="Warm Pad"]').tap()
+    assert done.inner_text().split("\n")[1] == "3 faders move together"
+    drag(page, "Suitcase volume", -40)()
+    rested()
+    page.wait_for_timeout(200)
+    assert level(3) == 0
+    others = level(0), level(2)
+    drag(page, "Warm Pad volume", -200)()
+    rested()
+    page.wait_for_function("app.state.tracks[3].volume > .1")
+    assert (level(0), level(2)) == others, "A silent track pushed the others up."
+
+    # A track that is gone leaves. A tap lets one go, and Done all of them. The keyboard can do it too.
+    page.evaluate(f"({NEWS})(s => {{ s.mix_tracks = s.mix_tracks.filter(t => t.index !== 3); s.tracks = s.tracks.filter(t => t.index !== 3); }})")
+    page.wait_for_function("$('apart').textContent.includes('2 faders')")
+    page.locator('.ch-pick[aria-label^="Dirty Clav"]').tap()
+    assert page.evaluate(picked) == ["Suitcase"] and "Tap other names" in done.inner_text(), done.inner_text()
+    drag(page, "Suitcase volume", 30)()
+    rested()
+    page.locator('.ch-pick[aria-label^="Grand Piano"]').focus()
+    page.keyboard.press("Enter")
+    assert page.evaluate(picked) == ["Suitcase", "Grand Piano"]
+    done.click()
+    assert page.evaluate(picked) == [] and done.is_hidden()
+    page.locator('.ch-pick[aria-label^="Grand Piano"]').focus()
+    page.keyboard.press("Enter")
+    assert page.evaluate(picked) == ["Grand Piano"], "The keyboard has no way to hold a name."
+    page.reload()
+    page.click("#tabMix")
+    assert page.evaluate(picked) == [] and not page.evaluate(hint), "The hint came again."
+    page.close()
+
+
+def sends_in_channel(browser, base):
+    """Reverb and Delay stand in every channel, in the same area as its fader. Nothing has to be opened for them."""
+    rig = server.rig
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True))
+    page.set_default_timeout(5000)
+    page.goto(base + "/")
+    page.click("#tabMix")
+    strip = page.get_by_role("group", name="Suitcase, Upper")
+    knobs = [strip.get_by_role("slider", name=f"Suitcase send {name}") for name in ("Reverb", "Delay")]
+    assert strip.locator(".knob").all_inner_texts() == ["Reverb", "Delay"], strip.locator(".knob").all_inner_texts()
+    # Upright they stand above the fader, sideways beside it. A finger hits each of them, and all faders stay level.
+    inside = """() => { const box = e => e.getBoundingClientRect(), strips = Array.from(document.querySelectorAll('.ch-strip'));
+        return {tops: new Set(strips.map(s => box(s.querySelector('.v-track')).top)).size, ends: new Set(strips.map(s => box(s.querySelector('.v-track')).bottom)).size,
+            knobs: Array.from(strips[0].querySelectorAll('.knob'), k => [box(k).width, box(k).height].map(Math.round)),
+            above: box(strips[0].querySelector('.ch-sends')).bottom <= box(strips[0].querySelector('.v-fader')).top + 1,
+            beside: box(strips[0].querySelector('.ch-sends')).left >= box(strips[0].querySelector('.v-fader')).right - 1}; }"""
+    for width, height, place in ((390, 844, "above"), (320, 568, "above"), (844, 390, "beside"), (568, 320, "beside"), (1050, 640, "above")):
+        page.set_viewport_size({"width": width, "height": height})
+        drawn(page)
+        now = page.evaluate(inside)
+        assert now["tops"] == now["ends"] == 1 and now[place] and min(min(k) for k in now["knobs"]) >= 44, f"{width}x{height}: {now}"
+    page.set_viewport_size({"width": 390, "height": 844})
+    drawn(page)
+    # A finger turns a knob from where it is, up for more. While it holds, the knob says the value in the place of its name.
+    page.evaluate("app.state.scale = null")
+    rig.perform({"type": "setParam", "track": 0, "param": "send_a", "value": .3})
+    page.wait_for_function("document.querySelector('[aria-label=\"Suitcase send Reverb\"]').getAttribute('aria-valuenow') === '0.300'")
+    fingers, box = page.context.new_cdp_session(page), knobs[0].bounding_box()
+    x, y = box["x"] + box["width"] / 2, box["y"] + box["height"] / 2
+
+    def finger(kind, *at):
+        fingers.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [{"x": at[0], "y": at[1]}] if at else []})
+
+    finger("touchStart", x, y + 10)
+    page.wait_for_timeout(100)
+    assert knobs[0].get_attribute("aria-valuenow") == "0.300", "The knob jumped to the finger."
+    for up in (4, 24, 44):
+        finger("touchMove", x, y + 10 - up)
+    page.wait_for_function("app.dragging && Number(document.querySelector('.knob').getAttribute('aria-valuenow')) > .5")
+    held = float(knobs[0].get_attribute("aria-valuenow"))
+    assert held < .65 and knobs[0].inner_text() == f"{round(held * 100)} %", f"{held}: {knobs[0].inner_text()}"
+    for up, low, high in ((170, .99, 1.01), (150, .85, .95)):  # Past the end and back: it answers at once.
+        finger("touchMove", x, y + 10 - up)
+        page.wait_for_function("([low, high]) => { const v = Number(document.querySelector('.knob').getAttribute('aria-valuenow')); return low < v && v < high; }",
+                               arg=[low, high])
+    finger("touchEnd")
+    page.wait_for_function("!app.dragging")
+    until(lambda: .85 < rig.raw_tracks[0]["send_a"] < .95 or page.evaluate("0"))
+    assert knobs[0].inner_text() == "Reverb" and rig.raw_tracks[0]["send_b"] != rig.raw_tracks[0]["send_a"]
+    # A finger that wipes sideways over a knob moves the row of channels. One that only taps gets told how it works.
+    value, at = rig.raw_tracks[0]["send_a"], page.evaluate("document.querySelector('.channels').scrollLeft")
+    finger("touchStart", x + 60, y)
+    for by in range(0, 100, 20):
+        finger("touchMove", x + 60 - by, y)
+    finger("touchEnd")
+    page.wait_for_function("at => document.querySelector('.channels').scrollLeft > at + 20", arg=at)
+    assert rig.raw_tracks[0]["send_a"] == value
+    page.evaluate("document.querySelector('.channels').scrollLeft = 0")
+    # An iPhone tells of the first centimetre before it moves the row. That goes sideways, so it turns nothing.
+    turned = page.evaluate("""() => { const knob = document.querySelector('.knob'), {left, top} = knob.getBoundingClientRect(), before = knob.getAttribute('aria-valuenow');
+        knob.setPointerCapture = () => {};
+        const send = (kind, x, y) => knob.dispatchEvent(new PointerEvent(kind, {pointerId: 78, button: 0, clientX: left + x, clientY: top + y, bubbles: true}));
+        send('pointerdown', 40, 30); send('pointermove', 28, 36); send('pointermove', 16, 42);
+        const wiped = knob.getAttribute('aria-valuenow'); send('pointercancel', 16, 42);
+        send('pointerdown', 20, 30); send('pointermove', 22, 36); send('pointermove', 60, 44);
+        const slanted = knob.getAttribute('aria-valuenow'); send('pointerup', 60, 44);
+        return [wiped === before, slanted < before]; }""")
+    assert turned == [True, True], f"A wipe turned the knob, or a finger that turns it may not leave its line: {turned}"
+    knobs[1].tap()
+    assert "up or down" in page.text_content("#toast")
+    knobs[1].focus()
+    before = rig.raw_tracks[0]["send_b"]
+    page.keyboard.press("ArrowUp")
+    until(lambda: abs(rig.raw_tracks[0]["send_b"] - before - .01) < .002 or page.evaluate("0"))
+    assert "%" in knobs[1].inner_text(), "With the keyboard on it, a knob shows its value."
+    knobs[1].blur()
+    # Open, a channel shows no send twice. A third one is there, and what nobody has takes no place.
+    strip.locator(".ch-open").click()
+    assert strip.get_by_role("slider", name="Suitcase send Reverb").count() == 1 and not strip.locator(".ch-list").get_by_role("slider", name="send").count()
+    strip.locator(".ch-open").click()
+    page.evaluate(f"""({NEWS})(s => {{ const row = (index, more) => Object.assign({{index, identity:'x/' + index, role:'audio', name:'Row ' + index, volume:.6, pan:0, color:'#bbb'}}, more);
+        s.send_names = ['Reverb', 'Delay', 'Room']; s.mix_tracks = [row(40, {{send_a:.1, send_b:.2, send_c:.3}}), row(41, {{role:'group'}})]; }})""")
+    page.wait_for_selector("[data-role=group]")
+    assert page.locator(".ch-open").all_inner_texts() == ["Sends", "Pan"], page.locator(".ch-open").all_inner_texts()
+    page.locator(".ch-open").first.click()
+    told = page.locator(".ch-list [role=slider]").evaluate_all("all => all.map(e => e.getAttribute('aria-label'))")
+    assert told == ["Row 40 send Room", "Row 40 pan"] and page.locator(".knob").count() == 2, told
+    top = page.evaluate("document.querySelector('.v-track').getBoundingClientRect().top")
+    page.evaluate(f"({NEWS})(s => {{ s.mix_tracks = [Object.assign({{}}, s.mix_tracks[1])]; }})")
+    page.wait_for_function("document.querySelectorAll('.ch-strip').length === 1")
+    assert not page.locator(".ch-sends").count() and page.evaluate("document.querySelector('.v-track').getBoundingClientRect().top") < top - 40
+    page.close()
+
+
+# How much of each bar of a meter is lit, where its peak stands and which colour that has, all from 0 at the bottom to 1.
+LIT = """index => Array.from(document.querySelectorAll('.ch-strip')[index].querySelectorAll('.meter-bar'), bar => {
+    const box = bar.getBoundingClientRect(), part = y => Math.round(100 * (box.bottom - y) / box.height) / 100, mark = bar.querySelector('.meter-peak');
+    return [part(bar.querySelector('.meter-rest').getBoundingClientRect().bottom), part(mark.getBoundingClientRect().bottom), mark.dataset.zone || '']; })"""
+
+
+def meters(browser, base):
+    """Every track has a dB meter of its own beside its fader, on the same scale. It costs nothing while nobody can see it."""
+    rig, now = server.rig, {}
+    levels, put = rig.levels, rig.levels.put
+    page = watch(browser.new_page(viewport={"width": 390, "height": 844}, has_touch=True, is_mobile=True))
+    page.set_default_timeout(5000)
+    page.add_init_script("window.frames = 0; const real = requestAnimationFrame; window.requestAnimationFrame = f => real(t => { frames++; f(t); });")
+
+    def sounds(tracks):
+        """So loud they are from now on. The demo says it 25 times a second, as Live does."""
+        now.clear()
+        now.update(tracks)
+
+    def shows(index, *bars):
+        """Each bar: how much is lit, where its peak stands, and which colour that has."""
+        page.wait_for_function(f"""([index, bars]) => {{ const seen = ({LIT})(index);
+            return seen.length === 2 && seen.every((b, i) => Math.abs(b[0] - bars[i][0]) < .011 && Math.abs(b[1] - bars[i][1]) < .011 && b[2] === bars[i][2]); }}""",
+                               arg=[index, bars])
+
+    with patch.object(rig.demo_live, "levels", lambda: dict(now)):
+        page.goto(base + "/")
+        page.wait_for_selector(".pad")
+        page.wait_for_timeout(300)
+        assert not levels.eyes, "The Stage asks for levels that it doesn't show."
+        page.click("#tabMix")
+        until(lambda: levels.eyes == 1 or page.evaluate("0"))
+        assert page.locator(".meter").count() == page.locator(".v-fader").count() == 8
+        # 0 dB of the meter is at the height of 0 dB of the fader. Each side has its own bar, and the colours say how near the end is.
+        sounds({0: [0.0, -5.0], 1: [-6.5, -24.0], 2: [6.0, -70.0]})
+        shows(0, [.85, .85, "over"], [.725, .725, "loud"])
+        shows(1, [.69, .69, ""], [.35, .35, ""])
+        shows(2, [1, 1, "over"], [0, 0, ""])
+        assert page.evaluate("""() => { const strip = document.querySelector('.ch-strip'), box = e => e.getBoundingClientRect(), line = box(strip.querySelector('.v-unity'));
+            const rest = box(strip.querySelector('.meter-rest')), track = box(strip.querySelector('.v-track')), bar = box(strip.querySelector('.meter-bar'));
+            return Math.abs(line.bottom - rest.bottom) < 4 && Math.abs(track.top - bar.top) < 1 && Math.abs(track.bottom - bar.bottom) < 1; }"""), "Fader and meter have different scales."
+        page.wait_for_timeout(200)
+        page.evaluate("frames = 0")
+        page.wait_for_timeout(400)
+        assert page.evaluate("frames") < 3, "A steady tone moves nothing, but the meters draw."
+        look(page, "mixer-meters")
+        page.set_viewport_size({"width": 390, "height": 844})
+        # It falls softly, and its peak stays for a moment. What went over the end stays for longer.
+        sounds({0: [-24.0, -24.0], 1: [-24.0, -24.0]})
+        page.wait_for_function(f"({LIT})(0)[0][0] < .8")
+        (lit, peak, zone), _ = page.evaluate(LIT, 0)
+        assert .35 < lit < .8 and .84 < peak < .86 and zone == "over", (lit, peak, zone)
+        shows(1, [.35, .35, ""], [.35, .35, ""])
+        assert page.evaluate(LIT, 0)[0][2] == "over"
+        shows(0, [.35, .35, ""], [.35, .35, ""])
+        # A line that is dead shows no level that stands still. Silence costs nothing.
+        levels.put = lambda shown: None
+        shows(0, [0, 0, ""], [0, 0, ""])
+        page.wait_for_timeout(600)  # The last hundredth goes slowly.
+        page.evaluate("frames = 0")
+        page.wait_for_timeout(400)
+        assert page.evaluate("frames") < 3, "The meters draw although it is silent."
+        levels.put = put
+        # Under a finger they go on. Nothing else moves for them, and a new drawing of the page keeps them.
+        sounds({})
+        shows(1, [0, 0, ""], [0, 0, ""])
+        lift = drag(page, "Suitcase volume", 20)
+        before = page.evaluate("document.querySelector('.v-fader').getBoundingClientRect().toJSON()")
+        sounds({0: [-12.0, -12.0]})
+        shows(0, [.55, .55, ""], [.55, .55, ""])
+        assert page.evaluate("document.querySelector('.v-fader').getBoundingClientRect().toJSON()") == before
+        lift()
+        page.wait_for_function("!app.dragging")
+        assert page.evaluate(f"(render(), ({LIT})(0)[0][0])") > .5, "A new drawing of the Mixer starts its meters at the bottom."
+        # No level costs the page a layout, and a channel that stands still costs nothing at all.
+        page.evaluate("""() => { window.moves = 0; new MutationObserver(list => { moves += list.length; }).observe(document.querySelectorAll('.meter')[1],
+            {attributes: true, subtree: true}); }""")
+        tools = page.context.new_cdp_session(page)
+        tools.send("Performance.enable")
+        layouts = lambda: next(m["value"] for m in tools.send("Performance.getMetrics")["metrics"] if m["name"] == "LayoutCount")  # noqa: E731
+        before = layouts()
+        for step in range(20):
+            sounds({0: [-20.0 + step % 7, -20.0]})
+            page.wait_for_timeout(30)
+        cost = layouts() - before  # Twenty levels. The page may have a layout or two for something else.
+        assert cost < 10 and page.evaluate("moves") == 0, (cost, page.evaluate("moves"))
+        sounds({0: [-12.0, -12.0]})
+        # What nobody can see is not drawn, and it is right as soon as it comes into sight.
+        page.evaluate("""() => { window.moves = 0; new MutationObserver(list => { moves += list.length; }).observe(Array.from(document.querySelectorAll('.meter')).pop(),
+            {attributes: true, subtree: true}); }""")
+        sounds({0: [-12.0, -12.0], 7: [-12.0, -12.0]})
+        shows(0, [.55, .55, ""], [.55, .55, ""])
+        page.wait_for_timeout(200)
+        assert page.evaluate("moves") == 0, "A meter out of sight is drawn."
+        page.evaluate("document.querySelector('.channels').scrollLeft = 9999")
+        shows(7, [.55, .55, ""], [.55, .55, ""])
+        page.evaluate("document.querySelector('.channels').scrollLeft = 0")
+        # The meter of a muted track steps back.
+        assert page.evaluate("getComputedStyle(document.querySelector('.meter')).opacity") == "1"
+        page.evaluate(f"({NEWS})(s => {{ s.tracks.concat(s.mix_tracks).forEach(t => {{ t.mute = t.index === 0; }}); }})")
+        page.wait_for_function("+getComputedStyle(document.querySelector('.meter')).opacity < .5")
+        # Main is locked until somebody unlocks it. Its fader steps back for that, its meter doesn't.
+        page.evaluate(f"({NEWS})(s => {{ s.mix_tracks.push({{index: -1, role: 'main', name: 'Main', raw_name: 'Main', identity: 'main', volume: .85, color: '#888'}}); }})")
+        page.wait_for_selector("[data-role=main] .meter", state="attached")
+        assert page.evaluate("""() => { const strip = document.querySelector('[data-role=main]'), seen = e => e === strip ? 1 : getComputedStyle(e).opacity * seen(e.parentNode);
+            return strip.querySelector('.v-fader').inert && seen(strip.querySelector('.meter')) === 1 && seen(strip.querySelector('.v-cap')) < .6; }"""), "The lock dims the meter of Main."
+        # A line that died without a word is renewed together with the main one.
+        asked = []
+        page.on("request", lambda r: asked.append(r.url) if r.url.endswith("/api/levels") else None)
+        page.evaluate("connectSSE()")
+        until(lambda: len(asked) == 1 and levels.eyes == 1 or page.evaluate("0"))
+        # Whoever can't see them doesn't ask for them.
+        page.evaluate(HIDDEN, True)
+        until(lambda: not levels.eyes or page.evaluate("0"))
+        page.evaluate(HIDDEN, False)
+        until(lambda: levels.eyes == 1 or page.evaluate("0"))
+        shows(0, [.55, .55, ""], [.55, .55, ""])
+        page.click("#tabPerform")
+        until(lambda: not levels.eyes or page.evaluate("0"))
+        page.close()
+
+        # With less motion a bar goes to each level at once, four times a second.
+        page = watch(browser.new_context(viewport={"width": 390, "height": 844}, reduced_motion="reduce").new_page())
+        page.set_default_timeout(5000)
+        page.goto(base + "/")
+        page.click("#tabMix")
+        shows(0, [.55, .55, ""], [.55, .55, ""])
+        page.evaluate("""() => { window.moves = 0; new MutationObserver(list => { moves += list.length; }).observe(document.querySelector('.meter-rest'),
+            {attributes: true, attributeFilter: ['style']}); }""")
+        began = time.monotonic()
+        for step in range(50):
+            sounds({0: [-20.0 + step % 7, -20.0]})
+            page.wait_for_timeout(20)
+        assert 2 <= page.evaluate("moves") <= (time.monotonic() - began) * 4 + 2, page.evaluate("moves")
+        # An older script in Live says nothing about them. Then there is no empty meter, and the fader stands in the middle.
+        page.evaluate(f"({NEWS})(s => {{ s.live.can = s.live.can.filter(c => c !== 'levels'); }})")
+        page.wait_for_function("!document.querySelector('.meter')")
+        assert page.evaluate("""() => { const strip = document.querySelector('.ch-strip').getBoundingClientRect(), cap = document.querySelector('.v-cap').getBoundingClientRect();
+            return Math.abs((strip.left + strip.right) / 2 - (cap.left + cap.right) / 2) < 2; }""")
+        until(lambda: not levels.eyes or page.evaluate("0"))
+        page.close()
 
 
 def channel_tools(browser, base):
@@ -3979,8 +4383,8 @@ def channel_tools(browser, base):
     assert page.evaluate("new Set(Array.from(document.querySelectorAll('.ch-list .help'), e => e.id)).size") == 2
     page.locator(".ch-open").first.click()
     names = strip.locator(".ch-list > :not([hidden])").evaluate_all("all => all.map(e => e.getAttribute('aria-label') || e.textContent)")
-    assert names == ["Grand Piano send Reverb", "Grand Piano send Delay", "Grand Piano pan", "Arm Grand Piano", "Instrument Rack",
-                     "Grand Piano Tone", "Grand Piano Drive", "Grand Piano Space", "Grand Piano Motion", "Delete Grand Piano"], names
+    assert names == ["Grand Piano pan", "Arm Grand Piano", "Instrument Rack", "Grand Piano Tone", "Grand Piano Drive", "Grand Piano Space",
+                     "Grand Piano Motion", "Delete Grand Piano"], names
     look(page, "channel-tools")
     page.set_viewport_size({"width": 390, "height": 844})
 
@@ -4044,21 +4448,25 @@ def channel_tools(browser, base):
         delete.click()
         page.wait_for_timeout(450)
     delete.click()
-    undo = page.locator("#undoLive")
-    undo.wait_for()
+    undo, redo = page.locator("#undoLive"), page.locator("#redoLive")
+    page.wait_for_function("$('undoLive').textContent.includes('Grand Piano')")
     assert 1 not in rig.raw_tracks and undo.inner_text().split("\n") == ["Undo", "Delete Grand Piano"], undo.inner_text()
     assert page.inner_text("#newsSay") == "Grand Piano deleted. Undo brings it back."
     look(page, "mixer-undo")
     page.set_viewport_size({"width": 390, "height": 844})
     undo.click()
     strip.wait_for()
-    assert [t["raw_name"] for t in rig.raw_tracks.values()][:3] == ["Suitcase", "Grand Piano", "Dirty Clav"] and undo.is_hidden()
+    assert [t["raw_name"] for t in rig.raw_tracks.values()][:3] == ["Suitcase", "Grand Piano", "Dirty Clav"]
+    page.wait_for_function("$('redoLive').textContent.includes('Grand Piano')")
+    assert undo.inner_text() == "Undo" and redo.inner_text().split("\n") == ["Redo", "Delete Grand Piano"], redo.inner_text()
+    look(page, "mixer-redo")
+    page.set_viewport_size({"width": 390, "height": 844})
     # What must stay can't be deleted. Everything that Live pans has it, and Main stays locked with all it has.
     page.evaluate(f"""({NEWS})(s => {{ const row = (index, role) => ({{index, identity:'x/' + index, role, name:role, volume:.6, pan:0, color:'#bbb'}});
         s.mix_tracks = [row(40, 'backing'), row(41, 'group'), row(-2, 'return'), row(-1, 'main'), Object.assign(row(42, 'audio'), {{removable:true, send_a:0}})]; }})""")
     page.wait_for_selector("[data-role=main]")
-    assert page.locator(".ch-open").all_inner_texts() == ["Pan", "Pan", "Pan", "Pan", "Sends"], page.locator(".ch-open").all_inner_texts()
-    for role, inside in (("backing", ["pan"]), ("main", ["pan"]), ("audio", ["send Reverb", "pan", "Delete audio"])):
+    assert page.locator(".ch-open").all_inner_texts() == ["Pan"] * 5, page.locator(".ch-open").all_inner_texts()
+    for role, inside in (("backing", ["pan"]), ("main", ["pan"]), ("audio", ["pan", "Delete audio"])):
         page.locator(f"[data-role={role}] .ch-open").click()
         told = page.locator(f"[data-role={role}] .ch-list > [aria-label]").evaluate_all("all => all.map(e => e.getAttribute('aria-label'))")
         assert [n.replace(role + " ", "") if not n.startswith("Delete") else n for n in told] == inside, f"{role}: {told}"
@@ -4178,8 +4586,10 @@ def light(browser, base):
     page.click("#tabMix")
     page.locator(".ch-open").nth(1).click()
     page.wait_for_function("document.querySelectorAll('.ch-list .h-bar').length > 2")
-    # A level moves the fill and the cap, and nothing gets another size.
-    looks = """name => { const e = document.querySelector(name), track = e.querySelector('.v-track, .h-bar-track').getBoundingClientRect(),
+    # A level moves the fill and the cap, or turns the hand of a knob, and nothing gets another size.
+    looks = """name => { const e = document.querySelector(name), hand = e.querySelector('.knob-hand');
+        if (hand) return {size: [e.offsetWidth, e.offsetHeight], part: (hand.transform.baseVal[0].angle + 135) / 270};
+        const track = e.querySelector('.v-track, .h-bar-track').getBoundingClientRect(),
         fill = e.querySelector('.v-fill, .h-bar-fill'), box = fill.getBoundingClientRect(), cap = e.querySelector('.v-cap'), up = track.height > track.width;
         const at = cap && cap.getBoundingClientRect();
         return {size: [fill.offsetWidth, fill.offsetHeight], part: up ? box.height / track.height : box.width / track.width,
@@ -4193,13 +4603,13 @@ def light(browser, base):
             seen.append(page.evaluate(looks, name))
             assert abs(seen[-1]["part"] - value) < .02 and (param != "volume" or abs(seen[-1]["cap"] - value) < .02), f"{name} at {value}: {seen[-1]}"
         assert seen[0]["size"] == seen[1]["size"], f"{name} gets another size with every level: {seen}"
-    # While a song plays nothing on the Mixer changes, so nothing is written there.
+    # While a song plays only the meters move on the Mixer, so nothing else is written there.
     rig.perform({"type": "play"})
     page.wait_for_function("Clock.playing() && !$('dock').hidden && !justTurned()")
     page.wait_for_timeout(700)
     wrote = page.evaluate("""() => new Promise(done => { const wrote = new Set();
         const look = new MutationObserver(list => list.forEach(m => {  // The same attribute again costs nothing.
-            if (!m.attributeName || m.oldValue !== m.target.getAttribute(m.attributeName))
+            if ((!m.attributeName || m.oldValue !== m.target.getAttribute(m.attributeName)) && !m.target.closest?.('.meter'))
                 wrote.add((m.target.id || m.target.className || m.target.parentNode && m.target.parentNode.id) + ' ' + (m.attributeName || m.type));
         }));
         look.observe(document.body, {subtree: true, childList: true, characterData: true, attributes: true, attributeOldValue: true});
@@ -5376,7 +5786,10 @@ def main():
         queued(browser, base)
         once(browser, base)
         mixer_row(browser, base)
+        faders_together(browser, base)
         channel_tools(browser, base)
+        sends_in_channel(browser, base)
+        meters(browser, base)
         faders(browser, base)
         light(browser, base)
         deliberate(browser, base)
