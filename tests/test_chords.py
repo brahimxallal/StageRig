@@ -32,10 +32,12 @@ def rows():
                 ):
                     styles = [label(root, bass, quality, tonic, mode, s) for s in STYLES]
                     yield [tonic, mode, root, bass, quality] + styles
+    for root in (-1, -2):  # Bars without a chord.
+        yield [0, "major", root, root, "maj"] + [label(root, root, "maj", 0, "major", s) for s in STYLES]
 
 
 def table():
-    """One line per key."""
+    """One line per key, and one for bars without a chord."""
     lines, last = [], None
     for row in rows():
         if row[:2] != last:
@@ -104,11 +106,15 @@ class ChordNames(unittest.TestCase):
             got = [label(*read(text), *key, "Nashville") for text in shown.split()]
             self.assertEqual(got, numbers.split())
 
-    def test_clean_names_rests_and_unknown_chords(self):
+    def test_clean_names(self):
         shown = [label(0, 0, q, 0, "major", "Clean") for q in ("maj7", "maj9", "min9", "9", "min7", "sus4")]
         self.assertEqual(shown, ["C", "C", "Cm7", "C7", "Cm7", "Csus4"])
-        for style in STYLES:
-            self.assertEqual([label(r, r, "maj", 0, "major", style) for r in (-1, -2)], ["–", "?"])
+
+    def test_a_bar_without_a_chord_is_a_long_dash(self):
+        for root in (-1, -2):  # A rest, and what an older analysis could not make out.
+            for quality in QUAL:
+                for style in STYLES:
+                    self.assertEqual(label(root, root, quality, 0, "major", style), "—")
 
     def test_the_table_for_the_browser_is_up_to_date(self):
         self.assertEqual(TABLE.read_text(encoding="utf-8"), table())

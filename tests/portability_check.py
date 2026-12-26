@@ -1,6 +1,6 @@
 """The real Studio add-on on Windows, run with the scripts from the folder the packaged app unpacks.
 
-Downloads about 150 MB. STAGERIG_ADDON_CACHE keeps the downloads between runs.
+Downloads about 170 MB. STAGERIG_ADDON_CACHE keeps the downloads between runs.
 No song is fetched from the internet and no graphics card is needed.
 """
 
@@ -15,6 +15,7 @@ import sys
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 from unittest.mock import patch
 import wave
 
@@ -45,7 +46,7 @@ def write_setlist(folder):
         out.writeframes(bytes(frames * 4))  # silence: only the bytes have to arrive
     chart = dict(
         stagerig_chart=1, recording=recording, version=version, made=made, audio=wav.name, title="Northbound",
-        artist="Test", tier="fast", analysis=3, bpm=120.0, meter=[4, 4], beats=16.0, start=4.0, lock=True,
+        artist="Test", tier="pro", analysis=4, bpm=120.0, meter=[4, 4], beats=16.0, start=4.0, lock=True,
         drift_ms=0.0, tonic=0, mode="major", map=[[4.0, 0.0], [16.0, 6.0]], sections=[[4.0, 16.0, "A"]],
         chords=[[4.0, 16.0, 0, 0, "maj", 0.9]], source=heard["source"], frames=heard["frames"], print=heard["print"])
     data = library.canonical(chart)
@@ -58,7 +59,7 @@ def write_setlist(folder):
 
     song = dict(title="Northbound", artist="Test", recording=dict(heard, id=recording, title="Northbound",
                 artist="Test", upload="", seconds=6.0), version=dict(id=version, made=made, key="C"),
-                audio=entry(wav, frames=frames), charts=[entry(folder / "charts" / name, tier="fast")], edits=[])
+                audio=entry(wav, frames=frames), charts=[entry(folder / "charts" / name, tier="pro")], edits=[])
     (folder / "setlist.json").write_bytes(setlist_folder.sealed(dict(
         stagerig_setlist=1, id="l_0badcafe", name="Stick", app="test", made=1, audio=True, songs=[song],
         order=[{"song": 0}])))
@@ -111,7 +112,7 @@ def main():
         print(json.dumps(dict(version=version, sha256=hashlib.sha256(wav.read_bytes()).hexdigest())))
         return
     packaged = options.packaged
-    assert hasattr(studio, "SCRIPTS") and hasattr(studio_device, "AUDIO"), "The worker's scripts moved. Update this check."
+    assert hasattr(studio, "SCRIPTS") and hasattr(cover, "SCRIPTS"), "The worker's scripts moved. Update this check."
     cache = os.environ.get("STAGERIG_ADDON_CACHE")
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         home = Path(tmp) / "Bühne 音楽 Café"
@@ -132,14 +133,14 @@ def main():
         # The add-on's own packages must win over anything in the app folder.
         (app / "numpy.py").write_text('raise SystemExit("A file in the app folder won over the add-on.")\n')
         studio.SCRIPTS = cover.SCRIPTS = app / "scripts"
-        studio_device.AUDIO = app / "scripts" / "studio_audio.py"
 
         addon = studio.Studio(studio_device.studio_root(), home / "Music" / "Third Hand")
         addon.downloads.mkdir(parents=True)
         if cache and Path(cache).is_dir():
             for file in Path(cache).iterdir():
                 shutil.copyfile(file, addon.downloads / file.name)  # The install checks every hash.
-        addon.install(threading.Event())
+        stop = threading.Event()
+        addon.install(stop)
         if cache:
             shutil.copytree(addon.downloads, cache, dirs_exist_ok=True)
         print("Add-on installed with the scripts from", packaged or "the checkout")
@@ -152,13 +153,17 @@ def main():
             subprocess.run([addon.tools / "ffmpeg.exe", "-version"], stdout=subprocess.DEVNULL, check=True)
 
             # A driver that ends the process must leave the processor in charge. No driver is needed for this.
-            broken = home / "broken probe.py"
-            broken.write_text("import os; os._exit(71)", encoding="utf-8")
-            with patch.dict(os.environ, STAGERIG_FORCE_CPU="0"), patch.object(studio_device, "AUDIO", broken):
-                assert studio_device.probe(addon.tools, True)["provider"] == "cpu"
-                with patch.object(studio_device.subprocess, "run") as run:
-                    assert studio_device.probe(addon.tools)["provider"] == "cpu"
-                    run.assert_not_called()
+            broken = home / "broken driver"
+            broken.mkdir()
+            (broken / "studio_audio.py").write_text(
+                "import os, sys\nif sys.argv[2] != 'cpu':\n    os._exit(71)\nprint('RESULT {\"seconds\": 100}')\n", encoding="utf-8")
+            addon.hardware = SimpleNamespace(look=lambda: {"windows": 19045, "gpus": [{"name": "A card", "driver": "1"}]},
+                                             log=lambda event, **more: print(event, more))
+            with patch.dict(os.environ, STAGERIG_FORCE_CPU="0"), patch.object(studio, "SCRIPTS", broken):
+                cap = addon.try_card(stop)
+                assert (cap["provider"], cap["tested"], cap["reason"]) == ("cpu", True, "The test on the graphics card failed"), cap
+                with patch.object(studio.subprocess, "Popen", side_effect=AssertionError("It was tested already.")):
+                    assert addon.try_card(stop) == cap
 
             make_video(addon.tools, home)
 
@@ -170,7 +175,7 @@ def main():
                 timeout=600,
             )
         finally:
-            addon.worker.close()
+            addon.close()
     print("Add-on check passed.")
 
 

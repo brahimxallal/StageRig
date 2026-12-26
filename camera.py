@@ -5,9 +5,6 @@ playing stay as they are. Until somebody turns the camera on in the Third Hand w
 starts a thread or writes a file.
 """
 
-import datetime
-import errno
-import ipaddress
 import json
 import math
 import os
@@ -20,136 +17,59 @@ from contextlib import suppress
 from pathlib import Path
 
 import cover
-from library import atomic_write_json
+from camera_ingest import FPS, Pieces, fit_clock, look_inside, looks, number
+from library import atomic_write_json, publish
 
 POLL = 5.0          # Seconds a question of the phone waits for news.
 SILENT = 8.0        # A phone that has said nothing for longer is out of reach.
 PATIENCE = 600.0    # How long the PC waits for the rest of a video.
 TEST_SECONDS = 300
-PIECE = 2 * 1024 * 1024
-FPS = 30
-# Bytes that must be free on the disk before filming. Five minutes in 4K are 1 GB, the copy to watch at once is as big,
-# and the finished video and Live's sound come on top.
-ROOM = 4 * 1000 ** 3
+# Bytes that must be free on the disk before filming. Five minutes at 40 Mbit/s are 1.5 GB, and so is each of the two copies to watch at
+# once, one with Live's sound and one with the better one. The finished video and the sounds come on top.
+ROOM = 5 * 1000 ** 3
 AWAY = "Deleted takes"  # A folder next to the videos. Undo gets them back from there, and only the player empties it.
-FILM_LIMIT = 16 * 1000 ** 3  # More than an hour in 4K. A camera that somebody forgot must not fill the disk.
-DAYS = 820          # Apple refuses certificates that are valid for more than 825 days.
 
-# What the player reads on the phone they play with, while the camera phone can't film.
+# What the player reads on the phone they play with, while the camera phone can't film. One sentence each.
 TROUBLE = {
     "trying": "The camera phone tries out its camera.",
     "asking": "Tap Allow on the camera phone.",
-    "denied": "The camera phone may not use its camera. Its page says what to do.",
-    "taken": "Another app uses the camera. Close it on the camera phone.",
+    "denied": "Allow the camera on the camera phone, as its page shows.",
+    "taken": "Close the app on the camera phone that uses the camera.",
     "old": "The camera phone needs iOS 16.4 or newer.",
-    "hidden": "Open the Third Hand page on the camera phone again.",
-    "broken": "The camera stopped working. Reload the page on the camera phone.",
-    "away": "The camera phone does not answer. Check its Wi-Fi and its Third Hand page.",
-    "full": f"The disk of the PC is almost full. Free {ROOM / 1e9:.0f} GB to film.",
-    "blocked": "The PC may not save videos. The Third Hand window shows the folder.",
+    "hidden": "The camera phone is locked or shows another page, so open Third Hand on it again.",
+    "broken": "The camera stopped working, so reload the page on the camera phone.",
+    "away": "The camera phone does not answer, so open Third Hand on it, in the same network as the PC.",
+    "full": f"The disk of the PC is almost full, so free {ROOM / 1e9:.0f} GB to film.",
+    "blocked": "The PC may not save videos in the folder that the Third Hand window shows.",
 }
 CODECS = {"hevc": "HEVC", "avc": "H.264", "vp9": "VP9", "av1": "AV1"}
 # Why a video is shorter than its take.
 WHY = {
     "hidden": "The camera phone left the page.",
     "ended": "The phone took its camera away.",
-    "memory": "The Wi-Fi was too slow, and the phone ran out of room.",
+    "memory": "The connection was too slow, and the phone ran out of room.",
     "error": "The phone could not go on filming.",
     "closed": "The page on the camera phone was closed.",
     "lost": "The camera phone did not come back.",
     "restart": "Third Hand was started again.",
     "long": "It was longer than the PC saves in one video.",
+    "broke": "The connection to the camera phone broke off.",
 }
+GONE = {"hidden": "hidden", "taken": "ended", "broken": "ended", "denied": "ended"}  # What the phone says when its picture has ended.
 # Why a phone does not film in 4K at 30 pictures a second.
 LESS = {
     "camera": "This camera can't do 4K.",
     "phone": "The phone can't keep up in 4K.",
-    "power": "Some pictures get lost. Switch off Low Power Mode on the camera phone.",
 }
 
 
-def make_certificate(path, addresses, now=None):
-    """Write this PC's own certificate and key to one file, and say whether the file is new.
-
-    It names only addresses of this PC and can't vouch for anybody else. Addresses add up, because a phone asks
-    again about every new certificate.
-    """
-    from cryptography import x509
-    from cryptography.hazmat.primitives import hashes, serialization
-    from cryptography.hazmat.primitives.asymmetric import ec
-    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
-
-    now = now or datetime.datetime.now(datetime.timezone.utc)
-    path = Path(path)
-    wanted = [str(ipaddress.ip_address(a)) for a in addresses]
-    key, known = None, []
-    try:
-        old = path.read_bytes()
-        key = serialization.load_pem_private_key(old, None)
-        certificate = x509.load_pem_x509_certificate(old)
-        names = certificate.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
-        known = [str(a) for a in names.get_values_for_type(x509.IPAddress)]
-        # Older versions of the package only have the time without a zone.
-        ends = getattr(certificate, "not_valid_after_utc", None) or certificate.not_valid_after.replace(
-            tzinfo=datetime.timezone.utc)
-        if set(wanted) <= set(known) and ends - now > datetime.timedelta(days=30):
-            return False
-    except (OSError, ValueError, x509.ExtensionNotFound):
-        pass
-    key = key or ec.generate_private_key(ec.SECP256R1())
-    names = list(dict.fromkeys(wanted + known))[:32] or ["127.0.0.1"]
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "Third Hand camera")])
-    certificate = (
-        x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
-        .serial_number(x509.random_serial_number())
-        .not_valid_before(now - datetime.timedelta(days=1))
-        .not_valid_after(now + datetime.timedelta(days=DAYS - 1))
-        .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.ip_address(a)) for a in names]), False)
-        .add_extension(x509.BasicConstraints(ca=False, path_length=None), True)
-        .add_extension(x509.KeyUsage(True, False, False, False, False, False, False, False, False), True)
-        .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]), False)
-        .sign(key, hashes.SHA256()))
-    _write_private(path, key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
-                                           serialization.NoEncryption())
-                   + certificate.public_bytes(serialization.Encoding.PEM))
-    return True
-
-
 def _write_private(path, data):
+    """Only the user of this PC can read it. Either the old or the new content is there, never half of it."""
     path.parent.mkdir(parents=True, exist_ok=True)
     part = path.with_suffix(".tmp")
     with open(part, "wb", opener=lambda p, f: os.open(p, f, 0o600)) as out:
         out.write(data)
-    os.replace(part, path)
-
-
-def fit_clock(samples):
-    """Where the phone's clock stands on the PC's: (seconds at phone 0, seconds per phone second, how unsure).
-
-    Each sample is (phone ms, PC seconds, ms for there and back). A trip over Wi-Fi can only be late, so the quickest
-    one of every five seconds counts. A line through those takes out that two clocks never run equally fast.
-    """
-    best = {}
-    for phone, pc, trip in samples:
-        slot = int(phone // 5000)
-        if trip >= 0 and (slot not in best or trip < best[slot][2]):
-            best[slot] = (phone / 1000, pc, trip / 1000)
-    if not best:
-        return None
-    quickest = min(trip for _, _, trip in best.values())
-    good = [s for s in best.values() if s[2] <= quickest * 3 + .004]
-    middle = sum(s[0] for s in good) / len(good)
-    rate, offset = 1.0, min(good, key=lambda s: s[2])
-    offset = offset[1] - offset[0]
-    if len(good) >= 4 and max(s[0] for s in good) - min(s[0] for s in good) >= 20:
-        ahead = [s[1] - s[0] for s in good]
-        mean = sum(ahead) / len(ahead)
-        spread = sum((s[0] - middle) ** 2 for s in good)
-        slope = sum((s[0] - middle) * (a - mean) for s, a in zip(good, ahead)) / spread
-        if abs(slope) < .0005:
-            rate, offset = 1 + slope, mean - slope * middle
-    off = max(abs(offset + rate * s[0] - s[1]) for s in good)
-    return offset, rate, max(quickest / 2, off)
+    publish(part, path)
 
 
 def _clock_text(seconds):
@@ -160,56 +80,9 @@ def _size_text(size):
     return f"{size / 1e9:.1f} GB" if size >= 1e9 else f"{max(1, round(size / 1e6))} MB"
 
 
-def _number(value, low, high, fallback=0.0):
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
-        return fallback
-    return min(high, max(low, value))
-
-
-def _samples(value):
-    return [s for s in value or () if isinstance(s, list) and len(s) == 3
-            and all(_number(n, -1e15, 1e15, None) is not None for n in s)] if isinstance(value, list) else []
-
-
 def _size_name(width, height):
     long, short = max(width, height), min(width, height)
     return "4K" if long >= 3840 and short >= 2160 else "Full HD" if long >= 1920 and short >= 1080 else ""
-
-
-def _boxes(file, end):
-    """(kind, where its content starts, where it ends) for each box of an MP4 file from here on."""
-    at = file.tell()
-    while at + 8 <= end:
-        file.seek(at)
-        head = file.read(16)
-        size, kind, start = int.from_bytes(head[:4], "big"), head[4:8], at + 8
-        if size == 1:
-            size, start = int.from_bytes(head[8:16], "big"), at + 16
-        if size < start - at:
-            return
-        file.seek(start)
-        yield kind, start, min(at + size, end)
-        at += size
-
-
-def look_inside(path):
-    """What the camera's file really holds: {"width", "height", "frames"}. The phone only says what it meant to send."""
-    found = {"width": 0, "height": 0, "frames": 0}
-
-    def look(file, end, deep=0):
-        for kind, start, stop in _boxes(file, end):
-            if deep < 5 and kind in (b"moov", b"trak", b"mdia", b"minf", b"stbl", b"moof", b"traf"):
-                look(file, stop, deep + 1)
-            elif kind == b"stsd":
-                file.seek(start + 8 + 32)  # The first entry, up to the size of its pictures.
-                found["width"], found["height"] = (int.from_bytes(file.read(2), "big") for _ in range(2))
-            elif kind == b"trun":
-                file.seek(start + 4)
-                found["frames"] += int.from_bytes(file.read(4), "big")
-
-    with open(path, "rb") as file:
-        look(file, os.fstat(file.fileno()).st_size)
-    return found
 
 
 class Film:
@@ -218,6 +91,7 @@ class Film:
     def __init__(self, key, part, title="", test=False, instead=None):
         self.key, self.part, self.title, self.test = key, Path(part), title or "", test
         self.instead = instead        # The film of the take that this one replaces.
+        self.way = None               # How it comes here, see camera_ingest.py.
         self.before = None            # What was the last film until this one was made.
         self.take = 0                 # The number of its take in Live.
         self.rolled = time.time()
@@ -240,12 +114,16 @@ class Film:
         self.took = 0.0               # Seconds from the end of the take to the whole video.
         self.facts = {}
         self.start = None             # Its first picture on the phone's clock.
+        self.origin = None            # What the wall clock of the phone said when that clock began, if the film comes live.
         self.clock = {}               # How the clocks of phone and PC compared while it was made.
+        self.fps, self.sharp = FPS, 1.0
+        self.switched = self.seen = 0.0  # Between these two its first picture was taken, if it comes live.
+        self.closed = 0.0             # When the last one can have been.
 
     def write(self, at, data, seconds):
         """Add a piece if it is the next one. Returns the size so far, which tells the phone where to go on."""
         with self.lock:
-            if self.state in ("done", "short", "gone") or at != self.size or self.size + len(data) > FILM_LIMIT:
+            if self.state in ("done", "short", "gone") or at != self.size:
                 return self.size
             self.part.parent.mkdir(parents=True, exist_ok=True)
             with open(self.part, "r+b" if self.part.exists() else "wb") as out:
@@ -265,14 +143,18 @@ class Camera:
     """What the camera phone should do, what it says, and the videos it sends. server.py speaks HTTPS for it."""
 
     def __init__(self, folder, places, changed=lambda: None, started=lambda key: None,
-                 log=lambda *a, **more: None, studio=lambda: None, recording=lambda: False):
+                 log=lambda *a, **more: None, studio=lambda: None, recording=lambda: False, playing=lambda: False,
+                 hardware=None):
         self.folder = Path(folder)
         self.places = [Path(p) for p in places]  # Where videos may go, best first.
         self.videos = self.places[0]
         self.changed, self.started, self.log = changed, started, log
-        self.covers = cover.Covers(self.folder, studio, recording, self._made, log)
+        self.covers = cover.Covers(self.folder, studio, recording, self._made, log, playing, hardware)
         self.replaced = set()  # Films of takes that were recorded again.
         self._offered = None
+        self.pieces, self.whip = Pieces(self), None  # server.py sets the second way.
+        self.wary = False      # The last live film had a hole, so the next one comes in pieces.
+        self.holes = 0         # How many of them had one since the page was opened.
         self.cond = threading.Condition()
         self.on = False
         self.code = ""
@@ -281,6 +163,7 @@ class Camera:
         self.number = int(time.time())
         self.page = self.phone = ""
         self.heard = -math.inf
+        self.at = ""           # The address of this PC that it came to.
         self.told = {}         # What the phone said last.
         self.roll_key = None   # The film the phone should be making now.
         self.films = {}        # Films that are not complete yet, oldest first.
@@ -288,6 +171,8 @@ class Camera:
         self.ended = {}        # The last films that are complete, by their keys.
         self.last = None       # The last film of a take, for its result.
         self.test = None
+        self.stage = lambda: ""  # Where the take is: count_in, recording or nothing. server.py knows it.
+        self.phase, self.since = "idle", time.monotonic()  # What the camera phone shows in big letters, and since when.
         self.stuck = ""        # "full" or "blocked" while videos can't be saved.
         self._room_checked = -math.inf
         self._disk = (-math.inf, "")
@@ -302,11 +187,11 @@ class Camera:
         except (OSError, ValueError, AttributeError):
             return False
 
-    def open(self, addresses):
-        """Get the code and the certificate ready. Returns the certificate's path."""
+    def open(self):
+        """Get the code and the folder for the videos ready, and look at what was left."""
         try:
             saved = json.loads((self.folder / "camera.json").read_text("ascii"))
-            self.covers.shift = int(_number(saved.get("sound_ms"), -cover.FARTHEST, cover.FARTHEST))
+            self.covers.shift = int(number(saved.get("sound_ms"), -cover.FARTHEST, cover.FARTHEST))
             if saved.get("style") in cover.STYLES:
                 self.covers.style = saved["style"]
             if re.fullmatch(r"[\w-]{24}", saved["code"]):
@@ -314,26 +199,25 @@ class Camera:
         except (OSError, ValueError, KeyError, TypeError, AttributeError):
             pass
         self.code = self.code or secrets.token_urlsafe(18)
-        certificate = self.certificate
-        make_certificate(certificate, addresses)
         self._find_place()
         self._adopt()
         self._read_shelf()
-        self.covers.tidy()
-        self.covers.catch_up(self.videos)
+        if self.whip:
+            self.whip.rescue()
+        self._go_on()
+        self._check_room()
         self.on = True
         self._save()
-        return certificate
-
-    @property
-    def certificate(self):
-        return self.folder / "certificate.pem"
+        if self.whip:
+            self.whip.open()
 
     def close(self):
         """The player turned the camera off."""
         with self.cond:
             self.on = False
             self._forget_phone()
+        if self.whip:
+            self.whip.close()
         self.covers.close()
         self._save()
         self.changed()
@@ -378,10 +262,10 @@ class Camera:
                 about = json.loads(note.read_text("utf-8"))
                 film = Film(str(about["key"]), part, str(about["title"]))
                 film.size = part.stat().st_size if part.exists() else 0
-                film.take = int(_number(about.get("take"), 0, 1 << 31))
-                film.rolled = _number(about.get("rolled"), 0, 1e11, film.rolled)
-                film.state, film.adopted = "sending", True
-                film.seconds = _number(about.get("seconds"), 0, 86400)
+                film.take, film.page = int(number(about.get("take"), 0, 1 << 31)), str(about.get("page", ""))
+                film.rolled = number(about.get("rolled"), 0, 1e11, film.rolled)
+                film.state, film.adopted, film.way = "sending", True, self.pieces
+                film.seconds = number(about.get("seconds"), 0, 86400)
                 sound = part.with_name(Path(str(about.get("sound") or "none")).name)
                 if sound.suffix in cover.SOUNDS and sound.exists():
                     film.sound, film.sound_file, film.sound_facts = "here", sound, dict(about["sound_facts"])
@@ -389,17 +273,28 @@ class Camera:
             except (OSError, ValueError, KeyError, TypeError):
                 note.unlink()
 
+    def adopt(self, key):
+        """A film that nothing here knows any more."""
+        film = self.films[key] = Film(key, self.videos / f"{key}.part")
+        film.state, film.adopted = "sending", True
+        return film
+
     def _note(self, film):
         """A few words next to an unfinished video, for a start of Third Hand that knows nothing about it."""
         if not film.test:
             note = Path(str(film.part) + ".json")
             atomic_write_json(note, {
                 "key": film.key, "title": film.title, "seconds": film.seconds, "take": film.take, "rolled": film.rolled,
-                "sound": film.sound_file and film.sound_file.name, "sound_facts": film.sound_facts})
+                "sound": film.sound_file and film.sound_file.name, "sound_facts": film.sound_facts, "page": film.page})
 
     def _news(self):
         self.number += 1
         self.cond.notify_all()
+
+    def news(self):
+        """Something changed that the phone has to hear about."""
+        with self.cond:
+            self._news()
 
     # --- For the take ---
 
@@ -415,10 +310,10 @@ class Camera:
         state = self.told.get("state", "")
         if not self.here():
             return TROUBLE["hidden" if state == "hidden" else "away"]
-        self._check_room()
         return TROUBLE.get(state) or TROUBLE.get(self.stuck, "")
 
     def _check_room(self):
+        """This asks the disk, which can take its time, so only tick() does it. Whoever asks for the trouble may hold a lock."""
         now = time.monotonic()
         if now - self._room_checked < 5:
             return
@@ -474,11 +369,45 @@ class Camera:
                 film.before, self.last = self.last, film
                 if film.before:
                     film.before.before = None
+            film.way = self.whip if self._live() else self.pieces
+            film.fps = min(FPS, self.told.get("fps") or FPS)
             self.films[key] = film
             self.roll_key = key
             self._news()
+        film.way.begin(film)
         self.changed()
         return key
+
+    # --- The two ways of a film ---
+
+    def _way(self):
+        """The one of the film that runs, or the one that the phone may use for the next."""
+        film = self.films.get(self.roll_key)
+        return film.way.name if film else "whip" if self.whip and self.whip.ready() and not self.wary else "pieces"
+
+    def _live(self):
+        """Whether the next film comes live: phone and PC both see its picture arrive in its size."""
+        return (self._way() == "whip" and self.told.get("way") == "whip"
+                and self.whip.sends(self.told["width"], self.told["height"]))
+
+    def by_pieces(self, film):
+        """Nothing of a live film arrived, so the phone makes it by itself. Whoever waits for its first picture doesn't hear of that."""
+        with self.cond:
+            if film.state == "asked":
+                film.way = self.pieces
+                self._judge(film, True)
+                self._news()
+
+    def _judge(self, film, hole=False):
+        """After a hole in a live film the next one comes in pieces. When that went well live has another chance, but only one."""
+        facts = film.facts
+        if film.way is self.whip:
+            hole = film.why == "broke" or facts.get("pause", 0) > .5 or facts.get("missing", 0) > .03 * facts.get("frames", 0)
+        if hole:
+            self.wary, self.holes = True, self.holes + 1
+            self.log("camera-hole", reason=film.why or "Pictures are missing", flowId=film.key)
+        elif film.way is self.pieces and film.state == "done":
+            self.wary = self.holes > 1
 
     def cut(self, key, keep=True):
         """The take is over. Without keep nothing of the video stays."""
@@ -496,6 +425,7 @@ class Camera:
                 film.state = "sending"
             else:
                 self._drop(film)
+            film.way.end(film)
         film = self.ended.get(key)
         if film and not keep:  # It ended before its Redo was cancelled, so the video of the take before counts again.
             self.replaced.discard(film.instead)
@@ -517,13 +447,14 @@ class Camera:
 
     def tick(self):
         """Once a second."""
+        self._check_room()
         now = time.monotonic()
         test = self.test
         if test and test.key == self.roll_key and now - test.began > TEST_SECONDS:
             self.cut(test.key)
         for film in list(self.films.values()):
             if film.state == "sending" and now - film.heard > PATIENCE:
-                self._finish(film, "lost")
+                film.way.end(film, "lost")
         view = self.view()
         if view != self._shown:
             self._shown = view
@@ -531,6 +462,19 @@ class Camera:
 
     def busy(self):
         return bool(self.films) or any(f.sound == "wait" for f in list(self.ended.values())) or self.covers.busy()
+
+    def _go_on(self):
+        """After a start: finish the videos that are left, and show the last take until the player has seen its video."""
+        for film in list(self.films.values()):
+            if not film.size and time.time() - film.rolled > cover.DAY:
+                self._drop(film)  # Not one piece of it came, and its phone has forgotten it.
+        self.covers.keep_tidy(self.videos, lambda: list(self.films))
+        rolled, take = self.covers.catch_up(self.videos)
+        film = max([*self.films.values(), *self.ended.values()], key=lambda one: one.rolled, default=None)
+        if film and film.rolled > rolled:
+            self.last = film
+        elif take:
+            self.show_take(take)
 
     def move_sound(self, by):
         """Make the last video again with its sound earlier or later. Without a change it is just made again."""
@@ -542,6 +486,37 @@ class Camera:
         """Make the last video again in another style. The next takes get the same one."""
         self.covers.choose(self.last and self.last.key, style, mix)
         self._save()
+
+    def choose_sound(self, sound):
+        """The last video gets this one of its two sounds, and so do the next ones."""
+        self.covers.choose_sound(self.last and self.last.key, sound)
+
+    # --- Where the take is, for the big letters on the camera phone ---
+
+    def _follow(self):
+        """The rig asks for view() after every change in Live, so the phone hears of a new phase at once and doesn't have to guess its time."""
+        with self.cond:
+            phase = self._phase()
+            if phase != self.phase:
+                self.phase, self.since = phase, time.monotonic()
+                self._news()
+
+    def _phase(self):
+        """Only what this phone films counts. A take without the camera is none of its business, and the film of another phone neither."""
+        film, last = self.films.get(self.roll_key), self.last
+        if film and film.test:
+            return "recording" if film.state == "filming" else "ready"
+        if film:  # Until Live records it counts in, or it is about to.
+            return "recording" if self.stage() == "recording" else "count_in"
+        coming = [film for film in self.films.values() if film.page == self.page]
+        if any(film.way is self.pieces for film in coming):
+            return "uploading"
+        if any(not film.test for film in coming) or self.covers.progress() or last and last.sound == "wait":
+            return "editing"
+        if not self.expected() or self.trouble():
+            return "idle"
+        made = last and self.covers.known.get(last.key)
+        return "saved" if last and last.path and last.page == self.page and not (made and made.state == "failed") else "ready"
 
     # --- The videos of older takes ---
 
@@ -571,11 +546,11 @@ class Camera:
         film = next((f for f in [*self.films.values(), *self.ended.values()] if f.take == take and not f.test), None)
         about = self.shelf.get(take)
         with suppress(OSError, ValueError, KeyError, TypeError, AttributeError):
-            if about and (film is None or film.path and film.key not in self.covers.known):
+            if about and (film is None or film.path and not self.covers.watch(film.key)):
                 facts, video = json.loads(about.read_text("utf-8")), about.with_suffix(".mp4")
                 size, seconds = video.stat().st_size, facts["seconds"]  # Somebody may have deleted the video by hand.
                 if film is None:
-                    film = Film(cover.cover_key(video), video, facts.get("title", ""))
+                    film = Film(cover.key_of(video, facts), video, facts.get("title", ""))
                     film.state, film.path, film.take = "done", video, take
                     film.size, film.seconds, film.facts = size, seconds, facts
                     film.sound = "here" if (facts.get("sound") or {}).get("file") else ""
@@ -599,7 +574,7 @@ class Camera:
         # A move that was held up has left files on both sides.
         here, target = (self.videos, self.videos / AWAY) if away else (self.videos / AWAY, self.videos)
         note = here / about.name
-        files = [file for file in (note.with_suffix(".mp4"), note.with_name(about.stem + " cover.mp4"),
+        files = [file for file in (note.with_suffix(".mp4"), note.with_name(about.stem + " cover.mp4"), note.with_name(about.stem + " master.wav"),
                                    *(note.with_suffix(end) for end in cover.SOUNDS), note) if file.exists()]
         if not files:
             return True
@@ -632,14 +607,15 @@ class Camera:
                     file = made.out.stat()
                     videos.append({"key": made.key, "version": str(file.st_mtime_ns), "name": made.out.name,
                                    "size": file.st_size})
-        return {"videos": videos, "making": self.covers.busy()}
+        return {"videos": videos, "making": self.covers.progress()}
 
     def _made(self):
-        """A finished video got further. The phone hears of it when there is something to load."""
+        """A finished video got further. The phone hears of every step, and with its next question of the percent."""
         now = self.finished()
+        offered = now["videos"], now["making"] and now["making"]["step"]
         with self.cond:
-            if now != self._offered:
-                self._offered = now
+            if offered != self._offered:
+                self._offered = offered
                 self._news()
         self.changed()
 
@@ -672,49 +648,85 @@ class Camera:
             threading.Thread(target=self._fetch, args=(film, report, ahead, have, lines), name="take-sound", daemon=True).start()
 
     def _fetch(self, film, report, ahead, have, lines):
+        again = film.sound == "here"  # Live has played the take once more. The times in the report are still those of the film.
         try:
             facts = cover.line_up(dict(report, lines=lines()), ahead)
             facts["began"] += film.wall
         except (ValueError, KeyError, TypeError, OverflowError, ZeroDivisionError) as e:
             self.log("take-sound-place", error=type(e).__name__)
             facts = {}  # The sound is still worth having.
+        if again and not facts:
+            self.covers.keep_sound(film.key, "Live did not say where the take is in the new one.")
+            have()
+            return
+        name = f"{film.key}.again-{secrets.token_hex(3)}" if again else film.key  # The old one stays until the new one is good.
         for wait in (.3, 1, 2, 4, 0):
             try:
-                file = cover.copy_sound(report, film.part.with_suffix(".sound"))
+                file = cover.copy_sound(report, film.part.with_name(name + ".sound"))
                 break
             except (OSError, KeyError) as e:
                 self.log("take-sound-copy", error=type(e).__name__)
                 if not wait:
                     self.no_sound(film.key, "It is still in Live, on the track Third Hand sound.")
+                    if again:
+                        self.covers.keep_sound(film.key, "The new one is still in Live, on the track Third Hand sound.")
                     return
                 time.sleep(wait)
-        with film.lock:
-            gone = film.state == "gone"
-            if gone:
-                file.unlink(missing_ok=True)
-            else:
-                film.sound, film.sound_file, film.sound_facts = "here", file, facts
-                if film.key in self.films:
-                    self._note_quietly(film)
-        if not gone:
-            self._save_facts(film)
-        have()
+        if report.get("stems"):
+            self.covers.coming.add(film.key)
+        gone = False
+        if again:
+            if film.path and film.key not in self.covers.known:  # The player has opened another take.
+                with suppress(OSError, ValueError):
+                    self.covers.add(film.key, film.path, json.loads(film.path.with_suffix(".json").read_text("utf-8")), first=film is self.last)
+            self.covers.hear_again(film.key, file, facts)
+        else:
+            with film.lock:
+                gone = film.state == "gone" or film.state == "short" and not film.path  # It ended without a picture.
+                if gone:
+                    file.unlink(missing_ok=True)
+                else:
+                    film.sound, film.sound_file, film.sound_facts = "here", file, facts
+                    if film.key in self.films:
+                        self._note_quietly(film)
+            if not gone:
+                self._save_facts(film)
         self.changed()
+        self._fetch_parts(film, report, facts, gone)
+        have()
+
+    def _fetch_parts(self, film, report, facts, gone):
+        """The single sounds make the video better, but nobody has to wait for them. So Live comes first."""
+        if not report.get("stems"):
+            return
+        parts = []
+        try:
+            while not gone and self.covers.guard() and not self.covers.over.wait(.5):
+                pass
+            if not gone and film.state != "gone" and not self.covers.over.is_set():
+                parts = cover.copy_parts(report, self.folder, film.key)
+        except Exception as e:
+            self.log("take-sound-parts", level="warn", error=type(e).__name__, reason="The video gets the whole mix as it is")
+        self.covers.add_parts(film.key, facts, parts)
+        with film.lock:
+            if film.key in self.films:
+                self._note_quietly(film)
 
     def _save_facts(self, film):
         """Put sound and facts next to the video, whichever of them comes last."""
         with film.lock:
             if film.state not in ("done", "short") or film.test or not film.path or film.path.suffix != ".mp4":
                 return
-            facts = dict(film.facts, seconds=film.seconds, whole=not film.why, take=film.take, rolled=film.rolled)
+            facts = dict(film.facts, key=film.key, seconds=film.seconds, whole=not film.why, take=film.take, rolled=film.rolled)
             try:
                 if film.sound_file and film.sound_file.stem != film.path.stem:
-                    film.sound_file = film.sound_file.replace(film.path.with_suffix(film.sound_file.suffix))
+                    film.sound_file = cover.move(film.sound_file, film.path.with_suffix(film.sound_file.suffix))
                 if film.sound in ("here", "missing"):
-                    facts["sound"] = dict(film.sound_facts)
                     if film.sound_file:
-                        facts["sound"]["file"] = film.sound_file.name
-                atomic_write_json(film.path.with_suffix(".json"), facts)
+                        film.sound_facts["file"] = film.sound_file.name
+                    facts["sound"] = film.sound_facts
+                with self.covers.writing:
+                    atomic_write_json(film.path.with_suffix(".json"), facts)
                 self._shelve(film.take, film.path.with_suffix(".json"))
             except OSError as e:
                 self.log("camera-facts", error=type(e).__name__)
@@ -724,10 +736,11 @@ class Camera:
 
     # --- What the phone says ---
 
-    def talk(self, body):
-        """The phone tells how it is, and gets what it should do. With "wait" the answer comes when there is news."""
+    def talk(self, body, at=""):
+        """The phone tells how it is, and gets what it should do. With "wait" the answer comes when there is news. at: the
+        address of this PC that it came to."""
         page, phone = (str(body.get(k, ""))[:40] for k in ("page", "phone"))
-        begun = closed = None
+        closed = None
         with self.cond:
             if page and (body.get("hello") is True or not self.page):  # Or Third Hand was started again.
                 rolling = self.films.get(self.roll_key)
@@ -736,6 +749,8 @@ class Camera:
                 if phone == self.phone and page != self.page:
                     # The page was loaded again, and what the old one had not sent is gone.
                     closed = [f for f in self.films.values() if f.state != "asked" and not f.adopted]
+                if page != self.page:
+                    self.wary, self.holes, self.told = False, 0, {}
                 self.page, self.phone = page, phone
                 self.log("camera-phone")
                 self._news()
@@ -743,30 +758,25 @@ class Camera:
                 return {"elsewhere": True}
             if body.get("state") == "left":
                 closed = [f for f in self.films.values() if f.page == page]
-            self.heard = time.monotonic()
-            if "state" in body:
+            self.heard, self.at = time.monotonic(), at
+            if "state" in body and self.told.get("state") != "left":  # A browser hides a page after it has closed it, and tells that too.
                 self.told = {
                     "state": str(body["state"])[:20], "browser": str(body.get("browser", ""))[:200],
-                    "width": int(_number(body.get("width"), 0, 10000)),
-                    "height": int(_number(body.get("height"), 0, 10000)),
-                    "fps": round(_number(body.get("fps"), 0, 1000)), "codec": str(body.get("codec", ""))[:10],
-                    "limit": str(body.get("limit", ""))[:10]}
+                    "width": int(number(body.get("width"), 0, 10000)),
+                    "height": int(number(body.get("height"), 0, 10000)),
+                    "fps": round(number(body.get("fps"), 0, 1000)), "codec": str(body.get("codec", ""))[:10],
+                    "limit": str(body.get("limit", ""))[:10], "way": str(body.get("way", ""))[:10]}
             if "save" in body:
                 self.log("camera-save", how=str(body["save"])[:40])
             self._note_clock(body.get("film"))
             film = self.films.get(str(body.get("rolling", "")))
-            if film and film.state == "asked":
-                film.state, film.page = "filming", page
-                begun = film
-        for film in closed or ():
-            if film.key == self.roll_key:
-                with self.cond:
-                    self.roll_key = None
-            self._finish(film, "closed")
-        if begun:
-            self._note_quietly(begun)
-            if not begun.test:
-                self.started(begun.key)
+            if self.whip and self.whip.rolling and self.told.get("state") in GONE and self.whip.rolling.page == page:
+                self.whip.end(self.whip.rolling, GONE[self.told["state"]])  # A phone that films by itself says so with its film.
+        for one in closed or ():
+            one.way.end(one, "closed")
+        if film and film.way is self.pieces:
+            self.begun(film, page)
+        self._follow()
         self.changed()
         if body.get("wait") is True:
             until = time.monotonic() + POLL
@@ -776,16 +786,37 @@ class Camera:
                 if page != self.page:
                     return {"elsewhere": True}
         with self.cond:
-            return {"seen": self.number, "roll": self.roll_key, "films": list(self.films), **self.finished()}
+            answer = {"seen": self.number, "roll": self.roll_key, "films": list(self.films), "way": self._way(),
+                      "gets": self.whip and self.whip.gets(), "phase": self.phase, "since": round(time.monotonic() - self.since, 1),
+                      "wrong": TROUBLE.get(self.stuck, ""), **self.finished()}
+        if self.phase == "editing":  # Before anything else the video gets the sound of Live.
+            now = answer["making"] or {}
+            answer["making"] = {"step": now.get("step") or "audio", "percent": now.get("percent", 0)}
+        return answer
+
+    def begun(self, film, page):
+        """Its first picture is in the video, so the take may start."""
+        with self.cond:
+            if film.state != "asked":
+                return
+            film.state, film.page = "filming", page
+            self._news()
+        self._note_quietly(film)
+        if not film.test:
+            self.started(film.key)
+        self.changed()
 
     def _note_clock(self, said):
         """While it films, the phone tells its clock now and then. So a video whose phone dies still fits the sound."""
         film = isinstance(said, dict) and self.films.get(str(said.get("key", "")))
-        if film and _number(said.get("began"), -1e15, 1e15, None) is not None:
-            film.start = said["began"]
-            film.clock.update((s[0], s) for s in _samples(said.get("clock"))[-20:] if len(film.clock) < 5000)
+        if not film:
+            return
+        film.start = number(said.get("began"), -1e15, 1e15, film.start)
+        film.origin = number(said.get("origin"), 0, 1e15, film.origin)
+        film.sharp = round(number(said.get("sharp"), 0, 1, film.sharp), 2)
+        film.clock.update((s[0], s) for s in looks(said.get("clock"))[-20:] if len(film.clock) < 5000)
 
-    def _line_up(self, film, samples):
+    def line_up(self, film, samples):
         clock = fit_clock(samples) if film.start is not None else None
         if clock:
             offset, rate, unsure = clock
@@ -802,29 +833,17 @@ class Camera:
 
     def piece(self, key, at, data, seconds=0, total=0):
         """Add a piece of a film. Returns (size so far, reason it was not saved). None if this PC doesn't want the film any more."""
+        if key == "trial":
+            return 0, ""  # The phone only looks how fast its way to this PC is.
         film = self.films.get(key)
         if not film:
             return None
-        if film.size + len(data) > FILM_LIMIT:
-            self._cut_long(film)
-            return None
-        film.heard = time.monotonic()
-        film.total = max(film.total, total)  # The phone knows it once it has stopped.
-        try:
-            size = film.write(at, data, _number(seconds, 0, 86400))
-        except OSError as e:
-            self.stuck = "full" if e.errno == errno.ENOSPC else "blocked"
-            self.log("camera-write", error=type(e).__name__)
-            return film.size, self.stuck
-        self.stuck = ""
-        return size, ""
+        return self.pieces.piece(film, at, data, seconds, total)
 
-    def _cut_long(self, film):
-        with self.cond:
-            if self.roll_key == film.key:
-                self.roll_key = None
+    def end_early(self, film, why):
+        """The film ends here, whatever the take does."""
         film.cut = film.cut or time.monotonic()
-        self._finish(film, "long")
+        film.way.end(film, why)
 
     def done(self, body):
         """The phone has sent a whole film. Returns like piece()."""
@@ -832,24 +851,15 @@ class Camera:
         film = self.films.get(key)
         if not film:
             return (0, "") if key in self.ended else None
-        size = int(_number(body.get("size"), 0, FILM_LIMIT))
-        film.total, film.heard = size, time.monotonic()
-        if film.size != size:
+        if not self.pieces.done(film, body):
             return film.size, "more"
-        numbers = {k: _number(body.get(k), 0, 1e9) for k in ("seconds", "width", "height", "frames", "skipped", "pause")}
-        film.seconds = numbers["seconds"]
-        film.facts = {k: int(v) if k != "seconds" and k != "pause" else v for k, v in numbers.items()}
-        film.facts.update(title=film.title, codec=str(body.get("codec", ""))[:10],
-                          fps=_number(body.get("fps"), 1, 1000, FPS), sharp=round(_number(body.get("sharp"), 0, 1, 1.0), 2))
-        film.start = _number(body.get("began"), -1e15, 1e15)
-        self._line_up(film, _samples(body.get("clock"))[:4000])
         why = str(body.get("why", ""))
-        self._finish(film, why if why in WHY else "restart" if film.adopted and not film.cut else "")
-        return size, ""
+        self.finish(film, why if why in WHY else "restart" if film.adopted and not film.cut else "")
+        return film.size, ""
 
     # --- The finished file ---
 
-    def _finish(self, film, why=""):
+    def finish(self, film, why=""):
         """Give a video its name. With a reason it is shorter than its take."""
         with film.lock:
             if film.key not in self.films or film.state in ("done", "short", "gone"):
@@ -868,13 +878,22 @@ class Camera:
             else:
                 film.state = "short"
                 why = why or "error"
+                for path in (film.part, Path(str(film.part) + ".json"), film.sound_file):  # Nobody watches a film without a picture.
+                    if path:
+                        with suppress(OSError):
+                            path.unlink()
+                film.sound_file = None
             film.why = why
             self._count(film)
             if "began" not in film.facts:
-                self._line_up(film, list(film.clock.values()))
+                self.line_up(film, list(film.clock.values()))
+            film.facts["way"] = film.way.name
             film.took = time.monotonic() - (film.cut or time.monotonic())
+        self._judge(film)
         self._save_facts(film)
         with self.cond:
+            if self.roll_key == film.key:  # It ended before its take.
+                self.roll_key = None
             self.films.pop(film.key, None)
             self.ended[film.key] = film
             for old in list(self.ended)[:-20]:
@@ -885,18 +904,17 @@ class Camera:
 
     def _count(self, film):
         """The file itself knows best what is in it."""
+        facts = film.facts
         try:
-            inside = look_inside(film.path)
+            inside = look_inside(film.path, min(FPS, facts.get("fps", FPS)))
         except (OSError, TypeError):
             return
         if inside["frames"] and inside["width"]:
-            facts, sides = film.facts, sorted((inside["width"], inside["height"]))
+            sides = sorted((inside["width"], inside["height"]))
             if facts.get("width", 1) >= facts.get("height", 0):  # Else the video is upright, and its file says so elsewhere.
                 sides.reverse()
-            wanted = round(film.seconds * min(FPS, facts.get("fps", FPS))) + 1
-            gap = wanted - inside["frames"]  # A camera that runs a hair slower than it says loses nothing.
-            facts.update(width=sides[0], height=sides[1], frames=inside["frames"],
-                         missing=max(facts.get("skipped", 0), gap if gap > wanted / 100 else 0))
+            film.seconds = facts["seconds"] = inside["seconds"]
+            facts.update(width=sides[0], height=sides[1], frames=inside["frames"], missing=inside["missing"], pause=inside["pause"])
 
     def _free_name(self, title):
         words = " ".join(re.sub(r'[\x00-\x1f\x7f\\/:*?"<>|]+', " ", title).split()).strip(" .")[:80] or "Take"
@@ -908,23 +926,35 @@ class Camera:
 
     # --- What people see ---
 
+    def _format(self):
+        """What the phone films in, as short as a button needs it: 4K 30. Empty as long as no phone has said it."""
+        width, height, fps = (self.told.get(k, 0) for k in ("width", "height", "fps"))
+        return f"{_size_name(width, height) or f'{min(width, height)}p'} {fps}" if width else ""
+
     def view(self):
-        """For the phones of the player: whether the camera can film, and what became of the last video."""
-        if not self.on or not (self.last or self.expected()):
+        """For the phones of the player: whether the camera can film, and what became of the last video. None if it is off."""
+        if not self.on:
             return None
-        trouble = self.trouble() if self.expected() else ""
+        if self.cond.acquire(blocking=False):  # Who asks may hold the lock of the rig, and this one can be held while a file is deleted.
+            try:
+                self._follow()
+            finally:
+                self.cond.release()
+        trouble = self.trouble() if self.expected() else ""  # Nobody wants to read of a phone that was never there.
         less = self._quality()[1] if self.expected() else ""
-        return {"ready": self.expected() and not trouble, "text": trouble or less and "Camera ready. " + less,
+        return {"ready": self.expected() and not trouble, "here": self.expected() and self.here(), "text": trouble or less and "Camera ready. " + less,
+                "format": self._format(),
                 "film": self._film_text(self.last) if self.last else "",
                 "state": self.last.state if self.last else "", "take": self.last.take if self.last else 0,
                 "cover": self.covers.view(self.last.key) if self.last else None}
 
     def _film_text(self, film):
-        away = not self.here()
+        away, live = not self.here(), film.way is self.whip
         if film.state == "asked":
             return "Starting the camera"
         if film.state == "filming":
-            return "The camera phone is out of reach. It films on and sends the video later." if away else "Filming"
+            return "Filming" if not away else "The camera phone is out of reach, so its picture may be missing." if live else \
+                "The camera phone is out of reach. It films on and sends the video later."
         if film.state == "sending":
             if self.stuck:
                 return "The PC can't save the video. Free some space on its disk, and the rest comes by itself."
@@ -972,6 +1002,7 @@ class Camera:
             return {"state": "sending", "lines": [self._film_text(film)]}
         facts = film.facts
         lines = ["The whole video arrived." if film.state == "done" else self._film_text(film)]
+        lines += ["It came live."] if facts.get("way") == "whip" else ["It came in pieces."]
         if "seconds" in facts:
             frames, seconds, missing = facts["frames"], max(.1, facts["seconds"]), facts.get("missing", 0)
             name = _size_name(facts["width"], facts["height"])
@@ -985,10 +1016,11 @@ class Camera:
                 if missing else "No picture is missing.",
                 f"The clocks of phone and PC agree to {facts['unsure'] * 1000:.0f} ms." if "unsure" in facts
                 else "The clocks of phone and PC could not be compared."]
-            if missing > frames / 50 and facts["skipped"] > missing / 2:
-                lines.append("The phone could not keep up. Let it cool down and switch off Low Power Mode, then test again.")
+            if missing > frames / 50:
+                lines.append("Pictures got lost on the way. The next video comes in pieces, which loses none." if facts["way"] == "whip" else
+                             "The phone could not keep up. Let it cool down and switch off Low Power Mode, then test again.")
             if facts["sharp"] < .9:
-                lines.append(f"The Wi-Fi was too slow, so the video has {100 * facts['sharp']:.0f} % of the best quality. "
+                lines.append(f"The connection was too slow, so the video has {100 * facts['sharp']:.0f} % of the best quality. "
                              "Put the phone nearer to the router, or use its 5 GHz network.")
         browser = self.told.get("browser", "")
         # Safari no longer tells the version of iOS, but its own number is the same.

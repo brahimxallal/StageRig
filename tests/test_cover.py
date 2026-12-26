@@ -106,13 +106,13 @@ class Studio(Stage):
         self.p = Performance(self.rig)
         now = Mock(wraps=time, monotonic=lambda: self.live.now, perf_counter=lambda: self.live.now,
                    time=lambda: self.live.now + 5e8, sleep=lambda s: None)
-        for target in (patch.object(camera, "time", now), patch.object(camera, "make_certificate"),
-                       patch.object(camera, "POLL", 0), patch("time.monotonic", lambda: self.live.now)):
+        for target in (patch.object(camera, "time", now), patch.object(camera, "POLL", 0),
+                       patch("time.monotonic", lambda: self.live.now)):
             target.start()
             test.addCleanup(target.stop)
         self.live.recorded = str(folder / "Recorded")
         self.camera = self.rig.camera = Camera(folder / "camera", [folder / "videos"], started=self.p.film_started)
-        self.camera.open([])
+        self.camera.open()
         self.talk(hello=True)
         self.p.receive("/live/song/get/cue_points", ["Blue Moon", 64.0, "Fly", 200.0])
         self.p.sync()
@@ -219,6 +219,20 @@ class RoadTests(unittest.TestCase):
                 self.assertEqual(studio.ours(), [])
                 self.assertEqual(len(list(video.parent.glob("*"))), 3 if early else 6)
 
+    def test_the_video_moves_with_the_bars_of_the_song(self):
+        """A song with its own free timing has its own bars. One that nobody has heard yet has only the place where it begins, and
+        then the bars are those of Live, which the count-in was played to."""
+        live = [2.0 * n for n in range(4)]  # 120 beats a minute from bar 1, in seconds.
+        for lock, rows, bars in ((False, [[0.0, .1], [4.5, 2.3], [8.0, 4.0]], [0.0, 2.25, 4.0]), (False, [[0.0, .1]], live),
+                                 (True, [[0.0, .1], [4.0, 2.1]], live)):
+            with self.subTest(lock=lock, rows=len(rows)):
+                studio = self.studio()
+                span = {"id": "v1", "song": "f.wav", "title": "Alpha", "start": 0.0, "end": 200.0}
+                studio.rig.songs = Mock(chart=lambda version: {"lock": lock, "map": rows}, live=Mock(span=lambda: span))
+                studio.bring(self.record(studio), 12)
+                sound = self.facts(studio)["sound"]
+                self.assertEqual([round(bar - sound["bars"][0], 2) for bar in sound["bars"]][:4], bars)
+
     def test_a_cancelled_take_leaves_nothing(self):
         studio = self.studio()
         studio.film()
@@ -260,7 +274,7 @@ class RoadTests(unittest.TestCase):
         studio = self.studio()
         key = self.record(studio)
         again = Camera(self.folder / "camera", [self.folder / "videos"])
-        again.open([])
+        again.open()
         again.talk({"page": "a", "phone": "b", "state": "ready"})
         studio.camera = again
         studio.bring(key, 12)

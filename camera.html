@@ -8,44 +8,76 @@
 <link rel="stylesheet" href="/fonts/fonts.css">
 <link rel="icon" href="/icon.svg">
 <style>
-:root { --canvas:#111214; --surface:#181A1D; --hairline:#2D3138; --ink-1:#F3F2EE; --ink-2:#A6ACB5; --accent:#F5B700; --accent-ink:#111214; --kill:#C62828; color-scheme:dark }
+:root { --canvas:#111214; --surface:#181A1D; --hairline:#2D3138; --ink-1:#F3F2EE; --ink-2:#A6ACB5; --accent:#F5B700; --accent-ink:#111214; color-scheme:dark }
 * { box-sizing:border-box; -webkit-tap-highlight-color:transparent }
 html,body { margin:0; height:100% }
-body { display:flex; flex-direction:column; height:100vh; height:100dvh; overflow:hidden; background:var(--canvas); color:var(--ink-1); font:500 17px/1.4 "Space Grotesk",-apple-system,"Segoe UI",sans-serif; padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); border:6px solid transparent }
-body.filming { border-color:var(--kill) }
+body { --edge:14px; --band:min(26vh,60vw); --band:min(26dvh,60vw); display:flex; flex-direction:column; height:100vh; height:100dvh; overflow:hidden; background:var(--canvas); color:var(--ink-1); font:500 17px/1.4 "Space Grotesk",-apple-system,"Segoe UI",sans-serif }
 [hidden] { display:none !important }
-#view { flex:1; min-height:0; position:relative; background:#000 }
-#picture,#clip { position:absolute; inset:0; width:100%; height:100%; background:#000; object-fit:contain }
-#bar { display:flex; flex-wrap:wrap; align-items:center; gap:12px 16px; padding:16px; background:var(--surface); border-top:1px solid var(--hairline) }
-body.message #bar { flex:1; align-content:center; border:0; background:none; max-width:560px; margin:0 auto; width:100% }
+#stage { flex:1; min-height:0; display:flex; flex-direction:column; padding:calc(var(--edge) + env(safe-area-inset-top)) calc(var(--edge) + env(safe-area-inset-right)) 0 calc(var(--edge) + env(safe-area-inset-left)) }
+#view { flex:1; min-height:0; position:relative }
+#picture,#clip { position:absolute; inset:0; width:100%; height:100%; background:var(--canvas); object-fit:contain }
+#bar { display:flex; flex-wrap:wrap; align-items:center; gap:12px 16px; padding:12px 4px; overflow-y:auto }
+.message #bar { flex:1; align-content:center; max-width:560px; margin:0 auto; width:100% }
 #words { flex:1 1 220px; min-width:0; overflow-wrap:anywhere }
-h1 { display:flex; align-items:center; gap:12px; margin:0; font-size:26px; line-height:1.15; letter-spacing:-.03em }
-h1::before { content:""; flex:none; width:14px; height:14px; border-radius:50%; background:var(--hairline) }
-.ready h1::before,.clip h1::before { background:var(--accent) }
-.filming h1::before { background:var(--kill) }
-.filming h1 { flex-wrap:wrap }  /* With large text the time goes below the word. */
-.message h1::before { display:none }
-#time { font:500 26px "IBM Plex Mono",ui-monospace,monospace; font-variant-numeric:tabular-nums; margin-left:auto; white-space:nowrap }
-#say { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
+h1 { margin:0; font-size:26px; line-height:1.15; letter-spacing:-.03em; text-wrap:balance }
 p { margin:6px 0 0; color:var(--ink-2); text-wrap:pretty }
+/* The big letters say it already. A screen reader still hears it, in plain words. */
+.told h1 { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
+.told p { margin:0 }
 button { min-height:48px; padding:0 16px; border:1px solid var(--hairline); background:none; color:inherit; font:600 16px "Space Grotesk",sans-serif; touch-action:manipulation }
 button.primary { background:var(--accent); border-color:var(--accent); color:var(--accent-ink) }
-button:focus-visible { outline:3px solid var(--ink-1); outline-offset:2px }
-@media (orientation:portrait) { .clip #go { flex:1 0 100%; min-height:56px; font-size:19px } }
+button:active { transform:scale(.98) }
+button:focus-visible { outline:3px solid var(--ink-1); outline-offset:1px }
+/* The tally: a border around the whole page and one big line, for somebody who stands two or three metres away. Its colours and its capitals are
+   the one exception to DESIGN.md. */
+.ready { --state:#22C55E; --state-ink:#111214 }
+.count_in { --state:#F5B700; --state-ink:#111214 }
+.recording { --state:#C62828; --state-ink:#FFFFFF }
+.uploading,.editing { --state:#2563EB; --state-ink:#FFFFFF }
+.saved { --state:#22D3EE; --state-ink:#111214 }
+.lost { --state:#FF6B2C; --state-ink:#111214 }
+#edge { position:fixed; inset:0; border:var(--edge) solid var(--state); pointer-events:none }
+#tally { flex:none; position:relative; z-index:1; height:calc(var(--band) + env(safe-area-inset-bottom)); padding:0 calc(var(--edge) + env(safe-area-inset-right)) env(safe-area-inset-bottom) calc(var(--edge) + env(safe-area-inset-left)); display:flex; flex-direction:column; align-items:center; justify-content:center; overflow:hidden; background:var(--state); color:var(--state-ink); font-weight:700; line-height:.9; letter-spacing:-.03em; font-variant-numeric:tabular-nums; white-space:nowrap; -webkit-text-size-adjust:100%; text-size-adjust:100% }
+#step { letter-spacing:0 }
+#word { text-align:center }
+#word i { font-style:normal; white-space:pre }
+#word.two span { display:block }
+#word.two i { display:none }
+#word.two.cut span:first-child::after { content:"-" }
+.count_in #edge { animation:wait .8s ease-in-out infinite alternate }
+.lost #edge { animation:wait .8s ease-in-out 6 alternate }  /* It can take long, so after five seconds the border stands still. */
+@keyframes wait { from { opacity:1 } to { opacity:.35 } }
+@media (prefers-reduced-motion:reduce) { #edge { animation:none !important } button:active { transform:none } }
+@media (orientation:portrait) {
+  body:not(.message) #bar { min-height:156px; align-content:flex-start }  /* So the picture keeps its size from Ready to the end of a take. */
+  #words { flex-basis:100% }
+  .clip #go { flex:1 0 100%; min-height:56px; font-size:19px }
+}
+@media (orientation:landscape) {
+  body { --band:min(36vh,22vw); --band:min(36dvh,22vw) }
+  body:not(.message) #stage { flex-direction:row; gap:12px }
+  #view { flex:none; aspect-ratio:16/9; max-width:64% }
+  .clip #view { aspect-ratio:9/16 }
+  body:not(.message) #bar { flex:1 1 0; flex-flow:column; align-items:flex-start; justify-content:center; justify-content:safe center; min-width:0; padding:4px 8px 4px 4px }
+  body:not(.message) #words { flex:none }
+}
 @media (orientation:landscape) and (max-height:500px) {
-  #bar { padding:8px 16px }
-  h1,#time { font-size:22px }
+  h1 { font-size:22px }
   p { margin-top:2px; font-size:15px }
 }
 </style>
 </head>
 <body class="message">
-<div id="view" hidden><video id="picture" autoplay muted playsinline hidden></video><video id="clip" autoplay muted loop playsinline hidden></video></div>
-<div id="bar">
-  <div id="words"><h1><span id="title" role="status">One moment</span><span id="time" hidden></span></h1><p id="text"></p><span id="say" role="status"></span></div>
-  <button id="go" class="primary" type="button" hidden></button>
-  <button id="side" type="button" hidden></button>
-</div>
+<main id="stage">
+  <div id="view" aria-hidden="true" hidden><video id="picture" autoplay muted playsinline hidden></video><video id="clip" muted loop playsinline hidden></video></div>
+  <div id="bar">
+    <div id="words" role="status"><h1 id="title">One moment</h1><p id="text"></p></div>
+    <button id="go" class="primary" type="button" hidden></button>
+    <button id="side" type="button" hidden></button>
+  </div>
+</main>
+<div id="tally" aria-hidden="true" hidden><span id="step"></span><span id="word"><span></span><i></i><span></span></span></div>
+<div id="edge" aria-hidden="true" hidden></div>
 <script src="/awake.js"></script>
 <script src="/camera.js"></script>
 </body>

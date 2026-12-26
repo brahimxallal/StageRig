@@ -10,7 +10,7 @@ import zipfile
 COMMIT = "0ca68214bd62c9b5cb641ca34006cfd70ba94430"
 ARCHIVE_SHA256 = "3061a2dca3baba24aaf1ac459ca5c4787c1c96a24302cbd3cf6170996c82ad88"
 PARTS = ("stagerig_bridge.py", "stagerig_take.py", "stagerig_sound.py", "stagerig_takes.py", "stagerig_follow.py",
-         "stagerig_songs.py")  # Our own files inside Live
+         "stagerig_songs.py", "stagerig_live.py")  # Our own files inside Live
 URL = f"https://codeload.github.com/ideoforms/AbletonOSC/zip/{COMMIT}"
 
 
@@ -43,6 +43,12 @@ def prepare_bundle(destination) -> None:
         "    return manager",
     )
     init.write_bytes(source.encode("utf-8"))
+    for name, old, new in (("abletonosc/osc_server.py", "('0.0.0.0', OSC_LISTEN_PORT)", "('127.0.0.1', OSC_LISTEN_PORT)"),
+                           ("manager.py", 'self.log_level = "info"', 'self.log_level = "warning"')):
+        source = (dest / name).read_text(encoding="utf-8")
+        if source.count(old) != 1:
+            raise ValueError("Unexpected AbletonOSC source.")
+        (dest / name).write_bytes(source.replace(old, new).encode("utf-8"))
     for name in PARTS:
         shutil.copyfile(Path(__file__).with_name(name), dest / name)
 

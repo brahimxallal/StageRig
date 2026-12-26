@@ -1,15 +1,18 @@
 """Networks, separated instruments and FFmpeg for the song worker. Runs only in the separately installed add-on.
 
-python studio_audio.py probe    does DirectML start on this graphics card
-python studio_audio.py check    is everything there that a song needs
+python studio_audio.py check                    is everything there that a song needs
+python studio_audio.py cards                    what else could separate instruments on this PC
+python studio_audio.py probe <card> <file>      does it, and how fast. "cpu" writes the right answer into the file
 """
 
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import threading
+import time
 import zipfile
 
 # The embedded Python knows neither folder. They come last, so nothing in them can hide a real package.
@@ -20,11 +23,13 @@ import numpy as np
 RATE = 44100
 STEMS = ("drums", "bass", "other", "vocals", "guitar", "keys")
 BEATS = ("logmel.onnx", "beat_this_small0.onnx")
-SEPARATOR = "htdemucs_6s_fp16weights.onnx"
+CHORDS = "lv_chordia.onnx"
+SEPARATOR = "htdemucs_6s_fp16weights.onnx"  # The only one that is worth a graphics card. The others take seconds per song.
 TOOLS = Path(sys.executable).parent
 SIZE = 343980  # Fixed input of the separation network.
 OVERLAP = SIZE // 4
 FAST = 6000  # MB that must be free for the fast way to load that network.
+PART = 40  # Parts of a song of four minutes. The first one also takes the time to load.
 
 
 class Trouble(Exception):
@@ -62,68 +67,108 @@ def free_memory():
         return None
 
 
-def small_memory(name, gpu):
-    """Whether the separator has to load without ONNX Runtime's optimizations.
+def little_memory():
+    """Whether the separator has to load without ONNX Runtime's folding of constants.
 
-    They need 4.7 GB for a moment while it loads and 2.6 GB in every part. Without them it is 1 GB. The sound is the
-    same, but each part takes about 1.7 times as long. Measured on Windows by tests/song_check.py --cost.
+    That needs 5 GB for a moment, on a graphics card too, because it comes before the card gets anything. Without it 1.25 GB
+    are enough and the sound is the same, but each part takes about 1.5 times as long. Measured with the pinned file by
+    tests/song_check.py --cost.
     """
     left = free_memory()
-    return name == SEPARATOR and not gpu and left is not None and left < FAST
+    return left is not None and left < FAST
 
 
-def session_for(name, gpu, threads=2, small=False):
+_catalog, _joined = None, set()  # What Windows ML gives out must not outlive its catalog, so that stays with the process.
+
+
+def vendors():
+    """The programs by NVIDIA, AMD and Intel for this PC's graphics card that Windows has already, by name in small letters.
+
+    Windows ML could also download them from the Store for the whole PC. Third Hand doesn't do that by itself."""
+    global _catalog
+    import windowsml
+
+    _catalog = _catalog or windowsml.EpCatalog()
+    return {one.name.lower(): one for one in _catalog.find_all_providers()
+            if one.ready_state != windowsml.EpReadyState.NotPresent}
+
+
+def _use_vendor(ort, options, card):
+    """Let one of them do the work. All cards of one maker at once would be refused, so it gets the fastest."""
+    one = vendors()[card.lower()]
+    if one.name not in _joined:
+        one.ensure_ready()  # It is on this PC, so this only joins it to the process.
+        ort.register_execution_provider_library(one.name, one.library_path)
+        _joined.add(one.name)
+    found = [d for d in ort.get_ep_devices() if d.ep_name == one.name and d.device.type == ort.OrtHardwareDeviceType.GPU]
+    options.add_provider_for_devices([min(found, key=lambda d: int(d.device.metadata.get("DxgiHighPerformanceIndex", 99)))], {})
+
+
+def session_for(name, card="", threads=2, small=False, many=5):
+    """A network ready to run. `card` is "" for the processor, "dml" for DirectML, or the name of a vendor's program.
+    `many`: how many of the five chord networks, which otherwise all listen."""
     import onnxruntime as ort
 
     options = ort.SessionOptions()
     options.intra_op_num_threads = threads
-    options.inter_op_num_threads = 1
-    options.enable_mem_pattern = False
+    options.enable_mem_pattern = False  # DirectML refuses to start with it.
     # The arena keeps everything a run needed, also while the separation waits for Live. Without it the separator
-    # holds less between two parts, and each part takes as long.
+    # holds less between two parts, and each part takes as long. For the other networks run() empties it: without it they
+    # take up to twice as long.
     options.enable_cpu_mem_arena = name != SEPARATOR
-    options.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-    if small:
-        options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
-    providers = ["DmlExecutionProvider"] * gpu + ["CPUExecutionProvider"]
-    session = ort.InferenceSession(str(TOOLS / name), options, providers=providers)
+    more = {"disabled_optimizers": ["ConstantFolding"]} if small else {}
+    if card in ("", "dml"):
+        # DirectML only this way. As a device of the options, a card that can't start would end the whole process.
+        more["providers"] = ["DmlExecutionProvider"] * bool(card) + ["CPUExecutionProvider"]
+    else:
+        _use_vendor(ort, options, card)
+    model = str(TOOLS / name)
+    if name == CHORDS:
+        from song_chords import cut
+
+        model = cut((TOOLS / name).read_bytes(), many)
+    session = ort.InferenceSession(model, options, **more)
     session.disable_fallback()
-    if gpu and session.get_providers()[0] != "DmlExecutionProvider":
-        raise RuntimeError("DirectML unavailable")
+    if card and session.get_providers()[0].lower() == "cpuexecutionprovider":  # It falls back without a word.
+        raise RuntimeError("The graphics card can't be used")
     return session
 
 
-def _why(error, gpu):
-    return "gpu" if gpu else "memory" if _no_memory(error) else "failed"
+def _why(error, card):
+    return "gpu" if card else "memory" if _no_memory(error) else "failed"
 
 
 class Networks:
     """Loaded networks. `networks(name)` runs like a session, but a long run can be stopped in the middle."""
 
     def __init__(self, provider="cpu", threads=2):
-        self.gpu, self.threads = provider == "dml", threads
+        self.card, self.threads = "" if provider == "cpu" else provider or "", threads
         self.gentle = False  # Live is playing: one thread, and the graphics card belongs to Live.
         self.small = False   # The fast way to separate ran out of memory in the middle.
         self._loaded, self._lock, self._run = {}, threading.Lock(), None
 
     def load(self, name):
-        gpu = self.gpu and not self.gentle
-        key = name, gpu, 1 if self.gentle else self.threads
+        """(session, the graphics card it runs on or "")"""
+        key = name, self.gentle
         with self._lock:
             if key not in self._loaded:
-                for other in [k for k in self._loaded if k[0] == name]:
-                    del self._loaded[other]  # Two copies of the separator would not fit.
-                small = self.small and name == SEPARATOR and not gpu or small_memory(name, gpu)
+                self._loaded.pop((name, not self.gentle), None)  # Two copies of the separator would not fit.
+                # Three chord networks name nearly as many chords right as five. The same number for every song of a PC.
+                more = {"many": 5 if self.threads > 2 else 3} if name == CHORDS else {}
+                threads = 1 if self.gentle else self.threads
+                small = name == SEPARATOR and (self.small or little_memory())
+                card = self.card if name == SEPARATOR and not small and not self.gentle else ""
                 try:
                     try:
-                        self._loaded[key] = session_for(*key, small)
+                        session = session_for(name, card, threads, small, **more)
                     except Exception as error:
-                        if small or gpu or name != SEPARATOR or not _no_memory(error):
+                        if small or card or name != SEPARATOR or not _no_memory(error):
                             raise
-                        self._loaded[key] = session_for(*key, True)  # Something else took the memory meanwhile.
+                        session = session_for(name, "", threads, True)  # Something else took the memory meanwhile.
                 except Exception as error:
-                    raise Trouble(_why(error, gpu)) from None
-            return self._loaded[key], gpu
+                    raise Trouble(_why(error, card)) from None
+                self._loaded[key] = session, card
+            return self._loaded[key]
 
     def __call__(self, name, wait=lambda: None):
         """`wait` is asked before every run and again after a stop. It raises if the job has ended."""
@@ -151,17 +196,22 @@ class _Network:
 
         while True:
             options = self.networks._run = ort.RunOptions()
+            if self.name != SEPARATOR:  # Else the beat network alone holds 700 MB as long as Third Hand is open, beside Live.
+                options.add_run_config_entry("memory.enable_memory_arena_shrinkage", "cpu:0")
             self.wait()
-            session, gpu = self.networks.load(self.name)
+            session, card = self.networks.load(self.name)
             try:
-                return session.run(outputs, feed, options)
+                answer = session.run(outputs, feed, options)
+                if card and not np.isfinite(answer[0]).all():
+                    raise ArithmeticError("The graphics card gave no numbers")
+                return answer
             except Exception as error:
-                if self.name == SEPARATOR and not gpu and not self.networks.small and _no_memory(error):
+                if self.name == SEPARATOR and not card and not self.networks.small and _no_memory(error):
                     session = None
                     self.networks.forget()
                     self.networks.small = True  # The same part once more, the way that needs little.
                 elif not options.terminate:
-                    raise Trouble(_why(error, gpu)) from None
+                    raise Trouble(_why(error, card)) from None
             finally:
                 self.networks._run = None
 
@@ -180,7 +230,7 @@ def separate(data, path, network, step=lambda percent: None):
     mark = np.array([length, int(np.abs(data[::1000].astype(np.int32)).sum())])
     begin, tail = 0, None
     try:
-        with np.load(done, allow_pickle=False) as note:
+        with np.load(io.BytesIO(done.read_bytes()), allow_pickle=False) as note:  # NumPy leaves a damaged file open.
             if np.array_equal(note["mark"], mark) and part.stat().st_size == len(head) + 24 * length:
                 begin, tail = int(note["next"]), note["tail"]
     except (OSError, EOFError, ValueError, KeyError, zipfile.BadZipFile):
@@ -248,10 +298,18 @@ def ffmpeg(options, blocks, check=lambda: None):
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
 
+    broken = []  # For FFmpeg an error in `blocks` is the end of the sound, and it would finish half a song.
+
+    def given():
+        try:
+            yield from blocks
+        except Exception as error:
+            broken.append(error)
+
     def feed():
         try:
             with process.stdin:
-                for block in blocks:
+                for block in given():
                     process.stdin.write(block)
         except (OSError, ValueError):
             pass  # It ended early. The exit code tells.
@@ -264,8 +322,11 @@ def ffmpeg(options, blocks, check=lambda: None):
             sound = process.stdout.read(1 << 18)
             if not sound:
                 break
-            yield np.frombuffer(sound[: len(sound) // 4 * 4], "<i2").reshape(-1, 2)
-        if process.wait(30):
+            yield np.frombuffer(sound, "<i2").reshape(-1, 2)
+        code = process.wait(30)
+        if broken:
+            raise broken[0]
+        if code:
             raise Trouble("audio")
     finally:
         if process.poll() is None:
@@ -296,15 +357,47 @@ def pitched(blocks, half_tones, check=lambda: None):
         late = max(0, late - len(block))
 
 
-if __name__ == "__main__":
-    if sys.argv[1:] == ["probe"]:
-        if os.getenv("STAGERIG_FORCE_CPU") == "1":
-            sys.exit(1)
-        mel = session_for(BEATS[0], True).run(None, {"audio": np.zeros((1, 2205), "f")})[0]
-        if not mel.size or not np.isfinite(mel).all():
-            sys.exit(1)
-    elif sys.argv[1:] == ["check"]:
+def question():
+    """The sound with which every graphics card is tested: a bass, a beat and high tones, the length of one part."""
+    t = np.arange(SIZE) / RATE
+    left = (0.2 * np.sin(2 * np.pi * 110 * t) + 0.1 * np.sin(2 * np.pi * 440 * t) * (t % 1 < 0.5)
+            + 0.3 * np.exp(-60 * (t % 0.5)) * np.sin(2 * np.pi * 90 * t))
+    return np.stack([left, 0.8 * left + 0.05 * np.sin(2 * np.pi * 3000 * t) * np.exp(-30 * (t % 0.25))])[None].astype("f")
+
+
+def probe(card, file):
+    """How many seconds a song of four minutes would take. Raises if the sound isn't what the processor makes of it."""
+    if little_memory():
+        raise Trouble("memory")
+    began = time.perf_counter()
+    session, sound = session_for(SEPARATOR, "" if card == "cpu" else card), question()
+    session.run(["stems"], {"mix": sound})  # A card also has to get used to the network.
+    first = time.perf_counter()
+    stems = session.run(["stems"], {"mix": sound})[0][0]
+    part = time.perf_counter() - first
+    # How loud every instrument is in each tenth of a second. Two processors differ by less than a millionth.
+    loud = np.sqrt((stems[..., : SIZE // 4410 * 4410].reshape(6, 2, -1, 4410) ** 2).mean(-1))
+    if card == "cpu":
+        with open(file, "wb") as out:
+            np.save(out, loud)
+    elif not abs(loud - np.load(file, allow_pickle=False)).max() < 0.002:  # Also true for what is no number.
+        raise ArithmeticError("The sound is wrong")
+    return round(first - began + part * PART, 1)
+
+
+def main(what, *more):
+    if what == "check":
         from yt_dlp import YoutubeDL  # noqa: F401
 
-        for name in BEATS:
-            session_for(name, False)
+        for name in BEATS + (CHORDS,) * (TOOLS / CHORDS).exists():
+            session_for(name)
+        return
+    try:
+        answer = {"cards": sorted(vendors())} if what == "cards" else {"seconds": probe(*more)}
+    except Exception as error:
+        answer = {"error": error.code if isinstance(error, Trouble) else f"{type(error).__name__}: {error}"[:200]}
+    print("RESULT " + json.dumps(answer), flush=True)  # ONNX Runtime also writes here.
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])

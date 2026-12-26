@@ -9,6 +9,7 @@ import random
 import re
 import time
 
+from library import short, tidy
 
 
 LOST = 0.5       # seconds after which a state of Live that doesn't know our request means the request is lost
@@ -16,6 +17,7 @@ PLAY = 20.0      # seconds a tap on Play counts while Live is still busy with so
 SILENT = 60.0    # seconds Live may be silent while it adds a recording
 KEEP = 300       # names that Live takes in one request
 NOTE = 8.0       # seconds a passing sentence stays
+NAME = 32        # letters in the name of a track, whole words
 
 LOAD, FOLLOW = "Play", "Follow this chart"
 CLOSED = "Close and reopen Ableton Live once, then tap Play. If this stays, open Third Hand on the PC."
@@ -73,9 +75,38 @@ TROUBLE = {
     "two": "Two songs are on in Live. Mute one of them there, or tap Play on a song.",
     "tempo": "The tempo was changed in Live. Tap Play on the song to set it back.",
 }
+LEAVE = {   # why a song can't be deleted now. The first two are questions.
+    "changed": "You worked on this song's track in Live. It would go too.",
+    "takes": "This song has X takes. They stay in Live, muted.",
+    "found": "This recording is also on the track X in Live. Delete it there first.",
+    "two": "This song is in Live twice. Delete one of the two tracks there first.",
+    "playing": "Live is playing. Stop it first.",
+    "take": "Finish the take first.",
+    "lost": "Live didn't answer. Try again.",
+    "offline": "Live isn't connected any more. Try again.",
+    "set": "Another Live set was opened. Try again.",
+    "busy": "Live is still loading. Try again in a moment.",
+    "reading": "Still reading your Live set. Try again in a moment.",
+    "old": "Close Ableton Live and open it again, then delete the song.",
+    "failed": "Live couldn't delete this song. Check Live, then try again.",
+}
 # A tap must answer the question that is on the page now. These codes are such questions.
 QUESTIONS = ("other", "check", "found", "clip", "data", "none", "gone", "moved", "shared")
 HARMLESS = ("muted", "soloed", "routed")   # the song isn't heard as usual, but its chart still fits
+
+
+def track_name(title, artist=""):
+    """What the track of a song is called in Live: what the pages call the song, short enough to be read there."""
+    # For a "Topic" channel, tidy() takes nothing from the title that isn't the artist. "Angie - Acoustic" stays whole.
+    name = short(tidy(title, (artist or "?") + " - Topic")[0])
+    kind, name = " (%s)" % name["kind"] if name["kind"] else "", name["title"]
+    if len(name + kind) > NAME:
+        room = NAME - len(kind)
+        cut = name[:room + 1].rsplit(" ", 1)[0][:room]
+        cut = re.sub(r"\s*[(\[][^)\]]*$", "", cut) or cut   # A bracket that doesn't close any more
+        name = re.sub(r"[\s,;:&/|(\[–—-]+$", "", cut) or cut
+    # Live turns a "#" in front into the number of the track: https://www.ableton.com/en/manual/mixing/ 18.2
+    return (name.lstrip("# ") or name) + kind
 
 
 def _words(code, detail):
@@ -117,6 +148,8 @@ def _valid(state):
                 return False
         elif not isinstance(detail, str):
             return False
+    if not isinstance(state.get("can", []), list):
+        return False
     work = state["work"]
     if work is not None and not (isinstance(work, list) and len(work) == 3 and type(work[0]) is int):
         return False
@@ -145,11 +178,20 @@ class LiveSongs:
         self._next = self._out = self._active = self._manual = self._run = None
         self._keep = []                 # files that were put into the set together
         self.listed = lambda: ()        # versions of the songs of the open list
+        self.tuned = lambda song: ""    # key and octaves of a song, as Live's part takes them with a request
+        self.on = lambda song: None     # is told which song is on, so that key and octaves go with it
+        self._better = None             # version and numbers that Live was asked to take over
+        self._leaving = None            # the song that the player deletes
+        self.deleted = set()            # they left Live for good, and the library needs a moment for their files
         self._misses = {}               # version -> why it couldn't join the open set
         self._message, self._note, self._note_until = "", "", 0.0
         self._uncertain = False         # after a failed way back nothing loads without a tap
         self._told = None
         self._forget_bridge()
+
+    def _version(self, version_id):
+        """What Live can load. A song that the player just deleted doesn't come back, whoever still asks for it."""
+        return None if version_id in self.deleted else self.library.version(version_id)
 
     def send(self, *args):
         try:
@@ -220,6 +262,7 @@ class LiveSongs:
         if self._out:
             self._out["again"] = False  # if Live never got it, the player decides
         self._stop_run("Live isn't connected.")
+        self._left("offline")
         self._tell()
 
     def expire(self):
@@ -279,6 +322,8 @@ class LiveSongs:
         if song and song["permit"] and not self._allowed(song):
             self._lose_permit()
         self._read_active()
+        song = self._live["active"] or self._manual  # Its key counts, also while something about it is wrong in Live.
+        self.on(self._own(song["file"]) if song else "")
         for version_id in self._in_live():
             self._misses.pop(version_id, None)
         if self._out:
@@ -291,8 +336,9 @@ class LiveSongs:
         """The old set is gone, with everything Live was asked to do there."""
         out, self._out = self._out, None
         self._manual, self._uncertain, self._note = None, False, ""
-        self._keep, self._misses = [], {}
+        self._keep, self._misses, self._better = [], {}, None
         self._stop_run("Another Live set was opened.")
+        self._left("set")
         if first:
             return
         self._lose_permit()
@@ -327,16 +373,18 @@ class LiveSongs:
 
     def _send(self, do, request=None, version=None, agree="", go="", **more):
         self._number = self._number % (2 ** 31 - 1) + 1
-        order = dict(more, session=self._session, do=do)
+        order = dict(more, session=self._session, do=do, agree=agree)
         if go:
             order[go] = True
         if version:
             keep = self._needed()
             # Live removes the songs that nobody needs only if it hears of every one that is needed.
-            order.update(plays=self._live["plays"], agree=agree, preload=self._keep,
+            order.update(plays=self._live["plays"], preload=self._keep,
                          keep=[name for name in keep if name not in self._keep][:KEEP - len(self._keep)],
-                         tidy=len(keep) <= KEEP and not self._live.get("more"), title=version["title"][:48],
+                         tidy=len(keep) <= KEEP and not self._live.get("more"), title=track_name(version["title"], version["artist"]),
                          **{key: version[key] for key in ("file", "bytes", "seconds", "bpm", "beats", "meter")})
+            if do in ("load", "place") and self._can("shift"):
+                order["shift"] = self.tuned(self._own(version["file"]))
         self._out = {"number": self._number, "do": do, "request": request, "version": version and version["id"],
                      "go": go, "along": do == "prepare" or bool(go),
                      "text": json.dumps(order), "plays": self._live["plays"],
@@ -396,6 +444,11 @@ class LiveSongs:
             self._uncertain = False
         if out["do"] == "prepare":
             self._prepared(out, code)
+        elif out["do"] == "remove":
+            self._left(code, detail)
+        elif out["do"] == "renew":
+            if code in ("playing", "played", "take", "lost"):
+                self._better = None     # next time Live stands still
         elif out["do"] in ("follow", "close"):
             if code:
                 self._say(SHORT.get(code) or _words(code, detail)[0])
@@ -410,9 +463,17 @@ class LiveSongs:
                 self._wait(code, detail)
 
     def _go_on(self):
-        """The next step, if there is one: first the player's song, then Prepare in Live."""
-        if self._live and not self._load() and self._run and not self._out:
-            self._prepare_one()
+        """The next step, if there is one: first the player's song, then one that has to leave, then Prepare in Live."""
+        if self._live and not self._load() and not self._out:
+            if self._leaving and not self._live["work"]:
+                self._send("remove", agree=self._leaving["agree"], file=self._leaving["file"])
+            elif self._run:
+                self._prepare_one()
+            if not self._out:
+                self._renew()
+
+    def _can(self, what):
+        return what in self._live.get("can", ())
 
     # The next song
 
@@ -435,7 +496,7 @@ class LiveSongs:
         song, live, out = self._next, self._live, self._out
         if not song or not song["id"] or not song["permit"]:
             return False
-        version = self.library.version(song["id"])
+        version = self._version(song["id"])
         blocked = ""
         if version is None:
             blocked = "file"
@@ -485,7 +546,7 @@ class LiveSongs:
         if request in self._seen:
             return                      # the same tap once more, its answer was lost
         version_id, title = body.get("id"), body.get("title")
-        if version_id is not None and (not isinstance(version_id, str) or self.library.version(version_id) is None):
+        if version_id is not None and (not isinstance(version_id, str) or self._version(version_id) is None):
             raise ValueError(TEXTS["file"][0])
         self._seen.add(request)
         self._misses.pop(version_id, None)
@@ -506,7 +567,7 @@ class LiveSongs:
         song = self._next
         if not song or song["request"] != request or song["state"] != "preparing":
             return
-        version = self.library.version(version_id)
+        version = self._version(version_id)
         if version is None:
             self._wait("file")
         elif self._live and not self._live["free"] and self._is_on(version_id) and not song["go"]:
@@ -586,6 +647,63 @@ class LiveSongs:
 
     # The song that is on
 
+    def _own(self, file):
+        """What key and octaves belong to: the recording at its pitch. A better version of a song keeps them."""
+        version_id = self.library.by_file(file)
+        about = version_id and self.library.about(version_id)
+        return "%s %+d" % (about["recording"], about["pitch"]) if about else file
+
+    def _renew(self):
+        """The analysis of the song that is on ended after it came into Live. It gets the better numbers while Live rests."""
+        song, live = self._active, self._live
+        version = song and song["ok"] and self.library.version(song["id"])
+        if (not version or not live["free"] or live["work"] or live.get("review") or self._next or self._uncertain
+                or not self._can("renew")):
+            return
+        numbers = [version[key] for key in ("bpm", "beats", "meter")]
+        if numbers != [song[key] for key in ("bpm", "beats", "meter")] and self._better != (song["id"], numbers):
+            self._better = song["id"], numbers
+            self._send("renew", version=version)
+
+    def remove(self, version_id, agree="", ended=lambda code, text: None):
+        """The player deletes a song, so its track leaves Live first.
+
+        `ended` is called once, now or later, and always with the controller's lock held: with "" when nothing of the
+        song is left in the open set, else with a code and a sentence. "takes" and "changed" are questions. To say yes,
+        call this again with these words in `agree`."""
+        live, version, song = self._live, self.library.version(version_id), self._next
+        named = ["StageRig-%s.wav" % name for name, _ in live["songs"]] if live else []
+        file = version["file"] if version else next((name for name in named if self.library.by_file(name) == version_id), "")
+        code = ""
+        if not live:
+            code = "old" if self._bridge else "reading" if self._alive else ""   # else Live is closed
+        elif not file or file not in named and not self._can("remove"):
+            live = None                 # Nothing in the open set belongs to it.
+        elif self._leaving or song and song["id"] == version_id and song["state"] == "loading":
+            code = "busy"
+        elif live["take"] or not live["free"] and file in named:
+            code = "take" if live["take"] else "playing"
+        elif not self._can("remove"):
+            code = "old"
+        if code or not live:
+            return ended(code, code and LEAVE[code])
+        run, out = self._run, self._out
+        if run and not (out and out["version"] == version_id):
+            run["ids"] = run["ids"][:run["at"]] + [i for i in run["ids"][run["at"]:] if i != version_id]
+        self._leaving = {"file": file, "agree": agree, "ended": ended}
+        self._go_on()
+
+    def _left(self, code, detail=""):
+        song, self._leaving = self._leaving, None
+        if not song:
+            return
+        if not code:
+            self._keep = [name for name in self._keep if name != song["file"][9:21]]
+        text = LEAVE.get(code, LEAVE["failed"]) if code else ""
+        if code == "takes" and detail == "1":
+            text = "This song has 1 take. It stays in Live, muted."
+        song["ended"](code, text.replace("X", str(detail)))
+
     def _rest(self):
         """For the actions that need Live to stand still and to be free."""
         if not self._live:
@@ -650,7 +768,7 @@ class LiveSongs:
             if run["at"] == len(run["ids"]):
                 self._stop_run("")
                 return
-            version = self.library.version(run["ids"][run["at"]])
+            version = self._version(run["ids"][run["at"]])
             if version is None:
                 run["missed"] += 1
             elif version["id"] not in self._in_live():
@@ -703,7 +821,8 @@ class LiveSongs:
     def span(self):
         """Where the active song lies in the Arrangement."""
         song = self._active
-        return {"id": song["id"], "song": song["file"], "title": song["title"], "start": 0.0, "end": song["beats"]} if song else None
+        return {"id": song["id"], "song": song["file"], "title": short(song["title"])["title"], "start": 0.0,
+                "end": song["beats"]} if song else None
 
     def _reach(self):
         """Why Third Hand can't manage songs in Live right now, or an empty string."""

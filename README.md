@@ -17,10 +17,10 @@
 
 Tap Record once on your phone. Third Hand plays the song in Ableton Live, films you with a second phone and edits the whole video by itself. It lines up Live's sound with the picture and zooms in slowly on the downbeats, and you save a video that is ready to post.
 
-The phone you play with also switches your sounds, mixes, and shows the chords while the song runs. Any iPhone or Android phone works, in its browser. Phones and PC talk directly over Wi-Fi, a hotspot, USB or Bluetooth, with no account and no cloud service.
+The phone you play with also switches your sounds, mixes, and shows the chords while the song runs. Any iPhone or Android phone works, in its browser. Phones and PC talk directly, with no account and no cloud service. Where there is no Wi-Fi, the PC opens one itself. A hotspot, USB and Bluetooth work too.
 
 <p align="center">
-  <img src="docs/phones.png" alt="Three phone screens: the finished edit of a filmed take, pads for the sounds of a Live set, and a song with its chords" width="860" />
+  <img src="docs/phones.png" alt="Four phone screens: the finished edit of a filmed take, pads for the sounds of a Live set, the Mixer with a dB meter in every channel, and a song with its chords" width="860" />
 </p>
 
 ## Install
@@ -45,8 +45,9 @@ Third Hand's window shows these steps too, and tells you when Live is connected:
 
 | Problem | What helps |
 | :--- | :--- |
-| AbletonOSC isn't in Live's list | Close Live and open it again. If it is still missing, choose **Repair AbletonOSC** in Third Hand's window, under **Connection options and diagnostics**. |
-| The phone can't open the page | Phone and PC must be in the same network. Choose **Allow phone connections** if the window shows it. Guest Wi-Fi often keeps devices apart, and then your phone's hotspot works. |
+| AbletonOSC isn't in Live's list | Close Live and open it again. If it is still missing, choose **Repair AbletonOSC** in Third Hand's window, under **Other ways to connect, and repairs**. |
+| The phone can't open the page | Phone and PC must be in the same network. Choose **Allow phone connections** if the window shows it. Guest Wi-Fi often keeps devices apart. Then click **Make a Wi-Fi for phones** under **Other ways to connect, and repairs**. |
+| There is no Wi-Fi | Click **Make a Wi-Fi for phones** in the window and scan the two codes that it shows. [More about it](docs/guide.md#no-wi-fi-where-you-play) |
 | No pads on the phone | Put an instrument on a MIDI track in Live. |
 | The phone can't scan the code | Open **Can't scan? Connect manually** in the window, and type the address and the PIN. |
 
@@ -58,7 +59,7 @@ Third Hand keeps itself up to date and never updates while you play. If you'd ra
 - **Record** a whole song or only the bars you tap. The take stops by itself and plays back, and you keep it or redo it.
 - **Learn a song.** Type a title. Third Hand gets the recording, lines up its bars and shows the chords while it plays in Live.
 - **Switch sounds.** One pad for each instrument, grouped by keyboard. The new sound is armed before the old one goes off. You can also layer sounds, or queue one for a pedal.
-- **Mix.** Volume, sends, mute and the controls of your racks. A change in Live shows on the phone at once.
+- **Mix.** Volume with a dB meter, sends, mute and the controls of your racks. A change in Live shows on the phone at once.
 - **Transpose** every keyboard together, and set the octave of each one.
 - **Give your band a page** of their own with the section, the chords and the beat.
 

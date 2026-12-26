@@ -31,7 +31,7 @@ from chords import QUAL, names
 
 FORMAT = 1
 CHART_FORMAT = 1
-PAGE_FORMAT = 1
+PAGE_FORMAT = 2
 RATE = 44100
 STEMS = ("bass", "drums", "guitar", "keys", "vocals")
 def own_folder(place, old="StageRig", new="Third Hand"):
@@ -57,6 +57,8 @@ MAX_SEARCHES = 500
 MAX_WANTS = 8
 CACHE_LIMIT = 4_000_000_000
 MADE_KEYS = ("offset", "downbeat", "meter", "factor", "bpm", "lock", "pitch", "mute", "renderer")
+DRAFT = 9999  # Stands where the number of the renderer is, for a song that nobody has listened to yet.
+DRAFTED = "This song is still being analyzed. Correct it when it is ready."
 CHANGED = "This song changed. Tap the chord again."
 NEWER = "Your songs were saved by a newer Third Hand. Update Third Hand to change them."
 IN_USE = "Third Hand is already running on this PC."
@@ -236,6 +238,32 @@ def version_id(recording, made):
     return mark("r_", dict({k: made[k] for k in MADE_KEYS}, recording=recording))
 
 
+# --- A draft: the recording as it came, to play before its beats and chords are known ---
+def draft(offset, seconds):
+    """(made, chart) of a recording that plays from offset on. At 120 BPM every second has two beats, so what is known about
+    a second is known about a beat."""
+    made = {"offset": offset, "downbeat": 0.0, "meter": [4, 4], "factor": 1.0, "bpm": 120.0, "lock": False, "pitch": 0,
+            "mute": [], "renderer": DRAFT}
+    return made, {"tier": "fast", "bpm": 120.0, "meter": [4, 4], "beats": round(seconds * 2, 4), "start": 0.0, "lock": False,
+                  "tonic": 0, "mode": "major", "map": [[0.0, 0.0]], "sections": [], "chords": []}
+
+
+def is_draft(version):
+    return version["made"]["renderer"] == DRAFT
+
+
+def laid(chart, beats):
+    """The chart of the finished song in the beats of its draft, which has so many of them."""
+    def at(beat):
+        return min(beats, max(0.0, round(2 * to_seconds(chart, beat), 4)))
+
+    def rows(old):
+        return [[at(r[0]), at(r[1]), *r[2:]] for r in old if at(r[0]) < at(r[1])]
+
+    return dict(chart, bpm=120.0, beats=beats, start=at(chart["start"]), lock=False, chords=rows(chart["chords"]),
+                sections=rows(chart["sections"]), map=[[round(2 * s, 4), s] for _, s in chart["map"] if 2 * s <= beats])
+
+
 # --- Checking what comes from files and the worker ---
 def need(ok):
     if not ok:
@@ -264,7 +292,7 @@ def check_chart(raw):
     need(isinstance(meter, list) and len(meter) == 2 and all(type(n) is int for n in meter))
     need(1 <= meter[0] <= 12 and meter[1] in (2, 4, 8))
     beats, bpm = real(raw.get("beats"), 4, 12000), real(raw.get("bpm"), 20, 300)
-    start = real(raw.get("start"), 0, 64)
+    start = real(raw.get("start"), 0, beats)
     need(raw.get("mode") in ("major", "minor") and type(raw.get("lock")) is bool and start < beats)
     chords, at = [], start
     need(isinstance(raw.get("chords"), list) and len(raw["chords"]) <= 4000)
@@ -432,6 +460,11 @@ def key_name(tonic, mode):
     return names(tonic, mode)[tonic] + ("m" if mode == "minor" else "")
 
 
+def chart_key(chart, made):
+    """The key as it sounds, "" while no chord is known."""
+    return key_name((chart["tonic"] + made["pitch"]) % 12, chart["mode"]) if chart["chords"] else ""
+
+
 def revision(version, record, doc):
     """One state of the chart a player sees, known without reading the chart file."""
     charts = version["charts"]
@@ -440,24 +473,26 @@ def revision(version, record, doc):
 
 def page_chart(version, record, chart, edits):
     """The chart as a page shows it. version is the index record with its "id", edits the recording's corrections."""
-    pitch = version["made"]["pitch"]
-    rows, left = merge(chart, edits.get("edits", []))
+    pitch, waits = version["made"]["pitch"], is_draft(version)
+    rows, left = merge(chart, [] if waits else edits.get("edits", []))
     tonic, mode = shown_key(version, chart, edits)
 
     def up(pc):
         return pc if pc < 0 else (pc + pitch) % 12
 
     n, d = chart["meter"]
+    bars = sorted(b[0] - a[0] for a, b in zip(chart["map"], chart["map"][1:])) if waits else []
     page = {
         "format": PAGE_FORMAT,
         "rendition": version["id"],
         "rev": revision(version, record, {"edits": edits.get("edits", []), "key": edits.get("key")}),
-        "title": record["title"],
+        **short(record["title"]),
+        "full": record["title"],
         "artist": record["artist"],
         "tier": chart["tier"],
         "bpm": chart["bpm"],
         "meter": chart["meter"],
-        "bar": n * 4 / d,
+        "bar": round(bars[len(bars) // 2], 4) if bars else n * 4 / d,
         "pulse": n,
         "start": chart["start"],
         "end": chart["beats"],
@@ -468,6 +503,7 @@ def page_chart(version, record, chart, edits):
         "sections": chart["sections"],
         "chords": [[r[0], r[1], up(r[2]), up(r[3]), r[4], r[5]] for r in rows],
         "check": len(left),
+        "draft": waits,
     }
     if not chart["lock"]:
         page["map"] = chart["map"]
@@ -483,7 +519,7 @@ def _bars(page):
     def name(row):
         root, bass, quality = row[2], row[3], row[4]
         if root < 0:
-            return "N.C." if root == -1 else "?"
+            return "N.C."
         slash = "/" + notes[bass] if bass >= 0 and bass != root else ""
         return notes[root] + QUAL[quality] + slash
 
@@ -511,12 +547,12 @@ def sheet(page, kind):
     tempo = "%g" % round(page["bpm"], 1)
     lines = []
     if kind == "chordpro":
-        lines += ["{title: %s}" % page["title"].replace("}", ")")]
+        lines += ["{title: %s}" % page["full"].replace("}", ")")]
         if page["artist"]:
             lines += ["{artist: %s}" % page["artist"].replace("}", ")")]
         lines += ["{key: %s}" % head_key, "{tempo: %s}" % tempo, "{time: %s}" % meter]
     else:
-        lines += [page["title"]] + ([page["artist"]] if page["artist"] else [])
+        lines += [page["full"]] + ([page["artist"]] if page["artist"] else [])
         lines += ["Key %s, %s BPM, %s" % (head_key, tempo, meter)]
     for title, bars in _bars(page):
         lines.append("")
@@ -563,10 +599,18 @@ NOISE = re.compile(
 )
 TAIL = re.compile(
     r"\s+[-–|]\s+(?:\d{4}\s+)?(?:digital\s+)?remaster(?:ed)?(?:\s+\d{4})?(?:\s+version)?$"
-    r"|\s+[-–|]\s+official (?:music )?(?:audio|video)$",
+    r"|(?:\s+(?:[-–|]\s+)?(?:official (?:music |lyrics? )?(?:audio|video)|(?:with )?lyrics|hd|hq|4k))+$",
     re.I,
 )
 KEEP = ("live", "acoustic", "remix", "instrumental", "karaoke", "cover", "unplugged")
+# Words that say which recording of a song it is.
+KIND = r"\b(?:live|acoustic|acoustique|ac[uú]stic[oa]|remix|cover|instrumental|karaoke|unplugged|(?:en|ao|dal) vivo|en direct|en concert)\b"
+# Behind a dash such a word comes first, and what follows is no name: "Live at the Fair", but not "Live Forever".
+NOTE = re.compile(KIND + r"(?=\s*(?:$|[,;:/(\[–-])|\s+(?:at|by|from|in|on|of|à|au|aux|version|sessions?|video|audio|performance|\d|" + KIND + "))",
+                  re.I)
+# In a bracket it is about the recording, unless it belongs to a sentence: "We Live for Love", "Cover Me".
+SAID = re.compile(r"\b(?:i|we|you|to) live\b|\blive (?:and|for|forever|it|like|my|your)\b|\bcover (?:me|you|up)\b", re.I)
+GUEST = re.compile(r"(?<!\d)\s+(?:feat(?:uring)?|ft)\b\.?\s.*$", re.I)
 
 
 def tidy(title, channel):
@@ -584,12 +628,34 @@ def tidy(title, channel):
         a, b, c = fold(left), fold(right), fold(artist).replace(" ", "")
         if c and b.replace(" ", "") == c:
             name, artist = left, right
-        elif not channel.endswith(" - Topic") and "live" not in b.split():
+        elif not channel.endswith(" - Topic") and not NOTE.match(right):
             name, artist = right, left
         elif c and a.replace(" ", "") == c:
             name, artist = right, left
     name = " ".join(name.split()).strip(" -–|\"'“”") or title
     return name[:120].strip(), " ".join(artist.split())[:120].strip()
+
+
+def short(title):
+    """What is shown of a title: the name in one line, and in a word or two which recording of the song it is, such as "Live".
+    The library keeps the whole title."""
+    kinds = []
+
+    def bracket(found):
+        words = found.group(1)
+        kind = [] if SAID.search(words) else re.findall(KIND, words, re.I)
+        kinds.extend(kind)
+        return "" if kind or GUEST.match(" " + words) else found.group()
+
+    name = GUEST.sub("", re.sub(r"\s*[(\[]([^()\[\]]*)(?:[)\]]|$)", bracket, title))
+    for dash in re.finditer(r"\s+[-–—|]\s+", name):
+        if NOTE.match(name, dash.end()):
+            kinds += re.findall(KIND, name[dash.end():], re.I)
+            name = name[:dash.start()]
+            break
+    name = " ".join(name.split()).strip(" -–|")
+    kind = " ".join(dict.fromkeys(k.lower() for k in kinds))
+    return {"title": name, "kind": kind[:1].upper() + kind[1:]} if name else {"title": title, "kind": ""}
 
 
 # Versions nobody wants unless they ask for them. The words of one line mean the same.
@@ -1123,8 +1189,7 @@ class Library:
                         wav["size"] = wav["frames"] * 4 + 44
                     version = data["versions"][vid] = {
                         "recording": rid, "made": made, "wants": [], "wav": wav, "charts": {"fast": "", "pro": ""},
-                        "key": key_name((chart["tonic"] + made["pitch"]) % 12, chart["mode"]),
-                        "used": 0, "damaged": False, "review": 0,
+                        "key": chart_key(chart, made), "used": 0, "damaged": False, "review": 0,
                     }
                 version["charts"][chart["tier"]] = path.name
             except (OSError, ValueError, TypeError, AttributeError):
@@ -1230,10 +1295,11 @@ class Library:
             if doc["key"]:
                 key = key_name((doc["key"][0] + v["made"]["pitch"]) % 12, doc["key"][1])
             return {
-                "title": record["title"], "artist": record["artist"], "key": key, "bpm": v["made"]["bpm"],
+                "title": record["title"], "artist": record["artist"], "key": key,
+                "bpm": None if is_draft(v) else v["made"]["bpm"],
                 "meter": list(v["made"]["meter"]), "seconds": round(v["wav"]["frames"] / RATE),
                 "recording": v["recording"], "mute": list(v["made"]["mute"]), "pitch": v["made"]["pitch"],
-                "review": v["review"], "source": record["source"],
+                "review": v["review"], "source": record["source"], "draft": is_draft(v),
             }
 
     def by_file(self, name):
@@ -1284,7 +1350,7 @@ class Library:
     def find(self, text, limit=8):
         """Saved versions while the player types."""
         with self.lock:
-            return self._search(text, self._find_index(), limit) if self.opened else []
+            return self._search(text, [r for r in self._find_index() if not self._finished(r[4])], limit) if self.opened else []
 
     def waiting(self, text, limit=8):
         """Setlist rows without a version that fit what the player types."""
@@ -1299,19 +1365,53 @@ class Library:
 
     def recent(self, limit=10, skip=()):
         with self.lock:
-            used = [(v["used"], vid) for vid, v in self.data["versions"].items() if v["used"] and vid not in skip]
+            used = [(v["used"], vid) for vid, v in self.data["versions"].items()
+                    if v["used"] and vid not in skip and not self._finished(vid)]
             return [vid for _, vid in sorted(used, reverse=True)[:limit]]
 
-    def _pick(self, rid, wish):
-        """The version of a recording for a wish: the one that was made for it, else the one used last."""
-        mine = [(v["used"], vid, v) for vid, v in self.data["versions"].items() if v["recording"] == rid]
+    def _pick(self, rid, wish, drafts=True):
+        """The version of a recording for a wish: the one that was made for it, else the one used last. A finished song goes
+        before a draft."""
+        mine = [(not is_draft(v), v["used"], vid, v) for vid, v in self.data["versions"].items()
+                if v["recording"] == rid and (drafts or not is_draft(v))]
         if wish is not None:
             text = canonical(wish).decode("utf-8")
             mine = [
                 m for m in mine
-                if text in m[2]["wants"] or {k: m[2]["made"][k] for k in MADE_KEYS[:-1]} == wish
+                if text in m[3]["wants"] or {k: m[3]["made"][k] for k in MADE_KEYS[:-1]} == wish
             ]
-        return max(mine, key=lambda m: m[:2])[1] if mine else ""
+        return max(mine, key=lambda m: m[:3])[2] if mine else ""
+
+    def wish(self, version):
+        """What the player wanted when this version was made. A rebuilt list only knows what came out."""
+        v = self.data["versions"][version]
+        if v["wants"]:
+            return json.loads(v["wants"][-1])
+        return want({"offset": v["made"]["offset"]} if is_draft(v) else dict({k: v["made"][k] for k in MADE_KEYS[:-1]}, bpm=None))
+
+    def _finished(self, vid):
+        v = self.data["versions"].get(vid)
+        done = self._pick(v["recording"], self.wish(vid), False) if v and is_draft(v) else ""
+        return done if self._state(done) == "offline" else ""
+
+    def finished(self, version):
+        """The finished song that takes the place of this draft, "" while there is none."""
+        with self.lock:
+            return self._finished(version)
+
+    def drafts_of(self, version):
+        """The drafts whose place this song takes. Live may still have one of them."""
+        with self.lock:
+            return [vid for vid, v in self.data["versions"].items() if is_draft(v) and self._finished(vid) == version]
+
+    def drafts(self):
+        """The songs that wait for their chords, the one used last first. A finished one still counts while a list means the
+        draft: the PC went off before that was noted."""
+        with self.lock:
+            meant = {row["version"] for entry in self.data["setlists"].values() for row in entry["items"]}
+            mine = [(v["used"], vid) for vid, v in self.data["versions"].items()
+                    if is_draft(v) and self._state(vid) == "offline" and (vid in meant or not self._finished(vid))]
+        return [vid for _, vid in sorted(mine, reverse=True)]
 
     def match(self, text, wish=None):
         """What a Load of this text means: a saved version, a recording, a link, or nothing yet."""
@@ -1540,12 +1640,11 @@ class Library:
                     publish(part, self.output / wav_name)
                     placed = self.output / wav_name
                     info = os.stat(placed)
-                    key = key_name((chart["tonic"] + made["pitch"]) % 12, chart["mode"])
                     version = {
                         "recording": rid, "made": made, "wants": list(old["wants"]) if old else [],
                         "wav": {"name": wav_name, "size": info.st_size, "frames": length, "sha256": sha,
                                 "mtime_ns": info.st_mtime_ns, "checked": int(self.clock())},
-                        "charts": {"fast": "", "pro": ""}, "key": key, "used": 0, "damaged": False, "review": 0,
+                        "charts": {"fast": "", "pro": ""}, "key": chart_key(chart, made), "used": 0, "damaged": False, "review": 0,
                     }
                     version["charts"][chart["tier"]] = self._write_chart(chart, vid, rid, made, record, wav_name)
                 if wish is not None:
@@ -1586,7 +1685,8 @@ class Library:
                         pass
 
     def better(self, version, chart):
-        """Add the Pro chart. It must be of the same WAV, so tempo, bars and time map are the same."""
+        """Add the Pro chart. It must be of the same WAV, so tempo, bars and time map are the same. A draft takes the chart of
+        its finished song."""
         self._writable()
         chart = check_chart(chart)
         with self.files:
@@ -1597,12 +1697,14 @@ class Library:
                 old = self._chart_file(v["charts"]["fast"] or v["charts"]["pro"])
             except (OSError, ValueError):
                 return False
-            if any(chart[k] != old[k] for k in ("bpm", "meter", "beats", "start", "lock", "map")):
+            if is_draft(v):
+                chart = check_chart(laid(chart, old["beats"]))
+            elif any(chart[k] != old[k] for k in ("bpm", "meter", "beats", "start", "lock", "map")):
                 return False
             record = self.data["recordings"][v["recording"]]
             name = self._write_chart(chart, version, v["recording"], v["made"], record, v["wav"]["name"])
             with self.lock:
-                v["charts"]["pro"] = name
+                v["charts"]["pro"], v["key"] = name, chart_key(chart, v["made"])
             self._changed()
             return True
 
@@ -1656,6 +1758,8 @@ class Library:
     def _seen(self, version, rev):
         """The chart the player saw, or ValueError: two phones may type at once."""
         page = self.chart(version)
+        if page and page["draft"]:
+            raise ValueError(DRAFTED)
         if page is None or (rev is not None and page["rev"] != rev):
             raise ValueError(CHANGED)
         v = self.data["versions"][version]
@@ -1843,7 +1947,7 @@ class Library:
 
     def _title(self, row):
         version = self.data["versions"].get(row["version"])
-        return self.data["recordings"][version["recording"]]["title"] if version else row["title"]
+        return short(self.data["recordings"][version["recording"]]["title"] if version else row["title"])["title"]
 
     def undo_line(self):
         """What Undo would take back. Nothing while the newest change belongs to a setlist that isn't open."""
@@ -1965,8 +2069,8 @@ class Library:
                 rows.remove(old)
                 if new["version"] and not old["version"]:
                     new["id"] = old["id"]
-                elif old["version"] or old["get"]:  # One that is on its way keeps its turn.
-                    new = dict(old, get=new["get"] and (old["get"] or new["get"]))
+                elif old["version"] or old["get"]:
+                    new = dict(old, get=new["get"])
                 else:                               # It didn't work before, so it is looked for again.
                     new = dict(old, get=new["get"], source=new["source"], recording=new["recording"])
             else:
@@ -1978,9 +2082,9 @@ class Library:
         return self._edit_lists(change)
 
     def wanted(self):
-        """[(setlist, row)] of the songs to download. The one that was asked for first comes first."""
+        """[(setlist, row)] of the songs to download. The newest tap comes first, and what one tap asked for keeps its order."""
         with self.lock:
-            rows = [(row["get"], n, lid, dict(row)) for lid, entry in self.data["setlists"].items()
+            rows = [(-row["get"], n, lid, dict(row)) for lid, entry in self.data["setlists"].items()
                     for n, row in enumerate(entry["items"]) if row["get"]]
         return [(lid, row) for _, _, lid, row in sorted(rows, key=lambda r: r[:2])]
 
@@ -1994,6 +2098,24 @@ class Library:
 
         if not self.read_only:
             self._edit_lists(change)
+
+    def rows_of(self, version):
+        """The rows of all lists that mean this version."""
+        return [row["id"] for lid in self.lists() for row in self.items(lid["id"]) if row["version"] == version]
+
+    def drop(self, rows):
+        """The rows of a deleted song leave their lists. Undo can't bring it back, because its file is gone."""
+        def change():
+            for entry in self.data["setlists"].values():
+                entry["items"] = [row for row in entry["items"] if row["id"] not in rows]
+        self._edit_lists(change)
+
+    def finish(self, draft):
+        """The rows of a draft now mean its finished song. Returns that, "" while there is none."""
+        done, rows = self.finished(draft), self.rows_of(draft)
+        if done and rows:
+            self.set_rows(rows, version=done)
+        return done
 
     def list_move(self, setlist, item, to):
         def put(place):
@@ -2245,8 +2367,7 @@ class Library:
         with self.files:
             version = {
                 "recording": rid, "made": made, "wants": [], "wav": wav, "charts": {"fast": "", "pro": ""},
-                "key": key_name((chart["tonic"] + made["pitch"]) % 12, chart["mode"]),
-                "used": 0, "damaged": False, "review": 0,
+                "key": chart_key(chart, made), "used": 0, "damaged": False, "review": 0,
             }
             version["charts"][chart["tier"]] = self._write_chart(chart, vid, rid, made, record, name)
             try:

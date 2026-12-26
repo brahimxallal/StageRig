@@ -1,10 +1,16 @@
 """What the server passes on to the songs, and what it takes from them."""
 
 import math
+import os
+import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 import server
+import studio
+from jobs import JobStore
+from studio_device import save_device
 
 
 class Songs:
@@ -150,6 +156,40 @@ class WiringTests(unittest.TestCase):
             server.quit_now()
         self.assertEqual(self.songs.calls, ["close"])
         leave.assert_called_once_with(0)
+
+
+class OwnSongsTests(unittest.TestCase):
+    """The songs as the server starts them, in a folder of their own."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.pc = {"windows": 26100, "gpus": []}
+        for target in (patch.object(server, "DEMO", False), patch.object(server, "obs"), patch.object(server, "socket"),
+                       patch.object(server, "ensure_ableton_osc_installed", return_value={}),
+                       patch.object(server.ableton_setup, "live_program", return_value=None),
+                       patch.object(server.RigController, "_load_data"), patch.object(server, "jobs", JobStore()),
+                       patch.object(server, "hardware", SimpleNamespace(look=lambda: self.pc)),
+                       patch.dict(os.environ, LOCALAPPDATA=folder.name, HOME=folder.name, USERPROFILE=folder.name),
+                       patch.object(studio, "WINDOWS", True), patch.object(server.threading, "Thread")):
+            target.start()
+            self.addCleanup(target.stop)
+        self.songs = server.RigController().songs
+        self.addCleanup(self.songs.close)
+
+    def test_a_song_on_its_way_is_a_job_of_the_server(self):
+        """The number in the answer to a tap is one that /api/jobs and /api/health know."""
+        self.songs.library.open()
+        self.songs.library.setting("online", True)
+        number = self.songs.do({"do": "grab", "text": "Alpha"})["job"]
+        self.assertEqual([(job["id"], job["title"]) for job in server.jobs.active()], [(number, "Alpha")])
+
+    def test_another_graphics_card_is_tried_again(self):
+        self.songs.studio.tools.mkdir(parents=True)
+        save_device(self.songs.studio.tools, "cpu", "test", self.songs.studio._parts())
+        self.assertTrue(self.songs.studio.processor()["tested"])
+        self.pc["gpus"] = [{"name": "Another card", "driver": "1"}]
+        self.assertFalse(self.songs.studio.processor()["tested"])
 
 
 if __name__ == "__main__":

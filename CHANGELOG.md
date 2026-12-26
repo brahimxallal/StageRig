@@ -3,30 +3,63 @@
 ## Not released yet
 
 ### New
+- No Wi-Fi where you play? The PC opens one of its own with one click, without internet or router. The first code brings the
+  phone into it, and the second one opens Third Hand. After that the Wi-Fi comes by itself where there is no other network.
+- A new song plays as soon as it is downloaded. Its beats, chords and parts follow while you already hear it, and a song that
+  hangs never holds up the next one.
+- New networks hear the chords. Where nobody plays there is a long dash, never a question mark.
+- Third Hand looks once at what the PC can do and uses it for new songs and for videos. While Live plays or records, heavy
+  work waits.
+- Every channel of the Mixer has its own dB meter, left and right, on the same scale as its fader. It is green, yellow from
+  -6 dB and red from 0 dB.
+- **Reverb** and **Delay**, the first two sends of your set, are knobs in every channel of the Mixer.
+- Hold a track name in the Mixer and tap others. Then one fader moves them all, and the balance between them stays.
+- **Undo** and **Redo** in the Mixer are Live's own, for every change in your set.
+- **Auto Write** in the Mixer lets Live write your moves while it records. It is off at first, so a fader only changes the
+  level. **Re-enable automation** stands beside it, and each channel has pan.
+- **Delete track** in the Mixer and **Delete song** in Song settings. Both ask first.
+- Takes work in Live's Session view too. Redo deletes the last take of every armed track and starts with the count-in again.
+- The finished video comes with two sounds. **Auto-Master** is as loud as other videos and puts you in front, **Raw** is what
+  Live played, and one tap changes between them. **Re-capture audio** records the sound again if you changed the take.
+- The camera phone shows in big letters where the take is, from READY and COUNT-IN to SAVED & READY, so you can read it from
+  your instrument.
+- The camera phone sends its picture live when the network is good enough, and the video is there right after the take.
+  Otherwise it sends it in pieces as before. Third Hand picks the way by itself.
+- An iPhone that films gets Third Hand's own certificate in three steps, and Safari warns no more. If the camera phone isn't
+  there when you tap Record, a sheet on your phone shows its code, address and PIN.
 - **Takes** under Record settings lists every take of the song. Play or watch one again, change its edit, give it a name, or
   delete it and undo that. The videos stay with their takes. Takes from before this version stay in your Live set, but not
   in this list.
-- Levels in the song chart has the same channels and controls as the Mixer, with every send, the parameters of a sound
-  and Live's own dB values.
+- Play, Record and the camera are on **Stage** too. There they take the whole song. The camera's button says Ready, or Check
+  when something is wrong.
 - Practice tempo in Song settings slows a song down with one tap, also a song that isn't open yet. Quick taps add up.
   The button shows the tempo while it is changed.
 - Record works while a part loops. Stop is on every tab while something plays.
 - One line says what stands in the way of the next take, and how far its video is.
 
 ### Changed
-- Every screen is calmer. Stage shows your sounds, the Mixer a fader and Mute per channel, and a song its chords, Play
-  and Record. The rest is one tap away under Sound settings, More controls, Practice a part, Song settings and Record
-  settings. What is on always shows.
-- The key moved from the top bar to Sound settings. The top bar shows it while it is moved. Full screen is in Settings.
-- You choose a part only on the timeline: tap, drag, a section name, or one bar more or less.
+- Calmer screens, with everything you use while playing still in its place on every size of screen: the key and full screen
+  in the top bar of every tab, each octave above its sounds, and Layer, Queue and your saved sounds below them.
+- Every channel of the Mixer has its fader, Solo and Mute. **Pan and FX** opens the rest inside that channel, with further
+  sends and the parameters of a sound, and nothing else on the page moves away.
+- There is one mixer, the **Mixer** tab. **Balance** takes the place of Levels in the song chart: the level of the song's own
+  track in a small box beside its button, while the chord stays in sight. **Open Mixer** leads to everything else.
+- The parts of a song stand above its chords. Tap one, and its bars open right below it to change them: drag on the waveform,
+  or take one bar more or less. **All** plays the whole song again.
+- Panic is one small button on every screen. It takes a second tap, or holding it for a moment, so a slip never stops the
+  music.
 - Main in the Mixer locks again after 10 seconds without a touch.
 - While a song plays, another song asks "Switch?", a bar "Jump?" and To start or Back to start "Restart?", so neither a
   stray tap nor a double tap can cut it off.
-- A solo shows in the top bar on every tab. The Mixer and Levels say which sounds are on, and a chart says when a part
-  loops or an instrument of the recording is off.
+- A solo shows on the Mixer tab from everywhere, and a tap there takes you to it. The Mixer says which sounds are on, and a chart
+  says when a part loops or an instrument of the recording is off.
 - Before a song plays, its chart shows the chord it starts with.
-- Deleting a saved song from the PC asks first.
+- Song titles are short and stay in one line. What uploaders add to them, like "(Official Music Video)" or "[Lyrics]", is left
+  out, and a live or acoustic recording says so in the line below. Song settings shows the whole title, and files keep it.
+- Whatever deletes something asks in its own place: "Delete?", and a second tap does it. No question stops the page any more,
+  so Panic and Stop always work.
 - An empty list can be renamed and deleted.
+- Chords have real signs, B♭, F♯, C° and Bø, drawn by a small font of Third Hand, so they look the same on every phone.
 - The Mixer writes long names on two lines, so sounds with similar names can be told apart.
 - A saved set of sounds with a long name takes two lines and hides nothing behind it.
 - Messages use everyday words, and say what to do.
@@ -34,6 +67,7 @@
   song that an older version put into your set.
 
 ### Fixed
+- "No Wi-Fi" shows only when there is none. The way to the phones and the way to the internet are looked at separately.
 - After an update, Third Hand finishes as soon as you close Live, so you can open it again at once. The window on the PC says
   clearly when it waits for that.
 - The key you moved stays when Third Hand starts beside an open Live set.
@@ -41,7 +75,8 @@
 - The band page loads itself again after an update.
 - Muting drums or vocals works on a PC with little free memory. It needs about 1 GB instead of 4.7 GB then and takes
   longer. What is done is kept if it stops.
-- Levels looks like the Mixer: the same colours, fader and buttons. On a sideways phone it no longer covers the chord.
+- With a phone's larger text, My view, Balance and Song settings stay in reach while the song plays, and what they open
+  comes into sight.
 - A double tap on Stop starts nothing and changes no sound.
 - Muting an instrument or changing the pitch keeps Song settings open, and keeps the chosen part and the capo, on the
   band page too.
@@ -50,14 +85,25 @@
 - On slow Wi-Fi Stop works at once, and without a connection it says that it did not arrive.
 - Panic no longer says that all sounds are off when Live doesn't answer.
 - A song title you typed stays in the field when it didn't reach the PC.
-- The chart keeps its place when you close Song settings, Levels or a chord you corrected.
+- The chart keeps its place when you close Song settings, Balance or a chord you corrected.
+- **Record settings** opens with the first tap while Song settings or My view is open.
 - A mute that is cancelled or fails is no longer shown as done.
 - Reading another chart while a song plays can no longer stop that song with Record.
-- A tap beside a dialog keeps the notes you typed. Panic takes one tap there too.
+- A tap beside a dialog keeps the notes you typed, and Panic works there too.
+- With large text on the phone the current chord and the count-in stay on the screen, also when you hold the phone sideways.
+- The current chord no longer jumps on a phone when you tap Play or when the connection drops.
 - On a small phone every button of the video is in reach.
+- In the list of songs, Record takes the whole song. It took the part that was chosen on a chart before, without saying so.
+- Eight sounds fit a small phone that is held sideways.
+- A question mark no longer stands for a chord. A bar without one shows a long dash, and N.C. in the exported sheets.
 - The count-in names the first chord and section of the part you record.
 - Without a connection the Mixer says so, and Panic says when it did not reach the PC.
 - While you hold a fader, a tap with another finger works: Mute, Stop and Panic too.
+- Settings opens at once. It waited for Live's answer before, and could open late over what you did next.
+- On a phone a button no longer looks pressed after you let it go.
+- Pulling down on the pads or the chords no longer loads the page again.
+- The phone's keyboard no longer corrects the chords and keys you type.
+- In the light colours Play and Get in the list and the song's track in the Mixer are easier to read.
 - Panic, or opening another tab, also takes back a Record or Play that still waits for its song to open.
 - A tap that can't do anything yet says why: a sound that is already on, a bar of a song that isn't playing, and the
   practice tempo while a take waits.

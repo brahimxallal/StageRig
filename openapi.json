@@ -1,0 +1,1542 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Third Hand",
+    "version": "1",
+    "description": "What the phones and the window on the PC ask Third Hand for. The Stage has a server of its own, and so has the page of the camera, because browsers hand out a camera only to a secure page. Elsewhere the address of the PC takes the place of 127.0.0.1. The PC itself needs no cookie on the Stage, and x-pc-only marks what nobody else gets. Who asks through a proxy is never the PC. Answers may get more fields."
+  },
+  "servers": [{"url": "http://127.0.0.1:8765", "description": "The Stage"}],
+  "paths": {
+    "/": {
+      "get": {
+        "summary": "The Stage",
+        "description": "On the camera's server everybody gets the camera's page. Without its cookie it says what to do.",
+        "servers": [{"url": "http://127.0.0.1:8765", "description": "The Stage"}, {"url": "https://127.0.0.1:8767", "description": "The camera's page"}],
+        "security": [{"player": []}],
+        "responses": {
+          "200": {"$ref": "#/components/responses/page"},
+          "403": {"$ref": "#/components/responses/pin"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/index.html": {
+      "get": {
+        "summary": "The Stage",
+        "security": [{"player": []}],
+        "responses": {
+          "200": {"$ref": "#/components/responses/page"},
+          "403": {"$ref": "#/components/responses/pin"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/band": {
+      "get": {
+        "summary": "The page for the band",
+        "security": [{"player": []}, {"band": []}],
+        "responses": {
+          "200": {"$ref": "#/components/responses/page"},
+          "403": {"$ref": "#/components/responses/pin"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/connect": {
+      "get": {
+        "summary": "The window on the PC",
+        "x-pc-only": true,
+        "responses": {
+          "200": {"$ref": "#/components/responses/page"},
+          "403": {"description": "What to do instead", "content": {"text/plain": {"schema": {"type": "string"}}}},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/pair/{code}": {
+      "get": {
+        "summary": "Pairs a phone with the code of a QR code",
+        "servers": [{"url": "http://127.0.0.1:8765", "description": "The Stage"}, {"url": "https://127.0.0.1:8767", "description": "The camera's page"}],
+        "parameters": [{"name": "code", "in": "path", "required": true, "description": "Made anew when all phones are unpaired", "schema": {"type": "string"}}],
+        "responses": {
+          "303": {
+            "description": "Paired. The cookie comes with it, and Location is the page of this phone",
+            "headers": {"Location": {"schema": {"type": "string"}}, "Set-Cookie": {"schema": {"type": "string"}}}
+          },
+          "403": {"$ref": "#/components/responses/pin", "description": "A wrong code. On the camera's server that is 200 with the camera's page"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/camera-setup": {
+      "get": {
+        "summary": "Three steps for the phone that films, and the way without them",
+        "description": "For everybody in a network of this PC, without a pairing. It holds no code.",
+        "responses": {
+          "200": {"$ref": "#/components/responses/page"},
+          "503": {"$ref": "#/components/responses/page", "description": "The page, while the camera is off"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/third-hand.mobileconfig": {
+      "get": {
+        "summary": "The certificate of this PC, as a profile for an iPhone",
+        "description": "For everybody in a network of this PC, without a pairing. It has no key in it.",
+        "responses": {
+          "200": {"description": "The profile", "content": {"application/x-apple-aspen-config": {"schema": {"type": "string"}}}},
+          "404": {"$ref": "#/components/responses/refused", "description": "The camera is off"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/song.js": {
+      "get": {
+        "summary": "The Songs tab",
+        "responses": {
+          "200": {"$ref": "#/components/responses/script"},
+          "304": {"$ref": "#/components/responses/same"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/song.css": {
+      "get": {
+        "summary": "The look of the Songs tab",
+        "responses": {
+          "200": {"$ref": "#/components/responses/style"},
+          "304": {"$ref": "#/components/responses/same"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/camera.js": {
+      "get": {
+        "summary": "The code of the camera's page",
+        "servers": [{"url": "https://127.0.0.1:8767", "description": "The camera's page"}],
+        "responses": {
+          "200": {"$ref": "#/components/responses/script"},
+          "304": {"$ref": "#/components/responses/same"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/awake.js": {
+      "get": {
+        "summary": "Keeps the screen on",
+        "servers": [{"url": "http://127.0.0.1:8765", "description": "The Stage"}, {"url": "https://127.0.0.1:8767", "description": "The camera's page"}],
+        "responses": {"200": {"$ref": "#/components/responses/script"}, "default": {"$ref": "#/components/responses/refused"}}
+      }
+    },
+    "/icon.svg": {
+      "get": {
+        "summary": "The icon",
+        "servers": [{"url": "http://127.0.0.1:8765", "description": "The Stage"}, {"url": "https://127.0.0.1:8767", "description": "The camera's page"}],
+        "responses": {"200": {"$ref": "#/components/responses/picture"}, "default": {"$ref": "#/components/responses/refused"}}
+      }
+    },
+    "/manifest.json": {
+      "get": {
+        "summary": "What a phone needs to put the Stage on its home screen",
+        "responses": {
+          "200": {"description": "The manifest", "content": {"application/manifest+json": {"schema": {"type": "object"}}}},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/fonts/{name}": {
+      "get": {
+        "summary": "A font, or the style sheet that names them",
+        "servers": [{"url": "http://127.0.0.1:8765", "description": "The Stage"}, {"url": "https://127.0.0.1:8767", "description": "The camera's page"}],
+        "parameters": [{"name": "name", "in": "path", "required": true, "description": "Name of the file", "schema": {"type": "string"}}],
+        "responses": {
+          "200": {"description": "The file", "content": {"font/woff2": {}, "text/css": {}}},
+          "404": {"$ref": "#/components/responses/refused", "description": "There is no such font"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/pair": {
+      "post": {
+        "summary": "Pairs a phone with a PIN",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {"schema": {"type": "object", "required": ["pin"], "properties": {"pin": {"type": "string", "description": "Six digits"}}}}
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Paired. The cookie comes with it, but for the phone that films only behind next",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["ok", "next"],
+                  "properties": {
+                    "ok": {"type": "boolean"},
+                    "next": {"type": "string", "description": "The page of this phone: /, /band, or for the phone that films /camera-setup with its code behind the #"}
+                  }
+                }
+              }
+            }
+          },
+          "403": {"$ref": "#/components/responses/refused", "description": "A wrong PIN. After too many of them Retry-After says how long nobody gets in"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/health": {
+      "get": {
+        "summary": "How Third Hand, Live, the phones, the camera and the internet are",
+        "description": "Only the PC itself also hears of its folders, its devices and the last errors.",
+        "security": [{"player": []}],
+        "responses": {
+          "200": {
+            "description": "What is known. The question changes nothing",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Health"}}}
+          },
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/state": {
+      "get": {
+        "summary": "Everything that the Stage shows",
+        "security": [{"player": []}],
+        "parameters": [{"$ref": "#/components/parameters/songs"}],
+        "responses": {
+          "200": {"description": "The whole state", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/State"}}}},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/events": {
+      "get": {
+        "summary": "What changes on the Stage, as it happens",
+        "description": "First comes state with the whole of it, then patch, clock, song (see SongState) and library, and a ping after three quiet seconds.",
+        "security": [{"player": []}],
+        "parameters": [{"$ref": "#/components/parameters/songs"}],
+        "responses": {"200": {"$ref": "#/components/responses/stream"}, "default": {"$ref": "#/components/responses/refused"}}
+      }
+    },
+    "/api/levels": {
+      "get": {
+        "summary": "How loud every track of the Mixer is, as long as this stays open",
+        "description": "Events named levels: the tracks that aren't silent, by their index, each with left and right in dB. Up to 25 a second, and a ping after three quiet seconds.",
+        "security": [{"player": []}],
+        "responses": {"200": {"$ref": "#/components/responses/stream"}, "default": {"$ref": "#/components/responses/refused"}}
+      }
+    },
+    "/api/ws": {
+      "get": {
+        "summary": "The same over a WebSocket",
+        "description": "For pages of the same address only. The camera's server answers {\"clock\": 1} with {\"clock\": 1, \"pc\": 12.5}, the seconds of the PC's clock, and says {\"news\": 7} when the page should ask what is new.",
+        "servers": [{"url": "http://127.0.0.1:8765", "description": "The Stage"}, {"url": "https://127.0.0.1:8767", "description": "The camera's page"}],
+        "security": [{"player": []}, {"camera": []}],
+        "parameters": [{"$ref": "#/components/parameters/songs"}],
+        "responses": {
+          "101": {
+            "description": "From here on each event is a message: {\"event\": \"state\", \"data\": {}}. The code 4403 at the end says that this phone is no longer paired"
+          },
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/band": {
+      "get": {
+        "summary": "What the band page shows",
+        "security": [{"player": []}, {"band": []}],
+        "parameters": [{"name": "rev", "in": "query", "description": "The rev that the page has", "schema": {"type": "string"}}],
+        "responses": {
+          "200": {
+            "description": "Without locators, notes and order if the page has them already",
+            "content": {"application/json": {"schema": {"type": "object", "required": ["rev"], "properties": {"rev": {"type": "string"}}}}}
+          },
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/band/events": {
+      "get": {
+        "summary": "What changes on the band page, as it happens",
+        "security": [{"player": []}, {"band": []}],
+        "responses": {"200": {"$ref": "#/components/responses/stream"}, "default": {"$ref": "#/components/responses/refused"}}
+      }
+    },
+    "/api/band/chart": {
+      "get": {
+        "summary": "The chart of the song that plays",
+        "security": [{"player": []}, {"band": []}],
+        "parameters": [{"$ref": "#/components/parameters/rendition"}, {"$ref": "#/components/parameters/revision"}],
+        "responses": {
+          "200": {"description": "The chart", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Chart"}}}},
+          "304": {"$ref": "#/components/responses/same"},
+          "404": {"$ref": "#/components/responses/refused", "description": "This song no longer plays"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/record/start": {
+      "post": {
+        "summary": "Starts a take, with the count-in",
+        "security": [{"player": []}],
+        "parameters": [{"$ref": "#/components/parameters/key"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "step": {
+                    "type": "integer",
+                    "description": "take_step of the state that the phone shows. If it is an older one, nothing happens and the answer is 409 stale"
+                  },
+                  "bars": {"type": "integer", "enum": [0, 1, 2, 4], "default": 2, "description": "Bars of count-in"},
+                  "clapper": {"type": "boolean", "description": "With a flash and a click for lining up a film"}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {"$ref": "#/components/responses/done"},
+          "409": {"$ref": "#/components/responses/recording"},
+          "503": {"$ref": "#/components/responses/waiting"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/take/redo": {
+      "post": {
+        "summary": "Replaces the take that was just recorded with a new one, from the same place",
+        "security": [{"player": []}],
+        "parameters": [{"$ref": "#/components/parameters/key"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "step": {
+                    "type": "integer",
+                    "description": "take_step of the state that the phone shows. If it is an older one, nothing happens and the answer is 409 stale"
+                  },
+                  "bars": {"type": "integer", "enum": [0, 1, 2, 4], "default": 2, "description": "Bars of count-in"},
+                  "clapper": {"type": "boolean", "description": "With a flash and a click for lining up a film"}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {"$ref": "#/components/responses/done"},
+          "409": {"$ref": "#/components/responses/recording"},
+          "503": {"$ref": "#/components/responses/waiting"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/take/stop": {
+      "post": {
+        "summary": "Ends the take",
+        "description": "Also a success if nothing is recorded any more.",
+        "security": [{"player": []}],
+        "parameters": [{"$ref": "#/components/parameters/key"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "step": {
+                    "type": "integer",
+                    "description": "take_step of the state that the phone shows. If it is an older one, nothing happens and the answer is 409 stale"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {"$ref": "#/components/responses/done"},
+          "409": {"$ref": "#/components/responses/recording"},
+          "503": {"$ref": "#/components/responses/waiting"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/track/delete": {
+      "post": {
+        "summary": "Deletes a track in Live",
+        "security": [{"player": []}],
+        "parameters": [{"$ref": "#/components/parameters/key"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["track", "identity", "name"],
+                "properties": {
+                  "track": {"type": "integer", "description": "Its place in Live"},
+                  "identity": {"type": "string", "description": "identity of the track in the state"},
+                  "name": {"type": "string", "description": "The name that the phone shows"}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {"$ref": "#/components/responses/done"},
+          "409": {"$ref": "#/components/responses/recording"},
+          "503": {"$ref": "#/components/responses/waiting"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/song/load": {
+      "post": {
+        "summary": "Gets a song and puts it on the list",
+        "description": "One of the three says which song.",
+        "security": [{"player": []}],
+        "parameters": [{"$ref": "#/components/parameters/key"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "text": {"type": "string", "description": "Words or a link"},
+                  "source": {"type": "string", "description": "A recording that was offered"},
+                  "item": {"type": "string", "description": "A row of the list, or a saved song"}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "It is on this PC already",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["ok"],
+                  "properties": {"ok": {"type": "boolean"}, "item": {"type": ["string", "null"], "description": "Its row in the list"}}
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "It has to be fetched. statusUrl says how far that is",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["ok", "jobId", "statusUrl"],
+                  "properties": {"ok": {"type": "boolean"}, "jobId": {"type": "string"}, "statusUrl": {"type": "string"}}
+                }
+              }
+            }
+          },
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/song/delete": {
+      "post": {
+        "summary": "Takes a song out of every list and out of Live, and deletes it on this PC",
+        "security": [{"player": []}],
+        "parameters": [{"$ref": "#/components/parameters/key"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["rendition"],
+                "properties": {"rendition": {"type": "string", "description": "Number of the saved song"},
+                               "agree": {"type": "string", "description": "details.agree of the refusal before, once the player said yes"}}
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {"$ref": "#/components/responses/done"},
+          "409": {"$ref": "#/components/responses/recording"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/perform": {
+      "post": {
+        "summary": "Every other command of the Stage",
+        "security": [{"player": []}],
+        "parameters": [{"$ref": "#/components/parameters/optionalKey"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["type"],
+                "properties": {
+                  "type": {"type": "string", "description": "The name of the command. The other fields belong to it"},
+                  "full": {"type": "boolean", "description": "The answer is the whole state"}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "It is on its way to Live",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {"ok": {"type": "boolean"}, "version": {"type": "integer", "description": "The version of the state before it"}}
+                }
+              }
+            }
+          },
+          "409": {"$ref": "#/components/responses/recording"},
+          "503": {"$ref": "#/components/responses/waiting"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/takes": {
+      "get": {
+        "summary": "All takes of the open Live set, the newest first",
+        "security": [{"player": []}],
+        "parameters": [{"$ref": "#/components/parameters/limit"}, {"$ref": "#/components/parameters/cursor"}],
+        "responses": {
+          "200": {"description": "One page", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Takes"}}}},
+          "503": {"$ref": "#/components/responses/waiting"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/library/songs": {
+      "get": {
+        "summary": "All songs on this PC, the newest first",
+        "security": [{"player": []}],
+        "parameters": [{"$ref": "#/components/parameters/limit"}, {"$ref": "#/components/parameters/cursor"}],
+        "responses": {
+          "200": {"description": "One page", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Songs"}}}},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/jobs": {
+      "get": {
+        "summary": "The work that isn't finished yet, the oldest first",
+        "security": [{"player": []}],
+        "responses": {
+          "200": {
+            "description": "The jobs",
+            "content": {
+              "application/json": {
+                "schema": {"type": "object", "required": ["items"], "properties": {"items": {"type": "array", "items": {"$ref": "#/components/schemas/Job"}}}}
+              }
+            }
+          },
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/jobs/{id}": {
+      "get": {
+        "summary": "How far one job is",
+        "security": [{"player": []}],
+        "parameters": [{"name": "id", "in": "path", "required": true, "description": "jobId of the command that began it", "schema": {"type": "string"}}],
+        "responses": {
+          "200": {"description": "The job", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Job"}}}},
+          "404": {"$ref": "#/components/responses/refused", "description": "Ended jobs are forgotten after a while"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/songs": {
+      "get": {
+        "summary": "The Songs tab",
+        "security": [{"player": []}],
+        "responses": {
+          "200": {"description": "The list, the songs played last and what was found", "content": {"application/json": {"schema": {"type": "object"}}}},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      },
+      "post": {
+        "summary": "Every other tap on the Songs tab",
+        "security": [{"player": []}],
+        "parameters": [{"$ref": "#/components/parameters/optionalKey"}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["do"],
+                "properties": {"do": {"type": "string", "description": "The name of the tap. The other fields belong to it"}}
+              }
+            }
+          }
+        },
+        "responses": {"200": {"$ref": "#/components/responses/done"}, "default": {"$ref": "#/components/responses/refused"}}
+      }
+    },
+    "/api/songs/find": {
+      "get": {
+        "summary": "Songs on this PC that fit some words",
+        "security": [{"player": []}],
+        "parameters": [{"name": "q", "in": "query", "description": "What the player typed", "schema": {"type": "string"}}],
+        "responses": {
+          "200": {
+            "description": "Eight at most",
+            "content": {
+              "application/json": {"schema": {"type": "object", "required": ["items"], "properties": {"items": {"type": "array", "items": {"type": "object"}}}}}
+            }
+          },
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/songs/online": {
+      "get": {
+        "summary": "Titles from the internet while somebody types",
+        "security": [{"player": []}],
+        "parameters": [{"name": "q", "in": "query", "description": "What the player typed", "schema": {"type": "string"}}],
+        "responses": {
+          "200": {
+            "description": "Empty while online search is off",
+            "content": {
+              "application/json": {"schema": {"type": "object", "required": ["items"], "properties": {"items": {"type": "array", "items": {"type": "object"}}}}}
+            }
+          },
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/songs/chart": {
+      "get": {
+        "summary": "The chart of a song",
+        "security": [{"player": []}],
+        "parameters": [{"$ref": "#/components/parameters/rendition"}, {"$ref": "#/components/parameters/revision"}],
+        "responses": {
+          "200": {"description": "The chart", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Chart"}}}},
+          "304": {"$ref": "#/components/responses/same"},
+          "404": {"$ref": "#/components/responses/refused", "description": "This song is not on the PC any more"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/songs/peaks": {
+      "get": {
+        "summary": "The waveform of a song",
+        "security": [{"player": []}],
+        "parameters": [{"$ref": "#/components/parameters/rendition"}],
+        "responses": {
+          "200": {
+            "description": "512 values from 0 to 255, or none",
+            "content": {"application/json": {"schema": {"type": "array", "items": {"type": "integer"}}}}
+          },
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/songs/file": {
+      "get": {
+        "summary": "A song as a file",
+        "security": [{"player": []}],
+        "parameters": [
+          {"$ref": "#/components/parameters/rendition"},
+          {
+            "name": "as",
+            "in": "query",
+            "description": "What kind of file",
+            "required": true,
+            "schema": {"type": "string", "enum": ["wav", "text", "chordpro"]}
+          }
+        ],
+        "responses": {
+          "200": {"description": "The file", "content": {"audio/wav": {}, "text/plain": {}}},
+          "404": {"$ref": "#/components/responses/refused", "description": "This file is not on the PC"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/songs/places": {
+      "get": {
+        "summary": "The drives that the list can be copied to",
+        "security": [{"player": []}],
+        "responses": {
+          "200": {"description": "The drives, and how much room it needs", "content": {"application/json": {"schema": {"type": "object"}}}},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/songs/pc": {
+      "get": {
+        "summary": "The songs and their room on the disk, for the window",
+        "x-pc-only": true,
+        "responses": {
+          "200": {"description": "The songs, the download tools and the room", "content": {"application/json": {"schema": {"type": "object"}}}},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      },
+      "post": {
+        "summary": "A tap on the songs in the window",
+        "x-pc-only": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["do"],
+                "properties": {"do": {"type": "string", "description": "The name of the tap. The other fields belong to it"}}
+              }
+            }
+          }
+        },
+        "responses": {"200": {"$ref": "#/components/responses/done"}, "default": {"$ref": "#/components/responses/refused"}}
+      }
+    },
+    "/api/camera": {
+      "get": {
+        "summary": "The camera, for the player's phone",
+        "security": [{"player": []}],
+        "responses": {
+          "200": {
+            "description": "on is false while it is off",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["on"],
+                  "properties": {
+                    "on": {"type": "boolean"},
+                    "url": {"type": "string", "description": "The camera's page, or nothing while the PC is in no network"},
+                    "names": {"type": "array", "items": {"type": "string"}, "description": "Names of this PC that the page answers to as well"},
+                    "pin": {"type": "string", "description": "Six digits for /api/pair. It counts for five minutes after this answer"},
+                    "setup": {"type": "string", "description": "The page with the steps for the phone that films"},
+                    "hint": {"type": "string", "description": "What Tailscale still needs to open the page without a warning, or nothing"}
+                  }
+                }
+              }
+            }
+          },
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      },
+      "post": {
+        "summary": "Turns the camera on or off, or films a test",
+        "description": "On the camera's server the phone that films tells how it is, and hears what to do: seen, roll, films and videos, way (whip or pieces) for the film that runs or the next one, and gets, the size of the live picture that arrives. phase says where the take is (idle, ready, count_in, recording, uploading, editing or saved), since for how many seconds, making which step of the edit runs and how far it is, and wrong why the PC can't save a video now.",
+        "servers": [{"url": "http://127.0.0.1:8765", "description": "The Stage"}, {"url": "https://127.0.0.1:8767", "description": "The camera's page"}],
+        "security": [{"player": []}, {"camera": []}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "do": {"type": "string", "enum": ["on", "off", "test", "stop"], "description": "For the Stage's server"},
+                  "page": {"type": "string", "description": "For the camera's server: which page this is"},
+                  "wait": {"type": "boolean", "description": "The answer comes when there is news"},
+                  "seen": {"type": "integer", "description": "The number of the last news that the page knows"}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {"description": "Done", "content": {"application/json": {"schema": {"type": "object"}}}},
+          "409": {"$ref": "#/components/responses/refused", "description": "Not now. The sentence says why"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/camera/code.svg": {
+      "get": {
+        "summary": "The QR code for the phone that films",
+        "security": [{"player": []}],
+        "responses": {
+          "200": {"$ref": "#/components/responses/picture"},
+          "404": {"$ref": "#/components/responses/refused", "description": "The camera is off"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/camera/setup.svg": {
+      "get": {
+        "summary": "The QR code that leads a new phone over the steps to the camera's page",
+        "security": [{"player": []}],
+        "responses": {
+          "200": {"$ref": "#/components/responses/picture"},
+          "404": {"$ref": "#/components/responses/refused", "description": "The camera is off"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/cover/{key}/{kind}": {
+      "get": {
+        "summary": "A take with picture",
+        "security": [{"player": []}],
+        "parameters": [
+          {"name": "key", "in": "path", "required": true, "description": "Number of the film", "schema": {"type": "string"}},
+          {
+            "name": "kind",
+            "in": "path",
+            "required": true,
+            "description": "plan: what to show when. preview: what the camera filmed, with Live's sound. video: the finished one",
+            "schema": {"type": "string", "enum": ["plan", "preview", "video"]}
+          },
+          {"name": "save", "in": "query", "description": "If it is there, the browser saves the film", "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {"description": "plan as JSON, the others as a film", "content": {"application/json": {"schema": {"type": "object"}}, "video/mp4": {}}},
+          "206": {"$ref": "#/components/responses/part"},
+          "404": {"$ref": "#/components/responses/refused", "description": "This video is not here any more"},
+          "416": {"$ref": "#/components/responses/beyond"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/clock": {
+      "get": {
+        "summary": "The clock of the PC",
+        "servers": [{"url": "https://127.0.0.1:8767", "description": "The camera's page"}],
+        "security": [{"camera": []}],
+        "responses": {
+          "200": {
+            "description": "Now",
+            "content": {
+              "application/json": {"schema": {"type": "object", "required": ["pc"], "properties": {"pc": {"type": "number", "description": "Seconds"}}}}
+            }
+          },
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/video/{key}/{version}": {
+      "get": {
+        "summary": "A finished video, for the phone that films",
+        "servers": [{"url": "https://127.0.0.1:8767", "description": "The camera's page"}],
+        "security": [{"camera": []}],
+        "parameters": [
+          {"name": "key", "in": "path", "required": true, "description": "Number of the film", "schema": {"type": "string"}},
+          {"name": "version", "in": "path", "required": true, "description": "From the list of videos in the news", "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {"$ref": "#/components/responses/film"},
+          "206": {"$ref": "#/components/responses/part"},
+          "416": {"$ref": "#/components/responses/beyond"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/piece": {
+      "post": {
+        "summary": "A piece of the film",
+        "servers": [{"url": "https://127.0.0.1:8767", "description": "The camera's page"}],
+        "security": [{"camera": []}],
+        "parameters": [
+          {"name": "key", "in": "query", "description": "Number of the film", "required": true, "schema": {"type": "string"}},
+          {"name": "at", "in": "query", "description": "Where it belongs in the film, in bytes", "required": true, "schema": {"type": "integer"}},
+          {"name": "seconds", "in": "query", "description": "Length of the film so far", "schema": {"type": "number"}},
+          {"name": "of", "in": "query", "description": "Bytes of the whole film, or 0 while it still grows", "schema": {"type": "integer"}}
+        ],
+        "requestBody": {"required": true, "content": {"application/octet-stream": {"schema": {"type": "string", "contentMediaType": "application/octet-stream"}}}},
+        "responses": {
+          "200": {"$ref": "#/components/responses/piece"},
+          "410": {"$ref": "#/components/responses/refused", "description": "This PC doesn't want the film any more"},
+          "507": {"$ref": "#/components/responses/piece", "description": "The disk is full or doesn't take it, as trouble says"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/done": {
+      "post": {
+        "summary": "The whole film is sent",
+        "servers": [{"url": "https://127.0.0.1:8767", "description": "The camera's page"}],
+        "security": [{"camera": []}],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["key", "size"],
+                "properties": {"key": {"type": "string", "description": "Number of the film"}, "size": {"type": "integer", "description": "Bytes"}}
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {"$ref": "#/components/responses/piece"},
+          "410": {"$ref": "#/components/responses/refused", "description": "This PC doesn't want the film any more"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/whip": {
+      "post": {
+        "summary": "Begins to send the picture of the camera phone",
+        "servers": [{"url": "https://127.0.0.1:8767", "description": "The camera's page"}],
+        "security": [{"camera": []}],
+        "parameters": [{"name": "page", "in": "query", "description": "Which page this is", "required": true, "schema": {"type": "string"}}],
+        "requestBody": {"required": true, "description": "The offer of the phone", "content": {"application/sdp": {"schema": {"type": "string"}}}},
+        "responses": {
+          "201": {
+            "description": "The answer of the PC. Location is where the phone ends it",
+            "headers": {"Location": {"schema": {"type": "string"}}},
+            "content": {"application/sdp": {"schema": {"type": "string"}}}
+          },
+          "409": {"$ref": "#/components/responses/refused", "description": "Another page is the camera now"},
+          "503": {"$ref": "#/components/responses/refused", "description": "This PC takes the film in pieces only"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/whip/{id}": {
+      "delete": {
+        "summary": "Ends the picture",
+        "servers": [{"url": "https://127.0.0.1:8767", "description": "The camera's page"}],
+        "security": [{"camera": []}],
+        "parameters": [{"name": "id", "in": "path", "required": true, "description": "From Location", "schema": {"type": "string"}}],
+        "responses": {
+          "200": {"description": "Ended", "content": {"application/json": {"schema": {"type": "object"}}}},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/network": {
+      "get": {
+        "summary": "How phones find this PC",
+        "x-pc-only": true,
+        "responses": {
+          "200": {
+            "description": "Addresses, PINs, and what is in the way",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Network"}}}
+          },
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/qr.svg": {
+      "get": {
+        "summary": "A QR code that pairs a phone",
+        "x-pc-only": true,
+        "parameters": [
+          {
+            "name": "text",
+            "in": "query",
+            "description": "A url of /api/network, for the camera an address alone, and for the Wi-Fi of this PC its name",
+            "required": true,
+            "schema": {"type": "string"}
+          },
+          {
+            "name": "role",
+            "in": "query",
+            "description": "Who scans it",
+            "schema": {"type": "string", "enum": ["control", "band", "camera", "wifi"], "default": "control"}
+          }
+        ],
+        "responses": {
+          "200": {"$ref": "#/components/responses/picture"},
+          "400": {"$ref": "#/components/responses/refused", "description": "This is not an address of this PC"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/local/camera-test.mp4": {
+      "get": {
+        "summary": "The film of the camera's test",
+        "security": [{"player": []}],
+        "responses": {
+          "200": {"$ref": "#/components/responses/film"},
+          "206": {"$ref": "#/components/responses/part"},
+          "404": {"$ref": "#/components/responses/refused", "description": "There is none, or it isn't the PC that asks"},
+          "416": {"$ref": "#/components/responses/beyond"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/local/firewall": {
+      "post": {
+        "summary": "Lets phones in, after one question of Windows",
+        "x-pc-only": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {"type": "object", "properties": {"once": {"type": "boolean", "description": "The window asks without a tap, which it does once only"}}}
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Windows has its answer",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": ["ok", "firewall_ok"],
+                  "properties": {"ok": {"type": "boolean"}, "firewall_ok": {"type": "boolean", "description": "False after a no"}}
+                }
+              }
+            }
+          },
+          "409": {"$ref": "#/components/responses/refused", "description": "Nobody may change that on this PC"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/local/open-live": {
+      "post": {
+        "summary": "Opens Ableton Live",
+        "x-pc-only": true,
+        "requestBody": {"$ref": "#/components/requestBodies/nothing"},
+        "responses": {"200": {"$ref": "#/components/responses/done"}, "default": {"$ref": "#/components/responses/refused"}}
+      }
+    },
+    "/api/local/install-osc": {
+      "post": {
+        "summary": "Puts the script of Third Hand into Live",
+        "x-pc-only": true,
+        "requestBody": {"$ref": "#/components/requestBodies/nothing"},
+        "responses": {
+          "200": {"description": "It is there", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Script"}}}},
+          "202": {"description": "It comes as soon as Live is closed", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Script"}}}},
+          "409": {"$ref": "#/components/responses/refused", "description": "It could not be installed. The sentence says why"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/local/detect": {
+      "post": {
+        "summary": "Looks for Live and its script again",
+        "x-pc-only": true,
+        "requestBody": {"$ref": "#/components/requestBodies/nothing"},
+        "responses": {
+          "200": {
+            "description": "What it found is part of /api/health",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Script"}}}
+          },
+          "202": {
+            "description": "The script comes as soon as Live is closed",
+            "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Script"}}}
+          },
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/local/wifi-on": {
+      "post": {
+        "summary": "Opens a Wi-Fi of this PC, so that phones need no other network",
+        "x-pc-only": true,
+        "requestBody": {"$ref": "#/components/requestBodies/nothing"},
+        "responses": {"200": {"$ref": "#/components/responses/done"}, "default": {"$ref": "#/components/responses/refused"}}
+      }
+    },
+    "/api/local/wifi-off": {
+      "post": {
+        "summary": "Ends the Wi-Fi of this PC",
+        "x-pc-only": true,
+        "requestBody": {"$ref": "#/components/requestBodies/nothing"},
+        "responses": {"200": {"$ref": "#/components/responses/done"}, "default": {"$ref": "#/components/responses/refused"}}
+      }
+    },
+    "/api/local/wifi-settings": {
+      "post": {
+        "summary": "Opens the Wi-Fi settings of Windows",
+        "x-pc-only": true,
+        "requestBody": {"$ref": "#/components/requestBodies/nothing"},
+        "responses": {"200": {"$ref": "#/components/responses/done"}, "default": {"$ref": "#/components/responses/refused"}}
+      }
+    },
+    "/api/local/camera-on": {
+      "post": {
+        "summary": "Turns the camera on",
+        "x-pc-only": true,
+        "requestBody": {"$ref": "#/components/requestBodies/nothing"},
+        "responses": {"200": {"$ref": "#/components/responses/done"}, "default": {"$ref": "#/components/responses/refused"}}
+      }
+    },
+    "/api/local/camera-off": {
+      "post": {
+        "summary": "Turns the camera off",
+        "x-pc-only": true,
+        "requestBody": {"$ref": "#/components/requestBodies/nothing"},
+        "responses": {"200": {"$ref": "#/components/responses/done"}, "default": {"$ref": "#/components/responses/refused"}}
+      }
+    },
+    "/api/local/camera-test": {
+      "post": {
+        "summary": "Films a test",
+        "x-pc-only": true,
+        "requestBody": {"$ref": "#/components/requestBodies/nothing"},
+        "responses": {
+          "200": {"$ref": "#/components/responses/done"},
+          "409": {"$ref": "#/components/responses/refused", "description": "Not now. The sentence says why"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/local/camera-stop": {
+      "post": {
+        "summary": "Ends the test",
+        "x-pc-only": true,
+        "requestBody": {"$ref": "#/components/requestBodies/nothing"},
+        "responses": {"200": {"$ref": "#/components/responses/done"}, "default": {"$ref": "#/components/responses/refused"}}
+      }
+    },
+    "/api/local/versions-on": {
+      "post": {
+        "summary": "Looks for new versions from now on",
+        "x-pc-only": true,
+        "requestBody": {"$ref": "#/components/requestBodies/nothing"},
+        "responses": {"200": {"$ref": "#/components/responses/done"}, "default": {"$ref": "#/components/responses/refused"}}
+      }
+    },
+    "/api/local/versions-off": {
+      "post": {
+        "summary": "Stops looking for new versions",
+        "x-pc-only": true,
+        "requestBody": {"$ref": "#/components/requestBodies/nothing"},
+        "responses": {"200": {"$ref": "#/components/responses/done"}, "default": {"$ref": "#/components/responses/refused"}}
+      }
+    },
+    "/api/local/versions-now": {
+      "post": {
+        "summary": "Installs the new version now",
+        "x-pc-only": true,
+        "requestBody": {"$ref": "#/components/requestBodies/nothing"},
+        "responses": {
+          "200": {"$ref": "#/components/responses/done"},
+          "409": {"$ref": "#/components/responses/refused", "description": "Not now. The sentence says why"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/local/forget": {
+      "post": {
+        "summary": "Unpairs all phones",
+        "x-pc-only": true,
+        "requestBody": {"$ref": "#/components/requestBodies/nothing"},
+        "responses": {"200": {"$ref": "#/components/responses/done"}, "default": {"$ref": "#/components/responses/refused"}}
+      }
+    },
+    "/api/local/bt-pan": {
+      "post": {
+        "summary": "Opens the Bluetooth devices of Windows",
+        "x-pc-only": true,
+        "requestBody": {"$ref": "#/components/requestBodies/nothing"},
+        "responses": {"200": {"$ref": "#/components/responses/done"}, "default": {"$ref": "#/components/responses/refused"}}
+      }
+    },
+    "/api/local/bt-settings": {
+      "post": {
+        "summary": "Opens the Bluetooth settings of Windows",
+        "x-pc-only": true,
+        "requestBody": {"$ref": "#/components/requestBodies/nothing"},
+        "responses": {"200": {"$ref": "#/components/responses/done"}, "default": {"$ref": "#/components/responses/refused"}}
+      }
+    },
+    "/api/local/hotspot-settings": {
+      "post": {
+        "summary": "Opens the hotspot settings of Windows",
+        "x-pc-only": true,
+        "requestBody": {"$ref": "#/components/requestBodies/nothing"},
+        "responses": {"200": {"$ref": "#/components/responses/done"}, "default": {"$ref": "#/components/responses/refused"}}
+      }
+    },
+    "/api/local/shutdown": {
+      "post": {
+        "summary": "Closes Third Hand",
+        "x-pc-only": true,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "update": {"type": "boolean", "description": "An update asks first"},
+                  "window": {"type": "boolean", "description": "The player closed the window"}
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {"$ref": "#/components/responses/done"},
+          "409": {"$ref": "#/components/responses/refused", "description": "in_use: somebody plays, so the update has to wait"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    },
+    "/api/studio": {
+      "get": {
+        "summary": "Gone",
+        "deprecated": true,
+        "security": [{"player": []}],
+        "responses": {
+          "410": {"$ref": "#/components/responses/refused", "description": "The page has to be loaded again"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      },
+      "post": {
+        "summary": "Gone",
+        "deprecated": true,
+        "security": [{"player": []}],
+        "requestBody": {"$ref": "#/components/requestBodies/nothing"},
+        "responses": {
+          "410": {"$ref": "#/components/responses/refused", "description": "The page has to be loaded again"},
+          "default": {"$ref": "#/components/responses/refused"}
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "player": {"type": "apiKey", "in": "cookie", "name": "stagerig", "description": "The phone of the player"},
+      "band": {"type": "apiKey", "in": "cookie", "name": "stagerig", "description": "A phone of the band. It only reads"},
+      "camera": {"type": "apiKey", "in": "cookie", "name": "stagerig_camera", "description": "The phone that films. Its code opens nothing on the Stage"}
+    },
+    "parameters": {
+      "key": {
+        "name": "Idempotency-Key",
+        "in": "header",
+        "required": true,
+        "schema": {"type": "string", "format": "uuid"},
+        "description": "A new one for each tap, and the same one when a page sends the command again. For ten minutes the command is carried out once, and the same answer comes again. 409 busy: the first one still runs. 422 key_reused: it belongs to another command."
+      },
+      "optionalKey": {"name": "Idempotency-Key", "in": "header", "schema": {"type": "string", "format": "uuid"}, "description": "As for the commands that need one"},
+      "limit": {"name": "limit", "in": "query", "description": "Rows of one page", "schema": {"type": "integer", "minimum": 1, "maximum": 100, "default": 50}},
+      "cursor": {"name": "cursor", "in": "query", "description": "nextCursor of the page before", "schema": {"type": "string"}},
+      "songs": {"name": "songs", "in": "query", "description": "With the songs too", "schema": {"type": "string", "enum": ["1"]}},
+      "rendition": {"name": "r", "in": "query", "description": "Number of the saved song", "required": true, "schema": {"type": "string"}},
+      "revision": {"name": "rev", "in": "query", "description": "Revision of the chart. With it the answer may be kept for good", "schema": {"type": "string"}}
+    },
+    "requestBodies": {"nothing": {"required": true, "content": {"application/json": {"schema": {"type": "object"}}}, "description": "{}"}},
+    "responses": {
+      "page": {"description": "The page", "content": {"text/html": {"schema": {"type": "string"}}}},
+      "pin": {"description": "The page that asks for the PIN", "content": {"text/html": {"schema": {"type": "string"}}}},
+      "script": {"description": "The file", "content": {"text/javascript": {"schema": {"type": "string"}}}},
+      "style": {"description": "The file", "content": {"text/css": {"schema": {"type": "string"}}}},
+      "picture": {"description": "The picture", "content": {"image/svg+xml": {"schema": {"type": "string"}}}},
+      "same": {"description": "Nothing has changed since the ETag in If-None-Match"},
+      "film": {"description": "The film", "content": {"video/mp4": {}}},
+      "part": {"description": "The part of the film that Range asked for", "content": {"video/mp4": {}}},
+      "beyond": {"description": "The film ends before the part that Range asked for. Content-Range says how long it is, and there is no body"},
+      "refused": {"description": "Refused, always in this shape", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Refusal"}}}},
+      "recording": {
+        "description": "A recording runs (recording), or the page shows something old (stale)",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Refusal"}}}
+      },
+      "waiting": {
+        "description": "Live can't be reached. The same key gets its late answer",
+        "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Refusal"}}},
+        "headers": {"Retry-After": {"description": "Seconds", "schema": {"type": "integer"}}}
+      },
+      "done": {"description": "Done", "content": {"application/json": {"schema": {"$ref": "#/components/schemas/Done"}}}},
+      "piece": {
+        "description": "What of the film is on the PC",
+        "content": {
+          "application/json": {
+            "schema": {
+              "type": "object",
+              "required": ["size", "trouble"],
+              "properties": {"size": {"type": "integer", "description": "Bytes"}, "trouble": {"type": "string", "description": "Why it was not saved, or empty"}}
+            }
+          }
+        }
+      },
+      "stream": {
+        "description": "Events with a name and JSON. A ping comes after three quiet seconds",
+        "content": {"text/event-stream": {"schema": {"type": "string"}}}
+      }
+    },
+    "schemas": {
+      "Done": {"type": "object", "required": ["ok"], "properties": {"ok": {"type": "boolean"}}},
+      "Refusal": {
+        "type": "object",
+        "required": ["ok", "error"],
+        "properties": {
+          "ok": {"type": "boolean", "enum": [false]},
+          "error": {
+            "type": "object",
+            "required": ["code", "message", "details", "requestId"],
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "refused",
+                  "bad_request",
+                  "key_required",
+                  "not_paired",
+                  "forbidden",
+                  "not_found",
+                  "busy",
+                  "recording",
+                  "stale",
+                  "in_use",
+                  "gone",
+                  "key_reused",
+                  "failed",
+                  "unsupported",
+                  "not_ready",
+                  "waiting_for_live",
+                  "full"
+                ]
+              },
+              "message": {"type": "string", "description": "A sentence for the player"},
+              "details": {"type": "object"},
+              "requestId": {"type": "string", "description": "The same number stands in the log of the PC as flowId"}
+            }
+          },
+          "currentState": {
+            "type": "object",
+            "required": ["take", "recording", "playing"],
+            "properties": {"take": {"type": "string"}, "recording": {"type": "boolean"}, "playing": {"type": "boolean"}}
+          },
+          "pair": {"type": "boolean", "description": "This phone has to be paired again"}
+        }
+      },
+      "Job": {
+        "type": "object",
+        "required": ["id", "kind", "item", "title", "state", "stage", "percent", "code", "text", "asked", "changed"],
+        "properties": {
+          "id": {"type": "string"},
+          "kind": {"type": "string", "enum": ["download", "analysis", "chords", "render"]},
+          "item": {"type": "string", "description": "What it works on"},
+          "title": {"type": "string"},
+          "state": {"type": "string", "enum": ["queued", "running", "waiting", "done", "failed", "cancelled", "expired"]},
+          "stage": {"type": "string"},
+          "percent": {"type": "integer"},
+          "code": {"type": "string", "description": "Why it failed"},
+          "text": {"type": "string", "description": "The same as a sentence"},
+          "asked": {"type": "number", "description": "Seconds since 1970"},
+          "changed": {"type": "number", "description": "Seconds since 1970"}
+        }
+      },
+      "Takes": {
+        "type": "object",
+        "required": ["items", "nextCursor"],
+        "properties": {
+          "items": {"type": "array", "items": {"$ref": "#/components/schemas/Take"}},
+          "nextCursor": {"type": ["string", "null"], "description": "null on the last page"}
+        }
+      },
+      "Take": {
+        "type": "object",
+        "required": ["id", "name", "at", "song", "start", "end", "on", "video"],
+        "properties": {
+          "id": {"type": "integer"},
+          "name": {"type": "string"},
+          "at": {"type": "integer", "description": "Seconds since 1970"},
+          "song": {"type": "string", "description": "Number of its song in the set"},
+          "start": {"type": "number", "description": "Beat in Live"},
+          "end": {"type": "number", "description": "Beat in Live"},
+          "on": {"type": "boolean", "description": "It can be heard"},
+          "video": {"type": "boolean", "description": "There is a film of it"}
+        }
+      },
+      "Songs": {
+        "type": "object",
+        "required": ["items", "nextCursor"],
+        "properties": {
+          "items": {"type": "array", "items": {"$ref": "#/components/schemas/Song"}},
+          "nextCursor": {"type": ["string", "null"], "description": "null on the last page"}
+        }
+      },
+      "Song": {
+        "type": "object",
+        "required": ["id", "title", "artist", "state"],
+        "properties": {
+          "id": {"type": "string"},
+          "title": {"type": "string"},
+          "artist": {"type": "string"},
+          "key": {"type": "string"},
+          "bpm": {"type": ["number", "null"]},
+          "seconds": {"type": ["number", "null"]},
+          "state": {"type": "string", "enum": ["offline", "waiting", "working", "failed", "missing", "damaged"]}
+        }
+      },
+      "Chart": {
+        "type": "object",
+        "required": ["rendition", "rev", "title", "artist", "chords"],
+        "properties": {
+          "rendition": {"type": "string"},
+          "rev": {"type": "string", "description": "It changes with the chart"},
+          "title": {"type": "string"},
+          "artist": {"type": "string"},
+          "chords": {"type": "array"},
+          "draft": {"type": "boolean", "description": "Live has the song as it was downloaded. Without chords it is still being listened to"}
+        }
+      },
+      "SongState": {
+        "type": "object",
+        "required": ["seq", "active", "next", "live", "studio", "jobs"],
+        "properties": {
+          "seq": {"type": "integer", "description": "It grows with every change"},
+          "active": {
+            "type": ["object", "null"],
+            "description": "The song that is on in Live",
+            "required": ["rendition", "item", "draft", "title", "bpm"],
+            "properties": {
+              "rendition": {"type": "string"},
+              "item": {"type": "string", "description": "Its row in the list, or nothing"},
+              "draft": {"type": "boolean", "description": "Live has the song as it was downloaded, at 120 BPM"},
+              "title": {"type": "string"},
+              "bpm": {"type": ["number", "null"], "description": "null as long as nobody knows"}
+            }
+          },
+          "jobs": {"type": "array", "description": "What is done right now. What waits is in /api/jobs", "items": {"$ref": "#/components/schemas/SongWork"}}
+        }
+      },
+      "SongWork": {
+        "type": "object",
+        "required": ["id", "kind", "item", "rendition", "title", "stage", "percent"],
+        "properties": {
+          "id": {"type": "string"},
+          "kind": {"type": "string", "enum": ["download", "analysis"]},
+          "item": {"type": "string", "description": "The row whose song is downloaded"},
+          "rendition": {"type": ["string", "null"], "description": "The song whose beats and chords are looked for"},
+          "title": {"type": "string"},
+          "stage": {"type": "string", "enum": ["tools", "checking", "searching", "downloading", "downloaded", "separating", "analyzing"]},
+          "percent": {"type": "integer"}
+        }
+      },
+      "State": {
+        "type": "object",
+        "required": ["run", "version", "connected", "is_playing", "tempo"],
+        "properties": {
+          "run": {"type": "string", "description": "Another one means that Third Hand was started again"},
+          "version": {"type": "integer", "description": "It grows with every change"},
+          "connected": {"type": "boolean", "description": "Live answers"},
+          "is_playing": {"type": "boolean"},
+          "tempo": {"type": "number"}
+        }
+      },
+      "Script": {
+        "type": "object",
+        "required": ["ok", "status"],
+        "properties": {
+          "ok": {"type": "boolean"},
+          "status": {"type": "string", "description": "How the script in Live is"},
+          "backup": {"type": "boolean", "description": "An older one was kept"}
+        }
+      },
+      "Network": {
+        "type": "object",
+        "required": ["port", "endpoints", "link", "ask", "pins"],
+        "properties": {
+          "port": {"type": "integer"},
+          "endpoints": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["kind", "label", "ip", "url", "priority"],
+              "properties": {
+                "kind": {"type": "string"},
+                "label": {"type": "string"},
+                "ip": {"type": "string"},
+                "url": {"type": "string"},
+                "priority": {"type": "integer", "description": "The lowest is shown first. From 4 on a phone is seldom there: a cable without a router, a VPN"}
+              }
+            }
+          },
+          "link": {"$ref": "#/components/schemas/Link"},
+          "ask": {"type": "boolean", "description": "The window may let Windows ask now"},
+          "pins": {"type": "object"},
+          "wifi": {
+            "type": ["object", "null"],
+            "description": "The Wi-Fi that this PC can open itself. null: it has no Wi-Fi card, or this is the demo",
+            "required": ["on", "starting", "name", "password", "phones", "reason", "why"],
+            "properties": {
+              "on": {"type": "boolean"},
+              "starting": {"type": "boolean"},
+              "name": {"type": "string"},
+              "password": {"type": "string", "description": "Only this PC gets it, and only while the Wi-Fi is on"},
+              "phones": {"type": "integer", "description": "How many are in it now"},
+              "reason": {"type": "string", "enum": ["", "none", "off", "busy", "failed", "missing"]},
+              "why": {"type": "string", "description": "The same as a sentence for the player"}
+            }
+          }
+        }
+      },
+      "Link": {"type": "string", "enum": ["ready", "no_network", "blocked", "down"], "description": "How phones get in"},
+      "Health": {
+        "type": "object",
+        "required": [
+          "app",
+          "version",
+          "release",
+          "status",
+          "why",
+          "hardware_profile",
+          "ableton_osc",
+          "camera_link",
+          "internet_probe",
+          "phone_link",
+          "active_jobs",
+          "last_error_ts",
+          "live_script"
+        ],
+        "properties": {
+          "app": {"type": "string"},
+          "version": {"type": "string"},
+          "release": {"type": "string"},
+          "status": {"type": "string", "enum": ["healthy", "degraded", "down"]},
+          "why": {"type": "array", "items": {"type": "string", "enum": ["stuck", "no_live", "storage", "error"]}},
+          "hardware_profile": {"type": ["object", "null"], "description": "null while the PC is still being looked at"},
+          "ableton_osc": {
+            "type": "object",
+            "required": ["connected", "state"],
+            "properties": {
+              "connected": {"type": "boolean"},
+              "state": {"type": "string"},
+              "script": {"type": ["string", "null"]},
+              "heard_ms": {"type": ["integer", "null"]}
+            }
+          },
+          "live_script": {"type": ["string", "null"], "description": "Version of the script in Live"},
+          "camera_link": {
+            "type": "object",
+            "required": ["status"],
+            "properties": {"status": {"type": "string", "enum": ["off", "waiting", "trouble", "ready"]}, "text": {"type": "string"}}
+          },
+          "phone_link": {
+            "type": "object",
+            "required": ["status"],
+            "properties": {"status": {"$ref": "#/components/schemas/Link"}, "phones": {"type": "integer", "description": "How many listen"}}
+          },
+          "internet_probe": {
+            "type": "object",
+            "required": ["status", "text"],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": ["ok", "offline", "login", "clock", "certificate", "blocked", "slow", "off", "unknown"],
+                "description": "off: online search is off"
+              },
+              "text": {"type": "string", "description": "A sentence for the player, or empty"},
+              "checked_ts": {"type": ["string", "null"]}
+            }
+          },
+          "active_jobs": {"type": "array", "items": {"type": "object"}},
+          "last_error_ts": {"type": ["string", "null"]}
+        }
+      }
+    }
+  }
+}

@@ -1,8 +1,12 @@
 import argparse
+import collections
 import contextlib
+import errno
 import gzip
 import hashlib
+import html
 import http.server
+import ipaddress
 import json
 import math
 import os
@@ -11,6 +15,7 @@ import re
 import secrets
 import shutil
 import socket
+import socketserver
 import ssl
 import struct
 import subprocess
@@ -24,17 +29,26 @@ from http.cookies import SimpleCookie
 from pathlib import Path
 
 import ableton_setup
+import api
 import cover
 import live_picture
-from camera import PIECE, Camera, make_certificate
+from api import Refused, flow
+from camera import Camera
+from camera_ingest import PIECE, Whip
+from connectivity import ConnectivityMonitor, for_video, label
 from demo_songs import DemoSongs
+from demo_take import DemoCamera, DemoLive  # demo
+from hardware import HardwareProfiler
+from jobs import JobStore
 from library import atomic_write_json, own_folder
 from new_version import ALONE, BUSY, CLOSED, IDLE, NewVersion
+from own_wifi import WHY as WIFI_WHY
+from own_wifi import OwnWifi
 from performance import Performance
 from qr_svg import qr_svg
 from song import Songs
 
-VERSION = "2.1.1"
+VERSION = "3.0.0"
 RELEASE = VERSION + " beta 1"
 OWN_PITCH = "Third Hand Pitch", "StageRig Pitch"  # The same names as in stagerig_bridge.py, which runs inside Live.
 DEMO = False
@@ -67,6 +81,7 @@ BUNDLED_OSC_DIR = os.path.join(ASSET_DIR, "bundled", "AbletonOSC")
 UI_PATH = os.path.join(ASSET_DIR, "ui.html")
 CONNECT_PATH = os.path.join(ASSET_DIR, "connect.html")
 DATA_PATH = os.path.join(DATA_DIR, "rig_data.json")
+KEYS_PATH = os.path.join(DATA_DIR, "song_keys.json")
 EVENTS_LOG_PATH = os.path.join(RUNTIME_DIR, "events.jsonl")
 LAST_ERROR_PATH = os.path.join(RUNTIME_DIR, "last-error.json")
 
@@ -79,11 +94,50 @@ OSC_SEND_PORT = int(os.environ.get("STAGERIG_OSC_SEND", "11000"))
 OSC_RECV_PORT = int(os.environ.get("STAGERIG_OSC_RECV", "11001"))
 
 
+STAMP = "%Y-%m-%dT%H:%M:%S"
+HOME = os.path.expanduser("~")
+# As it is, in quotes inside a message of Python, and as web pages write it.
+HOMES = [name for name in {HOME, HOME.replace("\\", "\\\\"), HOME.replace("\\", "/")} if len(name) > 3]
+# Addresses that can hold a key: the end of a long one, everything after "?", and the code of a pairing link.
+KEYED = re.compile(r"(https?://[^\s?#'\"]{1,80})[^\s'\"]*|(/pair/)[^\s/?'\"]+")
+
+
+def known_codes() -> list:
+    """Everything that lets a phone in."""
+    web, camera = http_srv, rig and rig.camera
+    codes = [*web.pairing.values(), *web.pins.values()] if web else []
+    return [code for code in (*codes, getattr(camera, "code", ""), own_wifi.password) if isinstance(code, str) and code]
+
+
+def for_log(value, room=300):
+    """What may stand in a log: nothing that lets somebody in, no name of the person at this PC, and no book that somebody sent."""
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, dict):
+        return {for_log(str(name), 40): for_log(one, room) for name, one in list(value.items())[:30]}
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [for_log(one, room) for one in list(value)[:30]]
+    text = str(value).encode("utf-8", "replace").decode("utf-8")  # JSON can carry half characters, a file can't.
+    for code in known_codes():
+        text = text.replace(code, "***")
+    text = KEYED.sub(lambda found: found[2] + "***" if found[2] else found[1] + "***" * (found[0] != found[1]), text)
+    for home in HOMES:
+        text = text.replace(home, "~")
+    return text if len(text) <= room else text[:room] + "…"
+
+
 class Observability:
+    """What Third Hand decided and what went wrong, for events.jsonl, last-error.json and /api/health.
+
+    Whoever tells it something may hold a lock. So nothing is written here but in flush(), which has a thread of its own."""
+    FRESH = 300  # Seconds that an error counts in /api/health, and that the same one says nothing new.
+    ROOM = 1_048_576  # Bytes of events.jsonl before a new one begins. The one before it stays as .1.
+
     def __init__(self):
         self.lock = threading.Lock()
         self.recent = []
         self.last_error = None
+        self.failed = None  # When that was, on the clock of the program.
         self.last_live_error = None
         self.metrics = {
             "osc_tx": 0,
@@ -95,56 +149,93 @@ class Observability:
             "resyncs": 0,
             "set_switches": 0,
         }
+        self.same = {}  # Errors that were told a moment ago, and when.
+        self.lines, self.unsaved = collections.deque(maxlen=2000), None  # What waits for the disk. A disk that hangs costs the oldest.
+        self.news, self.writing = threading.Event(), threading.Lock()
 
     def inc(self, key: str, n: int = 1):
         with self.lock:
             self.metrics[key] = self.metrics.get(key, 0) + n
 
     def log(self, event: str, level: str = "info", **fields):
-        rec = {
-            "ts": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime()),
-            "ms": int((time.time() % 1) * 1000),
-            "level": level,
-            "event": event,
-        }
-        rec.update(fields)
-        line = json.dumps(rec, ensure_ascii=False)
+        """A decision and its reason. flowId is the number of the request that this thread works on."""
+        now = time.time()
+        rec = {"ts": time.strftime(STAMP, time.localtime(now)), "ms": int(now % 1 * 1000), "level": level, "event": event}
+        if flow.id:
+            rec["flowId"] = flow.id
+        rec.update(for_log(fields))
         with self.lock:
-            self.recent.append(rec)
-            if len(self.recent) > 35:
-                self.recent = self.recent[-35:]
-            try:
-                if os.path.exists(EVENTS_LOG_PATH) and os.path.getsize(EVENTS_LOG_PATH) > 1_048_576:
-                    os.replace(EVENTS_LOG_PATH, EVENTS_LOG_PATH + ".1")
-                with open(EVENTS_LOG_PATH, "a", encoding="utf-8") as f:
-                    f.write(line + "\n")
-            except OSError:
-                pass
+            self.recent = [*self.recent[-34:], rec]
+        self.lines.append(json.dumps(rec, ensure_ascii=False) + "\n")
+        self.news.set()
+
+    def fresh(self) -> bool:
+        """Whether something failed a moment ago."""
+        return self.failed is not None and time.monotonic() - self.failed < self.FRESH
 
     def record_live_error(self, msg: str):
         self.inc("live_errors")
-        payload = {"ts": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime()), "message": msg}
+        payload = {"ts": time.strftime(STAMP), "message": for_log(msg)}
         with self.lock:
             self.last_live_error = payload
         self.log("ableton-osc-error", level="warn", message=msg)
 
-    def record_error(self, phase: str, err: Exception, **ctx):
+    def record_error(self, phase: str, err: BaseException, **ctx):
         self.inc("errors")
+        now, kind, said = time.monotonic(), type(err).__name__, for_log(str(err))
         payload = {
-            "ts": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime()),
+            "ts": time.strftime(STAMP),
             "phase": phase,
-            "type": type(err).__name__,
-            "message": str(err),
-            "trace": traceback.format_exc(limit=4),
-            "context": ctx,
+            "type": kind,
+            "message": said,
+            "trace": for_log("".join(traceback.format_exception(type(err), err, err.__traceback__, limit=-6)), 4000),
+            "flowId": flow.id,
+            "context": for_log(ctx),
         }
         with self.lock:
-            self.last_error = payload
-        self.log("error", level="error", phase=phase, err=str(err), **ctx)
+            again = now - self.same.pop((phase, kind, said), -self.FRESH) < self.FRESH
+            self.same[phase, kind, said] = now
+            if len(self.same) > 50:
+                del self.same[next(iter(self.same))]
+            self.last_error, self.failed = payload, now
+        if again:
+            return  # A loop that fails every second would push everything else out of the log.
+        self.unsaved = payload
+        self.log("error", level="error", phase=phase, type=kind, err=said, **ctx)
+
+    def start(self):
+        threading.Thread(target=self._write_on, name="log", daemon=True).start()
+
+    def _write_on(self):
+        while True:
+            self.news.wait()
+            self.news.clear()
+            self.flush()
+
+    def flush(self, seconds=2):
+        """Write what waits. The end of the program calls it too, and a drive that hangs must not hold that up."""
+        if not self.writing.acquire(timeout=seconds):
+            return
+        lines, payload = [self.lines.popleft() for _ in range(len(self.lines))], self.unsaved
         try:
-            atomic_write_json(LAST_ERROR_PATH, payload)
-        except OSError:
-            pass
+            if lines:
+                with contextlib.suppress(OSError):  # There is none yet, or somebody reads the one before. Then it grows a little more.
+                    if os.path.getsize(EVENTS_LOG_PATH) > self.ROOM:
+                        os.replace(EVENTS_LOG_PATH, EVENTS_LOG_PATH + ".1")
+                with open(EVENTS_LOG_PATH, "a", encoding="utf-8") as f:
+                    f.write("".join(lines))
+                lines = []
+            if payload:
+                atomic_write_json(LAST_ERROR_PATH, payload)
+                if self.unsaved is payload:
+                    self.unsaved = None
+        except OSError as e:  # Both are tried again with the next line. Until then only health can tell.
+            self.lines.extendleft(reversed(lines))
+            with self.lock:
+                self.last_error = {"ts": time.strftime(STAMP), "phase": "log", "type": type(e).__name__, "message": for_log(str(e))}
+                self.failed = time.monotonic()
+        finally:
+            self.writing.release()
 
 
 obs = Observability()
@@ -167,166 +258,23 @@ def ensure_ableton_osc_installed(force: bool = False) -> dict:
     return result
 
 
-_firewall_ok_until = {}
-
-
 def check_firewall_ok(port: int) -> bool:
-    if sys.platform != "win32":
-        return True
-    if _firewall_ok_until.get(port, 0) > time.monotonic():
-        return True
-    try:
-        r = subprocess.run(
-            ["netsh", "advfirewall", "firewall", "show", "rule", f"name=StageRig-HTTP-{port}"],
-            capture_output=True,
-            timeout=2.5,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        if r.returncode == 0:
-            # The pairing window asks every few seconds. Don't start netsh each time during a gig.
-            _firewall_ok_until[port] = time.monotonic() + 60
-        return r.returncode == 0
-    except Exception:
-        return False
+    """Whether Windows lets phones in here, as far as anybody knows."""
+    return network.lets_in(port)
 
 
-def ensure_firewall_rule_elevated(port: int, wait: bool = False) -> bool:
-    if sys.platform != "win32":
-        return True
-    if check_firewall_ok(port):
-        return True
-    try:
-        rule = f"StageRig-HTTP-{port}"
-        cmd_arg = f'/c netsh advfirewall firewall delete rule name="{rule}" >nul 2>&1 & netsh advfirewall firewall add rule name="{rule}" dir=in action=allow protocol=TCP localport={port} remoteip=localsubnet profile=any'
-        ps = f"Start-Process -FilePath 'cmd.exe' -Verb RunAs {'-Wait ' if wait else ''}-WindowStyle Hidden -ArgumentList '{cmd_arg}'"
-        subprocess.run(
-            ["powershell", "-NoProfile", "-Command", ps],
-            timeout=25 if wait else 5,
-            capture_output=True,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        return check_firewall_ok(port)
-    except Exception as e:
-        obs.record_error("firewall-elevate", e)
-        return False
-
-
-# --- Multi-Transport Interface Discovery (Bluetooth PAN = Priority #1 Default) ---
-def _classify_iface(name: str, ip: str):
-    low = (name or "").lower()
-    if "bluetooth" in low or "bnep" in low or "pan" in low or ip.startswith("192.168.44."):
-        return ("bluetooth", "Bluetooth PAN (Default)", 1)
-    if ip == "192.168.137.1" or "local area connection*" in low or "connexion au réseau local*" in low or "hotspot" in low:
-        return ("hotspot", "PC Mobile Hotspot", 2)
-    if "rndis" in low or "usb" in low or "apple mobile" in low or ip.startswith("192.168.42.") or ip.startswith("172.20.10."):
-        return ("usb", "USB / Phone Tethering", 3)
-    if "wi-fi" in low or "wifi" in low or "wlan" in low or low == "en0":
-        return ("wifi", "Wi-Fi LAN", 4)
-    if "tailscale" in low or "zerotier" in low or "wireguard" in low or ip.startswith("100."):
-        return ("vpn", "Mesh VPN", 6)
-    if "vethernet" in low or "vmware" in low or "virtualbox" in low or "wsl" in low or "docker" in low:
-        return ("virtual", "Virtual Adapter", 9)
-    return ("ethernet", "Wired / Local LAN", 5)
-
-
-_endpoint_cache = (0.0, 0, [])
+def ensure_firewall(program="", by_hand=False) -> bool:
+    """Let phones in: to the Stage, to the camera's page, and to its video, which MediaMTX takes over UDP. program is the path of
+    mediamtx.exe, and it may not start before this. Windows asks the user once for all of it, see Firewall.ask()."""
+    ok = DEMO or network.firewall.ask(((HTTP_PORT, 6, ""), (camera_port(), 6, ""), (camera_port(), 17, program)), by_hand,
+                                      rig.is_playing or rig.is_recording())
+    open_to_phones()
+    return ok
 
 
 def cached_endpoints(port: int) -> list:
-    """Reuse a good answer for a few seconds. On Windows each lookup starts PowerShell."""
-    global _endpoint_cache
-    until, cached_port, found = _endpoint_cache
-    if not found or cached_port != port or time.monotonic() >= until:
-        found = discover_endpoints(port)
-        _endpoint_cache = (time.monotonic() + 12, port, found)
-    return found
-
-
-def discover_endpoints(port: int) -> list:
-    found = []
-    seen_ips = set()
-
-    if sys.platform == "win32":
-        try:
-            ps = (
-                "[Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-NetIPAddress -AddressFamily IPv4 | "
-                "Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' -and $_.AddressState -eq 'Preferred' } | "
-                "Select-Object IPAddress,InterfaceAlias | ConvertTo-Json -Compress"
-            )
-            out = subprocess.check_output(
-                ["powershell", "-NoProfile", "-Command", ps],
-                stderr=subprocess.DEVNULL,
-                timeout=3,
-                text=True, encoding="utf-8", errors="replace",
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            ).strip()
-            if out:
-                items = json.loads(out)
-                if isinstance(items, dict):
-                    items = [items]
-                for it in items:
-                    ip = str(it.get("IPAddress", "")).strip()
-                    alias = str(it.get("InterfaceAlias", "")).strip()
-                    if ip and ip not in seen_ips:
-                        seen_ips.add(ip)
-                        kind, label, prio = _classify_iface(alias, ip)
-                        if kind != "virtual":
-                            found.append({
-                                "kind": kind,
-                                "label": label,
-                                "interface": alias,
-                                "ip": ip,
-                                "url": f"http://{ip}:{port}",
-                                "priority": prio,
-                            })
-        except Exception:
-            pass
-    else:
-        for cmd in (["ip", "-4", "-o", "addr", "show"], ["ifconfig"]):
-            try:
-                out = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=2, text=True)
-                if cmd[0] == "ip":
-                    for line in out.splitlines():
-                        m = re.match(r"^\d+:\s+(\S+)\s+inet\s+(\d+\.\d+\.\d+\.\d+)/", line)
-                        if m:
-                            alias, ip = m.group(1), m.group(2)
-                            if not ip.startswith(("127.", "169.254.")) and ip not in seen_ips:
-                                seen_ips.add(ip)
-                                kind, label, prio = _classify_iface(alias, ip)
-                                if kind != "virtual":
-                                    found.append({"kind": kind, "label": label, "interface": alias, "ip": ip, "url": f"http://{ip}:{port}", "priority": prio})
-                else:
-                    cur = "net"
-                    for line in out.splitlines():
-                        hm = re.match(r"^([a-zA-Z0-9_.-]+):", line)
-                        if hm:
-                            cur = hm.group(1)
-                        im = re.search(r"inet\s+(\d+\.\d+\.\d+\.\d+)", line)
-                        if im:
-                            ip = im.group(1)
-                            if not ip.startswith(("127.", "169.254.")) and ip not in seen_ips:
-                                seen_ips.add(ip)
-                                kind, label, prio = _classify_iface(cur, ip)
-                                if kind != "virtual":
-                                    found.append({"kind": kind, "label": label, "interface": cur, "ip": ip, "url": f"http://{ip}:{port}", "priority": prio})
-                if found:
-                    break
-            except Exception:
-                continue
-
-    if not found:
-        try:
-            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            s.connect(("8.8.8.8", 80))
-            ip = s.getsockname()[0]
-            s.close()
-            if ip and not ip.startswith("127."):
-                found.append({"kind": "wifi", "label": "Local Network", "interface": "default", "ip": ip, "url": f"http://{ip}:{port}", "priority": 4})
-        except Exception:
-            pass
-
-    found.sort(key=lambda x: (x["priority"], x["ip"]))
-    return found
+    """The ways from a phone to this PC, the best one first. See connectivity.py."""
+    return network.endpoints(port)
 
 
 def _osc_pad(data: bytes) -> bytes:
@@ -405,7 +353,7 @@ def osc_decode(buf: bytes):
 def int_to_hex_color(val) -> str:
     try:
         return f"#{int(val) & 0xFFFFFF:06x}"
-    except Exception:
+    except (TypeError, ValueError, OverflowError):
         return "#F5B700"
 
 
@@ -486,6 +434,7 @@ def validate_config(intent):
                 validate_snapshot(section)
 
 
+STUCK = 20  # Seconds without a heartbeat. The longest thing it does is to copy the script for Live.
 # Versions start at 0 again after a restart, so a phone only compares them within one run.
 RUN_ID = secrets.token_hex(4)
 # Messages a phone may fall behind before it gets one full state instead. Together about as big as that state.
@@ -522,7 +471,7 @@ def page_key() -> str:
 
 def download_name(chart, extension: str) -> str:
     """ "Artist - Title" without anything a file system or a header could trip over."""
-    words = " - ".join(filter(None, ((chart or {}).get("artist"), (chart or {}).get("title"))))
+    words = " - ".join(filter(None, ((chart or {}).get("artist"), (chart or {}).get("full"))))
     words = re.sub(r'[\x00-\x1f\x7f\\/:*?"<>|]+', " ", words)
     return (" ".join(words.split()).strip(" .")[:120] or "Third Hand") + extension
 
@@ -571,7 +520,12 @@ class RigController:
     song_seq = library_rev = band_song = None  # What the phones have been told about songs.
     versions = None  # Brings Third Hand up to date. The demo never does.
     camera = None    # The camera phone, once somebody has turned it on.
+    levels = None    # How loud every track is, see live_picture.Levels
+    script = None    # What the log knows about the script in Live
+    guards = None, 0  # The script that held Automation Arm off, and how often the log knows of
     touched = -60.0  # When a phone last asked for something.
+    beat, songs_told = 0.0, None  # When the heartbeat last came around, and what it found out for health().
+    data_lock = threading.Lock()  # One change of the saved rig at a time, so that `lock` stays free while the disk works.
 
     def __init__(self):
         self.lock = threading.RLock()
@@ -579,10 +533,8 @@ class RigController:
         if not DEMO:
             self.send_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             self.recv_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            try:
+            with contextlib.suppress(OSError):  # The usual room does too, until Live describes a big set.
                 self.recv_sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 262144)
-            except OSError:
-                pass
             try:
                 self.recv_sock.bind((OSC_HOST, OSC_RECV_PORT))
             except OSError as e:
@@ -597,6 +549,7 @@ class RigController:
         self.num_tracks = 0
         self.send_slots_ok = {0: True, 1: True}
         self.last_track_sig = None
+        self.levels = live_picture.Levels()
         self.raw_tracks = {}
         self.device_params = {}
         self.live_scenes = []
@@ -608,8 +561,12 @@ class RigController:
             self._load_data()
             self.versions = NewVersion(Path(RUNTIME_DIR, "new-version.json"), RELEASE, self.rest, obs.log)
         self.performance = Performance(self, demo=DEMO)
+        self.demo_live = DemoLive(self) if DEMO else None  # demo
+        self.keys_read = False
+        self._load_keys()
         self.page = page_key()
-        self.use_songs(DemoSongs(self) if DEMO else Songs(self, app=RELEASE))
+        self.use_songs(DemoSongs(self) if DEMO else Songs(self, app=RELEASE, jobs=jobs, hardware=hardware))
+        self.songs.live.tuned, self.songs.live.on = self.performance.tuned, self.performance.song_is_on
         self.osc_install = ensure_ableton_osc_installed(force=False)
         self.live_program = None if DEMO else ableton_setup.live_program()
 
@@ -626,6 +583,7 @@ class RigController:
         threading.Thread(target=self._heartbeat_loop, name="osc-hb", daemon=True).start()
         threading.Thread(target=self._broadcast_loop, name="broadcast", daemon=True).start()
         self.request_full_sync("startup")
+        self._changed.set()  # health() reads the state that was sent last, so there has to be one.
 
     def _demo_rig(self):
         self.connected = True
@@ -674,10 +632,10 @@ class RigController:
 
     def _load_data(self) -> None:
         """Load the saved rig. Until that works, _save_data refuses to replace the file."""
-        self.storage_error = ""
         try:
-            self.data = self._read_rig(DATA_PATH)
+            data = self._read_rig(DATA_PATH)
         except FileNotFoundError:
+            self.storage_error = ""
             return
         except OSError as e:
             obs.record_error("load-data", e)
@@ -687,6 +645,8 @@ class RigController:
             obs.record_error("load-data", e)
             self._recover_data()
             return
+        with self.lock:
+            self.data, self.storage_error = data, ""
         try:
             shutil.copyfile(DATA_PATH, DATA_PATH + ".bak")
         except OSError as e:
@@ -700,21 +660,57 @@ class RigController:
             obs.record_error("recover-data", e)
             self.storage_error = "Your saved rig is damaged and can't be moved. Changes won't be saved."
             return
+        self.storage_error = ""
         try:
             data = self._read_rig(DATA_PATH + ".bak")
             atomic_write_json(DATA_PATH, data)
-            self.data = data
+            with self.lock:
+                self.data = data
             self.recovered = "Your saved rig was damaged. Third Hand restored the last good copy."
         except (OSError, ValueError) as e:
             obs.record_error("recover-data", e)
             self.recovered = "Your saved rig was damaged. The old file was kept next to Third Hand."
 
     def _retry_load(self) -> None:
-        with self.lock:
+        with self.data_lock:
             if self.storage_error:
                 self._load_data()
                 if not self.storage_error:
                     self._schedule_broadcast()
+
+    def _load_keys(self) -> None:
+        """Key and octaves that the player chose for his songs. Without the file every song starts at 0."""
+        if DEMO:
+            return
+        try:
+            with open(KEYS_PATH, encoding="utf-8") as f:
+                for song, (key, octaves) in json.load(f).items():
+                    octaves = {bus: max(-4, min(4, int(n))) for bus, n in octaves.items()}
+                    # If this comes late, what the player has changed since the start counts.
+                    self.performance.keys.setdefault(song, [max(-11, min(11, int(key))), octaves])
+        except FileNotFoundError:
+            pass
+        except OSError as e:
+            obs.record_error("load-keys", e)
+            return  # Another app holds it. _save_keys tries again, and doesn't replace the file before.
+        except (ValueError, TypeError, AttributeError) as e:
+            obs.record_error("load-keys", e)
+        self.keys_read = True
+
+    def _save_keys(self) -> None:
+        """Once a second and at the end, because whoever changes a key holds the lock, and nobody may wait for the disk then."""
+        if not self.keys_read:
+            self._load_keys()
+        with self.lock:
+            if not (self.keys_read and self.performance.new_keys):  # The demo never reads them.
+                return
+            self.performance.new_keys = False
+            keys = {song: value for song, value in self.performance.keys.items() if song}  # Without a song they are in the set.
+        try:
+            atomic_write_json(KEYS_PATH, keys)
+        except OSError as e:
+            self.performance.new_keys = True  # In a second again
+            obs.record_error("save-keys", e)
 
     def _save_data(self, data: dict) -> None:
         if DEMO:
@@ -733,6 +729,7 @@ class RigController:
         if DEMO:
             return
         pkt = osc_encode(address, *args)
+        live_says.sent(address, args)
         with self.send_lock:
             try:
                 self.send_sock.sendto(pkt, (OSC_HOST, OSC_SEND_PORT))
@@ -754,6 +751,7 @@ class RigController:
             if not self.songs:
                 return
             if what == "close":
+                self._save_keys()
                 return self.songs.close()  # It waits for its own thread, which may need the lock to finish.
             with self.lock:
                 getattr(self.songs, what)()
@@ -784,8 +782,6 @@ class RigController:
         if not self.follows:
             self.send_osc("/live/song/get/track_names")
         self.send_osc("/live/song/get/scenes/name")
-        self.send_osc("/live/song/start_listen/tempo")
-        self.send_osc("/live/song/start_listen/is_playing")
 
     def _query_all_tracks_burst(self, count: int) -> None:
         obs.log("track-burst-sync", count=count)
@@ -841,6 +837,7 @@ class RigController:
                 "mute": False,
                 "solo": False,
                 "volume": 0.85,
+                "pan": 0.0,  # demo: from Live it comes by itself.
                 "send_a": 0.0,
                 "send_b": 0.0,
                 "color": "#F5B700",
@@ -889,6 +886,7 @@ class RigController:
         # May be called with the lock held, so it only wakes the broadcasting thread.
         songs.changed = lambda what: self._changed.set()
         songs.log = lambda error, **more: obs.record_error("songs", error, **more)
+        songs.internet = way_to_songs
 
     def film_started(self, film: str) -> None:
         with self.lock:
@@ -899,10 +897,11 @@ class RigController:
         with self.lock:
             return self.songs.now(role)
 
-    def subscribe(self, songs=False, band=False) -> queue.Queue:
-        """A new phone's queue of events. The full picture is first, and every later event builds on it."""
+    def subscribe(self, songs=False, band=False, here="") -> queue.Queue:
+        """A new phone's queue of events. The full picture is first, and every later event builds on it. here: the address of
+        this PC that the phone came to."""
         q = queue.Queue(maxsize=PHONE_QUEUE)
-        q.songs, q.band = songs, band
+        q.songs, q.band, q.here = songs, band, here
         with self.sse_lock:
             self._put(q, self._whole(q, self._publish()))
             self.sse_clients.add(q)
@@ -998,14 +997,25 @@ class RigController:
                 time.sleep(0.1)
                 continue
 
+            flow.id = ""
             try:
-                self._receive(*osc_decode(data))
+                address, args = osc_decode(data)
+                with live_says.heard(address, args) as refused:
+                    self._receive(address, args)
+                    if refused:
+                        obs.log("live-refused", address=address, reason=refused)
             except Exception as e:
                 # One malformed packet must never end the only thread that listens to Live.
                 obs.record_error("osc-receive", e)
 
     def _receive(self, addr, args) -> None:
         obs.inc("osc_rx")
+        with self.lock:
+            inside = self.performance.unpack(addr, args)
+        for message in (*inside, (addr, args)):
+            self._hear(*message)
+
+    def _hear(self, addr, args) -> None:
         now = time.monotonic()
         need_full_sync = None
         need_burst = None
@@ -1218,8 +1228,6 @@ class RigController:
             self._query_all_tracks_burst(need_burst)
             self.send_osc("/live/song/get/tempo")
             self.send_osc("/live/song/get/is_playing")
-            self.send_osc("/live/song/start_listen/tempo")
-            self.send_osc("/live/song/start_listen/is_playing")
         if subscribe_idx is not None:
             self._subscribe_track_listeners(subscribe_idx)
         if fetch_dev_req is not None:
@@ -1237,7 +1245,7 @@ class RigController:
 
     def _read_picture(self, addr, args) -> bool:
         """Messages of stagerig_follow.py. From its first one on, nothing is asked or sent by track number."""
-        if args[0] != 1 and addr != "/stagerig/put":
+        if args[0] != 1 and addr not in live_picture.ANSWERS:
             return False  # Live couldn't answer. The question comes again.
         before = self.picture
         if addr == "/stagerig/stat_follow" and (before is None or args[1] not in {before.instance, *before.over}):
@@ -1254,6 +1262,7 @@ class RigController:
     def _heartbeat_loop(self) -> None:
         tick = 0
         while self._running:
+            self.beat, self.songs_told = time.monotonic(), self._songs_health()
             time.sleep(1.0)
             tick += 1
             try:
@@ -1276,9 +1285,14 @@ class RigController:
                     part.tick()
             except Exception as exc:
                 obs.record_error(name, exc)  # The checks below matter more.
+        self.ask_levels()
         if DEMO:
             return
-        if self.osc_install.get("status") == "live_running" and not ableton_setup.live_running():
+        self._log_script()
+        self._log_guard()
+        self._save_keys()
+        if ("live_running" in (self.osc_install.get("status"), *self.osc_install.get("others", ()))
+                and not ableton_setup.live_running()):
             # At once: somebody who is asked to close and reopen Live may take only a few seconds for it.
             self.osc_install = ensure_ableton_osc_installed()
         if tick % 3:
@@ -1315,6 +1329,37 @@ class RigController:
                 self.osc_install = ensure_ableton_osc_installed()
         if tick % 9 == 0 and self.connected:
             self._refresh_routings_and_devices()
+
+    def ask_levels(self) -> None:
+        """Live tells how loud its tracks are for three seconds more, if a phone shows it."""
+        if not self.levels or not self.levels.eyes:
+            return
+        if DEMO:  # demo
+            self.demo_live.sound()
+        elif self.follows and "levels" in self.performance.can:
+            self.send_osc("/stagerig/meters")
+        if time.monotonic() - self.levels.heard > 2.5:  # Live answers at once. No meter stands still without it.
+            self.levels.put({})
+
+    def _log_script(self) -> None:
+        """Which script runs in Live, and the errors that it survived."""
+        before, now = self.script or {}, self.performance.script
+        if now is None:
+            return
+        self.script = now
+        if any(now.get(key) != before.get(key) for key in ("script", "files", "live", "can")):
+            obs.log("live-script", reason=self.performance.script_health()["state"], script=now["script"], live=now["live"],
+                    can=now["can"])
+        if now.get("faults") and now["faults"] != before.get("faults"):
+            obs.record_live_error(f"The script in Live went on after an error ({now['faults']} so far): {now.get('fault')}")
+
+    def _log_guard(self) -> None:
+        """Live's Automation Arm was on, and a move or a take of ours had to be kept out of its automation."""
+        picture = self.picture
+        now = (picture.instance, picture.guards) if picture else self.guards
+        if now[1] and now != self.guards:
+            obs.log("live-capture-automation-guarded", reason="auto-write-off", times=now[1])
+        self.guards = now
 
     @staticmethod
     def _primary_device(t):
@@ -1404,6 +1449,7 @@ class RigController:
 
             tracks_out.append({
                 "index": idx,
+                "identity": self._identity(idx, t),
                 "raw_name": t["raw_name"],
                 "group": t.get("group", ""),
                 "name": clean_generic_name(t["raw_name"], t["devices"], idx, meta.get("label", "")),
@@ -1429,6 +1475,14 @@ class RigController:
             bus["drums"] = self.performance.has_drums_only(bus["track_indices"])
         return [buses_map[b] for b in ordered_ids], tracks_out
 
+    def _identity(self, index, row):
+        """One name for a track in Live. It moves with the track and is never used again."""
+        picture = self.picture
+        if not picture:
+            return f"osc/{index}/{row['raw_name']}"
+        key = next((k for k in live_picture.MIXER.values() if k != "arm" and (index, k) in picture.controls), "arm")
+        return f"{picture.instance}/{picture.controls.get((index, key))}"
+
     def _mix_tracks(self):
         """Mixer controls are independent of the armable instrument pads."""
         channels = []
@@ -1444,13 +1498,20 @@ class RigController:
                     continue  # Old bridge without audio controls.
                 identity = f"{picture.instance}/{picture.controls[index, keys[0]]}"
             else:
-                if row.get("role") or not row["has_midi_input"] and not DEMO:
+                if not DEMO and (row.get("role") or not row["has_midi_input"]):
                     continue  # Legacy OSC cannot identify managed audio safely.
-                keys = ["volume", "mute", "solo", *self._sends()]
+                keys = ["volume"] if role == "backing" else ["volume", "mute", "solo", *self._sends()]
+                if DEMO and role != "backing":  # demo
+                    keys.append("pan")
                 identity = f"osc/{index}/{row['raw_name']}"
-            channels.append(dict(index=index, identity=identity, role=role, name=row["raw_name"],
-                                 color=row["color"], **{key: row[key] for key in keys},
-                                 **({"arm": row["arm"]} if role == "audio" and picture and (index, "arm") in picture.controls else {})))
+            channel = dict(index=index, identity=identity, role=role, name=row["raw_name"],
+                           color=row["color"], **{key: row[key] for key in keys})
+            if role == "audio" and picture and (index, "arm") in picture.controls:
+                channel["arm"] = row["arm"]
+            can = DemoLive.CAN if DEMO else self.performance.can  # demo
+            if not row.get("role") and "remove" in can and len(self.raw_tracks) > 1:  # Live needs one track.
+                channel["removable"] = True
+            channels.append(channel)
         return sorted(channels, key=lambda c: {"backing": -1, "return": 1, "main": 2}.get(c["role"], 0))
 
     def get_snapshot(self) -> dict:
@@ -1473,43 +1534,75 @@ class RigController:
                 "tracks": tracks,
                 "mix_tracks": self._mix_tracks(),
                 "scale": self.picture.scale if self.picture else None,
+                "automation": self.picture.automation if self.picture and "automation" in self.performance.can else None,
+                **{name: getattr(self.picture, name) if self.picture and "undo" in self.performance.can else None
+                   for name in ("undo", "redo")},
                 "live_scenes": self.live_scenes,
                 "ui": self.data["ui"],
                 "trackMeta": self.data["trackMeta"],
                 "busMeta": self.data["busMeta"],
                 "combos": self.data["combos"],
                 "songs": self.data["songs"],
+                **(self.demo_live.state() if DEMO else {}),  # demo
             }
 
-    def _channel(self, intent) -> dict:
-        """The mixer channel a phone means. Never another track that took its place meanwhile."""
-        channel = next((c for c in self._mix_tracks() if c["index"] == int(intent["track"])), None)
-        if not channel or channel["identity"] != intent.get("identity"):
-            raise ValueError("The mixer changed. Try again.")
-        return channel
+    @staticmethod
+    def _meant(rows, intent) -> dict:
+        """The track a phone means. Another one may have taken its place meanwhile, so its identity has to fit."""
+        row = next((r for r in rows if r["index"] == intent.get("track")), None)
+        given = intent.get("identity")
+        # In the demo no track can move.
+        if not row or given != row["identity"] and not (DEMO and given is None):
+            raise Refused(live_picture.GONE, "stale")
+        return row
+
+    def _move(self, intent, idx, what, value):
+        """A finger moves a fader or a knob. Needs the lock. What it returns is for _let_go(), without the lock."""
+        touch = intent.get("touch")
+        if touch not in (None, 0, 1):
+            raise Refused("Reload this page, then try again.", "bad_request", 400)
+        if self.picture:
+            return self.picture, self.picture.move(idx, what, value, None if touch is None else int(touch))
+        return self._change([(idx, what, value)])
+
+    def _let_go(self, move) -> None:
+        """Live gets the moves of all fingers together, 60 times a second at most. Every request waits until its own value is
+        gone, so the last one never stays behind."""
+        picture, turn = move or (None, 0)
+        while picture:
+            with self.lock:
+                wait = picture.flush(turn) if picture is self.picture else 0  # Else another set was opened.
+            if not wait:
+                return
+            time.sleep(wait)
+
+    @staticmethod
+    def _number(value) -> float:
+        if type(value) not in (int, float, bool) or not math.isfinite(value):
+            raise Refused("Reload this page, then try again.", "bad_request", 400)
+        return float(value)
 
     def _sends(self) -> list:
         return [name for slot, name in enumerate(("send_a", "send_b")) if self.send_slots_ok.get(slot, True)]
 
     def _disarm(self, tracks) -> list:
         """Changes that disarm these tracks. Live skips what is off already, and may be a tap ahead of the picture."""
-        return [(t["index"], "arm", False) for t in tracks if t["arm"] or self.follows]
+        return [(t["index"], "arm", False) for t in tracks]
 
     def _change(self, changes) -> None:
         """Carry out [(track, what, value), ...]. "what" is a mixer control, or (device, parameter)."""
         if self.picture:
             self.picture.put(changes)  # All of it or nothing. The phones see it once Live has done it.
             return
-        for idx, what, value in changes:
+        for idx, what, value in changes:  # The demo, and Panic without a picture
+            if not isinstance(what, tuple) and not isinstance(value, bool):
+                value = round(value, 4)
+            if DEMO:  # demo
+                self.demo_live.changed(idx, what, value)
             if isinstance(what, tuple):
-                self.send_osc("/live/device/set/parameter/value", idx, *what, value)
                 self.device_params[idx, what[0]]["values"][what[1]] = value
-                continue
-            if what in ("send_a", "send_b"):
-                self.send_osc("/live/track/set/send", idx, int(what == "send_b"), value)
             else:
-                self.send_osc("/live/track/set/" + what, idx, value)
-            self.raw_tracks[idx][what] = value if isinstance(value, bool) else round(value, 4)
+                self.raw_tracks[idx][what] = value
 
     def perform(self, intent: dict) -> dict:
         obs.inc("performs")
@@ -1525,24 +1618,35 @@ class RigController:
             if style in cover.STYLES and type(mix) is int and 0 <= mix < 1000 and self.camera:
                 self.camera.choose_edit(style, mix)
             return self.get_snapshot()
+        if kind == "coverAudio":
+            if intent.get("sound") in cover.VOICES and self.camera:
+                self.camera.choose_sound(intent["sound"])
+            return self.get_snapshot()
+        if kind == "coverSeen":
+            if self.camera:
+                self.camera.covers.was_seen(str(intent.get("key", "")))
+            return self.get_snapshot()
         if not self.connected and kind not in ("configure", "sync", "panic"):
-            raise ValueError("Waiting for Ableton Live")
+            raise Refused("Waiting for Ableton Live. Open it on the PC, then try again.", "waiting_for_live", 503, retry=2)
+        if kind in ("selectPatch", "setParam", "setDeviceParam", "setLevels", "recallSnapshot") and not self.picture and not DEMO:
+            # Then there are only places, and those may belong to other tracks by now.
+            raise Refused("Third Hand can't change your tracks right now. If this stays, close Ableton Live and open it again.",
+                          "waiting_for_live", 503, retry=2)
         with self.lock:
             if self.performance.perform(intent):
                 self._schedule_broadcast(immediate=True)
                 return self.get_snapshot()
 
         if kind == "selectPatch":
-            idx = int(intent["track"])
             exclusive = bool(intent.get("exclusive", True))
             with self.lock:
                 _, tracks = self._build_buses_and_tracks()
-                target = next((t for t in tracks if t["index"] == idx), None)
-                if not target:
-                    raise ValueError(f"Track {idx} not found")
-                if intent.get("expectedName", target["raw_name"]) != target["raw_name"]:
-                    raise ValueError("The Live set changed. Choose the sound again.")
-                bus = target["bus"]
+                same = [t for t in tracks if t["raw_name"] == intent.get("expectedName")]
+                if "identity" not in intent and len(same) == 1:
+                    # A page of version 2.1 sends no identity. The name says as much if only one track has it.
+                    intent = dict(intent, identity=same[0]["identity"])
+                target = self._meant(tracks, intent)
+                idx, bus = target["index"], target["bus"]
                 new_arm = exclusive or not target["arm"]
                 if new_arm:
                     self.performance.sync_shift(arming={idx}, again=True)  # In tune before it can sound.
@@ -1557,26 +1661,33 @@ class RigController:
             self._schedule_broadcast(immediate=True)
             return self.get_snapshot()
 
-        if kind == "setParam":
-            idx = int(intent["track"])
-            param = str(intent["param"])
-            val = intent["value"]
+        if kind == "setLevels":  # One finger moves the faders of several tracks.
+            levels = intent.get("levels")
+            if not isinstance(levels, list) or not 0 < len(levels) < 1000 or not all(isinstance(level, dict) for level in levels):
+                raise Refused("Reload this page, then try again.", "bad_request", 400)
             with self.lock:
-                sends = self._sends()
-                if "identity" in intent or idx < 0:
-                    target = self._channel(intent)
-                    sends = [key for key in target if key.startswith("send_")]
-                    if param not in ("volume", "mute", "solo", *sends) or param not in target \
-                            or not math.isfinite(float(val)):
-                        raise ValueError("That control is unavailable.")
-                elif idx not in self.raw_tracks:
-                    raise ValueError(f"Track {idx} not found")
-                if param == "volume" or param in sends:
-                    self._change([(idx, param, max(0.0, min(1.0, float(val))))])
-                elif param in ("arm", "mute", "solo"):
-                    if param == "arm" and val:
-                        self.performance.sync_shift(arming={idx}, again=True)
-                    self._change([(idx, param, bool(val))])
+                rows = self._mix_tracks()
+                wanted = [(self._meant(rows, level), self._number(level.get("value"))) for level in levels]
+                if not all("volume" in row for row, _ in wanted):  # All of them move or none.
+                    raise Refused(live_picture.GONE, "stale")
+                for row, value in wanted:
+                    move = self._move(intent, row["index"], "volume", value)
+            self._let_go(move)
+            self._schedule_broadcast(immediate=False)
+            return {"ok": True}
+
+        if kind in ("setParam", "setDeviceParam"):
+            what, value = intent.get("param"), self._number(intent.get("value"))
+            if kind == "setDeviceParam":
+                what = intent.get("device"), what
+            with self.lock:
+                # What isn't there is refused by the picture, and the script in Live keeps every value in its range.
+                idx = self._meant(self._mix_tracks(), intent)["index"]
+                if what == "arm" and value:
+                    self.performance.sync_shift(arming={idx}, again=True)
+                move = (self._change([(idx, what, bool(value))]) if what in live_picture.SWITCHES
+                        else self._move(intent, idx, what, value))
+            self._let_go(move)
             self._schedule_broadcast(immediate=False)
             return {"ok": True}
 
@@ -1585,20 +1696,46 @@ class RigController:
                 self.request_device_params(int(intent["track"]), int(intent.get("device", 0)))
             return {"ok": True}
 
-        if kind == "setDeviceParam":
-            t_idx = int(intent["track"])
-            d_idx = int(intent["device"])
-            p_idx = int(intent["param"])
-            fv = float(intent["value"])
+        if DEMO and not (kind in ("deleteTrack", "undoLive", "redoLive") and self.is_recording()):  # demo
             with self.lock:
-                if "identity" in intent:
-                    self._channel(intent)
-                dp = self.device_params.get((t_idx, d_idx))
-                if (not dp or not math.isfinite(fv) or p_idx < 0
-                        or any(p_idx >= len(dp[k]) for k in ("values", "mins", "maxs"))):
-                    raise ValueError("Refresh device parameters.")
-                self._change([(t_idx, (d_idx, p_idx), max(dp["mins"][p_idx], min(dp["maxs"][p_idx], fv)))])
-            self._schedule_broadcast(immediate=False)
+                done = self.demo_live.perform(intent)
+            if done:
+                self._schedule_broadcast(immediate=True)
+                return {"ok": True}
+
+        if kind in ("autoWrite", "reenableAutomation"):
+            with self.lock:
+                self.performance.need("automation")
+                if kind == "reenableAutomation":
+                    self.picture.reenable()
+                elif type(intent.get("on")) is bool:
+                    self.picture.auto(intent["on"])
+                else:
+                    raise Refused("Reload this page, then try again.", "bad_request", 400)
+                obs.log("automation-tapped", reason=kind, on=intent.get("on"))
+            return {"ok": True}
+
+        if kind in ("tapTempo", "setTempo", "deleteTrack", "undoLive", "redoLive") and self.is_recording():
+            raise Refused("Stop the recording first.", "recording")
+
+        if kind == "deleteTrack":
+            with self.lock:
+                self.performance.need("remove")
+                row = self._meant(self._mix_tracks(), intent)
+                if intent.get("name") != row["name"]:
+                    raise Refused(live_picture.GONE, "stale")
+                if not row.get("removable"):
+                    raise ValueError("Live needs at least one track." if row["role"] in ("instrument", "audio")
+                                     else "This track can't be deleted from the phone.")
+                self.picture.remove(int(row["identity"].split("/")[1]), row["name"])
+                obs.log("track-deleted", reason="tapped", role=row["role"])
+            return {"ok": True}
+
+        if kind in ("undoLive", "redoLive"):
+            with self.lock:
+                self.performance.need("undo")
+                self.picture.step(kind == "redoLive", intent.get("id"))
+                obs.log("live-undone" if kind == "undoLive" else "live-redone", reason="tapped")
             return {"ok": True}
 
         if kind == "tapTempo":
@@ -1627,6 +1764,8 @@ class RigController:
                 self.is_playing = False
                 for idx, t in self.raw_tracks.items():
                     if t["has_midi_input"]:
+                        if not self.picture:  # All of them are meant, so a place can't be the wrong one.
+                            self.send_osc("/live/track/set/arm", idx, False)
                         # One by one, so that a track that is just gone doesn't keep the others armed.
                         with contextlib.suppress(ValueError):
                             self._change([(idx, "arm", False)])
@@ -1641,7 +1780,6 @@ class RigController:
         if kind == "recallSnapshot":
             validate_snapshot(intent)
             armed_names = set(intent.get("armedNames", []))
-            armed_indices = set(int(x) for x in intent.get("armedIndices", []))
             levels = intent.get("levels", {}) or {}
             bpm = intent.get("bpm")
 
@@ -1654,12 +1792,8 @@ class RigController:
                     raise ValueError("Some of these sounds are missing from this Live set.")
                 if len(matched) != len(armed_names):
                     raise ValueError("Two tracks in Live have the same name. Rename one, then tap again.")
-                if not armed_names and armed_indices:
-                    valid = {t["index"] for t in tracks}
-                    target_set = {i for i in armed_indices if i in valid}
-
-                if not target_set or (not armed_names and target_set != armed_indices):
-                    raise ValueError("No matching tracks in this Live set.")
+                if not target_set:  # Only places, as version 1 saved them. Other tracks may sit there now.
+                    raise ValueError("This was saved by an older version. Turn the sounds on, then use Save these sounds again.")
                 skipped, changes = 0, []
                 for raw_nm, lv in levels.items():
                     idx = by_name.get(raw_nm)
@@ -1680,9 +1814,6 @@ class RigController:
                                 # A track that lost its instrument has no fader any more.
                                 and (not self.follows or (idx, name) in self.picture.controls)]
 
-                if not self.follows:
-                    self._change(changes)  # Racks first. A new Pitch effect may move them one slot.
-                    changes = []
                 self.performance.sync_shift(arming=target_set, again=True)
                 for idx in target_set:
                     changes.append((idx, "arm", True))
@@ -1696,8 +1827,11 @@ class RigController:
 
                 if bpm is not None:
                     b = max(40.0, min(260.0, float(bpm)))
-                    self.send_osc("/live/song/set/tempo", b)
-                    self.tempo = round(b, 1)
+                    if not self.is_recording():
+                        self.send_osc("/live/song/set/tempo", b)
+                        self.tempo = round(b, 1)
+                    elif abs(b - self.tempo) >= .05:
+                        self.performance.error = "The tempo stays as it is while Live is recording."
 
                 obs.log("snapshot-recalled", label=intent.get("label", ""), armed=sorted(target_set), bpm=bpm, macros_skipped=skipped)
 
@@ -1706,7 +1840,7 @@ class RigController:
 
         if kind == "configure":
             validate_config(intent)
-            with self.lock:
+            with self.data_lock:
                 # Edit a copy, so a failed save never leaves phones showing unsaved changes.
                 data = {key: value.copy() for key, value in self.data.items()}
                 if "ui" in intent and isinstance(intent["ui"], dict):
@@ -1726,7 +1860,8 @@ class RigController:
                 except ValueError:
                     self._schedule_broadcast()
                     raise
-                self.data = data
+                with self.lock:
+                    self.data = data
             obs.log("config-updated", keys=list(intent.keys()))
             self._schedule_broadcast(immediate=True)
             return self.get_snapshot()
@@ -1739,22 +1874,23 @@ class RigController:
             library = getattr(self.songs, "library", None)
             return {"addon": studio.get("state", ""), "processor": studio.get("provider", ""),
                     "library": getattr(library, "trouble", "") or "ok"}
-        except Exception:
-            return {}  # Health must answer whatever state the songs are in.
+        except Exception as exc:  # Health must answer whatever state the songs are in.
+            obs.record_error("songs-health", exc)
+            return {}
 
     def _songs_busy(self) -> bool:
         """Live is bringing a recording in, and says nothing while it does."""
         try:
             return bool(self.songs and self.songs.live.busy())
-        except Exception:
+        except Exception as exc:  # The look for a lost Live must go on.
+            obs.record_error("songs-busy", exc)
             return False
 
     def _songs_at_work(self) -> bool:
-        songs = self.songs
         try:
-            return bool(songs.thread or songs.ask and songs.ask.work or songs.run and songs.run.ended is None
-                        or (songs.carrier.work or {}).get("state") == "running" or songs.live.busy())
-        except Exception:
+            return self.songs.at_work()
+        except Exception as exc:
+            obs.record_error("songs-at-work", exc)
             return True  # Nothing is known about them, so leave them alone.
 
     def studio_python(self):
@@ -1778,48 +1914,121 @@ class RigController:
             return CLOSED if self.sse_clients or self.camera and self.camera.here() else ALONE
 
     def health(self) -> dict:
-        with self.lock:
-            buses, tracks = self._build_buses_and_tracks()
-            age_ms = int((time.monotonic() - self.last_rx_mono) * 1000) if self.last_rx_mono > 0 else None
-        with self.sse_lock:
-            sse_n = len(self.sse_clients)
+        """Third Hand at a glance. It reads what the threads have found out and waits for no lock of the rig or the songs, so it
+        changes nothing, starts nothing, and also answers while something hangs."""
+        now, state = time.monotonic(), self.sent or {}
+        why = [name for name, wrong in (
+            ("stuck", self.beat and now - self.beat > STUCK), ("no_live", not self.connected), ("storage", self.storage_error),
+            ("error", obs.fresh())) if wrong]
         with obs.lock:
             metrics = dict(obs.metrics)
             last_err = obs.last_error
             last_live_err = obs.last_live_error
             recent = obs.recent[-8:]
+        live, phones = self._live_health(now), len(self.sse_clients)
+        way = phone_way()
         return {
             "app": "StageRig",
             "version": VERSION,
             "release": RELEASE,
             "demo": DEMO,
-            "live_version": self.performance.snapshot().get("live_version"),
+            "status": "down" if "stuck" in why else "degraded" if why else "healthy",
+            "why": why,
+            "live_version": self.performance.live_version,
             "live_program": self.live_program.stem if self.live_program else "",
+            "live_script": live.get("script"),
+            "ableton_osc": live,
             "bridge": self.performance.bridge and self.performance.can_shift,
-            "status": "healthy" if self.connected else "degraded",
-            "songs": self._songs_health(),
+            "songs": self._songs_health() if self.songs_told is None else self.songs_told,
+            "camera_link": self._camera_health(state.get("camera") or {}),
+            "phone_link": {"status": way, "port": HTTP_PORT, "phones": phones, "firewall": network.firewall.state(HTTP_PORT),
+                           "ways": [{"kind": kind, "label": label(kind, a), "ip": a.ip} for kind, a in network.known()]},
+            "internet_probe": {"status": network.status, "text": network.why(),
+                               "checked_ts": time.strftime(STAMP, time.localtime(network.asked)) if network.asked else None},
+            "active_jobs": [{name: job[name] for name in ("id", "kind", "state", "stage", "percent")} for job in jobs.active()],
+            "last_error_ts": last_err and last_err["ts"],
             "host": socket.gethostname(),
             "platform": {"win32": "Windows", "darwin": "macOS"}.get(sys.platform, "Linux"),
             "frozen_exe": IS_FROZEN,
             "http_port": HTTP_PORT,
-            "firewall_ok": DEMO or check_firewall_ok(HTTP_PORT),
+            "firewall_ok": way != "blocked",
+            "hardware_profile": hardware.view(),
             "osc_install": self.osc_install,
             "rig_notice": self.storage_error or self.recovered,
             "osc_connected": self.connected,
-            "last_osc_rx_ms": age_ms,
+            "last_osc_rx_ms": live["heard_ms"],
             "live_follow": self.picture.stats if self.picture else None,
-            "buses": len(buses),
-            "tracks": len(tracks),
-            "sse_clients": sse_n,
+            "buses": len(state.get("buses", ())),
+            "tracks": len(state.get("tracks", ())),
+            "sse_clients": phones,
             "metrics": metrics,
             "last_error": last_err,
             "last_live_error": last_live_err,
             "recent_events": recent,
         }
 
+    def _live_health(self, now) -> dict:
+        """Live and the script in it. What the script says about itself comes from performance.py."""
+        tell = getattr(self.performance, "script_health", None)
+        told = tell() if tell else {"state": "silent"} if not self.connected else \
+            {"script": "", "state": "ok" if self.performance.bridge and self.performance.can_shift else "old"}
+        return {**told, "connected": self.connected, "heard_ms": int((now - self.last_rx_mono) * 1000) if self.last_rx_mono > 0 else None,
+                "installed": self.osc_install.get("status", "")}
+
+    def _camera_health(self, told) -> dict:
+        """told: what the phones know about it. To ask the camera itself would mean a look at the disk."""
+        camera = self.camera
+        status = "off" if not camera else "ready" if told.get("ready") else "trouble" if camera.here() else "waiting"
+        return {"status": status, "text": told.get("text", ""), "port": camera_port()}
+
 
 rig = None
 http_srv = None
+hardware = HardwareProfiler(Path(RUNTIME_DIR, "hardware.json"), obs.log)
+jobs = JobStore(Path(RUNTIME_DIR, "jobs.db"), obs.log)
+
+
+def phone_way() -> str:
+    """How a phone gets to the Stage, see ConnectivityMonitor.link()."""
+    way = network.link(HTTP_PORT, bool(http_srv and http_srv.for_phones))
+    return "ready" if DEMO and way == "blocked" else way  # The demo leaves the rules of Windows alone.
+
+
+def network_changed() -> None:
+    """This PC got or lost an address, or Windows has other rules. The camera's certificate has to name an address before a phone comes
+    that way."""
+    open_to_phones()
+    if camera_srv:
+        camera_window()
+
+
+def may_go_online():
+    """Whether the player wants songs from the internet. None until that is known: then nobody goes there."""
+    library = getattr(rig and rig.songs, "library", None)
+    return library.setting("online") if library and library.opened else None
+
+
+network = ConnectivityMonitor(obs.log, network_changed, may_go_online, note=Path(RUNTIME_DIR, "firewall-asked"))
+
+
+def plays_in_own_wifi() -> bool:
+    """Whether a phone plays or films, and is in the Wi-Fi that this PC opened."""
+    if not rig:
+        return False
+    own = {a.ip for kind, a in network.known() if kind == "hotspot"}
+    with rig.sse_lock:
+        plays = any(q.here in own for q in rig.sse_clients)
+    return plays or bool(rig.camera and rig.camera.here() and rig.camera.at in own)
+
+
+own_wifi = OwnWifi(Path(RUNTIME_DIR, "own-wifi.json"), obs.log, lambda: network.likely(), lambda: plays_in_own_wifi())
+
+
+def way_to_songs() -> str:
+    """A download failed. YouTube is asked again at once, and this is what stood in the way when it was asked the last time."""
+    network.ask_again()
+    return network.why()
+
 
 MANIFEST_JSON = json.dumps({
     "name": "Third Hand",
@@ -1844,14 +2053,58 @@ ICON_SVG = (
 )
 
 
-class PinError(ValueError):
+class PinError(Refused):
     """A message for the person typing the PIN."""
 
+    def __init__(self, message, retry=0):
+        super().__init__(message, "forbidden", retry=retry)
 
-class StageHTTPServer(http.server.ThreadingHTTPServer):
+
+class PlainServer(http.server.ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = True
+    allow_reuse_address = os.name != "nt"  # On Windows it lets a second program take over the port, and nobody needs it there.
     request_queue_size = 64  # Several phones can reconnect at the same moment.
+
+    def server_bind(self):
+        """HTTPServer looks up the full name of this PC here. Offline that can take seconds, and nobody reads it."""
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+    def handle_error(self, request, client_address):
+        """What nobody caught in the thread of a connection. http.server would print it, and the window has no place for that."""
+        error = sys.exc_info()[1]
+        if not api.hung_up(error):
+            obs.record_error("http-connection", error)
+
+
+class PhoneDoor(PlainServer):
+    """Listens for other devices beside the server that began for this PC alone, and hands it whoever comes in."""
+
+    def process_request(self, request, client_address):
+        http_srv.process_request(request, client_address)
+
+
+opening = threading.Lock()
+
+
+def open_to_phones() -> None:
+    """Third Hand listens for this PC alone while Windows would ask a question of its own, see run_server() and Firewall.silent().
+    Once there is a rule, it listens for phones too."""
+    with opening:
+        if not http_srv or http_srv.for_phones or network.firewall.silent(HTTP_PORT):
+            return
+        try:
+            door = PhoneDoor((HOST, http_srv.server_port), None)
+        except OSError as e:  # The window says so, and network_changed() tries again.
+            obs.record_error("http-bind", e, port=HTTP_PORT)
+            return
+        threading.Thread(target=door.serve_forever, name="phones", daemon=True).start()
+        http_srv.for_phones = True
+        obs.log("open-to-phones", reason="Windows has a rule about it")
+
+
+class StageHTTPServer(PlainServer):
+    for_phones = True  # Whether other devices can come in, as far as it is up to Third Hand.
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -1864,8 +2117,11 @@ class StageHTTPServer(http.server.ThreadingHTTPServer):
                         re.fullmatch(r"[a-zA-Z0-9_-]{24}", v) for v in codes.values()):
                     self.pairing = codes
                     return
-            except (OSError, ValueError, TypeError):
-                pass
+                obs.log("pairing-renewed", level="warn", reason="the saved codes are damaged")
+            except FileNotFoundError:
+                pass  # The first start.
+            except (OSError, ValueError, TypeError) as e:
+                obs.log("pairing-renewed", level="warn", reason=type(e).__name__)  # Its message could name a code.
         self.rotate_pairing()
 
     PIN_TRIES = 10
@@ -1877,33 +2133,37 @@ class StageHTTPServer(http.server.ThreadingHTTPServer):
         self.pin_misses = 0
         self.pin_pause = 60
         self.pin_locked_until = 0.0
-        self.pin_until = 0.0
-        numbers = secrets.SystemRandom().sample(range(1_000_000), 2)
-        self.pins = {role: f"{n:06d}" for role, n in zip(("control", "band"), numbers)}
+        numbers = secrets.SystemRandom().sample(range(1_000_000), 3)
+        self.pins = {role: f"{n:06d}" for role, n in zip(("control", "band", "camera"), numbers)}
+        self.pin_until = dict.fromkeys(self.pins, 0.0)
 
-    def show_pins(self):
-        self.pin_until = time.monotonic() + self.PIN_WINDOW
-        return self.pins
+    def show_pins(self, roles=("control", "band")):
+        """Each one counts only while somebody can read it."""
+        self.pin_until.update(dict.fromkeys(roles, time.monotonic() + self.PIN_WINDOW))
+        return {role: self.pins[role] for role in roles}
 
     def check_pin(self, pin):
         """Return the role for a PIN. Six digits are only safe with a limit on guesses."""
         with self.pin_lock:
             now = time.monotonic()
-            if now > self.pin_until:
-                raise PinError("Open the Third Hand window on the PC first, then enter the PIN it shows.")
+            shown = [role for role, until in self.pin_until.items() if now <= until]
+            if not shown:
+                raise PinError("Open the Third Hand window on the PC, or the camera on the player's phone, then enter the PIN it shows.")
             if now < self.pin_locked_until:
-                minutes = math.ceil((self.pin_locked_until - now) / 60)
-                raise PinError(f"Too many wrong PINs. Wait {minutes} min, or scan the QR code.")
-            for role, expected in self.pins.items():
-                if isinstance(pin, str) and secrets.compare_digest(pin.encode(), expected.encode()):
-                    self.pin_misses, self.pin_pause = 0, 60
+                left = math.ceil(self.pin_locked_until - now)
+                raise PinError(f"Too many wrong PINs. Wait {math.ceil(left / 60)} min, or scan the QR code.", left)
+            for role in shown:
+                if isinstance(pin, str) and secrets.compare_digest(pin.encode(), self.pins[role].encode()):
+                    if role == "control":  # Whoever knows another one could go on guessing this one without a pause.
+                        self.pin_misses, self.pin_pause = 0, 60
                     return role
             self.pin_misses += 1
             if self.pin_misses >= self.PIN_TRIES:
                 self.pin_misses = 0
+                obs.log("pins-paused", level="warn", reason="too many wrong ones", seconds=self.pin_pause)
                 self.pin_locked_until = now + self.pin_pause
                 self.pin_pause = min(3600, self.pin_pause * 2)
-            raise PinError("Wrong PIN. Check the number in the Third Hand window on the PC.")
+            raise PinError("Wrong PIN. Compare it with the one on the PC or on the player's phone.")
 
     def rotate_pairing(self):
         self.new_pins()
@@ -1919,23 +2179,181 @@ class StageHTTPServer(http.server.ThreadingHTTPServer):
                 obs.log("pairing-session-only", level="warn")
 
 
+UNKNOWN = "Reload this page."  # It asks for something that this Third Hand does not have, so one of the two is older.
+# The commands that need an Idempotency-Key, and the older name of each. There is one way to carry them out.
+STRICT = {"/api/record/start": "recordTake", "/api/take/redo": "retake", "/api/take/stop": "stopTake",
+          "/api/track/delete": "deleteTrack", "/api/song/load": "grab", "/api/song/delete": "delete"}
+LIVE_WAIT = 2.0  # Seconds that these wait for Live's answer. Live answers within a tick of its script, about 0.1 s.
+# Live says no in sentences only. These are the ones that a page can act on.
+LIVE_SAID = {live_picture.GONE: "stale", "Stop the recording first.": "recording", "Third Hand is already recording.": "recording"}
+once = api.Once()
+live_says = api.LiveAnswers()
+# How a proxy says that it asks for somebody else: the standard, the usual names, and the one in the example of nginx.
+PROXY = re.compile("via|forwarded|x-forwarded-.+|x-real-ip", re.I)
+OPENS = {"bt-pan": ["control.exe", "printers"], "bt-settings": "ms-settings:bluetooth", "hotspot-settings": "ms-settings:network-mobilehotspot",
+         "wifi-settings": "ms-settings:network-wifi"}
+
+
+# The rest of /api/health names folders of the PC, other devices, and what went wrong where.
+FOR_PHONES = ("app", "version", "release", "demo", "status", "why", "live_version", "live_script", "ableton_osc", "bridge", "osc_connected",
+              "songs", "camera_link", "phone_link", "internet_probe", "active_jobs", "hardware_profile", "last_error_ts", "buses", "tracks")
+
+
+def health_for_phones(told: dict) -> dict:
+    inside = {"phone_link": "ways", "ableton_osc": "last_fault"}
+    return {name: {key: value for key, value in told[name].items() if key != inside[name]} if name in inside else told[name]
+            for name in FOR_PHONES}
+
+
+def job_view(job: dict) -> dict:
+    return {name: value for name, value in job.items() if name != "tries"}
+
+
+def saved_songs(asked: dict) -> dict:
+    """A page of all songs on this PC, as rows of the Songs tab. The last one played would be a bad order: it changes while somebody looks."""
+    songs = rig.songs
+    if DEMO:
+        return api.page(songs.pc()["songs"], lambda row: (0, row["id"]), asked)
+    songs._open()
+    with songs.library.lock:
+        came = {one: recording["added"] for one, recording in songs.library.data["recordings"].items()}
+        saved = [(came[version["recording"]], one) for one, version in songs.library.data["versions"].items()]
+    page = api.page(saved, tuple, asked)
+    # One of them may have been deleted meanwhile. Then nothing is left but its number.
+    page["items"] = [row for row in songs._rows([one for _, one in page["items"]]) if row["title"]]
+    return page
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
+    timeout = 400  # Seconds without a word before a connection is closed. Otherwise each phone that vanishes would leave a thread.
     body_wait = 10  # Seconds without a byte before a half-sent message is given up.
     disable_nagle_algorithm = True  # Headers and body are separate writes. Don't wait for an ACK between them.
+    request_id, command, path, asked, begun, key, digest = "", "", "", "", True, "", ""
+
+    def setup(self):
+        super().setup()
+        with contextlib.suppress(OSError):  # It hung up already.
+            network.used(self.connection.getsockname()[0], self.client_address[0])
 
     def handle(self):
         try:
             super().handle()
-        except (ConnectionError, TimeoutError):
-            pass  # Closing a mobile tab can interrupt a keep-alive read.
+        except OSError as e:
+            if not api.hung_up(e):  # Closing a mobile tab can interrupt a keep-alive read.
+                raise
+
+    def handle_one_request(self):
+        """Every request gets an answer, on both servers. What nobody expected stands in the log under the number in the answer."""
+        self.request_id = flow.id = secrets.token_hex(6)
+        self.begun, flow.asked = True, None  # There is nothing to answer yet.
+        try:
+            super().handle_one_request()
+        except Exception as e:
+            if self.begun and api.hung_up(e):  # Before the answer begins only we ourselves can be the reason.
+                raise
+            self._fail(e)
+        finally:
+            self._keep(None)
+
+    def parse_request(self):
+        self.asked = self.digest = ""  # A connection carries one request after the other.
+        self.begun = not super().parse_request()  # Now there is a request, and it has no answer yet.
+        # Without its headers nobody knows who asks. HTTP/0.9 has none, and behind a line that is no header, Python reads no more of them.
+        # What it left there could be the name of a proxy. No browser sends either.
+        if not self.begun and (self.request_version == "HTTP/0.9" or self.headers.get_payload()):
+            self.send_error(400)
+        if not self.begun:
+            # Only a POST that says how long it is gets read to its end. Behind any other the connection ends, or what is left would be
+            # taken for the next request. A proxy has not put its name on that one, and _is_local_pc() would believe it.
+            size = ",".join(self.headers.get_all("Content-Length", ["0"]))
+            if "Transfer-Encoding" in self.headers or not size.isdecimal() or self.command != "POST" and int(size):
+                self.close_connection = True
+        return not self.begun
+
+    def send_response(self, code, message=None):
+        self.begun = True
+        super().send_response(code, message)
+
+    def send_error(self, code, message=None, explain=None):
+        """What http.server refuses by itself has the same shape."""
+        if code == 501:
+            self._discard_body()
+        self.close_connection = True
+        self.request_version = ""  # On Python 3.9 a broken line counts as HTTP/0.9, and the answer to that has no status.
+        self._refuse(api.UNREADABLE, int(code))
+
+    def _fail(self, error):
+        """The answer to an exception. A sentence of ours is meant for the player, everything else for the log only."""
+        said = error if isinstance(error, Refused) else api.sentence(error) and Refused(api.sentence(error))
+        if not said:
+            obs.record_error("http", error, route=api.route(self.path), do=self.asked)
+            # With a message these mean that a field in it is missing or wrong. Without one the mistake can only be ours.
+            theirs = self.command == "POST" and isinstance(error, (KeyError, TypeError, ValueError, OverflowError))
+            said = Refused(api.FAILED, "bad_request" if theirs else "failed")
+        if self.begun:
+            self.close_connection = True  # Half an answer is out. Its missing end says that it is broken.
+        else:
+            self._refuse(said)
+
+    def _keep(self, said):
+        """What a request with the same Idempotency-Key gets from now on. See api.Once.end."""
+        key, self.key = self.key, ""
+        if key:
+            once.end(key, said)
+
+    def _seen(self, key, path) -> bool:
+        """True if this command was here before. Then it isn't carried out again, and its answer goes out once more."""
+        if not api.KEY.fullmatch(key):
+            raise Refused(api.UNREADABLE, "bad_request")
+        said = once.begin(key, (path, self.digest))
+        if said is None or isinstance(said, list):
+            self.key = key  # This request owes the key an answer.
+        if said is None:
+            return False
+        obs.log("command-repeated", reason="same key", route=path, do=self.asked)
+        if isinstance(said, list):
+            self._wait_for_live(said)
+        elif said[1] is None:
+            self._send_json(rig._broadcast_now())
+        else:
+            self._send_packed(said[1], said[0])
+        return True
+
+    def _refuse_role(self, role):
+        """A phone that nobody paired, or a phone of the band on the player's side. The page loads itself again, and asks for the PIN."""
+        self._refuse(Refused("Pair this phone again.", "forbidden" if role else "not_paired"), pair=True)
+
+    def _refuse(self, error, status: int = 400, **more):
+        """The only way a refusal leaves this PC. error: the sentence for the player, or the exception that carries it."""
+        if not isinstance(error, Refused):
+            error = Refused(str(error), api.NAMES.get(status, "refused"), status)
+        if error.code == "recording":
+            waits = rig.performance._film_wait  # The camera goes first, and the count-in follows.
+            more["currentState"] = {"take": "countIn" if waits else rig.performance.take, "recording": True, "playing": rig.is_playing}
+        if self.command == "POST" and error.status not in (401, 403):  # Those two come again and again, and explain themselves.
+            obs.log("refused", reason=str(error), code=error.code, status=error.status, route=api.route(self.path), do=self.asked)
+        self._send_json({**api.refusal(error, self.request_id), **more}, error.status,
+                        headers=(("Retry-After", str(error.retry)),) if error.retry else ())
 
     def log_message(self, fmt, *args):
         pass
 
+    def log_error(self, fmt, *args):
+        if not self.begun:  # http.server takes every time limit for a silent phone. This one belongs to the work for the answer.
+            raise args[-1]
+
     def _is_local_pc(self) -> bool:
+        """The Third Hand window, which needs no pairing. A proxy on the PC asks from there too, for whoever asked the proxy."""
         return (self.client_address[0] in ("127.0.0.1", "::1")
-                and self.headers.get("Host", "").split(":")[0].lower() in ("127.0.0.1", "localhost"))
+                and self.headers.get("Host", "").split(":")[0].lower() in ("127.0.0.1", "localhost")
+                and not self._by_proxy())
+
+    def _by_proxy(self) -> bool:
+        return any(PROXY.fullmatch(name) for name in self.headers)
+
+    def _from_home(self) -> bool:
+        return from_home(self.client_address[0]) and not self._by_proxy()
 
     def _role(self):
         if self._is_local_pc():
@@ -1952,7 +2370,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def _pair(self, code):
         for role, expected in self.server.pairing.items():
-            if code == expected:
+            if secrets.compare_digest(code.encode(), expected.encode()):
+                obs.log("phone-paired", reason="code", role=role)
                 self.send_response(303)
                 self._send_pairing_cookie(role)
                 self.send_header("Location", "/" if role == "control" else "/band")
@@ -1983,13 +2402,53 @@ class Handler(http.server.BaseHTTPRequestHandler):
             unread = False
             body = self._read_json()
             role = self.server.check_pin(body.get("pin") if isinstance(body, dict) else None)
+            web = camera_srv
+            if role == "camera" and not web:
+                raise PinError("The camera is off. Turn it on where you found the PIN, then enter it again.")
         except ValueError as e:
             if unread:
                 self._discard_body()
             self.close_connection = True
-            self._send_json({"ok": False, "error": str(e) if isinstance(e, PinError) else "Enter all 6 digits."}, 403)
+            self._refuse(e if isinstance(e, PinError) else PinError("Enter all 6 digits."))
             return
-        self._send_json({"ok": True, "next": "/" if role == "control" else "/band"}, pair=role)
+        obs.log("phone-paired", reason="PIN", role=role)
+        if role == "camera":  # Its page has a server and a cookie of its own. The steps come first, or Safari warns without a word.
+            self._send_json({"ok": True, "next": "/camera-setup#" + web.camera.code})
+        else:
+            self._send_json({"ok": True, "next": "/" if role == "control" else "/band"}, pair=role)
+
+    def _camera_host(self, known) -> str:
+        """Where a phone finds the page of the camera. The address by which this phone came surely works in its network."""
+        asked = self.headers.get("Host", "").rpartition(":")[0].lower()
+        return asked if asked in known else next(iter(camera_addresses()), "")
+
+    def _send_profile(self):
+        """What makes an iPhone trust the camera's page. That phone isn't paired yet, so it only has to be in the network of this PC."""
+        web = camera_srv
+        if not self._from_home():
+            self._refuse("This works only in the same network as the PC.", 403)
+        elif not web:
+            self._refuse("The camera is off. Turn it on first.", 404)
+        else:
+            if web.certificates.drop_unsigned():
+                web.wake.set()
+            self._send_bytes(web.certificates.profile(), "application/x-apple-aspen-config")
+
+    def _send_setup(self):
+        """How the phone that films gets to trust this PC. Everybody in the same network may read it, so it holds no secret."""
+        web, ip, told = camera_srv, self.client_address[0], dict.fromkeys(("ways", "go", "root", "hint"), "")
+        if not self._from_home():
+            self._refuse("This works only in the same network as the PC.", 403)
+            return
+        if web:
+            host = self._camera_host([*web.addresses, *web.names()])
+            named = web.certificates.trusted_name() if ipaddress.ip_address(ip) in TAILNET else ""
+            ways = [f"https://{way}:{camera_port()}" for way in dict.fromkeys([named or host, host])]
+            told.update(ways=" ".join(ways), go=ways[-1], root=web.certificates.title, hint=web.hint(ip))
+        told["state"] = "" if web else "off"
+        page = Path(ASSET_DIR, "camera_setup.html").read_text(encoding="utf-8")
+        page = re.sub(r"{{(\w+)}}", lambda word: html.escape(told[word[1]]), page)
+        self._send_bytes(page.encode("utf-8"), "text/html; charset=utf-8", 200 if web else 503)
 
     def _send_bytes(self, data: bytes, content_type: str, code: int = 200, cache: str = "no-store", pair=None,
                     headers=()):
@@ -2005,10 +2464,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        self.wfile.write(data)
+        if self.command != "HEAD":
+            self.wfile.write(data)
 
     def _send_json(self, obj, code: int = 200, pair=None, cache: str = "no-store", headers=()):
         data = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        # Before it goes out, because it can get lost on the way. "Not now" isn't kept: nothing was carried out.
+        self._keep(None if code in (409, 503) else (code, data))
+        self._send_packed(data, code, pair, cache, headers)
+
+    def _send_packed(self, data: bytes, code: int = 200, pair=None, cache: str = "no-store", headers=()):
         if len(data) > 1024 and "gzip" in self.headers.get("Accept-Encoding", ""):
             data = gzip.compress(data, 5)
             headers = (*headers, ("Content-Encoding", "gzip"), ("Vary", "Accept-Encoding"))
@@ -2027,7 +2492,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def _discard_body(self):
         """Closing with unread data resets the connection, and the phone can lose the answer."""
         usual = self.connection.gettimeout()
-        deadline = time.monotonic() + (usual or 1)  # For all reads together, so a trickle can't hold it.
+        deadline = time.monotonic() + min(usual or 2, 2)  # For all reads together, so a trickle can't hold it.
         try:
             left = min(int(self.headers.get("Content-Length", "0")), 64 * 1024)
             while left > 0 and time.monotonic() < deadline:
@@ -2042,10 +2507,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.connection.settimeout(usual)
 
     def _read_json(self):
-        n = int(self.headers.get("Content-Length", "0"))
+        try:
+            n = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            self.close_connection = True
+            raise Refused(api.UNREADABLE, "bad_request") from None
         if n > 1024 * 1024:
             self.close_connection = True
-            raise ValueError("Profile exceeds 1 MB")
+            raise Refused("This is more than the 1 MB that Third Hand takes.", "bad_request")
         if n <= 0:
             return {}
         usual = self.connection.gettimeout()
@@ -2055,13 +2524,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         except OSError:
             # A phone that went away halfway must not keep this thread waiting.
             self.close_connection = True
-            raise ValueError("The message stopped halfway.")
+            raise Refused("The message stopped halfway. Try again.", "bad_request") from None
         finally:
             self.connection.settimeout(usual)
-        return json.loads(body.decode("utf-8"))
-
-    def _refuse(self, error: str, code: int):
-        self._send_json({"ok": False, "error": error}, code)
+        self.digest = hashlib.sha256(body).hexdigest()
+        try:
+            return json.loads(body.decode("utf-8"))
+        except (ValueError, RecursionError):
+            raise Refused(api.UNREADABLE, "bad_request") from None
 
     def _send_chart(self, chart, asked: str):
         if not chart:
@@ -2101,32 +2571,96 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             shutil.copyfileobj(stream, self.wfile)
 
-    def _test_camera(self, start: bool) -> dict:
+    def _test_camera(self, start: bool):
         camera = rig.camera
         if not camera:
-            return {"ok": False, "error": "Turn the camera on first."}
+            raise Refused("Turn the camera on first.", status=409)
         running = camera.test and camera.test.key == camera.roll_key
         if start and not running:
             with rig.lock:
-                error = "Finish the take first." if rig.performance.take in ("countIn", "recording") else \
-                    "" if camera.expected() and not camera.trouble() else \
-                    camera.trouble() if camera.expected() else "Scan the code with the camera phone first."
-                if error:
-                    return {"ok": False, "error": error}
+                if rig.is_recording():
+                    raise Refused("Finish the take first.", "recording")
+                trouble = camera.trouble() if camera.expected() else "Scan the code with the camera phone first."
+                if trouble:
+                    raise Refused(trouble, status=409)
                 camera.roll(test=True)
         elif not start and running:
             camera.cut(camera.test.key)
-        return {"ok": True}
+        self._send_json({"ok": True})
+
+    def _open(self, what, trouble: str):
+        """Something of Windows on the screen of the PC."""
+        try:
+            if isinstance(what, list):
+                subprocess.Popen(what, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            else:
+                os.startfile(what)
+        except (OSError, AttributeError) as e:  # Only Windows has startfile.
+            raise Refused(trouble, status=409) from e
+        self._send_json({"ok": True})
+
+    def _done(self, result: dict, status: int = 409):
+        """Pass on what another part says about its work. An error in it goes out as a refusal, never as a success."""
+        if not result.get("ok"):
+            raise Refused(result.get("error") or api.FAILED, api.NAMES[status], status)
+        self._send_json(result)
+
+    def _perform(self, command: dict):
+        try:
+            rig.perform(command)
+        except ValueError as e:
+            if isinstance(e, Refused) or not str(e).startswith("Waiting for Ableton Live"):
+                raise
+            raise Refused("Waiting for Ableton Live.", "waiting_for_live", retry=2) from None
+
+    def _ask_live(self, kind: str, body: dict):
+        """A strict command to Live. It says no where the older name of it does nothing without a word."""
+        take = rig.performance
+        with rig.lock:  # Two phones can't both find that nothing is recorded.
+            if kind != "stopTake" and take._busy():
+                raise Refused("Stop the recording first.", "recording")
+            step, flow.asked = take.take_step, []
+            self._perform({**body, "type": kind})
+            asked, flow.asked = flow.asked, None
+            if kind in ("recordTake", "retake") and take.take_step == step:
+                raise Refused("The take just changed. Try again.", "stale")  # The phone tapped on an older picture.
+        self._wait_for_live(asked)
+
+    def _wait_for_live(self, asked: list):
+        """Answer when Live has taken the command, not when it is on its way. No lock is held meanwhile."""
+        said = live_says.wait(asked, LIVE_WAIT)
+        if said is None:
+            self._keep(asked)  # The packet is out. Who asks again gets Live's answer to it, and never sends a second one.
+            obs.log("live-silent", level="warn", reason="no answer to a numbered request", seconds=LIVE_WAIT, do=self.asked)
+            raise Refused(live_picture.NO_ANSWER, "waiting_for_live", retry=2)
+        if said:
+            raise Refused(said, LIVE_SAID.get(said, "refused"), 409)
+        obs.log("command-done", do=self.asked, reason="Live has taken it" if asked else "the camera goes first" if rig.performance._film_wait
+                else "there was nothing to do")
+        self._send_json({"ok": True, "version": rig.version})
+
+    def _ask_songs(self, kind: str, body: dict):
+        if not rig.songs:
+            raise Refused("Songs are not ready yet.", "not_ready", retry=2)
+        if kind == "delete" and rig.performance._busy():
+            raise Refused("Stop the recording first.", "recording")
+        done = rig.songs.do({**body, "do": kind}, local=self._is_local_pc())
+        obs.log("command-done", do=self.asked, job=done.get("job"), reason="it has to be fetched" if done.get("job") else "nothing to wait for")
+        if done.get("job"):
+            self._send_json({"ok": True, "jobId": done["job"], "statusUrl": "/api/jobs/%s" % done["job"]}, 202)
+        else:
+            self._send_json({"ok": True, "item": done.get("item")})
 
     def _send_cover(self, asked: str, save: bool):
-        """The last take for the player's phone: what to show, the camera's pictures with Live's sound, or the video."""
+        """The last take for the player's phone: what to show, the camera's pictures with one of its two sounds, or the video."""
         key, _, kind = asked.partition("/")
         covers = rig.camera and rig.camera.covers
         shown = covers and key in covers.known and covers.known[key].shown
         if kind == "plan" and shown:
             self._send_json(shown)
             return
-        file = covers and kind in ("video", "preview") and covers.file(key, kind)
+        sound = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("sound", [""])[0]
+        file = covers and kind in ("video", "preview") and covers.file(key, kind, sound)
         if file:
             self._send_video(file, file.name if save else "")
         else:
@@ -2165,17 +2699,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.wfile.write(data)
                 left -= len(data)
 
-    def _stream(self, songs=False, band=False):
+    def _stream(self, news):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache")
         self.send_header("Connection", "keep-alive")
         self.send_header("X-Accel-Buffering", "no")
         self.end_headers()
-        q = rig.subscribe(songs, band)
+        self.close_connection = True  # So that a phone that was unpaired sees the end, and not a connection that says nothing.
+        with contextlib.suppress(OSError):
+            for text in news:
+                self.wfile.write(text.encode("utf-8"))
+                self.wfile.flush()
+
+    def _events(self, songs=False, band=False, gone=lambda: False):
+        """What one phone hears, until it is unpaired or gone. The stream and the WebSocket say the same."""
+        q = rig.subscribe(songs, band, self.connection.getsockname()[0])
         allowed = ("control", "band") if band else ("control",)
         try:
-            while self._role() in allowed:
+            while self._role() in allowed and not gone():
                 try:
                     message = q.get(timeout=3.0)
                 except queue.Empty:
@@ -2183,15 +2725,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     message = Message("event: ping\ndata: 1\n\n")
                 if self._role() not in allowed:
                     break
-                self.wfile.write(stamp(message).encode("utf-8"))
-                self.wfile.flush()
-        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
-            pass
+                yield stamp(message)
         finally:
-            # So that a phone that was unpaired sees the end, and not a connection that says nothing.
-            self.close_connection = True
             with rig.sse_lock:
                 rig.sse_clients.discard(q)
+
+    def _websocket(self, news, hear=lambda said: None, scheme="http://"):
+        """Turn this request into a WebSocket and stay until it ends, see api.Wire.run()."""
+        # A browser lets every website open one, and sends the phone's cookie with it.
+        if self.headers.get("Origin") != scheme + self.headers.get("Host", ""):
+            raise Refused("Open Third Hand directly on this phone.", "forbidden")
+        key = self.headers.get("Sec-WebSocket-Key")
+        if self.headers.get("Upgrade", "").lower() != "websocket" or self.headers.get("Sec-WebSocket-Version") != "13" or not key:
+            raise Refused(api.UNREADABLE, "bad_request")
+        self.send_response(101)
+        for name, value in (("Upgrade", "websocket"), ("Connection", "Upgrade"), ("Sec-WebSocket-Accept", api.accept(key))):
+            self.send_header(name, value)
+        self.end_headers()
+        self.close_connection = True
+        api.Wire(self.connection).run(news, hear)
 
     def _get_songs(self, path: str, query: str, role) -> bool:
         """Everything about songs that is only read. False if the request is for something else."""
@@ -2203,7 +2755,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._send_bytes(data, kind + "; charset=utf-8", cache="no-cache", headers=(("ETag", tag),))
             return True
         if path == "/api/band/events" and role:
-            self._stream(songs=True, band=True)
+            self._stream(self._events(songs=True, band=True))
             return True
         band_chart = path == "/api/band/chart" and role
         if not (band_chart or role == "control" and (path == "/api/songs" or path.startswith("/api/songs/"))):
@@ -2213,7 +2765,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/songs/pc" and not self._is_local_pc():
             self._refuse("Open this on the Third Hand PC.", 403)
         elif not rig.songs:
-            self._refuse("Songs are not ready yet.", 503)
+            self._refuse(Refused("Songs are not ready yet.", "not_ready", retry=2))
         elif band_chart:
             active = rig.song_now("band")["active"]
             if active and active["rendition"] == rendition:
@@ -2240,10 +2792,35 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return False
         return True
 
+    def _get_list(self, path: str, query: str) -> bool:
+        """The lists that come in pages, and the jobs. False if the request is for something else."""
+        asked = urllib.parse.parse_qs(query)
+        if path == "/api/takes":
+            book = rig.performance.book  # A new list takes its place, so nobody has to wait for the lock.
+            if book is None:
+                raise Refused("Waiting for Ableton Live.", "waiting_for_live", retry=2)
+            page = api.page([take for take in book if not take["gone"]], lambda take: (take["at"], take["id"]), asked)
+            page["items"] = [{**take, "video": bool(rig.camera and rig.camera.has_video(take["id"]))} for take in page["items"]]
+            self._send_json(page)
+        elif path == "/api/library/songs":
+            if not rig.songs:
+                raise Refused("Songs are not ready yet.", "not_ready", retry=2)
+            self._send_json(saved_songs(asked))
+        elif path == "/api/jobs":
+            self._send_json({"items": [job_view(job) for job in jobs.active()]})
+        elif path.startswith("/api/jobs/"):
+            job = jobs.get(path[len("/api/jobs/"):])
+            if not job:
+                raise Refused("This job is not on the PC any more.", "not_found")
+            self._send_json(job_view(job))
+        else:
+            return False
+        return True
+
     def _post_songs(self, path: str, body: dict) -> bool:
         """Everything about songs that the player asks for. False if the request is for something else."""
         if path == "/api/studio":  # A page from before the update.
-            self._refuse("Reload this page. Covers are now under Song.", 400)
+            self._refuse("Reload this page. Covers are now under Song.", 410)
             return True
         if path not in ("/api/songs", "/api/songs/pc"):
             return False
@@ -2251,18 +2828,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/songs/pc" and not local:
             self._refuse("Open this on the Third Hand PC.", 403)
         elif not rig.songs:
-            self._refuse("Songs are not ready yet.", 503)
+            self._refuse(Refused("Songs are not ready yet.", "not_ready", retry=2))
         elif int(self.headers.get("Content-Length", "0")) > 64 * 1024:
             self._refuse("That is too much text at once.", 400)
         else:
-            try:
-                self._send_json(rig.songs.pc_do(body) if path == "/api/songs/pc" else rig.songs.do(body, local=local))
-            except ValueError as e:
-                self._refuse(str(e), 400)
-            except Exception as e:
-                # The text of anything unexpected can name folders of the PC.
-                obs.record_error("songs", e, action=body.get("do"))
-                self._refuse("That did not work. Try again.", 400)
+            self._send_json(rig.songs.pc_do(body) if path == "/api/songs/pc" else rig.songs.do(body, local=local))
         return True
 
     def do_GET(self):
@@ -2273,11 +2843,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path.startswith("/pair/"):
             self._pair(path[6:])
             return
+        if path == "/camera-setup":
+            self._send_setup()
+            return
+        if path == "/third-hand.mobileconfig":
+            self._send_profile()
+            return
         role = self._role()
         if self._get_songs(path, parsed.query, role):
             return
         if path in ("/api/network", "/api/qr.svg", "/connect") and not self._is_local_pc():
-            self._send_bytes(b"Open the pairing window on the Third Hand PC.", "text/plain", 403)
+            if path == "/connect":
+                self._send_bytes(b"Open the pairing window on the Third Hand PC.", "text/plain", 403)
+            else:
+                self._refuse("Open the pairing window on the Third Hand PC.", 403)
             return
         if path in ("/band", "/api/band") and role:
             if path == "/band":
@@ -2291,9 +2870,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         if (path.startswith("/api/") or path in ("/", "/index.html", "/band")) and role != "control":
             if path.startswith("/api/"):
-                self._send_json({"ok": False, "pair": True, "error": "Pair this phone again."}, 403)
+                self._refuse_role(role)
             else:
                 self._send_pair_page()
+            return
+        if self._get_list(path, parsed.query):
             return
         if path in ("/", "/index.html"):
             with open(UI_PATH, "rb") as f:
@@ -2304,42 +2885,59 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._send_bytes(f.read(), "text/html; charset=utf-8")
             return
         if path == "/api/network":
-            eps = cached_endpoints(HTTP_PORT)
+            eps, link, film = cached_endpoints(HTTP_PORT), phone_way(), None if DEMO else camera_window()
+            shut = link == "blocked" or bool(film and film["on"] and not film["firewall_ok"])
             self._send_json({
                 "hostname": socket.gethostname(),
                 "mdns_url": f"http://{socket.gethostname().lower()}.local:{HTTP_PORT}",
                 "usb_adb_url": f"http://127.0.0.1:{HTTP_PORT}",
                 "port": HTTP_PORT,
                 "endpoints": eps,
+                "link": link,
+                # Whether the window lets Windows ask by itself. That darkens the screen, so not while Live plays.
+                "ask": shut and not rig.is_playing and not network.firewall.refused(),
                 "pins": self.server.show_pins(),
                 "versions": rig.versions and rig.versions.page(),
-                "camera": None if DEMO else camera_window(),
+                "camera": film,
+                "wifi": None if DEMO else own_wifi.page(),
             })
             return
         if path == "/api/qr.svg":
             qs = urllib.parse.parse_qs(parsed.query)
             base = qs.get("text", [""])[0]
             role = qs.get("role", ["control"])[0]
-            if role == "camera" and rig.camera and base in home_addresses():
+            if role == "wifi":
+                if own_wifi.state == "on":
+                    self._send_bytes(qr_svg(own_wifi.code()).encode("utf-8"), "image/svg+xml; charset=utf-8")
+                else:
+                    self._refuse("The Wi-Fi of this PC is off.", 404)
+                return
+            if role == "camera" and rig.camera and base in camera_addresses():
                 self._send_bytes(qr_svg(f"https://{base}:{camera_port()}/pair/{rig.camera.code}").encode("utf-8"),
                                  "image/svg+xml; charset=utf-8")
                 return
             if role not in self.server.pairing or not re.fullmatch(rf"http://(?:[0-9]{{1,3}}[.]){{3}}[0-9]{{1,3}}:{HTTP_PORT}", base):
-                self._send_json({"error": "Invalid pairing address"}, 400)
+                self._refuse("This is not an address of this PC.", 400)
                 return
             text = f"{base}/pair/{self.server.pairing[role]}"
             self._send_bytes(qr_svg(text).encode("utf-8"), "image/svg+xml; charset=utf-8")
             return
         if path == "/api/camera":
-            self._send_json({name: value for name, value in camera_window().items() if name != "folder"})
+            told, web = {name: value for name, value in camera_window().items() if name != "folder"}, camera_srv
+            if told["on"]:
+                here = self._camera_host(camera_addresses())
+                told.update(url=here and f"https://{here}:{camera_port()}", setup=here and f"http://{here}:{HTTP_PORT}/camera-setup",
+                            names=web.names() if web else [], pin=self.server.show_pins(["camera"])["camera"],
+                            hint=web.hint(self.client_address[0]) if web else "")  # demo: no web
+            self._send_json(told)
             return
-        if path == "/api/camera/code.svg":
-            # The address where this phone found the PC is the one that surely works in its Wi-Fi.
-            addresses, asked = home_addresses(), self.headers.get("Host", "").rpartition(":")[0]
-            if rig.camera and addresses:
-                here = asked if asked in addresses else addresses[0]
-                self._send_bytes(qr_svg(f"https://{here}:{camera_port()}/pair/{rig.camera.code}").encode("utf-8"),
-                                 "image/svg+xml; charset=utf-8")
+        if path in ("/api/camera/code.svg", "/api/camera/setup.svg"):
+            here = self._camera_host(camera_addresses())
+            if rig.camera and here:  # A phone sends nothing that stands behind a #. The page there puts it into the way on.
+                to = f"https://{here}:{camera_port()}/pair/"
+                if path == "/api/camera/setup.svg":
+                    to = f"http://{here}:{HTTP_PORT}/camera-setup#"
+                self._send_bytes(qr_svg(to + rig.camera.code).encode("utf-8"), "image/svg+xml; charset=utf-8")
             else:
                 self._refuse("The camera is off.", 404)
             return
@@ -2361,7 +2959,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 with open(fpath, "rb") as f:
                     self._send_bytes(f.read(), ct, cache="public, max-age=86400")
                 return
-            self._send_json({"error": "font not found"}, 404)
+            self._refuse("This font is not here.", 404)
             return
         if path == "/awake.js":
             self._send_bytes(Path(ASSET_DIR, "awake.js").read_bytes(), "text/javascript; charset=utf-8")
@@ -2373,32 +2971,32 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._send_bytes(ICON_SVG, "image/svg+xml")
             return
         if path == "/api/health":
-            if self._is_local_pc():
-                self._send_json(rig.health())
-            else:
-                snapshot = rig.get_snapshot()
-                self._send_json({"status": "connected" if snapshot["connected"] else "offline",
-                                 "buses": len(snapshot["buses"]), "tracks": len(snapshot["tracks"])})
+            told = rig.health()
+            self._send_json(told if self._is_local_pc() else health_for_phones(told))
             return
         if path == "/api/studio":
-            self._send_json({"message": "Reload this page. Covers are now under Song."})
+            told = "Reload this page. Covers are now under Song."
+            self._refuse(told, 410, message=told)
             return
         if path == "/api/state":
             rig.touched = time.monotonic()  # A phone without the live stream asks for this again and again.
-            qs = urllib.parse.parse_qs(parsed.query)
-            if qs.get("sync", ["0"])[0] == "1":
-                rig.request_full_sync("api-state-sync", reset_sig=True)
-                time.sleep(0.32)
             state = rig._broadcast_now()
-            if qs.get("songs") == ["1"] and rig.songs:
+            if urllib.parse.parse_qs(parsed.query).get("songs") == ["1"] and rig.songs:
                 state = dict(state, song=rig.song_now())
             self._send_json(state)
             return
-        if path == "/api/events":
-            self._stream(songs=urllib.parse.parse_qs(parsed.query).get("songs") == ["1"])
+        if path == "/api/levels":
+            self._stream(rig.levels.events(lambda: self._role() == "control", asked=rig.ask_levels))
+            return
+        if path in ("/api/events", "/api/ws"):
+            songs = urllib.parse.parse_qs(parsed.query).get("songs") == ["1"]
+            if path == "/api/events":
+                self._stream(self._events(songs))
+            else:
+                self._websocket(lambda gone: api.messages(self._events(songs, gone=gone)))
             return
 
-        self._send_json({"error": "not found"}, 404)
+        self._refuse(UNKNOWN, 404)
 
     def do_POST(self):
         obs.inc("http_req")
@@ -2406,120 +3004,138 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/api/pair":
             self._pair_with_pin()
             return
-        origin = self.headers.get("Origin")
-        if (self._role() != "control" or (origin and origin != "http://" + self.headers.get("Host", ""))
-                or self.headers.get_content_type() != "application/json"):
+        origin, role = self.headers.get("Origin"), self._role()
+        foreign = origin and origin != "http://" + self.headers.get("Host", "") or self.headers.get_content_type() != "application/json"
+        if foreign or role != "control":
             self._discard_body()
             self.close_connection = True
-            self._send_json({"ok": False, "pair": True, "error": "Pair this phone again."}, 403)
+            if foreign:  # Another website that uses the cookie of this browser.
+                self._refuse("Open Third Hand directly on this phone.", 403)
+            else:
+                self._refuse_role(role)
             return
-        try:
-            body = self._read_json()
-            if not isinstance(body, dict):
-                raise ValueError("Expected an object")
-        except Exception as e:
-            self._send_json({"ok": False, "error": f"invalid json: {e}"}, 400)
-            return
+        body = self._read_json()
+        if not isinstance(body, dict):
+            raise Refused(api.UNREADABLE, "bad_request")
+        self.asked = STRICT.get(path) or api.word(body.get("type") or body.get("do") or "")
 
         if not path.startswith("/api/local/"):
             rig.touched = time.monotonic()
+        key = self.headers.get("Idempotency-Key", "")
+        if not key and path in STRICT:
+            raise Refused(UNKNOWN, "key_required")
+        if not key or not self._seen(key, path):
+            self._carry_out(path, body)
+
+    def _carry_out(self, path: str, body: dict):
+        if path in STRICT:
+            (self._ask_songs if path.startswith("/api/song/") else self._ask_live)(STRICT[path], body)
+            return
         if self._post_songs(path, body):
             return
 
         if path == "/api/perform":
-            try:
-                full = body.pop("full", False)
-                rig.perform(body)
-                # A phone with the live stream gets the change from there.
-                self._send_json(rig._broadcast_now() if full is True else {"ok": True, "version": rig.version})
-            except Exception as e:
-                obs.record_error("perform", e, action=body.get("type"))
-                self._send_json({"ok": False, "error": str(e)}, 400)
+            full = body.pop("full", False)
+            self._perform(body)
+            if full is True:
+                self._keep((200, None))  # The whole state isn't kept. Who asks again gets the one of then.
+                self._send_json(rig._broadcast_now())
+            else:  # A phone with the live stream gets the change from there.
+                self._send_json({"ok": True, "version": rig.version})
             return
 
         if path == "/api/camera":
             do = body.get("do")
-            if DEMO:
-                self._refuse("The demo has no camera.", 400)
+            if DEMO and do in ("on", "off"):  # demo
+                rig.camera = DemoCamera(rig) if do == "on" else None
+                rig._schedule_broadcast()
+                self._send_json({"ok": True})
+            elif DEMO and do in ("test", "stop"):  # demo
+                self._refuse("The demo can't do this.", 409)
             elif do == "on":
                 answer = camera_on()
                 if answer["ok"]:  # Windows may ask on the PC, and the phone doesn't wait for that.
-                    threading.Thread(target=ensure_firewall_rule_elevated, args=(camera_port(), True), name="firewall", daemon=True).start()
-                self._send_json(answer)
+                    threading.Thread(target=ensure_firewall, kwargs={"by_hand": True}, name="firewall", daemon=True).start()
+                self._done(answer, 500)
             elif do == "off":
+                state = rig.camera.view() if rig.camera else None  # What isn't on the PC yet would be lost.
+                if state and state["state"] in ("asked", "filming", "sending"):
+                    raise Refused("The video of the last take is still coming in." if state["state"] == "sending"
+                                  else "It films now. Stop the take first.", "recording")
                 camera_off()
                 self._send_json({"ok": True})
             elif do in ("test", "stop"):
-                self._send_json(self._test_camera(do == "test"))
+                self._test_camera(do == "test")
             else:
-                self._refuse("Unknown.", 400)
+                self._refuse(UNKNOWN, 400)
             return
 
         if path.startswith("/api/local/"):
             if not self._is_local_pc():
-                self._send_json({"ok": False, "error": "local PC only"}, 403)
+                self._refuse("Open this on the Third Hand PC.", 403)
                 return
             action = path[len("/api/local/"):]
+            self.asked = api.word(action)
             if DEMO and action != "shutdown":
-                self._send_json({"ok": False, "error": "Unavailable in demo mode."}, 400)
+                self._refuse("The demo can't do this.", 409)
                 return
             if action == "open-live":
                 if not rig.live_program or rig.live_program != ableton_setup.live_program():
-                    self._send_json({"ok": False, "error": "Open Ableton Live manually."}, 400)
-                    return
-                try:
-                    os.startfile(rig.live_program)
-                    self._send_json({"ok": True})
-                except OSError:
-                    self._send_json({"ok": False, "error": "Open Ableton Live manually."}, 400)
+                    raise Refused("Open Ableton Live yourself.", status=409)
+                self._open(rig.live_program, "Ableton Live did not open. Open it yourself.")
                 return
-            if action == "bt-pan":
-                if sys.platform == "win32":
-                    subprocess.Popen(["control.exe", "printers"], creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-                self._send_json({"ok": True})
-                return
-            if action == "bt-settings":
-                if sys.platform == "win32":
-                    os.startfile("ms-settings:bluetooth")
-                self._send_json({"ok": True})
-                return
-            if action == "hotspot-settings":
-                if sys.platform == "win32":
-                    os.startfile("ms-settings:network-mobilehotspot")
-                self._send_json({"ok": True})
+            if action in OPENS:
+                self._open(OPENS[action], "Windows did not open its settings. Open them from the Start menu.")
                 return
             if action == "firewall":
-                ok = ensure_firewall_rule_elevated(HTTP_PORT, wait=True)
-                self._send_json({"ok": ok, "firewall_ok": ok})
+                ok = ensure_firewall(by_hand=body.get("once") is not True)  # once: the window asks by itself.
+                why = "" if ok else network.firewall.refused()
+                if why not in ("", "no"):  # A no is an answer like a yes. This one isn't the user's.
+                    raise Refused("This PC doesn't let Third Hand change that. Ask the person who looks after it.", status=409, reason=why)
+                self._send_json({"ok": True, "firewall_ok": ok})
                 return
             if action in ("install-osc", "detect"):
                 rig.live_program = ableton_setup.live_program()
-                res = ensure_ableton_osc_installed(force=action == "install-osc")
-                rig.osc_install = res
-                self._send_json(res)
+                rig.osc_install = res = ensure_ableton_osc_installed(force=action == "install-osc")
+                waits = res["status"] == "live_running"  # Confirmed, and done as soon as Live is closed.
+                if action == "install-osc" and not res["ok"] and not waits:
+                    raise Refused(res.get("error") or "AbletonOSC could not be installed.", status=409, reason=res["status"])
+                # What is wrong with it is part of /api/health. This only says that Third Hand has looked.
+                self._send_json({"ok": True, "status": res["status"], "backup": bool(res.get("backup"))}, 202 if waits else 200)
                 return
             if action in ("versions-on", "versions-off"):
-                self._send_json(rig.versions.turn(action == "versions-on"))
+                self._done(rig.versions.turn(action == "versions-on"))
                 return
             if action == "versions-now":
-                self._send_json(rig.versions.now())
+                self._done(rig.versions.now())
+                return
+            if action == "wifi-on":
+                ensure_firewall(by_hand=True)  # First, because the question of Windows darkens the screen, and then come the codes.
+                why = own_wifi.open()
+                if why:
+                    raise Refused(WIFI_WHY[why], status=409, reason=why)
+                self._send_json({"ok": True})
+                return
+            if action == "wifi-off":
+                own_wifi.shut()
+                self._send_json({"ok": True})
                 return
             if action == "camera-on":
-                answer = camera_on()
-                if answer["ok"]:
-                    ensure_firewall_rule_elevated(camera_port(), wait=True)
-                self._send_json(answer)
+                ensure_firewall(by_hand=True)  # First, because Windows asks by itself when somebody listens without a rule.
+                self._done(camera_on(), 500)
                 return
             if action == "camera-off":
                 camera_off()
                 self._send_json({"ok": True})
                 return
             if action in ("camera-test", "camera-stop"):
-                self._send_json(self._test_camera(action == "camera-test"))
+                self._test_camera(action == "camera-test")
                 return
             if action == "forget":
+                obs.log("phones-forgotten", reason="asked in the window")
                 rig.tell_songs("forget")
                 self.server.rotate_pairing()
+                own_wifi.forget()
                 if rig.camera:
                     rig.camera.forget()
                 self._send_json({"ok": True})
@@ -2527,67 +3143,154 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if action == "shutdown":
                 # An update that Third Hand started itself has to ask. A Setup that the player opened doesn't.
                 if body.get("update") is True and not (rig.versions and rig.versions.may_replace()):
-                    self._send_json({"ok": False, "error": "Third Hand is in use."})
-                    return
+                    raise Refused("Third Hand is in use.", "in_use")
                 self._send_json({"ok": True})
                 threading.Timer(0.2, quit_now, (body.get("window") is True,)).start()
                 return
 
-        self._send_json({"error": "not found"}, 404)
+        self._refuse(UNKNOWN, 404)
 
 
 # --- The camera phone ---
 # Browsers hand out a camera only to a secure page. This second server speaks HTTPS and knows nothing but the camera:
 # its own code, its own cookie, and no way to the mixer, the songs or the PC.
 
-class CameraServer(http.server.ThreadingHTTPServer):
-    daemon_threads = True
-    request_queue_size = 16
-    MOST = 24  # Connections at once. One phone uses about four.
+TAILNET = ipaddress.ip_network("100.64.0.0/10")  # Tailscale's addresses, see RFC 6598.
 
-    def __init__(self, address, camera, certificate):
-        self.camera = camera
-        self.secure = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        self.secure.minimum_version = ssl.TLSVersion.TLSv1_2
-        self.secure.load_cert_chain(certificate)
-        self.free = threading.BoundedSemaphore(self.MOST)
+
+def from_home(ip: str) -> bool:
+    """Whether a device is in a network of this PC. Some of them, like that of a university, give public addresses to everybody."""
+    there = ipaddress.ip_address(ip)
+    return not there.is_global or any(there in ipaddress.ip_network(f"{a.ip}/{a.prefix}", False)
+                                      for _, a in network.known() if 0 < a.prefix <= 32)  # Another number is no network.
+
+
+class CameraServer(PlainServer):
+    request_queue_size = 16
+    MOST, EACH = 24, 12  # Connections at once, and of those from one device. A phone uses about four.
+    LOOK, AGAIN = 3600, 60  # Seconds between two looks at the certificates, and after one that failed.
+
+    def __init__(self, address, camera, certificates):
+        self.camera, self.certificates = camera, certificates
+        self.free, self.held, self.counting = threading.BoundedSemaphore(self.MOST), collections.Counter(), threading.Lock()
+        self.wake, self.closed, self.strangers, self.looked = threading.Event(), False, False, 0.0
+        self.fit_certificates()
         super().__init__(address, CameraHandler)
 
+    def context(self):
+        secure = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        secure.minimum_version = ssl.TLSVersion.TLSv1_2
+        secure.sni_callback = self.choose
+        return secure
+
+    def choose(self, connection, name, _):
+        """A phone that comes by a name says which one. By an address it says nothing."""
+        if name:
+            connection.context = self.others.get(name.lower(), self.secure)
+
+    def names(self):
+        """How else a phone can ask for this PC."""
+        return [*self.certificates.names, *filter(None, [self.certificates.trusted_name()])]
+
+    def hint(self, ip):
+        """What Tailscale still needs to vouch for this PC, for a phone that comes that way."""
+        if ipaddress.ip_address(ip) not in TAILNET:
+            return ""
+        if self.certificates.hint and time.monotonic() - self.looked > self.AGAIN:
+            self.wake.set()  # Whoever reads it may have followed it just now.
+        return self.certificates.hint
+
+    def fit_certificates(self):
+        """Make them right for the addresses and the name that this PC has now. A phone that is connected notices nothing."""
+        self.addresses = [way["ip"] for way in cached_endpoints(HTTP_PORT)]
+        self.certificates.update(self.addresses, [socket.gethostname().partition(".")[0].lower() + ".local"])
+        secure = self.context()  # A new one, because other threads are safe only with a context that nobody changes.
+        self.certificates.apply(secure)
+        self.others, self.secure = self.certificates.others(self.context), secure
+
+    def keep_certificates(self):
+        """A thread that looks after them by itself, so that no phone and no window waits for the disk."""
+        while not self.closed:
+            wait, self.looked = self.LOOK, time.monotonic()
+            try:
+                self.fit_certificates()
+                new = self.certificates.ask_tailscale()
+                if new:
+                    self.fit_certificates()
+                elif new is None:
+                    wait = self.AGAIN
+            except Exception as e:
+                obs.record_error("camera-certificate", e)
+                wait = self.AGAIN
+            self.wake.wait(wait)
+            self.wake.clear()
+
+    def server_close(self):
+        super().server_close()
+        self.closed = True
+        self.wake.set()
+
+    def verify_request(self, request, client_address):
+        """Whoever is not in a network of this PC gets nothing, not even a greeting."""
+        if from_home(client_address[0]):
+            return True
+        if not self.strangers:  # Whoever looks for open doors comes again and again.
+            self.strangers = True
+            obs.log("camera-stranger", level="warn", reason="the device is in none of the networks of this PC")
+        return False
+
     def process_request(self, request, client_address):
-        if not self.free.acquire(blocking=False):
+        if not self.take(client_address[0]):
             self.shutdown_request(request)
             return
         try:
             super().process_request(request, client_address)
         except BaseException:
-            self.free.release()
+            self.give_back(client_address[0])
             raise
+
+    def take(self, device):
+        """Whether one more connection fits. A device that keeps many open may not keep the camera phone out."""
+        with self.counting:
+            if self.held[device] >= self.EACH or not self.free.acquire(blocking=False):
+                return False
+            self.held[device] += 1
+            return True
+
+    def give_back(self, device):
+        with self.counting:
+            self.held[device] -= 1
+            if not self.held[device]:
+                del self.held[device]
+        self.free.release()
 
     def process_request_thread(self, request, client_address):
         try:
             # In the thread of this one connection, so that a slow phone can't hold up the others.
             request.settimeout(10)
             try:
-                request = self.secure.wrap_socket(request, server_side=True)
+                request = self.others.get(request.getsockname()[0], self.secure).wrap_socket(request, server_side=True)
             except (OSError, ValueError):  # No HTTPS, or a browser that is still asking about the certificate.
                 self.shutdown_request(request)
                 return
             super().process_request_thread(request, client_address)
         finally:
-            self.free.release()
+            self.give_back(client_address[0])
 
-    def handle_error(self, request, client_address):
-        error = sys.exc_info()[1]
-        if not isinstance(error, OSError):
-            obs.record_error("camera-request", error)
+
+NO_CODE = "Scan the code in the Third Hand window on the PC."
 
 
 class CameraHandler(Handler):
     timeout = 60  # Seconds without a word before a connection is closed.
-    FILES = {"/camera.js": "text/javascript", "/awake.js": "text/javascript", "/mediabunny.mjs": "text/javascript"}
-    # The page may talk to this PC only.
-    PAGE_RULES = (("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; "
-                   "media-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"),)
+    FILES = {"/camera.js": "text/javascript", "/awake.js": "text/javascript"}
+
+    def _page_rules(self):
+        """The page may talk to this PC only. Not every browser counts a WebSocket to the same address as 'self'."""
+        host = self.headers.get("Host", "")
+        socket = f" wss://{host}" if re.fullmatch(r"[\w.-]+(:\d+)?", host, re.ASCII) else ""
+        return (("Content-Security-Policy", f"default-src 'self'; connect-src 'self'{socket}; style-src 'self' 'unsafe-inline'; "
+                 "media-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"),)
 
     def _role(self):
         try:
@@ -2600,7 +3303,7 @@ class CameraHandler(Handler):
 
     def do_GET(self):
         path, _, _ = self.path.partition("?")
-        if path == "/pair/" + self.server.camera.code:
+        if path.startswith("/pair/") and secrets.compare_digest(path[6:].encode(), self.server.camera.code.encode()):
             self.send_response(303)
             self.send_header("Set-Cookie", f"stagerig_camera={self.server.camera.code}; "
                                            "Secure; HttpOnly; SameSite=Lax; Max-Age=31536000; Path=/")
@@ -2610,7 +3313,7 @@ class CameraHandler(Handler):
             self.end_headers()
         elif path == "/" or path.startswith("/pair/"):  # Without the code the page says what to do.
             self._send_bytes(Path(ASSET_DIR, "camera.html").read_bytes(), "text/html; charset=utf-8",
-                             headers=self.PAGE_RULES)
+                             headers=self._page_rules())
         elif path in self.FILES:
             data = Path(ASSET_DIR, path[1:]).read_bytes()
             tag = f'"{hashlib.sha256(data).hexdigest()[:16]}"'
@@ -2619,11 +3322,14 @@ class CameraHandler(Handler):
                                  headers=(("ETag", tag),))
         elif path == "/icon.svg":
             self._send_bytes(ICON_SVG, "image/svg+xml")
-        elif path.startswith("/fonts/") and Path(FONTS_DIR, os.path.basename(path)).is_file():
+        elif path.startswith("/fonts/") and os.path.isfile(os.path.join(FONTS_DIR, os.path.basename(path))):
             kind = "text/css; charset=utf-8" if path.endswith(".css") else "font/woff2"
             self._send_bytes(Path(FONTS_DIR, os.path.basename(path)).read_bytes(), kind, cache="public, max-age=86400")
         elif path == "/api/clock" and self._role():
             self._send_json({"pc": time.perf_counter()})
+        elif path == "/api/ws" and self._role():
+            self._websocket(lambda gone: api.numbers(self.server.camera, lambda: gone() or not self._role()),
+                            lambda said: {"clock": said["clock"], "pc": time.perf_counter()} if "clock" in said else None, "https://")
         elif path.startswith("/api/video/") and self._role():
             asked, camera = path.split("/")[3:], self.server.camera
             made = any(asked == [v["key"], v["version"]] for v in camera.finished()["videos"]) and camera.covers.done.get(asked[0])
@@ -2632,29 +3338,31 @@ class CameraHandler(Handler):
             else:
                 self._refuse("This video is not here any more.", 404)
         else:
-            self._refuse("not found", 404)
+            self._refuse(UNKNOWN, 404)
 
     def do_POST(self):
         path, _, query = self.path.partition("?")
-        kind = "application/octet-stream" if path == "/api/piece" else "application/json"
-        if (not self._role() or self.headers.get("Origin") != "https://" + self.headers.get("Host", "")
-                or self.headers.get_content_type() != kind):
+        kind = {"/api/piece": "application/octet-stream", "/whip": "application/sdp"}.get(path, "application/json")
+        if self._stranger() or self.headers.get_content_type() != kind:
             self._discard_body()
             self.close_connection = True
-            self._refuse("Scan the code in the Third Hand window on the PC.", 403)
+            self._refuse(NO_CODE, 403)
             return
         camera = self.server.camera
         try:
+            if path == "/whip":
+                self._whip(camera, urllib.parse.parse_qs(query).get("page", [""])[0], self._read_piece(32 * 1024))
+                return
             if path == "/api/piece":
-                asked = urllib.parse.parse_qs(query)
+                asked, data = urllib.parse.parse_qs(query), self._read_piece()  # First the piece, so that the answer to wrong numbers arrives.
                 key, at, seconds, total = (asked.get(k, ["0"])[0] for k in ("key", "at", "seconds", "of"))
-                answer = camera.piece(key, int(at), self._read_piece(), float(seconds), int(total))
+                answer = camera.piece(key, int(at), data, float(seconds), int(total))
             else:
                 body = self._read_json()
                 if not isinstance(body, dict):
                     raise ValueError("Expected an object")
                 if path == "/api/camera":
-                    self._send_json(camera.talk(body))
+                    self._send_json(camera.talk(body, self.connection.getsockname()[0]))
                     return
                 answer = camera.done(body) if path == "/api/done" else None
         except (ValueError, TypeError) as e:
@@ -2663,13 +3371,38 @@ class CameraHandler(Handler):
             self._refuse("Third Hand could not read this message.", 400)
             return
         if answer is None:
-            self._refuse("gone", 410)
+            self._refuse("This video is not here any more.", 410)
         else:
             self._send_json({"size": answer[0], "trouble": answer[1]}, 507 if answer[1] in ("full", "blocked") else 200)
 
-    def _read_piece(self):
+    def do_DELETE(self):
+        path, _, _ = self.path.partition("?")
+        if self._stranger():
+            self._refuse(NO_CODE, 403)
+        elif path.startswith("/whip/") and api.KEY.fullmatch(path[6:]) and self.server.camera.whip:
+            self.server.camera.whip.leave(path[6:])
+            self._send_json({"ok": True})  # Also when it had ended by itself.
+        else:
+            self._refuse(UNKNOWN, 404)
+
+    def _stranger(self):
+        return not self._role() or self.headers.get("Origin") != "https://" + self.headers.get("Host", "")
+
+    def _whip(self, camera, page, offer):
+        """The page that is the camera now sends its picture live from here on."""
+        if page != camera.page:
+            self._refuse("Another page is the camera now.", 409)
+            return
+        status, answer, word = camera.whip.post(offer) if camera.whip else (503, b"", "")
+        if status == 201:
+            self._send_bytes(answer, "application/sdp", 201, headers=(("Location", "/whip/" + word),))
+        else:
+            self._refuse("This PC takes the video in pieces now.", 503)
+
+    def _read_piece(self, most=PIECE):
         size = int(self.headers.get("Content-Length", "0"))
-        if not 0 < size <= PIECE:
+        if not 0 < size <= most:
+            self._discard_body()
             raise ValueError("A piece has the wrong size")
         self.connection.settimeout(self.body_wait)
         try:
@@ -2691,9 +3424,9 @@ def camera_port() -> int:
     return HTTP_PORT + 2  # The next one belongs to the demo.
 
 
-def home_addresses() -> list:
-    """Where a phone in the same network finds this PC. Bluetooth is too slow for video."""
-    return [ep["ip"] for ep in cached_endpoints(HTTP_PORT) if ep["kind"] not in ("bluetooth", "vpn", "virtual")]
+def camera_addresses() -> list:
+    """Where the camera phone finds this PC."""
+    return [way["ip"] for way in for_video(cached_endpoints(HTTP_PORT))]
 
 
 def camera_on() -> dict:
@@ -2707,16 +3440,33 @@ def _camera_on() -> dict:
         return {"ok": True}
     camera = Camera(Path(RUNTIME_DIR, "camera"),
                     (own_folder(Path.home() / "Videos"), own_folder(Path.home(), "StageRig Videos", "Third Hand Videos")),
-                    rig._schedule_broadcast, rig.film_started, obs.log, rig.studio_python, rig.is_recording)
+                    rig._schedule_broadcast, rig.film_started, obs.log, rig.studio_python, rig.is_recording,
+                    lambda: rig.connected and rig.is_playing, hardware)
+    # The tracker of a video, and who fetches the package for its sound.
+    camera.covers.jobs, camera.covers.tools = jobs, getattr(rig.songs, "studio", None)
+    camera.whip = Whip(camera, Path(RUNTIME_DIR, "mediamtx"), lambda: camera.covers.tools, camera_addresses,
+                       lambda program: ensure_firewall(program=program), camera_port())
+    camera.stage = lambda: {"countIn": "count_in", "recording": "recording"}.get(
+        "countIn" if rig.performance._film_wait else rig.performance.take, "")
     try:
-        certificate = camera.open(home_addresses())
-        camera_srv = CameraServer((HOST, camera_port()), camera, certificate)
-    except ImportError:
-        return {"ok": False, "error": "The camera needs one more package. Run: pip install cryptography"}
+        from certificates import Certificates  # Here, because it needs cryptography, and nothing else does.
+
+        camera.open()
+        camera_srv = CameraServer((HOST, camera_port()), camera, Certificates(camera.folder, obs.log))
+    except ImportError as e:
+        obs.record_error("camera-on", e)
+        return {"ok": False, "error": "This copy of Third Hand can't film, because a part of it is missing. Install Third Hand again."}
     except OSError as e:
         obs.record_error("camera-on", e)
-        return {"ok": False, "error": f"The camera could not start. Another program may use port {camera_port()}."}
+        for part in (camera.whip, camera.covers):
+            part.close()  # They have begun to look after their work. That the player wants the camera on stays as it is saved.
+        if e.errno in (errno.EADDRINUSE, errno.EACCES) and not e.filename:
+            return {"ok": False, "error": "Another program is using the connection that the camera needs. Close other programs or restart "
+                                          "the PC, then turn on the camera again."}
+        return {"ok": False, "error": "This PC did not let Third Hand save what the camera needs. Make room on its disk, then turn on the "
+                                      "camera again."}
     threading.Thread(target=camera_srv.serve_forever, name="camera", daemon=True).start()
+    threading.Thread(target=camera_srv.keep_certificates, name="camera-certificates", daemon=True).start()
     rig.camera = camera
     rig._schedule_broadcast()
     obs.log("camera-on", port=camera_port())
@@ -2735,48 +3485,79 @@ def camera_off() -> None:
 
 
 def camera_window() -> dict:
-    """What the Third Hand window shows. A new address of this PC goes into the certificate here."""
+    """What the Third Hand window shows."""
     camera, web = rig.camera, camera_srv
+    if isinstance(camera, DemoCamera):  # demo
+        return dict(camera.window(), port=camera_port(), addresses=camera_addresses(), firewall_ok=True)
     if not camera or not web:
         return {"on": False}
-    addresses = home_addresses()
-    try:
-        if make_certificate(camera.certificate, addresses):
-            web.secure.load_cert_chain(camera.certificate)  # Counts from the next connection.
-    except OSError as e:
-        obs.record_error("camera-certificate", e)
-    return dict(camera.window(), port=camera_port(), addresses=addresses,
-                firewall_ok=check_firewall_ok(camera_port()))
+    if {way["ip"] for way in cached_endpoints(HTTP_PORT)} != set(web.addresses):
+        web.wake.set()  # The certificates have to know a new address before a phone comes that way.
+    return dict(camera.window(), port=camera_port(), addresses=camera_addresses(), firewall_ok=check_firewall_ok(camera_port()))
 
 
 def quit_now(by_player: bool = False) -> None:
     """Songs end their work first, so that nothing half-finished stays on the disk."""
+    obs.log("quit", reason="the player" if by_player else "Setup")
     rig.tell_songs("close")
+    jobs.close()
+    own_wifi.close()
     try:
         if by_player and rig.versions and not ableton_setup.live_running():
             rig.versions.leave()
     except Exception as exc:
         obs.record_error("update-at-quit", exc)
+    obs.flush()
     os._exit(0)
+
+
+def thread_failed(args) -> None:
+    """A thread that ends with an exception. Python would print it, and a program with a window has no place for that."""
+    if args.exc_type is not SystemExit:
+        obs.record_error("thread", args.exc_value or args.exc_type(), thread=args.thread.name if args.thread else "")
+
+
+TAKEN = ("Another program is using the connection that Third Hand needs. Close other programs or restart the PC, then open Third Hand "
+         "again.")
 
 
 def run_server(port: int = HTTP_PORT) -> None:
     global HTTP_PORT, rig, http_srv
     HTTP_PORT = port
-    rig = RigController()
+    threading.excepthook = thread_failed
+    obs.start()
     try:
-        http_srv = StageHTTPServer((HOST, HTTP_PORT), Handler)
+        rig = RigController()
+    except RuntimeError as e:  # Where Live's answers come in. It has recorded that already.
+        obs.flush()
+        raise SystemExit("Another program is using AbletonOSC. Close it, then open Third Hand again.") from e
+    network.firewall.look()  # Reads the rules out of the registry, which takes about 10 ms.
+    here = "127.0.0.1" if not DEMO and network.firewall.silent(HTTP_PORT) else HOST
+    try:
+        web = StageHTTPServer((here, HTTP_PORT), Handler)
+        web.for_phones = here == HOST
+        http_srv = web
     except OSError as e:
         obs.record_error("http-bind", e, port=HTTP_PORT)
-        raise SystemExit(f"HTTP port {HTTP_PORT} is already in use: {e}")
+        obs.flush()
+        raise SystemExit(TAKEN) from e
+    network.start(internet=not DEMO)
+    threading.Thread(target=hardware.look, name="hardware", daemon=True).start()
+    if not DEMO:  # The file belongs to one Third Hand at a time. Another one can hold it for a second.
+        threading.Thread(target=jobs.open, name="jobs-open", daemon=True).start()
+        own_wifi.start()
     if not DEMO and Camera.was_on(Path(RUNTIME_DIR, "camera")):
-        # By itself, because Windows takes seconds to tell this PC's addresses.
+        # By itself, because it reads the takes that are still on the disk.
         threading.Thread(target=camera_on, name="camera-start", daemon=True).start()
-    obs.log("server-started", host=HOST, port=HTTP_PORT, frozen=IS_FROZEN, osc_send=OSC_SEND_PORT, osc_recv=OSC_RECV_PORT)
+    obs.log("server-started", host=here, port=HTTP_PORT, frozen=IS_FROZEN, osc_send=OSC_SEND_PORT, osc_recv=OSC_RECV_PORT)
     try:
         http_srv.serve_forever()
     finally:
         rig.tell_songs("close")
+        jobs.close()
+        own_wifi.close()
+        network.close()
+        obs.flush()
 
 
 def main():

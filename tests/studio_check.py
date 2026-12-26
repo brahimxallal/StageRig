@@ -28,8 +28,8 @@ def main():
         addon = studio.Studio(root, root / "music")
         stop = threading.Event()
         addon.install(stop)
-        addon.model(stop)
-        assert addon.has_model(), "The separation model did not arrive."
+        addon.get("stems", stop)
+        assert addon.has("stems"), "The separation model did not arrive."
         print("Add-on and separation model installed.", flush=True)
         for mode in (["--cost"], ["--cost", "--small"], ["--stems"]):
             subprocess.run(

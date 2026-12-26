@@ -1,4 +1,8 @@
 /* Songs on the controller and the band page. Colours come from the tokens each page defines. */
+/* ♭ and ♯, drawn by scripts/signs_font.py. The other fonts lack them, and a phone's own look thin and foreign. They stand
+   here because a phone keeps fonts.css for a day. */
+@font-face { font-family:"Third Hand Signs"; font-weight:500; font-display:swap; src:url("/fonts/signs_500.woff2") format("woff2") }
+@font-face { font-family:"Third Hand Signs"; font-weight:700; font-display:swap; src:url("/fonts/signs_700.woff2") format("woff2") }
 .song { flex:1; min-width:0; min-height:0; display:flex; flex-direction:column; background:var(--canvas); color:var(--ink-1); font-size:14px; --edge:1px solid var(--hairline) }
 .song [hidden], .next [hidden] { display:none !important }
 .song button, .song input, .next button { font:600 14px/1.25 var(--font-ui); min-height:44px; min-width:44px; margin:0; padding:4px 12px; border:0; border-radius:0; background:var(--surface); color:inherit; text-align:left; cursor:pointer; overflow-wrap:anywhere }
@@ -14,9 +18,10 @@
 .find input { flex:1; min-width:0; font-size:16px; background:var(--canvas); cursor:text; -webkit-user-select:text; user-select:text }
 .find button { flex:none; text-align:center }
 .lists { flex:1; min-height:0; overflow-y:auto; overscroll-behavior:contain }
-.line { display:flex; align-items:center; flex-wrap:wrap; min-height:44px; border-bottom:var(--edge) }
-.line > span { flex:1 1 150px; min-width:0; padding:8px 12px; overflow-wrap:anywhere }
-.line > button { flex:0 1 auto; border-left:var(--edge); text-align:center }
+.line { display:flex; align-items:stretch; flex-wrap:wrap; min-height:44px; border-bottom:var(--edge) }
+.line > span { flex:1 1 150px; align-self:center; min-width:0; padding:8px 12px; overflow-wrap:anywhere }
+.line > button { flex:0 1 auto; min-width:76px; border-left:var(--edge); text-align:center }  /* "Delete?" is as wide as "Delete". */
+.line > button.ask { border:2px solid var(--kill); background:var(--surface-active) }
 .line.bad > span { border-left:4px solid var(--kill) }
 .head { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:0 12px; min-height:44px; padding:0 0 0 12px; border-bottom:var(--edge); background:var(--surface) }
 .head b { font-size:15px }
@@ -38,19 +43,20 @@
 .row .pick { flex:1; min-width:0; min-height:56px; display:flex; flex-direction:column; justify-content:center; gap:2px }
 .row .pick b { font-size:16px; line-height:1.2 }
 .row .pick small { display:block; font-size:13px }
+.song .name { overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
 .row.edit .pick { display:grid; grid-template-columns:auto minmax(0,1fr); gap:0 8px; align-content:center }
 .row .pick .nr { grid-row:1/3; align-self:center; color:var(--ink-2); font-weight:500; white-space:nowrap; min-width:28px }
-.row .do { flex:none; min-width:76px; border-left:var(--edge); color:var(--accent); text-align:center; overflow-wrap:normal }
+.row .do { flex:none; min-width:76px; border-left:var(--edge); background:var(--surface); color:var(--accent); text-align:center; overflow-wrap:normal }
 .row .percent { flex:none; align-self:center; min-width:76px; text-align:center; font-weight:600; font-size:15px }
-.row .work { --work:0%; position:absolute; left:0; right:0; bottom:-1px; height:3px }
-.row .work::before { content:""; display:block; height:100%; width:var(--work); background:var(--accent); transition:width .3s linear }
+.row .work { --work:0; position:absolute; left:0; right:0; bottom:-1px; height:3px }
+.row .work::before { content:""; display:block; height:100%; background:var(--accent); transform:scaleX(var(--work)); transform-origin:left; transition:transform .3s linear }
 .row.bad .pick { border-left:4px solid var(--kill); padding-left:8px }
 .drawer { background:var(--surface); border-bottom:var(--edge) }
 .drawer .row:last-of-type { border-bottom:var(--edge) }
 .find #songMenu { border-left:var(--edge); min-width:48px; padding:0 }
 .find #songMenu svg { display:block; width:22px; height:22px; margin:auto; fill:currentColor }
 .row.edit .pick { padding-right:96px }
-.row .put { position:relative; flex:none; width:88px; margin-left:-88px; border-left:var(--edge); color:var(--accent); text-align:center }
+.row .put { position:relative; flex:none; width:88px; margin-left:-88px; border-left:var(--edge); background:var(--surface); color:var(--accent); text-align:center }
 .row.on { background:var(--surface-active) }
 .row.on .pick { border-left:4px solid var(--accent); padding-left:8px }
 .row .state { font-weight:600; color:var(--ink-1) }
@@ -61,6 +67,10 @@
 .acts button { text-align:center; border-right:var(--edge) }
 .acts button:last-child { border-right:0 }
 .note { margin:0; padding:12px; color:var(--ink-2); font-size:14px; border-bottom:var(--edge) }
+/* What Live says about the takes of a song stands in the place of the other words, so the button below stays where it is. */
+.leaves { display:grid }
+.leaves > span { grid-area:1 / 1 }
+.leaves > span:not(:last-child) { visibility:hidden }
 @media (min-width:520px) {
   .top { display:flex; border-bottom:var(--edge) }
   .top > div { flex:1; min-width:0; border-bottom:0 }
@@ -70,15 +80,18 @@
 }
 
 .lists-view { flex:1; min-height:0; display:flex; flex-direction:column }
-.lists h3, .panel h3 { margin:0; padding:12px 12px 4px; font-size:13px; font-weight:600; color:var(--ink-2) }
+.lists h2, .panel h2 { margin:0; padding:12px 12px 4px; font-size:13px; font-weight:600; color:var(--ink-2) }
 
 /* A ruler for the actual audio. Bar lines remain usable on older charts. */
 .passage { background:var(--canvas); border-bottom:var(--edge); font-variant-numeric:tabular-nums }
 .range-actions { display:flex; gap:1px; align-items:stretch; background:var(--hairline) }
 .range-actions button { font-size:13px; white-space:nowrap; padding:4px 11px; text-align:center }
-.range-actions .range-title { flex:1; min-width:0; display:flex; align-items:center; padding:4px 11px; background:var(--surface); font-size:clamp(12px,3.5vw,15px); font-weight:600; color:var(--accent) }
+.range-actions .range-title { flex:1; min-width:0; display:flex; align-items:center; padding:4px 11px; background:var(--surface); font-size:clamp(12px,3.5vw,15px); font-weight:600 }
 .passage.running .range-title { color:var(--ink-2) }
-.range-actions button[aria-expanded=true],.passage .sections button[aria-pressed=true] { outline:none; background:var(--accent); color:var(--accent-ink) }
+.passage .sections button[aria-pressed=true] { outline:none; background:var(--accent); color:var(--accent-ink) }
+/* The whole song is the usual case and looks like the tab that is open. The colour is for a chosen part. */
+.passage .sections button[data-act=whole][aria-pressed=true] { position:relative; background:var(--surface-active); color:var(--ink-1) }
+.passage .sections button[data-act=whole][aria-pressed=true]::after { content:""; position:absolute; left:0; right:0; bottom:0; height:3px; background:var(--accent) }
 .rail-wave { --from:0%; --to:100%; position:relative; height:clamp(48px,8vh,85px); margin:7px 31px; touch-action:none; cursor:crosshair; color:var(--ink-2); background:var(--surface) }
 .rail-wave svg,.picked-wave { position:absolute; top:0; left:0; width:100%; height:100%; pointer-events:none }
 .rail-wave > svg { opacity:.42 }
@@ -86,28 +99,21 @@
 .rail-wave i { position:absolute; top:0; bottom:0; width:1px; background:var(--ink-2); opacity:.2; pointer-events:none; z-index:1 }
 .rail-wave .division { opacity:.65 }
 .rail-wave #songNeedle { opacity:1; background:var(--ink-1); width:2px }
-.rail-wave .edge { position:absolute; top:0; height:100%; width:44px; z-index:2; cursor:ew-resize; display:grid; place-items:center }
+.rail-wave .edge { position:absolute; top:-1px; height:calc(100% + 1px); width:44px; z-index:2; cursor:ew-resize; display:grid; place-items:center }
 .edge.from { left:var(--from); transform:translateX(-31px) }
 .edge.to { left:var(--to); transform:translateX(-13px) }
 .edge::before { content:""; width:14px; height:100%; background:var(--accent) }
 .edge::after { content:""; position:absolute; width:2px; height:15px; background:var(--accent-ink) }
-.passage.closed > :not(.quick-levels) { display:none }
-.quick-levels .more-controls { flex:none; min-height:44px; border-top:var(--edge); text-align:center }  /* Always in sight, below the channels that scroll. */
 .tools button[aria-expanded=true] { background:var(--surface-active) }
 /* The handle that the bar buttons move. */
 .passage .edge.last::before { outline:2px solid var(--ink-1) }
-.edge:focus-visible::before,.gain:focus-visible { outline:2px solid var(--ink-1); outline-offset:1px }
+.edge:focus-visible::before { outline:2px solid var(--ink-1); outline-offset:1px }
+.range-actions,.rail-wave { border-top:var(--edge) }
 .passage .sections { display:flex; gap:1px; background:var(--hairline); overflow-x:auto; overscroll-behavior-x:contain; scrollbar-width:thin }
 .sections button { flex:1 0 auto; font-size:13px; text-align:center; white-space:nowrap; padding:4px 14px }
 .sections button small { display:block; font-variant-numeric:tabular-nums }
+.sections #repeat { flex:none; position:-webkit-sticky; position:sticky; left:0; z-index:1 }  /* The parts scroll behind it. */
 .sections button[aria-pressed=true] small { color:inherit }
-.quick-levels { display:flex; flex-direction:column; max-height:128px; background:var(--canvas); border-top:var(--edge) }
-.lv-rows { flex:1 1 auto; min-height:0; overflow:auto; overscroll-behavior:contain; display:grid; grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr)); align-content:start; padding:8px; gap:8px }
-.gain { --gain:0%; position:relative; min-height:48px; display:flex; align-items:center; justify-content:space-between; gap:8px; padding:0 8px 16px; cursor:ew-resize; touch-action:pan-y; background:var(--surface); border:var(--edge); font-size:13px }
-.gain span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
-.gain b { flex:none; font-size:12px; font-weight:600; color:var(--ink-2) }
-.gain > i { position:absolute; bottom:8px; height:4px; left:8px; right:8px; background:var(--hairline) }
-.gain i i { position:absolute; top:0; bottom:0; left:0; width:var(--gain); background:var(--accent) }
 .rail-wave.monitor { pointer-events:none }
 .monitor .edge { display:none }
 .chart.open .passage { display:none }
@@ -121,14 +127,19 @@
   .chart .hero > div { padding-block:4px }
   .rail-wave { height:44px; margin:4px 31px }
 }
-@media(max-height:359px) {
-  /* No room for the parts by name. What adjusts a chosen part stays. */
-  .passage .sections.whole, .passage .sections button:not(.keep) { display:none }
-}
 @media(max-height:480px) and (min-width:520px) {
   .passage { display:flex; flex-wrap:wrap; align-items:center; position:relative }
+  .passage .sections { flex:0 0 100% }
   .rail-wave { flex:1 1 120px; min-width:0 }
-  .range-actions { flex:0 0 auto }
+  .range-actions { flex:0 1 auto }
+}
+
+@media(max-height:359px) and (min-width:520px) {
+  /* One row: what adjusts the chosen part takes the place of the names, and All brings them back. Large text needs two. */
+  .chart:not(.big) .passage.open { flex-wrap:nowrap }
+  .chart:not(.big) .passage.open .sections { flex:0 0 auto }
+  .chart:not(.big) .passage.open [data-act=section] { display:none }
+  .chart:not(.big) .passage.open > * { border-top:0 }
 }
 
 /* --- During a song --- */
@@ -137,9 +148,11 @@
 .title button { grid-row:1/3; border-right:var(--edge); height:100%; overflow-wrap:normal }
 .title #songStart { grid-column:3; border-right:0; border-left:var(--edge); padding:4px 8px }
 .title .call { background:var(--accent); color:var(--accent-ink) }
-.title b { grid-column:2; min-width:0; font-size:16px; line-height:1.25; overflow:hidden; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; align-self:end }
+.title b { grid-column:2; min-width:0; font-size:16px; line-height:1.25; align-self:end }
 .title .meta { grid-column:2; display:flex; flex-wrap:wrap; gap:0 12px; font-size:13px; line-height:1.25; color:var(--ink-2); align-self:start; min-width:0 }
-.title .state { font-weight:600; color:var(--ink-1) }
+/* What happens now has a place of its own, so the chord below never moves when the words change. */
+.title .state { font-weight:600; color:var(--ink-1); white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+@media (max-width:519px) { .title .state { flex-basis:100% } }
 .title b:first-child,.title b:first-child + .meta { grid-column:1/3; padding-left:12px }
 .over { grid-area:beats; min-width:0 }
 .over .line > span { padding:4px 12px }
@@ -158,7 +171,7 @@
 .map { grid-area:map; position:relative; overflow-y:auto; overflow-anchor:none; overscroll-behavior:contain; display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); grid-auto-rows:max-content; align-content:start; border-bottom:var(--edge) }
 .map.two { grid-template-columns:repeat(2,minmax(0,1fr)) }
 .map.one { grid-template-columns:minmax(0,1fr) }
-.map h3 { grid-column:1/-1; margin:0; padding:6px 12px 2px; font-size:13px; font-weight:600; color:var(--ink-2) }
+.map h2 { grid-column:1/-1; margin:0; padding:6px 12px 2px; font-size:13px; font-weight:600; color:var(--ink-2) }
 .map .bar { font-size:inherit; flex-direction:column; justify-content:center; min-height:52px; padding:3px 6px 4px; border-right:var(--edge); border-bottom:var(--edge); background:var(--canvas); line-height:1.15; min-width:0; display:flex }
 .map .bar small { font-size:11px; font-family:var(--font-mono); line-height:1.2 }
 .map .bar .in { display:block; letter-spacing:-.02em; overflow-wrap:normal }
@@ -169,19 +182,42 @@
 .hero .maybe { text-decoration-thickness:4px; text-underline-offset:8px }
 .map.editing .bar { background:var(--surface) }
 .map .hint { grid-column:1/-1; padding:8px 12px }
+.map .line { grid-column:1/-1 }
+/* A song can play before its chords are there. Until then nothing stands here that nobody knows. */
+.chart.bare .passage,.chart.bare .beats,.chart.bare #nextBox { display:none }
 .map.editing .bar { outline:1px dashed var(--ink-2); outline-offset:-4px }
 .song .map .bar:focus-visible { outline:3px solid currentColor; outline-offset:-4px }  /* Over the marks of editing and of the playhead. */
 /* The chosen bars keep their mark while playing. */
 .map .bar.chosen { background:var(--surface-active); border-top:3px solid var(--accent); padding-top:0 }
-.tools { grid-area:tools; display:flex; flex-wrap:wrap; min-width:0 }
-.tools button { flex:1 1 0; min-width:-webkit-min-content; min-width:min-content; overflow-wrap:normal; padding:2px; text-align:center; border-right:var(--edge); font-size:13px }
+.tool-row { grid-area:tools; position:relative; z-index:2; min-width:0 }
+.tools { display:flex; flex-wrap:wrap }
+.tools button { flex:1 1 0; min-width:-webkit-min-content; min-width:min-content; display:grid; align-items:center; overflow-wrap:normal; padding:2px; text-align:center; border-right:var(--edge); font-size:13px }
+.tools button > span { grid-area:1/1 }
+.tools .off { visibility:hidden }
 .tools button:last-child { border-right:0 }
-.tools button small { display:block; font-size:11px }
+.tools button small { display:block; font-size:11px; white-space:nowrap }
 .tools .call { background:var(--accent); color:var(--accent-ink) }
 .tools .call small { color:inherit }
+/* Balance lies over the bars beside its button, so nothing moves. */
+.balance { position:absolute; left:0; right:0; bottom:100%; display:flex; flex-wrap:wrap; gap:1px; background:var(--hairline-strong); border-top:1px solid var(--hairline-strong) }
+.balance > button { flex:1 0 auto; text-align:center }
+.balance > p,.gain { flex:999 1 13.5em; min-width:0; margin:0; background:var(--surface); font-size:13px }
+.balance > p { padding:12px; font-size:14px; color:var(--ink-2) }
+/* The fader of the Mixer, lying on its side, in the colour of its track. */
+.gain { --gain:0; --tone:var(--accent); position:relative; min-height:56px; display:flex; flex-wrap:wrap; align-content:center; align-items:baseline; justify-content:space-between; gap:0 8px; padding:4px 12px 24px; cursor:ew-resize; touch-action:pan-y }
+.gain:focus-visible { outline:3px solid currentColor; outline-offset:-4px }
+.gain b { font-size:12px; font-weight:600; color:var(--ink-2) }
+.gain > i { position:absolute; left:18px; right:18px; bottom:12px; height:4px; background:var(--hairline); pointer-events:none }
+.gain i i { position:absolute; top:0; left:0; width:100%; height:100%; transform-origin:0 0; transform:scaleX(var(--gain)); background:var(--tone) }
+/* The rider sits at the right end of a line that comes in from the left, so nothing ever sticks out on the right. */
+.gain i i + i { left:-100%; transform:translateX(calc(100% * var(--gain))); background:none }
+.gain i i + i::before,.gain i i + i::after { content:""; position:absolute }
+.gain i i + i::before { right:-6px; top:-5px; width:10px; height:12px; border:1px solid var(--hairline-strong); background:var(--surface-active) }
+.gain i i + i::after { right:-1px; top:-2px; width:2px; height:8px; background:var(--ink-1) }
 @media (min-width:520px) {
   .chart { grid-template-rows:auto auto auto auto minmax(0,1fr); grid-template-areas:"title" "beats" "hero" "tools" "map" }
   .tools { border-bottom:var(--edge) }
+  .balance { bottom:auto; top:100%; max-width:480px; margin:0 auto; border:1px solid var(--hairline-strong) }
   .map,.panel { border-bottom:0 }
   .hero > div { padding:12px 16px }
 }
@@ -198,16 +234,13 @@
 @media (max-height:480px) and (min-width:520px) {
   .chart { grid-template-columns:minmax(0,1fr) minmax(0,1fr); grid-template-rows:auto auto minmax(0,1fr); grid-template-areas:"title tools" "beats beats" "hero map" }
   .title { border-right:var(--edge) }
+  /* One line: what happens now stands first, and facts that don't fit are left out. */
+  .title .meta { height:1.25em; overflow:hidden }
+  .title .state { order:-1 }
   .tools { border-bottom:var(--edge) }
   .hero { border-bottom:0; border-right:var(--edge) }
   .hero > div { padding:8px 12px; justify-content:center }
   .chart.open .panel { grid-column:1/-1; grid-row:2/-1 }
-  /* Levels takes the place of the bars. The chord beside them stays. */
-  .chart.levels:not(.open) .over,.chart.levels:not(.open) .passage { display:contents }
-  .chart.levels:not(.open) .beats { grid-area:beats }
-  .chart.levels:not(.open) .over .line { grid-area:hero; align-self:start; z-index:1 }
-  .chart.levels:not(.open) .quick-levels { grid-area:map; min-height:0; border-top:0 }
-  .chart.levels:not(.open) .map { display:none }
 }
 
 .probes { position:absolute; left:0; top:0; width:0; height:0; overflow:hidden; visibility:hidden }
@@ -216,12 +249,24 @@
 /* The big chord is already as large as its place allows. The phone's text size must not enlarge it again. */
 .probe.own,.hero strong { -webkit-text-size-adjust:none; text-size-adjust:none }
 .hero #nextPart { min-height:2.8em }
-.chart { position:relative }
+.chart { --above:0px; --below:0px; position:relative }  /* How much of the chord and the tools stays in sight while it scrolls. */
 .chart.open .hero,.chart.open .beats { display:none }
-.title.trouble .num,.title.trouble #songKey { display:none }
 .chart.flow { display:block; overflow-y:auto; overscroll-behavior:contain }
 .chart.flow .hero { position:-webkit-sticky; position:sticky; top:0; z-index:1 }
 .chart.flow .map,.chart.flow .panel { overflow:visible }
+.chart.flow .map button,.chart.flow .panel button,.chart.flow .panel a { scroll-margin:var(--above) 0 var(--below) }
+/* The tools stay in reach there: below the bars, or sideways at their place beside the title, where the chord comes to stand. */
+.chart.flow .tool-row { position:-webkit-sticky; position:sticky; bottom:0; border-top:var(--edge); background:var(--canvas) }
+@media (max-height:480px) and (min-width:520px) {
+  .chart.flow { display:flex; flex-wrap:wrap; align-content:flex-start }
+  .chart.flow > * { flex:0 0 100%; min-width:0 }
+  .chart.flow .title,.chart.flow .tool-row { order:-1; flex-basis:50% }
+  .chart.flow .tool-row { align-self:flex-start; bottom:auto; top:0; border-top:0 }
+  .chart.flow .hero { flex-basis:50%; margin-right:50% }
+  .chart.flow .hero,.chart.flow .tool-row { min-height:var(--above); border-bottom:var(--edge) }
+  .chart.flow .tools { border-bottom:0 }
+  .chart.flow .balance { left:-100%; max-width:none }
+}
 .panel { grid-area:map; overflow-y:auto; overscroll-behavior:contain; border-bottom:var(--edge) }
 .panel .acts { border-top:var(--edge) }
 .acts.one { grid-template-columns:minmax(0,1fr) }
@@ -240,6 +285,8 @@
 .acts.five { grid-template-columns:repeat(5,minmax(0,1fr)) }
 .acts output { display:flex; align-items:center; justify-content:center; font-size:18px; font-weight:600; border-right:var(--edge) }
 .song button[aria-pressed=true] { background:var(--surface-active); outline:2px solid var(--ink-1); outline-offset:-2px }
+.song .acts button.ask { background:var(--surface-active); outline:2px solid var(--kill); outline-offset:-2px }
+.song .acts button.ask:focus-visible { outline:3px solid currentColor; outline-offset:-7px }
 .song button[aria-pressed=true]:focus-visible,.song .passage .sections button[aria-pressed=true]:focus-visible { outline:3px solid currentColor; outline-offset:-7px }
 .acts button { padding:4px }
 /* A press shows at once, also on a phone that can't vibrate. */
@@ -247,8 +294,9 @@
 /* Windows high contrast takes the colours away, so what is on gets a frame. */
 @media (forced-colors:active) {
   [aria-pressed=true],.mute-on,.arm-on,.row.on,.map .bar.at { outline:3px solid Highlight !important; outline-offset:-3px }
-  .v-track,.gain > i,.h-bar-track,.macro-track { background:CanvasText }
-  .v-fill,.gain i i,.h-bar-fill,.macro-fill,.edge::before,.beats i.lit { background:Highlight !important; forced-color-adjust:none }
+  .v-track,.gain > i,.h-bar-track { background:CanvasText }
+  .gain i i + i { background:none !important }
+  .v-fill,.gain i i,.h-bar-fill,.edge::before,.beats i.lit { background:Highlight !important; forced-color-adjust:none }
 }
 
 /* --- The next song, beside Play and Record --- */
@@ -258,11 +306,20 @@
 .next .open b,.next .open small { display:block; max-width:100%; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .next .open b { font-size:15px }
 .next .act { flex:none; text-align:center; border-left:1px solid var(--hairline); min-width:60px }
-/* Large text on a phone: the two buttons first, then the title over the full width. */
+/* Large text on a phone: names take more lines, but none of them fills the screen. */
+.big-text .lists .name,.chart.big .name { white-space:normal; display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical }
+/* In the chart the two buttons come first, then the title over the full width. */
 .chart.big .title { grid-template-columns:1fr 1fr }
 .chart.big .title button { grid-row:1; grid-column:1; border-bottom:var(--edge) }
 .chart.big .title #songStart { grid-column:2 }
-.chart.big .title b,.chart.big .title .meta { grid-column:1/-1; padding:0 12px; white-space:normal }
+.chart.big .title b,.chart.big .title .meta { grid-column:1/-1; padding:0 12px }
+.chart.big .name { -webkit-line-clamp:2 }
 /* A short phone with large text keeps its height for the chord. */
-@media (max-height:600px) { .chart.big .title b { -webkit-line-clamp:1 } .big-text .next .open small { display:none } }
+@media (max-height:600px) { .chart.big .name { -webkit-line-clamp:1 } .big-text .next .open small { display:none } }
+/* Sideways the title stands beside the tools and the parts, and a part's time beside its name. */
+@media (max-height:480px) and (min-width:520px) {
+  .chart.big { grid-template-areas:"title tools" "title beats" "hero map" }
+  .chart.big.open .panel { grid-row:3 }
+  .chart.big .sections small { display:inline; margin-left:4px }
+}
 @media (prefers-reduced-motion:reduce) { .song *, .next * { transition:none !important; animation:none !important; scroll-behavior:auto !important } }

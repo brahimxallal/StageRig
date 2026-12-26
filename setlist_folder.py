@@ -425,7 +425,7 @@ class Carrier:
                 why = {"none": "not downloaded", "missing": "recording missing"}.get(state, "damaged")
                 title = item["title"] or "Untitled"
                 order.append({"title": title, "artist": item["artist"], "why": why})
-                missing.append({"title": title, "why": why})
+                missing.append({"title": lib.short(title)["title"], "why": why})
         body = {
             "stagerig_setlist": 1, "id": setlist, "name": self.library.name_of(setlist) or "Songs",
             "app": self.app[:30], "made": int(self.wall()), "audio": not charts_only, "songs": songs, "order": order,
@@ -545,7 +545,7 @@ class Carrier:
                     except (lib.Bad, Away):
                         self.library.verify(body["songs"][n]["version"]["id"])
                         raise ValueError("%s is damaged on this PC. Tap Get on that song, then copy the list again." % title) from None
-            sheets = self._sheets(body)
+            sheets = [(name, n) for name, n in self._sheets(body) if not pages[n]["draft"]]
             for name, n in sheets:
                 lib.write_file(folder / "sheets" / name, lib.sheet(pages[n], "text").encode("utf-8"))
             lib.write_file(folder / "Running order.txt", self._running_order(body).encode("utf-8"))
@@ -582,10 +582,12 @@ class Carrier:
             line = "%2d. %s" % (number, row["title"])
             if row["artist"]:
                 line += " - " + row["artist"]
-            if "song" in o:
-                line += " (%s, %g BPM)" % (row["version"]["key"], round(row["version"]["made"]["bpm"]))
-            else:
+            if "song" not in o:
                 line += " (%s)" % row["why"]
+            elif lib.is_draft(row["version"]):
+                line += " (no chords yet)"
+            else:
+                line += " (%s, %g BPM)" % (row["version"]["key"], round(row["version"]["made"]["bpm"]))
             lines.append(line)
         return "\n".join(lines) + "\n"
 
@@ -668,7 +670,7 @@ class Carrier:
                         self.ready(version)
                 with self.lock:
                     self._todo.remove(version)
-            names = bad + behind
+            names = [lib.short(title)["title"] for title in bad + behind]
             count = total + len(behind)
             if not manifest["audio"]:
                 text = "The charts are here. The recordings are not on this drive."

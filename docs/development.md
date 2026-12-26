@@ -2,7 +2,7 @@
 
 ## Run from source
 
-Python 3.9 or newer. Only the camera phone needs another package: `pip install cryptography`.
+Python 3.9 or newer. Only two parts need more: `pip install cryptography` for the camera phone, and on Windows with Python 3.12 `pip install -r scripts/wifi-packages.txt` for the Wi-Fi of the PC.
 
 ```bash
 git clone https://github.com/brahimxallal/Third-Hand.git
@@ -22,6 +22,8 @@ python tests/ui_check.py        # needs playwright and Chrome
 python tests/camera_check.py    # the same, and cryptography, numpy and imageio-ffmpeg
 ```
 
+With the path of [MediaMTX](https://github.com/bluenviron/mediamtx/releases/tag/v1.22.1) for your computer in `STAGERIG_MEDIAMTX`, `tests/test_ingest.py` and `tests/camera_check.py` film with the real program instead of a stand-in.
+
 ```powershell
 # Builds dist\ThirdHand.exe and dist\ThirdHand-Setup.exe. Needs Python 3.12 and Inno Setup 7.
 powershell -ExecutionPolicy Bypass -File scripts/build-exe.ps1
@@ -32,15 +34,19 @@ GitHub Actions runs these on every change. On Windows it also builds the two fil
 | File | Purpose |
 | :--- | :--- |
 | `server.py` | Rig state, AbletonOSC link and web server |
+| `api.py`, `openapi.json` | The one shape of every answer, taps that count once, and the description of the API |
+| `connectivity.py` | The way to the phones and the way to the internet, looked at separately |
+| `own_wifi.py` | The Wi-Fi that the PC opens itself where there is none |
 | `performance.py` | Locators, recording, transpose and demo timeline |
-| `stagerig_bridge.py`, `stagerig_take.py`, `stagerig_takes.py`, `stagerig_sound.py`, `stagerig_follow.py` | Run inside Live next to AbletonOSC: the bridge, recording, the book of takes, Live's sound for a video, and following the set |
+| `stagerig_bridge.py`, `stagerig_take.py`, `stagerig_takes.py`, `stagerig_sound.py`, `stagerig_follow.py`, `stagerig_live.py` | Run inside Live next to AbletonOSC: the bridge, recording, the book of takes, Live's sound for a video, following the set, and what belongs to the song and to Automation Arm |
 | `set_songs.py`, `live_picture.py`, `demo_take.py` | Song starts and ends, the set as the phones see it, and recording in the demo |
 | `new_version.py`, `self_update.py` | Look for a newer Third Hand, and download, check and install it when nobody needs Third Hand |
 | `ableton_setup.py`, `osc_bundle.py` | Find Live and install a verified AbletonOSC |
-| `song.py`, `library.py`, `setlist_folder.py`, `live_songs.py`, `stagerig_songs.py` | Songs: the work, what is saved, lists on a drive, and loading into Live |
-| `studio.py`, `studio_device.py`, `scripts/studio_*.py`, `scripts/song_audio.py`, `chords.py` | The download tools and the chord analysis |
+| `song.py`, `jobs.py`, `library.py`, `setlist_folder.py`, `live_songs.py`, `stagerig_songs.py` | Songs: the work, its list, what is saved, lists on a drive, and loading into Live |
+| `studio.py`, `studio_device.py`, `hardware.py`, `scripts/studio_*.py`, `scripts/song_*.py`, `chords.py` | The download tools, what the PC can do, and finding beats and chords |
 | `ui.html`, `song.js`, `song.css`, `band.html`, `connect.html`, `pair.html` | Controller, band view, pairing window and PIN page |
 | `awake.js` | Keeps phone screens on |
-| `camera.py`, `camera.html`, `camera.js`, `mediabunny.mjs` | The camera phone: its videos on the PC, its page, and the library that writes them |
-| `cover.py`, `scripts/cover_*.py` | Get Live's sound of a filmed take, line it up with the video, choose where the picture moves in, and make the finished video |
+| `camera.py`, `camera_ingest.py`, `camera.html`, `camera.js` | The camera phone: its videos on the PC, how they come here, and its page |
+| `certificates.py`, `camera_setup.html` | The certificates of the camera's page, and the steps with which an iPhone trusts them |
+| `cover.py`, `scripts/cover_*.py`, `scripts/mastering.py` | Get Live's sound of a filmed take, line it up with the video, choose where the picture moves in, make the sound as loud as other videos, and make the finished video |
 | `scripts/ThirdHand.iss` | Windows installer |

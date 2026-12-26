@@ -8,11 +8,11 @@
 <link rel="stylesheet" href="/fonts/fonts.css">
 <link rel="icon" href="/icon.svg">
 <style>
-html { --canvas:#111214; --surface:#181A1D; --surface-active:#22252A; --hairline:#2D3138; --ink-1:#F3F2EE; --ink-2:#A6ACB5; --accent:#F5B700; --accent-ink:#111214; --kill:#C62828; color-scheme:dark }
-html[data-theme=light] { --canvas:#E6E4DE; --surface:#F2F0EB; --surface-active:#FFFFFF; --hairline:#C8C4BA; --ink-1:#141517; --ink-2:#52514C; --accent:#C23E0A; --accent-ink:#FFFFFF; color-scheme:light }
-:root { --font-ui:"Space Grotesk",-apple-system,"Segoe UI",sans-serif; --font-mono:"IBM Plex Mono",ui-monospace,Consolas,monospace }
+html { --canvas:#111214; --surface:#181A1D; --surface-active:#22252A; --hairline:#2D3138; --hairline-strong:#464C56; --ink-1:#F3F2EE; --ink-2:#A6ACB5; --accent:#F5B700; --accent-ink:#111214; --kill:#C62828; color-scheme:dark }
+html[data-theme=light] { --canvas:#E6E4DE; --surface:#F2F0EB; --surface-active:#FFFFFF; --hairline:#C8C4BA; --hairline-strong:#9C978C; --ink-1:#141517; --ink-2:#52514C; --accent:#C23E0A; --accent-ink:#FFFFFF; color-scheme:light }
+:root { --font-ui:"Space Grotesk","Third Hand Signs",-apple-system,"Segoe UI",sans-serif; --font-mono:"IBM Plex Mono","Third Hand Signs",ui-monospace,Consolas,monospace }
 * { box-sizing:border-box; -webkit-tap-highlight-color:transparent }
-html,body { margin:0; height:100% }
+html,body { margin:0; height:100%; overscroll-behavior:none }
 body { display:flex; flex-direction:column; height:100vh; height:100dvh; overflow:hidden; background:var(--canvas); color:var(--ink-1); font:600 16px/1.4 var(--font-ui); padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left) }
 [hidden] { display:none !important }
 #bandChart { flex:1; min-height:0; display:flex }
@@ -59,7 +59,7 @@ function request(url, options, ms) {
   var limit = setTimeout(function() { if (ctl) ctl.abort(); }, ms || 4000);
   return fetch(url, ctl ? {cache: 'no-store', signal: ctl.signal} : {cache: 'no-store'}).then(function(r) {
     clearTimeout(limit);
-    if (r.status === 403) location.reload();  // Pairing was reset.
+    if (r.status === 401 || r.status === 403) location.reload();  // Pairing was reset.
     return r.json();
   });
 }

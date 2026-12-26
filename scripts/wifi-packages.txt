@@ -1,0 +1,10 @@
+# What own_wifi.py needs to talk to Windows: PyWinRT, MIT License, https://github.com/pywinrt/pywinrt
+# With checksums, so only the files that were looked at are installed. For Python 3.12 x64, like ThirdHand.exe.
+winrt-runtime==4.2.1; sys_platform == 'win32' --hash=sha256:c4c82b8aace86435f833059d583679e5dfb55260328609ddb8a8ba26bd79036c
+winrt-Windows.Devices.Enumeration==4!10.0.28000.3231; sys_platform == 'win32' --hash=sha256:f64dcec9575b5607b3b36ed99298493ef60b8b276c24c0a764c6a4eb76333858
+winrt-Windows.Devices.WiFiDirect==4!10.0.28000.3231; sys_platform == 'win32' --hash=sha256:782d043ff6bf2a66c8ef0500074d44f7db3c68d49bc5a2e06ec95edbf4f48ae1
+winrt-Windows.Foundation==4!10.0.28000.3231; sys_platform == 'win32' --hash=sha256:6ea26d3eba0a2ca7652f7aabb86d4d6887506a5ea2daad9c5784ee0359d4097d
+winrt-Windows.Foundation.Collections==4!10.0.28000.3231; sys_platform == 'win32' --hash=sha256:a4bf6ec4f714c7feb00edb2bb3bd04231828eb81ae7a21ae50c19e3ad703f5a7
+winrt-Windows.Security.Credentials==4!10.0.28000.3231; sys_platform == 'win32' --hash=sha256:ad1fe5a079e96a998b34d1b9606d9137bd79f4aa4cdacb1ac32c45bcefd03a5c
+winrt-Windows.Storage.Streams==4!10.0.28000.3231; sys_platform == 'win32' --hash=sha256:b6ac387a83520ee3c4f27ee728612c108751fcbeaa1af7cddc75e786ec8fe7c3
+typing_extensions==4.16.0; sys_platform == 'win32' --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8

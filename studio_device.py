@@ -14,8 +14,10 @@ from library import publish
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(
     subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0
 )
-AUDIO = Path(__file__).resolve().parent / "scripts" / "studio_audio.py"
 MB = 1_000_000
+# What can separate instruments besides the processor, best first: the programs that NVIDIA, AMD and Intel make for
+# Windows ML, by their names in small letters, and DirectML, which knows every card.
+CARDS = ("nvtensorrtrtxexecutionprovider", "amdgpuexecutionprovider", "openvinoexecutionprovider", "dml")
 
 
 class Trouble(Exception):
@@ -37,9 +39,10 @@ def child_env(scratch):
     return dict(
         os.environ,
         PYTHONUTF8="1",
-        PYINSTALLER_RESET_ENVIRONMENT="1",
         DENO_NO_UPDATE_CHECK="1",
         DENO_NO_PROMPT="1",
+        DENO_DIR=str(scratch / "deno"),
+        YTDLP_NO_PLUGINS="1",  # The add-on runs what is pinned in studio.py and nothing else that lies on this PC.
         TEMP=str(scratch),
         TMP=str(scratch),
         OPENBLAS_NUM_THREADS="1",
@@ -64,19 +67,22 @@ def pack_of(tools):
     return pack if isinstance(pack, str) else ""
 
 
-def device(tools):
-    """What to use now. "tested" is false until the graphics card was tried with this add-on."""
+def device(tools, parts=None):
+    """What to use now. "tested" is false until the graphics card was tried with this add-on.
+
+    parts: what else in the PC the test depended on, see Studio.processor(). None: that doesn't matter to the caller."""
     if os.getenv("STAGERIG_FORCE_CPU") == "1":
         return dict(provider="cpu", reason="Forced by STAGERIG_FORCE_CPU", forced=True, tested=True)
     value = _read(tools / "device_cap.json")
-    if value.get("provider") in ("cpu", "dml") and value.get("pack") == pack_of(tools):
+    if (value.get("provider") in ("cpu", *CARDS) and value.get("pack") == pack_of(tools)
+            and parts in (None, value.get("parts"))):
         return dict(provider=value["provider"], reason=str(value.get("reason", ""))[:200], forced=False, tested=True)
     return dict(provider="cpu", reason="Not tested yet", forced=False, tested=False)
 
 
-def save_device(tools, provider, reason):
+def save_device(tools, provider, reason, parts=""):
     part = tools / ("." + secrets.token_hex(6) + ".part")
-    value = dict(provider=provider, reason=reason, pack=pack_of(tools), at=int(time.time()))
+    value = dict(provider=provider, reason=reason, pack=pack_of(tools), parts=parts, at=int(time.time()))
     try:
         part.write_text(json.dumps(value), encoding="utf-8")
         publish(part, tools / "device_cap.json")  # Another part of Third Hand may be reading it at this moment.
@@ -84,32 +90,6 @@ def save_device(tools, provider, reason):
         with suppress(OSError):
             part.unlink()
     return device(tools)
-
-
-def probe(tools, again=False):
-    """Try the graphics card in a process of its own, because a bad driver can end the process or hang."""
-    now = device(tools)
-    if now["forced"] or now["tested"] and not again:
-        return now
-    provider, reason = "cpu", "The test on the graphics card failed"
-    try:
-        result = subprocess.run(
-            [tools / "python.exe", "-X", "utf8", AUDIO, "probe"],
-            timeout=5,
-            cwd=tools,
-            creationflags=FLAGS,
-            env=child_env(tools.parent / "scratch"),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        if result.returncode == 0:
-            provider, reason = "dml", "Tested with 100 ms of audio"
-    except subprocess.TimeoutExpired:
-        reason = "The test on the graphics card took longer than 5 seconds"
-    except OSError:
-        reason = "The test on the graphics card didn't start"
-    return save_device(tools, provider, reason)
 
 
 # --- Disk, memory, priority ---
@@ -132,8 +112,8 @@ def need(path, amount):
         raise Trouble("space", -(-(amount - left) // (50 * MB)) * 50)
 
 
-def memory():
-    """(percent in use, free MB), or None where that is not known."""
+def ram():
+    """(MB in the PC, free MB), or None where that is not known."""
     if os.name == "nt":
         import ctypes
 
@@ -144,15 +124,20 @@ def memory():
 
         now = Status(size=ctypes.sizeof(Status))
         if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(now)):
-            return now.load, now.free // MB
+            return now.total // MB, now.free // MB
         return None
     try:
         with open("/proc/meminfo", encoding="utf-8") as f:
             rows = dict(line.split(":") for line in f)
-        total, left = (int(rows[name].split()[0]) // 1000 for name in ("MemTotal", "MemAvailable"))
-        return round(100 * (total - left) / total), left
+        return tuple(int(rows[name].split()[0]) // 1000 for name in ("MemTotal", "MemAvailable"))
     except (OSError, ValueError, KeyError):
         return None
+
+
+def memory():
+    """(percent in use, free MB), or None where that is not known."""
+    now = ram()
+    return now and (round(100 * (now[0] - now[1]) / now[0]), now[1])
 
 
 def memory_tight(was):
@@ -188,7 +173,7 @@ def low_priority():
 
 
 def doctor():
-    """Lines about the add-on for setup.py and the health page."""
+    """Lines about the add-on for setup.py."""
     from library import own_folder
     from studio import Studio
 
@@ -197,6 +182,6 @@ def doctor():
     cap, left = device(studio.tools), free(root)
     return [
         "Studio: " + studio.look(),
-        "Studio processor: " + ("graphics card" if cap["provider"] == "dml" else "CPU") + ". " + cap["reason"],
+        "Studio processor: " + ("CPU" if cap["provider"] == "cpu" else "graphics card") + ". " + cap["reason"],
         "Free disk space: " + ("not known" if left is None else f"{left / 1e9:.1f} GB"),
     ]

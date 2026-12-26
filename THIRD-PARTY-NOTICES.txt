@@ -1,9 +1,10 @@
 Third Hand: other people's software
 
 Third Hand itself is released under the MIT License (see LICENSE). This file lists what
-the app contains and what it downloads. Versions are the ones pinned in the build and in
-studio.py. Licenses were read from package data on PyPI, license files on GitHub and the
-files inside the downloads, on 23 December 2026.
+the app contains and what it downloads. Versions are the ones pinned in the build, in
+studio.py and in camera_ingest.py. Licenses were read from package data on PyPI, license
+files on GitHub, model pages on Hugging Face and the files inside the downloads, between 23
+and 26 December 2026.
 
 
 Inside ThirdHand.exe and ThirdHand-Setup.exe
@@ -16,21 +17,25 @@ Python 3.12, the latest 3.12 release on the build machine
 PyInstaller 6.22.3, start program
   GPL version 2 or later, with an exception that allows it in programs under any license.
   https://github.com/pyinstaller/pyinstaller
-cryptography 51.0.1, makes the certificate for the camera page
+cryptography 51.0.1, makes the certificates for the camera page
   Apache 2.0 or BSD 3-Clause. https://github.com/pyca/cryptography
   It contains OpenSSL (Apache 2.0) and uses cffi 2.1.1 (MIT No Attribution,
   https://github.com/python-cffi/cffi) and pycparser 3.12 (BSD 3-Clause,
   https://github.com/eliben/pycparser).
-Mediabunny 1.66.8, writes the video on the camera phone (mediabunny.mjs, unchanged)
-  Mozilla Public License 2.0, Copyright (c) 2026-present, Vanilagy and contributors.
-  Source code: https://github.com/Vanilagy/mediabunny/tree/v1.66.8
-  The license: https://mozilla.org/MPL/2.0/
+PyWinRT, winrt-runtime 4.2.1 and six packages of names 10.0.28000.3231, asks Windows for the
+Wi-Fi of the PC
+  MIT License, Copyright (c) Microsoft Corporation. All rights reserved.
+  Copyright (c) 2021-2026 David Lechner. https://github.com/pywinrt/pywinrt
+  It uses typing_extensions 4.16.0 (Python Software Foundation License,
+  https://github.com/python/typing_extensions).
 Inno Setup 7, in ThirdHand-Setup.exe only
   Inno Setup License. https://github.com/jrsoftware/issrc
 AbletonOSC, commit 0ca68214bd62c9b5cb641ca34006cfd70ba94430
   MIT License, Copyright (c) Daniel John Jones and contributors.
   https://github.com/ideoforms/AbletonOSC
   Its license file is copied into Live's folder with it.
+Feather icons, the signs for full screen, settings and Panic
+  MIT License, Copyright (c) 2013-2023 Cole Bemis. https://github.com/feathericons/feather
 Space Grotesk font
   SIL Open Font License 1.1, Copyright 2020 The Space Grotesk Project Authors.
   https://github.com/floriankarsten/space-grotesk
@@ -39,10 +44,20 @@ IBM Plex Mono font
   https://github.com/IBM/plex
 
 
-Downloaded by Studio, only after you choose Enable Studio
+Downloaded when you turn on the camera
 
-Studio runs on your PC. Third Hand downloads each file from the address pinned in studio.py
-and checks it before use. These files are not part of Third Hand.
+It runs on your PC and takes the picture of the camera phone. Third Hand downloads it from the
+address pinned in camera_ingest.py and checks it before use. It is not part of Third Hand.
+
+MediaMTX 1.22.1
+  MIT License, Copyright (c) 2019 aler9. https://github.com/bluenviron/mediamtx
+  Its license file lies next to it.
+
+
+Downloaded the first time a phone opens Songs
+
+These programs run on your PC, in a folder named studio-2. Third Hand downloads each file from
+the address pinned in studio.py and checks it before use. None of them is part of Third Hand.
 
 Python 3.14.11, embeddable package
   Python Software Foundation License. https://www.python.org/downloads/
@@ -63,12 +78,18 @@ imageio-ffmpeg 0.8.2, the package FFmpeg comes in
   BSD 2-Clause. https://github.com/imageio/imageio-ffmpeg
 NumPy 2.5.5
   BSD 3-Clause, with parts under 0BSD, MIT, Zlib and CC0. https://github.com/numpy/numpy
-ONNX Runtime with DirectML 1.24.4
+pedalboard 0.9.26, only when a video needs it for the first time
+  GNU General Public License version 3. Copyright 2021 Spotify AB. It contains JUCE and parts of the VST3 SDK.
+  Third Hand doesn't contain it. scripts/mastering.py uses it if it is there, and FFmpeg if it isn't.
+  Its license and its notice are kept in its folder. Source code: https://github.com/spotify/pedalboard
+ONNX Runtime for Windows ML 1.30.1.202610302006
   MIT License, Copyright (c) Microsoft Corporation. https://github.com/microsoft/onnxruntime
   Its ThirdPartyNotices.txt is kept in the Studio folder.
 DirectML 1.15.4 (DirectML.dll, inside the package above)
   Microsoft Software License Terms, not MIT.
   https://www.nuget.org/packages/Microsoft.AI.DirectML/1.15.4/License
+Windows ML for Python, windowsml 2.6.93
+  Microsoft Software License Terms, not MIT. https://pypi.org/project/windowsml/2.6.93/
 packaging 26.4
   Apache 2.0 or BSD 2-Clause. https://github.com/pypa/packaging
 FlatBuffers 26.12.11
@@ -78,11 +99,16 @@ Protocol Buffers for Python 7.37.1
 Beat This beat and downbeat model (logmel.onnx, beat_this_small0.onnx)
   Original work: MIT License, Copyright (c) 2024 Institute of Computational Perception,
   JKU Linz. https://github.com/CPJKU/beat_this
-  ONNX files: https://huggingface.co/nilsbc/beat-this-onnx
-  Not checked: the license stated for these converted files.
+  ONNX files: https://huggingface.co/nilsbc/beat-this-onnx, under the same license there.
+  The page says that some of the training recordings are under copyright or limited Creative
+  Commons terms. Not checked: whether they allow selling an app that uses these weights.
+lv-chordia chord networks (lv_chordia.onnx)
+  MIT License, Copyright (c) 2023 Music X Lab. https://github.com/openmirlab/lv-chordia
+  ONNX file: https://huggingface.co/openmirlab/lv-chordia-onnx, under the same license there.
+  Not checked: whether the training recordings allow selling an app that uses these weights.
 HTDemucs 6-source separation model (htdemucs_6s_fp16weights.onnx)
+  Downloaded when you mute an instrument for the first time.
   Code of the original: MIT License, Copyright (c) Meta Platforms, Inc.
   https://github.com/facebookresearch/demucs
-  ONNX file: https://huggingface.co/StemSplitio/htdemucs-6s-onnx
-  Not checked: the license stated for this file, and whether the training recordings allow
-  selling an app that uses these weights.
+  ONNX file: https://huggingface.co/StemSplitio/htdemucs-6s-onnx, under the MIT License there.
+  Not checked: whether the training recordings allow selling an app that uses these weights.

@@ -7,6 +7,7 @@ dist/
 *.exe
 runtime/
 rig_data.json
+song_keys.json
 presets.json
 bundled/
 tools/

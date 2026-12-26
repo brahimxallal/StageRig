@@ -9,32 +9,68 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
+import live_picture
 import server
 import stagerig_bridge
+import stagerig_follow
 from performance import Performance
-from tests.fake_live import Clip, Device, FakeLive, Parameter, Routing, Track
+from tests.fake_live import Clip, Device, FakeLive, Parameter, Routing, Track, song_answers
+
+
+def version_2_1(live):
+    """Live runs the script of version 2.1. It knows tracks only by their place, says nothing about itself and tells
+    nothing about the song, so that AbletonOSC has to be asked for that."""
+    handlers = live.live.manager.osc_server.handlers
+    for address in ("/stagerig/stat_script", "/stagerig/stat_shift", "/stagerig/stat_live", "/stagerig/cues"):
+        del handlers[address]
+    shift, describe = handlers["/stagerig/shift"], handlers["/stagerig/set"]
+
+    def by_place(args):
+        assert not isinstance(args[1], str), args
+        return shift(args)
+    handlers["/stagerig/shift"] = by_place
+    handlers["/stagerig/set"] = lambda args: describe([])  # It doesn't read what a newer app says about itself.
+    pump, = (thing for thing in live.live.manager.owned if isinstance(thing, stagerig_bridge.Pump))
+    follow, = (part for part in pump.parts if isinstance(part, stagerig_follow.Follow))
+    facts = follow._facts
+    follow._facts = lambda: facts()[:7]  # It tells nothing about the automation and about what Undo would take back.
+    return song_answers(live.live)
 
 
 class Set:
     """Live with the bridge, Third Hand, and the two lines between them. Packets on the way can get lost."""
+    LIVE = FakeLive
 
-    def __init__(self, test, tracks=(), returns=("A-Reverb", "B-Delay")):
-        self.live = live = FakeLive()
+    def __init__(self, test, tracks=(), returns=("A-Reverb", "B-Delay"), **options):
+        self.live = live = self.LIVE(**options)
         self.song = live.song
         self.lost = 0.0  # The share of packets that never arrives
         self.dice = random.Random(1)
         self.sent = []
         self.song.return_tracks = [Track(live, name, audio=True) for name in returns]
         self.song.tracks = [self.track(name) for name in tracks]
+        self.song.view.selected_track = (self.song.tracks or self.song.return_tracks)[0]  # In Live there is always one.
         for patcher in (patch.object(time, "perf_counter", lambda: live.now), patch.object(server, "obs", Mock()),
                         patch.object(time, "monotonic", lambda: live.now),
+                        patch.object(time, "sleep", lambda seconds: self.run(max(seconds, .01))),  # Less would stand still.
+                        patch.object(Performance, "receive", Performance._receive),  # It drops a packet that it fails on.
                         patch.object(stagerig_bridge.socket, "socket", lambda *_: self),
                         patch.dict(sys.modules, Live=live.module)):
             patcher.start()
             test.addCleanup(patcher.stop)
         live.receive = lambda address, args, way: self.arrive(address, args)
         stagerig_bridge.attach(live.manager)
+        self.survived = 0  # How many errors of the script this test causes. Any other one was hidden, and fails it.
+        self.logged = []   # The same for the errors on this side
+        errors = server.obs.record_error.call_args_list
+        test.addCleanup(lambda: test.assertEqual(self.faults()[0], self.survived, self.faults()[1]))
+        test.addCleanup(lambda: test.assertEqual(sorted({call.args[0] for call in errors}), self.logged, errors))
         self.open()
+
+    def faults(self):
+        """How many errors the script in Live got over, and the last one."""
+        pump, = (thing for thing in self.live.manager.owned if isinstance(thing, stagerig_bridge.Pump))
+        return pump.faults.count, pump.faults.last
 
     def track(self, name, keyboard="Upper", controls=3, midi=True, **options):
         track = Track(self.live, name, audio=not midi, **options)
@@ -50,13 +86,13 @@ class Set:
         rig.connected, rig.last_rx_mono, rig.version, rig.tempo, rig.is_playing = False, 0, 0, 120, False
         rig.raw_tracks, rig.device_params, rig.live_scenes, rig.listened_tracks = {}, {}, [], set()
         rig.num_tracks, rig.last_track_sig, rig.send_slots_ok = 0, None, {0: True, 1: True}
-        rig.storage_error = rig.recovered = ""
+        rig.storage_error, rig.recovered, rig.keys_read = "", "", True
         rig.osc_install = {"ok": True}
         rig.data = json.loads(json.dumps(server.DEFAULT_DATA))
         rig._schedule_broadcast = lambda immediate=False: None
         rig._retry_load = lambda: None
         rig.send_osc = self.leave
-        rig.performance = Performance(rig)
+        rig.performance, rig.levels = Performance(rig), live_picture.Levels()
         self.ticks, self.beat = 0, self.live.now
         rig.request_full_sync("startup")
 
@@ -92,6 +128,11 @@ class Set:
     def do(self, kind, **intent):
         return self.rig.perform(dict(intent, type=kind))
 
+    def meant(self, index):
+        """Track and identity, as a phone sends them for what it shows at this place."""
+        row = next(row for row in self.rig.get_snapshot()["mix_tracks"] if row["index"] == index)
+        return dict(track=index, identity=row["identity"])
+
     def shown(self):
         """What the phones know about every playable track."""
         rows = []
@@ -123,8 +164,7 @@ class Set:
 
 def delete(track):
     """What a script still holds of a deleted track is dead."""
-    for thing in [track, track.mixer_device, track.mixer_device.volume, *track.mixer_device.sends,
-                  *track.devices, *[p for d in track.devices for p in d.parameters]]:
+    for thing in track.whole():
         thing.alive = False
 
 
@@ -174,6 +214,7 @@ class FollowTests(unittest.TestCase):
         live.run(2)
         rows = live.rig._mix_tracks()
         self.assertEqual([r["role"] for r in rows], ["audio", "group", "return", "return", "main"])
+        self.assertEqual([r.get("arm") for r in rows], [False, None, None, None, None])
         self.assertFalse(live.rig._build_buses_and_tracks()[1])
         for row in rows:
             live.do("setParam", track=row["index"], identity=row["identity"], param="volume", value=.37)
@@ -222,7 +263,9 @@ class FollowTests(unittest.TestCase):
         sequencer.devices = []
         live.run(2)
         row = self.channels(live)["Sequencer"]
-        self.assertFalse({"volume", "send_a"} & set(row))
+        self.assertEqual({pad["raw_name"]: pad["identity"] for pad in live.rig.get_snapshot()["tracks"]},
+                         {name: self.channels(live)[name]["identity"] for name in ("Piano", "Sequencer")})
+        self.assertFalse({"volume", "send_a", "arm"} & set(row))  # Its Arm is the pad.
         self.assertLessEqual({"mute", "solo"}, set(row))
         live.do("setParam", track=row["index"], identity=row["identity"], param="mute", value=True)
         with self.assertRaises(ValueError):
@@ -267,7 +310,7 @@ class FollowTests(unittest.TestCase):
         live.song.tracks[0].changed("arm")
         live.run(.1)
         live.sent.clear()
-        live.do("selectPatch", track=2)
+        live.do("selectPatch", **live.meant(2))
         self.assertEqual([a for a, *_ in live.sent if "put" in a or "set" in a], ["/stagerig/put"])
         live.run(.05)
         self.assertEqual([t.arm for t in live.song.tracks], [False, False, True])
@@ -284,9 +327,9 @@ class FollowTests(unittest.TestCase):
                 live.song.tracks = {"move": [synth, piano, organ, bass], "delete": [piano, synth, bass],
                                     "insert": [live.track("New"), piano, organ, synth, bass]}[change]
                 live.song.changed("tracks")
-                live.do("setParam", track=1, param="volume", value=.1)     # Organ
-                live.do("setParam", track=2, param="send_a", value=.7)     # Synth
-                live.do("setDeviceParam", track=3, device=0, param=1, value=99)  # Bass
+                live.do("setParam", **live.meant(1), param="volume", value=.1)     # Organ
+                live.do("setParam", **live.meant(2), param="send_a", value=.7)     # Synth
+                live.do("setDeviceParam", **live.meant(3), device=0, param=1, value=99)  # Bass
                 live.run(.5)
                 volumes = {t.name: t.mixer_device.volume.value for t in live.song.tracks}
                 self.assertEqual(volumes.pop("Organ", .1), .1)
@@ -317,7 +360,7 @@ class FollowTests(unittest.TestCase):
         live.run(2)
         self.assertFollows(live)
         # Another set: Live drops the script and starts a new one.
-        live.do("setParam", track=0, param="volume", value=.3)
+        live.do("setParam", **live.meant(0), param="volume", value=.3)
         live.live.manager.disconnect()
         self.assertEqual([w for t in live.song.tracks for w in t.watchers.values() if w], [])
         old = live.live
@@ -365,6 +408,75 @@ class FollowTests(unittest.TestCase):
         live.run(8)
         self.assertFalse(live.rig.follows)
         self.assertIn("/live/song/get/track_names", [a for a, *_ in live.sent])
+
+    def test_how_loud_a_track_is_comes_only_while_a_phone_shows_it(self):
+        live = Set(self, ("Keys", "Bass")).run(1.5)
+        keys, bass = live.song.tracks
+        levels = live.rig.levels
+        self.assertIn("levels", live.rig.get_snapshot()["live"]["can"])
+
+        def loud(db):
+            return (db + 70) / 76  # What Live says for this many dB
+
+        def asked():
+            return sum(address == "/stagerig/meters" for address, *_ in live.sent)
+        keys.meters = loud(-6), loud(-9)
+        before = live.live.meters_read
+        live.run(3)
+        self.assertEqual((asked(), levels.shown, live.live.meters_read), (0, {}, before))
+        with levels.watched():
+            live.run(1.1)
+            self.assertEqual(levels.shown, {0: [-6.0, -9.0]})  # What is silent takes no room.
+            number = levels.number
+            live.run(2)
+            self.assertIn(levels.number - number, (1, 2, 3))  # The same again only says that the line is alive.
+            # Every fader has its meter, wherever the track stands, and each picture is whole.
+            bass.meters, live.song.return_tracks[1].meters, live.song.master_track.meters = (loud(0), loud(3)), (loud(-30), 0), (1, 1)
+            live.run(.1)
+            self.assertEqual(levels.shown, {0: [-6.0, -9.0], 1: [0.0, 3.0], -2: [-30.0, -70.0], -3: [6.0, 6.0]})
+            live.song.tracks.reverse()
+            live.song.changed("tracks")
+            live.run(3.5)
+            self.assertEqual({levels.shown[0][1], levels.shown[1][1]}, {3.0, -9.0})
+            self.assertEqual(live.rig.raw_tracks[0]["raw_name"], "Bass")
+            self.assertEqual(levels.shown[0], [0.0, 3.0])
+            # Not more than 25 pictures a second, and a second phone costs Live nothing.
+            with levels.watched():
+                number, questions = levels.number, asked()
+                for step in range(100):
+                    keys.meters = step / 100, .5
+                    live.run(.01)
+                self.assertTrue(20 <= levels.number - number <= 26, levels.number - number)
+                self.assertLessEqual(asked() - questions, 2)
+            # A track that is gone, or has just lost its instrument, costs the others nothing.
+            keys.meters, keys.has_audio_output, live.song.return_tracks[1].alive = (.5, .5), False, False
+            bass.meters = loud(-12), loud(-12)
+            live.run(.1)
+            self.assertEqual(levels.shown[0], [-12.0, -12.0])
+            self.assertNotIn(1, levels.shown)
+            # Silence is told too. When Live says nothing any more, no meter stands still.
+            for track in (bass, live.song.master_track):
+                track.meters = 0.0, 0.0
+            live.run(.1)
+            self.assertEqual(levels.shown, {})
+            bass.meters = 1, 1
+            live.run(.1)
+            self.assertEqual(levels.shown, {0: [6.0, 6.0]})
+            live.lost = 1
+            live.run(5)
+            self.assertEqual(levels.shown, {})
+            live.lost = 0
+        live.run(4)  # The last phone has left the Mixer.
+        before, questions = live.live.meters_read, asked()
+        live.run(3)
+        self.assertEqual((live.live.meters_read, asked()), (before, questions))
+
+    def test_a_script_without_levels_is_not_asked_for_them(self):
+        live = Set(self, ("Keys",), missing=("Track.output_meter_left",)).run(1.5)
+        self.assertNotIn("levels", live.rig.get_snapshot()["live"]["can"])
+        with live.rig.levels.watched():
+            live.run(3)
+        self.assertFalse([address for address, *_ in live.sent if address == "/stagerig/meters"])
 
     def test_a_big_set_fits_and_stays_light(self):
         live = Set(self, ["Synthesizer number %d" % n for n in range(60)])
@@ -446,8 +558,8 @@ class FollowTests(unittest.TestCase):
                     index, value = dice.choice(rows), len(wishes) / 1000 + .0005
                     wishes[value] = live.rig.raw_tracks[index]["raw_name"]
                     with contextlib.suppress(ValueError):
-                        live.do("setParam", track=index, param="solo", value=dice.random() < .5)
-                        live.do("setParam", track=index, param="volume", value=value)
+                        live.do("setParam", **live.meant(index), param="solo", value=dice.random() < .5)
+                        live.do("setParam", **live.meant(index), param="volume", value=value)
 
             renamed = {}
             for _ in range(60):

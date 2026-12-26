@@ -12,6 +12,7 @@ from types import SimpleNamespace as Obj
 from unittest.mock import Mock, patch
 
 import server
+from api import Refused
 from performance import Performance
 from stagerig_bridge import attach
 
@@ -67,8 +68,6 @@ class PerformanceTests(unittest.TestCase):
         self.assertEqual(state["beats_per_bar"], 3)
 
     def test_duplicate_locator_names_preserve_osc_index(self):
-        self.p.sync()
-        self.assertIn(("/live/song/start_listen/beat",), self.sent)
         self.assertTrue(self.p.receive("/live/song/get/cue_points", ["A", 0, "A", 32]))
         self.assertFalse(self.p.receive("/live/song/get/cue_points", ["A", 0, "A"]))
         self.assertFalse(self.p.receive("/live/song/get/cue_points", ["A", float("nan")]))
@@ -87,14 +86,13 @@ class PerformanceTests(unittest.TestCase):
         probe = next(address for address, *_ in self.sent if address.startswith("/stagerig"))
         self.assertTrue(re.match(probe.replace("*", "[^/]+"), "/stagerig/status"))
         self.p.receive("/stagerig/status", [1, 1, 1, 0, 0, 0])
-        with self.assertRaisesRegex(ValueError, "Close and reopen Ableton Live"):  # Live still runs the bridge from beta 2.
+        with self.assertRaisesRegex(Refused, "Close and reopen Ableton Live") as caught:  # Live still runs the bridge from beta 2.
             self.p.perform({"type": "transpose", "step": 1})
+        self.assertEqual((caught.exception.code, caught.exception.status, caught.exception.retry), ("waiting_for_live", 503, 2))
         self.p.panic()
         self.assertIn(("/stagerig/panic", 1), self.sent)
 
     def test_metronome(self):
-        self.p.sync()
-        self.assertIn(("/live/song/start_listen/metronome",), self.sent)
         self.assertFalse(self.p.snapshot()["metronome"])
         self.p.perform({"type": "metronome", "on": True})
         self.assertEqual(self.sent[-1], ("/live/song/set/metronome", 1))
@@ -228,7 +226,8 @@ class PartTests(Take):
     def test_it_records_from_its_first_bar_to_its_last_and_a_second_more_for_the_fade(self):
         number = self.record(part={"song": "v1", "start": 64, "end": 96})
         self.assertEqual(self.asked(), ("record", 64.0, 96.0, 98.0, 2.0, 2))  # 120 beats a minute.
-        self.assertEqual(self.p.snapshot()["take_info"], {"playing": False, "song": "Northbound", "start": 64.0, "end": 96.0})
+        self.assertEqual(self.p.snapshot()["take_info"], {"playing": False, "song": "Northbound", "start": 64.0, "end": 96.0,
+                                                              "view": "arrangement"})
         for state in ("countIn", "recording", "playing", "review"):
             self.stat(state, number, start=64.0, end=96.0)
         self.tap("retake", bars=1)
@@ -320,7 +319,7 @@ class TakeTests(Take):
         self.assertEqual(self.p.snapshot()["count_in"], 3.0)
         self.stat("recording", number)
         self.assertEqual(self.p.snapshot()["take_info"],
-                         {"playing": False, "song": "Blue Moon", "start": 0.0, "end": 128.0})
+                         {"playing": False, "song": "Blue Moon", "start": 0.0, "end": 128.0, "view": "arrangement"})
         self.stat("playing", number)
         self.assertEqual((self.p.take, self.p.snapshot()["take_info"]["playing"]), ("review", True))
         self.stat("review", number)
@@ -459,7 +458,7 @@ class TakeTests(Take):
     def test_a_recording_started_in_live_is_followed(self):
         self.stat("recording", 0, 64.0, -1.0)
         self.assertEqual(self.p.snapshot()["take_info"],
-                         {"playing": False, "song": "Blue Moon", "start": 64.0, "end": None})
+                         {"playing": False, "song": "Blue Moon", "start": 64.0, "end": None, "view": "arrangement"})
         self.tap("stopTake")
         self.assertEqual(self.asked(), ("stop",))
         self.stat("review", 0, 64.0, -1.0)
@@ -557,6 +556,16 @@ class TakeTests(Take):
         self.stat("review", number)
         self.assertEqual(self.p.take, "review")
 
+    def test_only_an_answer_that_should_have_come_with_its_name_makes_a_script_older(self):
+        """A Live that is busy with a big set may answer other questions long before."""
+        started, said = Performance(rig_stub([])), []
+        for address, args in (("/live/song/get/beat", [4]), ("/live/song/get/record_mode", [0])):
+            for _ in range(2):
+                started.receive(address, args)
+                said.append(started.snapshot()["live"] and started.snapshot()["live"]["script"])
+                self.now += 3
+        self.assertEqual(said, [None, None, None, ""])
+
     def test_an_older_bridge_records_nothing_and_plays_as_before(self):
         self.record()
         for _ in range(3):
@@ -635,6 +644,17 @@ class DemoTests(Clock):
         self.tap("keepTake")
         self.assertEqual((self.p.take, self.p.song_time), ("idle", 0.0))
 
+    def test_a_song_of_the_demo_keeps_its_key_when_its_chords_come(self):
+        songs = self.rig.songs = server.DemoSongs(self.rig)
+        songs.drafts = {5}
+        songs._make_active(5)
+        self.tap("transpose", step=1)
+        songs._heard(5)
+        songs._make_active(5)
+        self.assertEqual(self.p.snapshot()["transpose"], 1)
+        songs._make_active(6)
+        self.assertEqual(self.p.snapshot()["transpose"], 0)
+
     def test_the_list_of_takes_without_live(self):
         self.assertEqual(self.p.snapshot()["takes"], [])
         for kind in ("recordTake", "retake"):
@@ -678,6 +698,42 @@ class DemoTests(Clock):
         self.wait(10)
         self.assertAlmostEqual(self.p.song_time, 10 * self.rig.tempo / 60)
 
+    def test_the_song_of_the_demo_has_its_own_channel_like_in_live(self):
+        songs, was = server.DemoSongs(self.rig), {"index", "identity", "role", "name", "color"}
+        self.rig.send_slots_ok = {0: True, 1: True}
+        with patch.object(server, "DEMO", True):
+            self.assertNotIn("backing", [c["role"] for c in self.rig._mix_tracks()])
+            seen, walk = set(), iter(self.rig.raw_tracks)
+            next(walk)
+            for i, name in ((5, "Cold Coffee"), (6, "Harbour Lights")):
+                songs._make_active(i)
+                next(walk)  # Panic walks over the tracks while another thread opens a song.
+                channel, *others = self.rig._mix_tracks()
+                self.rig.raw_tracks[channel["index"]]["volume"] = .5  # Turned down, only for this song.
+                self.assertEqual((channel["role"], channel["name"], channel["volume"]), ("backing", name, .85))
+                self.assertEqual(set(channel) - was, {"volume"})  # Live gives it no Mute, Solo or sends.
+                self.assertEqual([c["role"] for c in others], ["instrument"] * 8)
+                seen.add(channel["identity"])
+            self.assertEqual(len(seen), 2)  # Another song is another track.
+            songs.do({"do": "close"})
+            self.assertNotIn("backing", [c["role"] for c in self.rig._mix_tracks()])
+
+    def test_the_demo_shows_a_long_title_short_and_still_finds_its_song(self):
+        songs = server.DemoSongs(self.rig)
+        full = "Harbour Lights (Live at the Old Mill, the Long Version)"
+        row = songs.home()["set"]["songs"][6]
+        self.assertEqual((row["title"], row["kind"], row["state"]), ("Harbour Lights", "Live", "offline"))
+        self.assertEqual([r["title"] for r in songs.find("old mill")], ["Harbour Lights"])
+        songs.do({"do": "play", "item": row["id"], "go": "stop"})
+        self.assertEqual((songs.next["title"], songs.next["kind"], songs.next["rendition"]), ("Harbour Lights", "Live", row["rendition"]))
+        songs._make_active(6)
+        self.assertEqual((songs.active["title"], songs.active["kind"]), ("Harbour Lights", "Live"))
+        chart = songs.chart(row["rendition"])
+        self.assertEqual((chart["title"], chart["kind"], chart["full"]), ("Harbour Lights", "Live", full))
+        self.assertIn(full, songs.file(row["rendition"], "text"))
+        self.p.song_time = chart["end"]
+        self.assertEqual(songs.now()["next"]["title"], "Glass Elevator")  # The one below it in the list.
+
 
 def track(*devices):
     return Obj(devices=list(devices), has_midi_input=True, arm=True, can_be_armed=True)
@@ -690,7 +746,8 @@ class BridgeTests(unittest.TestCase):
                         is_playing=False, record_mode=False, session_record=False)
         self.osc = Obj(_remote_addr=("127.0.0.1", 11001), add_handler=self.handlers.__setitem__)
         self.manager = Obj(osc_server=self.osc, song=self.song, _send_midi=Mock())
-        attach(self.manager)
+        with patch("stagerig_take.log"):  # This song has too little for a take.
+            attach(self.manager)
 
     def test_panic_on_control_surface_output_only(self):
         self.osc._remote_addr = ("192.0.2.1", 11001)
@@ -773,7 +830,7 @@ class ReceiverTests(unittest.TestCase):
             ("/live/track/get/devices/name", 1, "Rack"),
             ("/live/track/get/devices/can_have_chains", 1, 1),
         ])
-        rig.send_osc.assert_any_call("/live/song/start_listen/beat")
+        rig.send_osc.assert_any_call("/stagerig/t*kes")
         rig.send_osc.assert_any_call("/live/track/get/devices/can_have_chains", 1)
         self.assertFalse(any(c.args[0] == "/live/track/get/send" for c in rig.send_osc.call_args_list))
         self.assertFalse(any(c.args == ("/live/track/get/input_routing_type", 0)

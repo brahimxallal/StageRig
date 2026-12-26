@@ -16,9 +16,11 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from jobs import JobStore  # noqa: E402
 import library as lib  # noqa: E402
 import song  # noqa: E402
 import studio  # noqa: E402
+from studio_device import save_device  # noqa: E402
 from test_worker import behave, log, ready_studio  # noqa: E402
 
 
@@ -39,6 +41,7 @@ class Live:
         self.session, self.n, self.plays, self.playing, self.taking = 1, 0, 0, False, False
         self.files, self.active, self.done, self.inbox = {}, None, [], []
         self.loads, self.sent, self.code, self.slow, self.deaf = [], [], {}, False, False
+        self.takes, self.can = 0, ["remove"]
 
     def send(self, address, *args):
         self.sent.append((address, *args))
@@ -76,8 +79,8 @@ class Live:
                 code = "playing"
             elif order["plays"] != self.plays and not now and not along:
                 code = "played"
-            elif order["file"] in self.code and self.code[order["file"]] not in order["agree"]:
-                code = self.code[order["file"]]
+            elif self.code.get(order["file"], self.code.get("*", "")) not in order["agree"]:
+                code = self.code.get(order["file"], self.code.get("*"))
             else:
                 self.files[order["file"]] = order
                 if do != "prepare":
@@ -87,7 +90,12 @@ class Live:
                     self.plays += self.playing
         elif do == "close":
             self.active = None
-        self.done = (self.done + [[number, code, "gone" if code == "check" else ""]])[-8:]
+        elif do == "remove":
+            code = "" if not self.takes or "takes" in order["agree"] else "takes"
+            if not code:
+                self.files.pop(order["file"], None)
+                self.active = None if self.active and self.active["file"] == order["file"] else self.active
+        self.done = (self.done + [[number, code, "gone" if code == "check" else "2" if code == "takes" else ""]])[-8:]
 
     def state(self):
         self.n += 1
@@ -98,28 +106,47 @@ class Live:
         return ("/stagerig/stat_song", (1, json.dumps(dict(
             session=self.session, n=self.n, plays=self.plays, free=not self.playing and not self.taking,
             take=self.taking, clip=True, data=True, active=active,
-            songs=songs, more=0, found=[], work=None, done=self.done))))
+            songs=songs, more=0, found=[], work=None, done=self.done, can=self.can))))
 
 
 class World:
     """A PC with Third Hand, Live and the add-on."""
 
-    def __init__(self, folder, addon=True, **plan):
+    def __init__(self, folder, addon=True, disk=False, **plan):
         self.root, self.clock, self.live = Path(folder), Clock(), Live()
         self.rig = SimpleNamespace(
             lock=threading.RLock(), connected=True, is_playing=False, tempo=120.0, data={"songs": []}, send_osc=self.live.send)
         self.jumps = []
-        self.rig.performance = SimpleNamespace(recording=False, take="idle", perform=self.perform, _locate=self.jumps.append)
+        self.rig.performance = SimpleNamespace(recording=False, take="idle", book=[], _has_takes=True, perform=self.perform,
+                                               _locate=self.jumps.append)
         self.studio = ready_studio(self.root / "app", **dict(dict(seconds=8), **plan))
         if not addon:
             (self.studio.tools / "installed").unlink()
-        self.library = lib.Library(self.root / "app" / "library", self.root / "Music")
-        self.songs = song.Songs(self.rig, self.library, self.studio, clock=self.clock)
-        self.songs.carrier.drives = lambda: []
-        self.errors = []
-        self.songs.log = lambda error, **more: self.errors.append(repr(error))
+        self.errors, self.events, self.disk = [], [], disk
+        self.start()
         self.library.open()
         self.library.setting("online", True)
+        self.hear(self.live.state())
+        self.seconds(6)  # Live has stood still for a moment, so nothing has to be gentle to it.
+
+    def start(self):
+        """Third Hand starts. It knows what stands on the disk. The list of jobs is only there if the test needs it."""
+        self.library = lib.Library(self.root / "app" / "library", self.root / "Music")
+        self.jobs = JobStore(self.root / "app" / "jobs.db" if self.disk else None,
+                             lambda event, **more: self.events.append(dict(more, event=event)))
+        self.jobs.open()
+        self.songs = song.Songs(self.rig, self.library, self.studio, clock=self.clock, jobs=self.jobs)
+        self.songs.carrier.drives = lambda: []
+        self.songs.log = lambda error, **more: self.errors.append(repr(error))
+
+    def close(self):
+        self.songs.close()
+        self.jobs.close()
+
+    def restart(self):
+        self.close()
+        self.studio.worker.closed = self.studio.ears.closed = False
+        self.start()
         self.hear(self.live.state())
 
     def perform(self, intent):
@@ -159,13 +186,19 @@ class World:
             time.sleep(0.005)
         raise AssertionError("Waited too long. Next: %s, errors: %s" % (self.next, self.errors))
 
+    def idle(self):
+        """Nobody works, and nothing could start now."""
+        with self.songs.lock:
+            return all(lane.job is None and self.songs._pick(lane) is None for lane in self.songs.lanes)
+
     def settle(self):
         """Nothing is left to do."""
-        self.until(lambda: self.songs.job is None and not self.live.inbox and self.songs._pick() is None)
+        self.until(lambda: self.idle() and not self.live.inbox)
 
     def play(self):
         self.live.playing, self.live.plays = True, self.live.plays + 1
         self.hear(("/live/song/get/is_playing", (1,)), self.live.state())
+        self.step(poll=True)  # Third Hand looks all the time, so the songs know at once that they have to be gentle.
 
     def stop(self):
         self.live.playing = False
@@ -194,10 +227,23 @@ class World:
         return out
 
     def separates(self):
-        return self.studio.worker.phase == "separating" and self.studio.worker.alive()
+        return self.studio.ears.phase == "separating" and self.studio.ears.alive()
 
     def prepared(self):
+        """The recordings that were heard, one after the other."""
         return [row[1] for row in log(self.studio) if row[0] == "prepare"]
+
+    def fetched(self):
+        """The recordings that were only downloaded, one after the other."""
+        return [row[1] for row in log(self.studio) if row[0] == "fetch"]
+
+    def row(self, n=0):
+        return self.songs.home()["set"]["songs"][n]
+
+    def orders(self, *kinds):
+        """What Live was asked to do with songs."""
+        said = [json.loads(m[2]) for m in self.live.sent if m[0] == "/stagerig/song"]
+        return [order for order in said if order["do"] in kinds]
 
     @property
     def now(self):
@@ -225,14 +271,132 @@ class Case(unittest.TestCase):
 
     def world(self, **plan):
         world = World(self.folder, **plan)
-        self.addCleanup(world.songs.close)
+        self.addCleanup(lambda: world.close())
         self.addCleanup(lambda: self.assertEqual(world.errors, []))
         return world
+
+    def later(self, w, **body):
+        """The tap waits for Live, so it runs beside the test."""
+        out = []
+
+        def tap():
+            try:
+                out.append(w.tap("delete", **body))
+            except ValueError as error:
+                out.append(error)
+        thread = threading.Thread(target=tap)
+        thread.start()
+        w.until(lambda: not thread.is_alive())
+        thread.join()
+        return out[0]
+
+
+
+class DeleteTests(Case):
+    def test_a_song_that_is_on_leaves_live_and_the_pc(self):
+        w = self.world()
+        version, _ = w.save("Alpha", "Beta")
+        w.load("Alpha")
+        w.until(lambda: w.active == "Alpha")
+        wav = w.library.output / w.library.version(version)["file"]
+        self.assertTrue(wav.is_file())
+        self.assertTrue(self.later(w, rendition=version)["ok"])
+        w.until(lambda: w.library.version(version) is None)
+        w.settle()
+        self.assertEqual((w.live.files, w.active, wav.exists()), ({}, None, False))
+
+    def test_a_deleted_song_is_gone_from_every_list(self):
+        w = self.world()
+        version, _ = w.save("Alpha", "Beta")
+        for title in ("Alpha", "Beta"):
+            w.tap("set", op="add", text=title)
+        w.tap("set", op="new", name="Second")
+        w.tap("set", op="add", text="Alpha")
+
+        def lists():
+            return [[row["title"] for row in w.library.items(entry["id"])] for entry in w.library.lists()]
+        self.assertEqual(lists(), [["Alpha", "Beta"], ["Alpha"]])
+        self.assertTrue(self.later(w, rendition=version)["ok"])
+        self.assertEqual(lists(), [["Beta"], []])
+
+    def test_a_song_that_stays_keeps_its_place_in_the_list(self):
+        w = self.world()
+        version, = w.save("Alpha")
+        w.tap("set", op="add", text="Alpha")
+        w.load("Alpha")
+        w.until(lambda: w.active == "Alpha")
+        w.live.takes = 2
+        self.assertEqual(self.later(w, rendition=version).code, "refused")
+        self.assertEqual([row["version"] for row in w.library.items(w.library.current())], [version])
+
+    def test_a_song_that_waits_to_be_heard_takes_its_job_along(self):
+        w = self.world()
+        w.play()  # So nobody listens to it yet.
+        w.tap("grab", text="Alpha")
+        w.until(lambda: w.row()["live"] and w.jobs.active())
+        w.stop()
+        self.assertTrue(self.later(w, rendition=w.row()["rendition"])["ok"])
+        w.settle()
+        self.assertEqual((w.live.files, w.jobs.active(), w.now["jobs"]), ({}, [], []))
+
+    def test_a_song_with_takes_asks_first(self):
+        w = self.world()
+        version, = w.save("Alpha")
+        w.load("Alpha")
+        w.until(lambda: w.active == "Alpha")
+        w.live.takes = 2
+        no = self.later(w, rendition=version, tap="t1")
+        self.assertEqual((str(no), no.code, no.details), ("This song has 2 takes. They stay in Live, muted.", "refused", {"agree": "takes"}))
+        self.assertIsNotNone(w.library.version(version))
+        self.assertTrue(self.later(w, rendition=version, agree=no.details["agree"], tap="t2")["ok"])
+        w.until(lambda: w.library.version(version) is None)
+
+    def test_while_live_plays_or_records_it_stays(self):
+        w = self.world()
+        version, = w.save("Alpha")
+        w.load("Alpha")
+        w.until(lambda: w.active == "Alpha")
+        w.play()
+        no = self.later(w, rendition=version)
+        self.assertEqual((str(no), no.code), ("Live is playing. Stop it first.", "refused"))
+        w.live.playing, w.live.taking = False, True
+        w.stop()
+        no = self.later(w, rendition=version)
+        self.assertEqual((str(no), no.code), ("Finish the take first.", "recording"))
+        self.assertIsNotNone(w.library.version(version))
+
+    def test_a_song_that_is_not_in_live_goes_at_once(self):
+        w = self.world()
+        version, = w.save("Alpha")
+        w.play()  # Another song plays, that is no reason to wait.
+        self.assertTrue(self.later(w, rendition=version)["ok"])
+        w.until(lambda: w.library.version(version) is None)
+
+    def test_nobody_looks_for_the_chords_of_a_deleted_song(self):
+        w = self.world(stay=["*", "beat"])
+        w.tap("grab", text="Alpha")
+        w.until(lambda: w.active == "Alpha" and w.now["jobs"] and w.now["jobs"][0]["kind"] == "analysis")
+        self.assertTrue(self.later(w, rendition=w.row()["rendition"])["ok"])
+        w.until(lambda: not w.now["jobs"], 5)
+        w.settle()
+        self.assertEqual((w.live.files, w.library.drafts(), w.jobs.active()), ({}, [], []))
+
+    def test_the_next_song_can_be_deleted_too(self):
+        w = self.world()
+        one, two = w.save("Alpha", "Beta")
+        w.load("Alpha")
+        w.until(lambda: w.active == "Alpha")
+        w.play()
+        w.load("Beta")
+        self.assertEqual(w.next["title"], "Beta")
+        self.assertTrue(self.later(w, rendition=two)["ok"])
+        w.until(lambda: w.library.version(two) is None)
+        self.assertIsNone(w.next)
 
 
 class NewSongTests(Case):
     def test_a_new_title_is_found_prepared_and_loaded_by_itself(self):
-        w = self.world(step=0.02)
+        w = self.world(step=0.02, steps=20)
         seen = []
         w.songs.changed = lambda what: seen.append(what)
         number = w.load("Alpha")
@@ -285,14 +449,16 @@ class GateTests(Case):
         w.load("Alpha")
         w.until(lambda: w.active == "Alpha")
         w.play()
+        behave(w.studio, seconds=8, step=0.03, stay=["*", "downloading"])
         w.load("Beta")
         w.until(lambda: w.next["phase"] == "downloading")
         band = w.songs.now("band")
         self.assertEqual((band["active"]["title"], set(band)), ("Alpha", {"seq", "active"}))
         w.load("Gamma")
         w.until(lambda: w.next["phase"] == "downloading")
-        w.studio.worker.proc.kill()
+        w.studio.ears.proc.kill()
         w.songs.forget()
+        behave(w.studio, seconds=8, step=0.03)
         w.until(lambda: w.next["phase"] == "prepared")
         self.assertEqual((w.next["title"], w.next["button"], w.active), ("Gamma", "Play", "Alpha"))
         w.stop()
@@ -309,21 +475,20 @@ class GateTests(Case):
         with patch.object(studio, "STEM", ("https://example.com/stem.onnx", "0" * 64, 0)):
             for title, failure in (("Alpha", dict(die=["*", "separating"])), ("Beta", dict(error={"yt:beta0000000": "gpu"}))):
                 with self.subTest(title):
-                    song.save_device(w.studio.tools, "dml", "test")
+                    save_device(w.studio.tools, "dml", "test", w.studio._parts())
                     behave(w.studio, seconds=8, **failure)
                     w.load(title, want={"mute": ["bass"]})
-                    w.until(lambda: song.device(w.studio.tools)["provider"] == "cpu")
-                    behave(w.studio, seconds=8)
                     w.until(lambda: w.active == title)
-                    self.assertEqual(w.studio.worker.provider, "cpu")
+                    self.assertEqual((w.studio.ears.provider, w.now["studio"]["provider"]), ("cpu", "CPU"))
+                    self.assertTrue(w.studio.processor()["reason"].startswith("The graphics card can't separate instruments."))
 
     def test_gate_4_a_crash_elsewhere_never_changes_the_processor(self):
         w = self.world(step=0.01, die=["*", "beat"])
-        song.save_device(w.studio.tools, "dml", "test")
+        save_device(w.studio.tools, "dml", "test", w.studio._parts())
         w.load("Alpha")
         w.until(lambda: w.next["phase"] == "failed")
         self.assertEqual((w.next["text"], w.next["offer"]), (song.WHY["twice"][0], "retry"))
-        self.assertEqual((song.device(w.studio.tools)["provider"], w.studio.worker.starts), ("dml", 2))
+        self.assertEqual((w.studio.processor()["provider"], w.studio.ears.starts), ("dml", 2))
 
     def test_gate_4_little_space_says_how_much(self):
         w = self.world()
@@ -335,32 +500,37 @@ class GateTests(Case):
         w.tap("retry", id=w.next["id"])
         w.until(lambda: w.active == "Alpha")
 
-    def test_gate_4_new_songs_go_on_when_the_memory_is_free_again(self):
-        w = self.world(search=0.3)
-        with patch.object(song, "memory_tight", return_value=True):
-            search = threading.Thread(target=w.songs.online, args=("alpha",))  # It ends while the memory is short.
-            search.start()
-            w.until(lambda: w.songs.job)
-            w.seconds(5)
-            search.join()
-            w.until(lambda: w.songs.job is None)
-        self.assertEqual(w.songs._pace, "hold")
-        with patch.object(song, "memory_tight", return_value=False):
-            w.load("Alpha")
-            w.seconds(6)
-            w.until(lambda: w.active == "Alpha")
-
     def test_gate_4_a_separation_that_fills_the_memory_stops_and_says_so(self):
         self.fills_the_memory()
 
     def test_gate_4_a_separation_that_waits_for_live_with_the_memory_full_ends_too(self):
         self.fills_the_memory(play=True)
 
+    def test_gate_4_a_separation_waits_until_live_stands_still(self):
+        """While Live plays it would only be stopped again, and each time a process has to start."""
+        with patch.object(studio, "STEM", ("https://example.com/stem.onnx", "0" * 64, 0)):
+            w = self.world(stay=["*", "separating"])
+            (w.studio.tools / "stem.onnx").write_bytes(b"x")
+            save_device(w.studio.tools, "cpu", "test", w.studio._parts())
+            w.load("Alpha", want={"mute": ["bass"]})
+            w.until(w.separates)
+            behave(w.studio, seconds=8, deaf=True, stay=["*", "separating"])  # It doesn't answer in time, so it is ended.
+            w.play()
+            w.until(lambda: not w.studio.ears.alive())
+            asked = len(w.prepared())
+            w.seconds(20)
+            w.settle()
+            self.assertEqual((len(w.prepared()), w.next["phase"]), (asked, "paused"))
+            behave(w.studio, seconds=8)
+            w.stop()
+            w.seconds(7)
+            w.until(lambda: w.next["phase"] == "prepared" or w.active == "Alpha")
+
     def fills_the_memory(self, play=False):
         with patch.object(studio, "STEM", ("https://example.com/stem.onnx", "0" * 64, 0)):
             w = self.world(step=0.05, steps=20)
             (w.studio.tools / "stem.onnx").write_bytes(b"x")
-            song.save_device(w.studio.tools, "cpu", "test")
+            save_device(w.studio.tools, "cpu", "test", w.studio._parts())
             with patch.object(song, "memory_tight", side_effect=lambda was: w.separates()):
                 w.load("Alpha", want={"mute": ["bass"]})
                 w.until(w.separates)
@@ -370,7 +540,7 @@ class GateTests(Case):
                 w.seconds(5)
                 w.until(lambda: w.next["phase"] == "failed")
                 self.assertEqual((w.next["text"], w.next["offer"]), (song.WHY["memory"][0], "retry"))
-                self.assertFalse(w.studio.worker.alive())
+                self.assertFalse(w.studio.ears.alive())
                 w.seconds(20)
                 w.settle()
                 self.assertEqual((w.next["phase"], len(w.prepared())), ("failed", 1))
@@ -379,32 +549,6 @@ class GateTests(Case):
                 behave(w.studio, seconds=8)
                 w.tap("retry", id=w.next["id"])
                 w.until(lambda: w.active == "Alpha")
-
-    def test_gate_4_without_memory_no_pro_chart_starts_by_itself_again(self):
-        with patch.object(studio, "STEM", ("https://example.com/stem.onnx", "0" * 64, 0)):
-            w = self.world()
-            (w.studio.tools / "stem.onnx").write_bytes(b"x")
-            song.save_device(w.studio.tools, "cpu", "test")
-            versions = w.save("Alpha", "Beta")
-            behave(w.studio, seconds=8, step=0.05, steps=40)
-            song.save_device(w.studio.tools, "dml", "test")
-            w.songs._know()
-            refined = lambda: [row for row in log(w.studio) if row[0] == "refine"]  # noqa: E731
-            with patch.object(song, "memory_tight", side_effect=lambda was: w.separates()):
-                w.load("Beta")
-                w.seconds(8)
-                w.until(w.separates)
-                w.seconds(5)
-                w.until(lambda: w.songs.job is None)
-            self.assertEqual(w.songs.pc()["message"], song.STUDIO_WHY.get("memory"))
-            behave(w.studio, seconds=8)
-            with patch.object(song, "memory_tight", return_value=False):
-                w.load("Alpha")
-                w.seconds(20)
-                w.settle()
-                self.assertEqual(len(refined()), 1)
-                w.tap("refine", rendition=versions[0])  # The player may still ask for one.
-                w.until(lambda: w.songs.chart(versions[0])["tier"] == "pro")
 
 
 class TableTests(Case):
@@ -482,7 +626,7 @@ class TableTests(Case):
     def test_cancel_stops_the_work_and_saves_nothing(self):
         w = self.world(start=0.5, step=0.05)
         number = w.load("Alpha")
-        w.until(lambda: w.studio.worker.starts)
+        w.until(lambda: w.studio.ears.starts)
         w.tap("cancel", id=number)
         self.assertIsNone(w.next)
         w.settle()
@@ -578,9 +722,9 @@ class TableTests(Case):
         w = self.world(step=0.1)
         number = w.load("Alpha")
         w.until(lambda: w.next["percent"])
-        w.studio.worker.proc.kill()
+        w.studio.ears.proc.kill()
         w.until(lambda: w.active == "Alpha")
-        self.assertEqual((w.studio.worker.starts, number, w.live.loads), (2, "q_1", ["Alpha"]))
+        self.assertEqual((w.studio.ears.starts, number, w.live.loads), (2, "q_1", ["Alpha"]))
 
     def test_a_song_goes_on_gently_while_live_plays_and_stands_still_during_a_take(self):
         w = self.world(step=0.05, steps=10)
@@ -619,13 +763,23 @@ class TableTests(Case):
         w.until(lambda: w.active == "Delta")
         self.assertEqual(number, w.songs._said_no)
 
+    def test_what_the_pc_knows_about_its_network_says_more_than_a_failed_download(self):
+        w = self.world(error={"yt:alpha000000": "slow", "yt:beta0000000": "refused"})
+        w.songs.internet = lambda: "This network wants a login first."
+        for text, said, offer in (("Alpha", "This network wants a login first.", "retry"),
+                                  ("Beta", "This recording can't be downloaded. Choose another version.", "")):
+            with self.subTest(text):
+                w.load(text)
+                w.until(lambda: w.next["phase"] == "failed")
+                self.assertEqual((w.next["text"], w.next["offer"]), (said, offer))
+
     def test_without_online_search_nothing_leaves_the_pc(self):
         w = self.world()
         w.library.setting("online", False)
         self.assertEqual(w.songs.online("Alpha"), [])
         w.load("Alpha")
         self.assertEqual((w.next["phase"], w.next["offer"]), ("failed", "online"))
-        self.assertEqual(w.studio.worker.starts, 0)
+        self.assertEqual((w.studio.worker.starts, w.studio.ears.starts), (0, 0))
         w.songs.pc_do({"do": "online", "on": True})  # The request goes on by itself.
         w.until(lambda: w.active == "Alpha")
 
@@ -699,7 +853,7 @@ class TableTests(Case):
     def test_a_damaged_chart_is_written_again(self):
         w = self.world()
         version, = w.save("Alpha")
-        chart = w.library.root / "charts" / w.library.data["versions"][version]["charts"]["fast"]
+        chart = w.library.root / "charts" / w.library.data["versions"][version]["charts"]["pro"]
         chart.write_bytes(b"{}")
         w.library.pages.clear()
         w.library.read_only, w.library.trouble = True, lib.NEWER  # What Third Hand may only read stays as it is.
@@ -753,7 +907,7 @@ class TableTests(Case):
         w.until(lambda: w.active == "Zulu")
         w.tap("prepare")
         w.tap("grab", text="Gamma")
-        w.until(lambda: w.songs.run is None)
+        w.until(w.idle)
         rows = [row["id"] for row in w.songs.home()["set"]["songs"]][1:]
         w.tap("play", item=rows[1])
         w.until(lambda: w.active == "Beta" and w.live.playing)
@@ -781,7 +935,7 @@ class TableTests(Case):
         w = self.world(step=0.05)
         w.load("Alpha")
         w.until(lambda: w.next["percent"])
-        proc = w.studio.worker.proc
+        proc = w.studio.ears.proc
         w.songs.close()
         w.songs.close()
         self.assertIsNotNone(proc.poll())
@@ -811,7 +965,7 @@ class WalkTests(Case):
                 w.until(lambda: w.active == "Zulu", 20)
                 w.settle()
                 self.assertIsNone(w.songs.ask)
-                self.assertIsNone(w.songs.job)
+                self.assertEqual([lane.job for lane in w.songs.lanes], [None, None])
                 self.assertEqual(list((w.root / "Music").glob("*.part")) + list((w.root / "Music").glob(".*.part")), [])
                 for version in list(w.library.data["versions"]):
                     self.assertTrue(w.library.verify(version))
@@ -841,8 +995,8 @@ class WalkTests(Case):
                 w.rig.connected = not w.rig.connected
                 with w.rig.lock:
                     (w.songs.sync if w.rig.connected else w.songs.reset)()
-            elif kind < 0.90 and w.studio.worker.proc:
-                w.studio.worker.proc.kill()
+            elif kind < 0.90 and (w.studio.worker.proc or w.studio.ears.proc):
+                (w.studio.ears.proc or w.studio.worker.proc).kill()
             elif kind < 0.93:
                 w.songs.forget()
             elif kind < 0.96:
@@ -855,7 +1009,7 @@ class WalkTests(Case):
         except ValueError as refused:
             self.assertTrue(str(refused))
         except AttributeError:
-            if w.studio.worker.proc is not None:
+            if w.studio.worker.proc and w.studio.ears.proc:
                 raise
 
 
