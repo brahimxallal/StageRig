@@ -4227,9 +4227,9 @@ def sends_in_channel(browser, base):
 
 
 # How much of each bar of a meter is lit, where its peak stands and which colour that has, all from 0 at the bottom to 1.
-LIT = """index => Array.from(document.querySelectorAll('.ch-strip')[index].querySelectorAll('.meter-bar'), bar => {
-    const box = bar.getBoundingClientRect(), part = y => Math.round(100 * (box.bottom - y) / box.height) / 100, mark = bar.querySelector('.meter-peak');
-    return [part(bar.querySelector('.meter-rest').getBoundingClientRect().bottom), part(mark.getBoundingClientRect().bottom), mark.dataset.zone || '']; })"""
+LIT = """index => { const strip = document.querySelectorAll('.ch-strip')[index], box = strip.querySelector('.meter').getBoundingClientRect(),
+    part = e => Math.round(100 * (box.bottom - e.getBoundingClientRect().bottom) / box.height) / 100, peaks = strip.querySelectorAll('.meter-peak');
+    return Array.from(strip.querySelectorAll('.meter-rest'), (rest, side) => [part(rest), part(peaks[side]), peaks[side].dataset.zone || '']); }"""
 
 
 def meters(browser, base):
@@ -4265,7 +4265,7 @@ def meters(browser, base):
         shows(1, [.69, .69, ""], [.35, .35, ""])
         shows(2, [1, 1, "over"], [0, 0, ""])
         assert page.evaluate("""() => { const strip = document.querySelector('.ch-strip'), box = e => e.getBoundingClientRect(), line = box(strip.querySelector('.v-unity'));
-            const rest = box(strip.querySelector('.meter-rest')), track = box(strip.querySelector('.v-track')), bar = box(strip.querySelector('.meter-bar'));
+            const rest = box(strip.querySelector('.meter-rest')), track = box(strip.querySelector('.v-track')), bar = box(strip.querySelector('.meter'));
             return Math.abs(line.bottom - rest.bottom) < 4 && Math.abs(track.top - bar.top) < 1 && Math.abs(track.bottom - bar.bottom) < 1; }"""), "Fader and meter have different scales."
         page.wait_for_timeout(200)
         page.evaluate("frames = 0")

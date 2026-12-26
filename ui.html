@@ -357,19 +357,23 @@
   }
   .v-cap::after { content: ""; position: absolute; left: 6px; right: 6px; top: 50%; height: 2px; margin-top: -1px; background: var(--ink-1); }
   /* How loud a track is: a bar for each side, beside the fader and on its scale. The whole ladder is lit from the start. What covers
-     it goes up and down, so no level costs a layout. */
+     it goes up and down, so no level costs a layout. A dashed line in the colour of the channel cuts it into steps. */
   .metered .v-fader { justify-content:flex-start; padding-left:calc(25% - 3px) }
   .meter,.meter-scale { position:absolute; top:12px; bottom:12px; right:calc(25% - 9px); width:16px; pointer-events:none }
-  .meter { display:flex; gap:2px }
+  .meter { overflow:hidden; background:var(--level) }
   .muted .meter { opacity:.4 }
-  .meter-bar { position:relative; flex:1; overflow:hidden; background:linear-gradient(to top,var(--level) 70%,var(--loud) 70%,var(--loud) 85%,var(--over) 85%) }
-  .meter-bar::after { content:""; position:absolute; top:0; right:0; bottom:0; left:0; background:repeating-linear-gradient(to top,transparent 0,transparent 3px,var(--strip) 3px,var(--strip) 4px) }
-  .meter-rest,.meter-peak { position:absolute; top:0; right:0; bottom:0; left:0 }
+  .meter > * { position:absolute; top:0; left:0; width:100%; height:100% }
+  .meter-over { height:15%; background:var(--over) }
+  .meter-loud { top:15%; height:15%; background:var(--loud) }
+  .meter-rest,.meter-peak { width:7px }
   .meter-rest { background:var(--hairline) }
-  .meter-peak { z-index:1 }
+  .meter-peak { z-index:1 }  /* Above the dashes, so it is always whole. */
   .meter-peak::after { content:""; position:absolute; top:100%; left:0; right:0; height:3px; background:var(--level) }
   .meter-peak[data-zone=loud]::after { background:var(--loud) }
   .meter-peak[data-zone=over]::after { background:var(--over) }
+  .meter-right { left:9px }
+  .meter line { stroke:var(--strip); stroke-width:16px; stroke-dasharray:1px 3px; stroke-dashoffset:1px }
+  .meter line + line { stroke-width:2px; stroke-dasharray:none }
   .meter-scale { right:calc(25% + 11px); font:500 11px/1 var(--font-mono); text-align:right; color:var(--ink-2) }
   .meter-scale span { position:absolute; right:0; transform:translateY(50%) }
   .ch-db { width: 100%; height: 1.4em; font-size: 12px; font-weight: 600; line-height: 1.4; text-align: center; color: var(--ink-2); contain: strict; }
@@ -1649,13 +1653,13 @@ var Meters = (function() {
     add: function(fader, t) {
       fader.insertAdjacentHTML('beforeend', '<div class="meter-scale" aria-hidden="true">' + [0, 12, 24, 48].map(function(db) {
         return '<span style="bottom:' + (100 * placeOf(-db)).toFixed(1) + '%">' + db + '</span>';
-      }).join('') + '</div><div class="meter" aria-hidden="true"></div>');
+      }).join('') + '</div><div class="meter" aria-hidden="true"><div class="meter-over"></div><div class="meter-loud"></div>' +
+        '<div class="meter-rest"></div><div class="meter-peak"></div><div class="meter-rest meter-right"></div><div class="meter-peak meter-right"></div>' +
+        '<svg><line x1="50%" y1="100%" x2="50%" y2="0"/><line x1="50%" y1="100%" x2="50%" y2="0"/></svg></div>');
+      var rests = fader.querySelectorAll('.meter-rest'), peaks = fader.querySelectorAll('.meter-peak');
       fader.bars = [0, 1].map(function(side) {
-        var box = document.createElement('div'), key = t.index + ' ' + side;
-        box.className = 'meter-bar';
-        box.innerHTML = '<div class="meter-rest"></div><div class="meter-peak"></div>';
-        fader.lastChild.appendChild(box);
-        var bar = {track:t.index, side:side, rest:box.firstChild, peak:box.lastChild, is:was[key] || (was[key] = {at:0, to:0, top:0, until:0})};
+        var key = t.index + ' ' + side;
+        var bar = {track:t.index, side:side, rest:rests[side], peak:peaks[side], is:was[key] || (was[key] = {at:0, to:0, top:0, until:0})};
         bars.push(bar);
         show(bar);
         return bar;
