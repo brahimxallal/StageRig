@@ -92,6 +92,8 @@ PCS = {
     "WSL and nothing else": ([switch("172.29.80.1", "vEthernet (WSL)", prefix=20)], [], []),
     "a network of an audio interface and Wi-Fi": ([cable("10.0.0.5", gateway=False, metric=5), wifi("192.168.1.20")],
                                                   ["wifi", "ethernet"], ["192.168.1.20", "10.0.0.5"]),
+    "a mixer on a cable and the Wi-Fi of this PC": ([cable("10.0.0.5", gateway=False, metric=5), hotspot()],
+                                                    ["hotspot", "ethernet"], ["192.168.137.1", "10.0.0.5"]),
     "no network": ([], [], []),
 }
 
@@ -150,6 +152,17 @@ class WaysTests(unittest.TestCase):
         net.used("100.101.1.1", "100.101.1.2")
         self.assertEqual([row["kind"] for row in net.endpoints(1)], ["hotspot", "ethernet", "wifi", "vpn", "bluetooth"])
 
+    def test_a_network_in_which_phones_can_be(self):
+        """Otherwise the PC opens its own Wi-Fi again."""
+        mixer = cable("10.0.0.5", gateway=False)
+        for adapters, kinds in (([wifi("192.168.1.20", gateway=False)], ["wifi"]), ([cable("192.168.1.20")], ["ethernet"]), ([hotspot()], ["hotspot"]),
+                                ([mixer, bluetooth()], ["bluetooth"]), ([mixer, tunnel("100.101.1.1"), switch("192.168.1.20")], [])):
+            net = monitor(*adapters)
+            net.ways()
+            self.assertEqual(net.likely(), kinds)
+        net.used("10.0.0.5", "10.0.0.9")
+        self.assertEqual(net.likely(), ["ethernet"])  # A phone came in on this way.
+
     def test_a_phone_that_came_in_proves_every_rule_wrong(self):
         net = monitor(switch("172.29.80.1", prefix=20))
         self.assertEqual(net.endpoints(1), [])
@@ -175,8 +188,8 @@ class WaysTests(unittest.TestCase):
 class WindowsTests(unittest.TestCase):
     """What Windows writes into the memory, played by a stand-in. The sizes were checked with the real functions."""
 
-    def windows(self, rows, codes=(0,)):
-        """rows: (ip, state of the address, adapter up, gateway, medium, hardware)."""
+    def windows(self, rows, codes=(0,), sort=6):
+        """rows: (ip, state of the address, adapter up, gateway, medium, hardware). sort: what sort of adapter the last one is."""
         keep, codes = [], iter(codes)
 
         def address(ip):
@@ -196,7 +209,8 @@ class WindowsTests(unittest.TestCase):
                 one, gate = connectivity._Unicast(state=state, prefix=24, address=address(ip)), connectivity._Gateway()
                 gate.address = address(gateway or "0.0.0.0")
                 adapters[n].unicast, adapters[n].gateway = ctypes.pointer(one), ctypes.pointer(gate)
-                adapters[n].name, adapters[n].model, adapters[n].type, adapters[n].status = "WLAN %d" % n, "Card", 6, up
+                adapters[n].name, adapters[n].model, adapters[n].type, adapters[n].status = (
+                    "WLAN %d" % n, "Card", sort if n == len(rows) - 1 else 6, up)
                 adapters[n].metric, adapters[n].luid = 20 + n, n + 1
                 if n:
                     adapters[n - 1].next = ctypes.pointer(adapters[n])
@@ -222,6 +236,16 @@ class WindowsTests(unittest.TestCase):
             found = connectivity._from_windows()
         self.assertEqual(found, [Adapter("192.168.1.20", 24, "WLAN 0", "Card", 6, 9, True, True, 20),
                                  Adapter("192.168.44.23", 24, "WLAN 2", "Card", 6, 10, False, False, 22)])
+
+    def test_a_wifi_card_is_there_without_a_connection_too(self):
+        rows = [("192.168.1.20", 4, 1, "192.168.1.1", 0, 1), ("0.0.0.0", 4, 2, "", 9, 1)]
+        for sort, there in ((6, False), (71, True)):
+            with self.windows(rows, sort=sort), patch.object(connectivity, "WINDOWS", True):
+                self.assertIs(connectivity.has_wifi_card(), there)
+        with self.windows(rows, (8,)), patch.object(connectivity, "WINDOWS", True):
+            self.assertTrue(connectivity.has_wifi_card())  # Nobody knows, so nobody says that there is none.
+        with patch.object(connectivity, "WINDOWS", False):
+            self.assertFalse(connectivity.has_wifi_card())
 
     def test_windows_may_ask_for_more_room_and_may_have_nothing(self):
         row = ("192.168.1.20", 4, 1, "", 0, 1)

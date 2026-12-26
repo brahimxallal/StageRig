@@ -2,7 +2,7 @@
 
 ## Run from source
 
-Python 3.9 or newer. Only the camera phone needs another package: `pip install cryptography`.
+Python 3.9 or newer. Only two parts need more: `pip install cryptography` for the camera phone, and on Windows with Python 3.12 `pip install -r scripts/wifi-packages.txt` for the Wi-Fi of the PC.
 
 ```bash
 git clone https://github.com/brahimxallal/Third-Hand.git
@@ -36,6 +36,7 @@ GitHub Actions runs these on every change. On Windows it also builds the two fil
 | `server.py` | Rig state, AbletonOSC link and web server |
 | `api.py`, `openapi.json` | The one shape of every answer, taps that count once, and the description of the API |
 | `connectivity.py` | The way to the phones and the way to the internet, looked at separately |
+| `own_wifi.py` | The Wi-Fi that the PC opens itself where there is none |
 | `performance.py` | Locators, recording, transpose and demo timeline |
 | `stagerig_bridge.py`, `stagerig_take.py`, `stagerig_takes.py`, `stagerig_sound.py`, `stagerig_follow.py`, `stagerig_live.py` | Run inside Live next to AbletonOSC: the bridge, recording, the book of takes, Live's sound for a video, following the set, and what belongs to the song and to Automation Arm |
 | `set_songs.py`, `live_picture.py`, `demo_take.py` | Song starts and ends, the set as the phones see it, and recording in the demo |

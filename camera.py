@@ -163,6 +163,7 @@ class Camera:
         self.number = int(time.time())
         self.page = self.phone = ""
         self.heard = -math.inf
+        self.at = ""           # The address of this PC that it came to.
         self.told = {}         # What the phone said last.
         self.roll_key = None   # The film the phone should be making now.
         self.films = {}        # Films that are not complete yet, oldest first.
@@ -735,8 +736,9 @@ class Camera:
 
     # --- What the phone says ---
 
-    def talk(self, body):
-        """The phone tells how it is, and gets what it should do. With "wait" the answer comes when there is news."""
+    def talk(self, body, at=""):
+        """The phone tells how it is, and gets what it should do. With "wait" the answer comes when there is news. at: the
+        address of this PC that it came to."""
         page, phone = (str(body.get(k, ""))[:40] for k in ("page", "phone"))
         closed = None
         with self.cond:
@@ -756,7 +758,7 @@ class Camera:
                 return {"elsewhere": True}
             if body.get("state") == "left":
                 closed = [f for f in self.films.values() if f.page == page]
-            self.heard = time.monotonic()
+            self.heard, self.at = time.monotonic(), at
             if "state" in body and self.told.get("state") != "left":  # A browser hides a page after it has closed it, and tells that too.
                 self.told = {
                     "state": str(body["state"])[:20], "browser": str(body.get("browser", ""))[:200],

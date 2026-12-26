@@ -3,6 +3,8 @@
 ## Not released yet
 
 ### New
+- No Wi-Fi where you play? The PC opens one of its own with one click, without internet or router. The first code brings the
+  phone into it, and the second one opens Third Hand. After that the Wi-Fi comes by itself where there is no other network.
 - A new song plays as soon as it is downloaded. Its beats, chords and parts follow while you already hear it, and a song that
   hangs never holds up the next one.
 - New networks hear the chords. Where nobody plays there is a long dash, never a question mark.

@@ -30,6 +30,8 @@ if (-not (Test-Path -LiteralPath $python)) {
 if ($LASTEXITCODE) { throw 'Use Python 3.12 x64 in tools\build-env.' }
 & $python -m pip install --disable-pip-version-check --quiet 'pyinstaller==6.22.3' 'cryptography==51.0.1' 'cffi==2.1.1' 'pycparser==3.12'
 if ($LASTEXITCODE) { throw 'Could not prepare PyInstaller and the package for the camera.' }
+& $python -m pip install --disable-pip-version-check --quiet -r "$PSScriptRoot\wifi-packages.txt"
+if ($LASTEXITCODE) { throw 'Could not prepare the packages for the Wi-Fi of this PC.' }
 
 $source = Get-Content -Raw -LiteralPath "$root\server.py"
 if ($source -notmatch '(?m)^VERSION\s*=\s*["''](\d+\.\d+\.\d+)["'']') { throw 'Expected VERSION in server.py.' }

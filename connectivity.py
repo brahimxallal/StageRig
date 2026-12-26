@@ -40,10 +40,11 @@ class Adapter(NamedTuple):
 
 
 # The best way first. From SLOW on a way is too slow for video, or many phones can't take it.
-LABELS = {"ethernet": "Cable", "wifi": "Wi-Fi", "hotspot": "Hotspot of this PC", "usb": "Phone by USB",
+LABELS = {"ethernet": "Cable", "wifi": "Wi-Fi", "hotspot": "Wi-Fi of this PC", "usb": "Phone by USB",
           "bluetooth": "Bluetooth", "virtual": "Virtual network", "mobile": "Mobile network"}
-RANK = {"ethernet": 0, "wifi": 0, "hotspot": 1, "usb": 2, "bluetooth": 3, "virtual": 4, "mobile": 5, "vpn": 5}
+RANK = {"ethernet": 0, "wifi": 0, "hotspot": 1, "usb": 2, "bluetooth": 3, "virtual": 5, "mobile": 6, "vpn": 6}
 SLOW = 3
+LONELY = 4  # From here on a phone is seldom there. This is a cable without a router: a mixer or an audio interface hangs on it.
 
 
 def kind_of(a):
@@ -131,7 +132,8 @@ def _ip(address, family=2):
     return ""
 
 
-def _from_windows():
+def _each_adapter():
+    """Everything that Windows lists as an adapter, also one without a connection."""
     api, size, code = _windows(), c_uint32(16384), 111
     for _ in range(4):
         room = ctypes.create_string_buffer(size.value)
@@ -140,14 +142,29 @@ def _from_windows():
         if code != 111:  # Too small. Windows says how much it needs, and that can change between two calls.
             break
     if code == 232:  # Not one address.
-        return []
+        return
     if code:
         raise OSError(code, "Windows does not tell its adapters")
-    found, at = [], cast(room, POINTER(_Adapter))
+    at = cast(room, POINTER(_Adapter))
     while at:
-        adapter, more = at.contents, _Interface()
+        yield at.contents
+        at = at.contents.next
+
+
+def has_wifi_card():
+    """Whether this PC could open a Wi-Fi of its own. If Windows doesn't tell its adapters, nobody says no."""
+    try:
+        return WINDOWS and any(adapter.type == 71 for adapter in _each_adapter())
+    except OSError:
+        return True
+
+
+def _from_windows():
+    found = []
+    for adapter in _each_adapter():
+        more = _Interface()
         more.luid = adapter.luid
-        known = api.GetIfEntry2(byref(more)) == 0
+        known = _windows().GetIfEntry2(byref(more)) == 0
         gateway = bool(adapter.gateway) and _ip(adapter.gateway.contents.address) not in ("", "0.0.0.0")
         one = adapter.unicast if adapter.status == 1 else None  # 1: up.
         while one:
@@ -156,7 +173,6 @@ def _from_windows():
                 found.append(Adapter(ip, one.contents.prefix, adapter.name or "", adapter.model or "", adapter.type,
                                      more.medium if known else 0, not known or bool(more.bits & 1), gateway, adapter.metric))
             one = one.contents.next
-        at = adapter.next
     return found
 
 
@@ -480,17 +496,24 @@ class ConnectivityMonitor:
     def known(self):
         """The same without looking, for somebody who may not wait."""
         def order(way):
-            kind, a = way
+            rank, a = self._rank(*way), way[1]
             # A way that a phone took goes before one that only looks good, but not Tailscale before the Wi-Fi of the house.
-            return RANK[kind] >= SLOW, a.ip not in self._used, RANK[kind], not a.gateway, not a.hardware, a.metric
+            return rank >= SLOW, a.ip not in self._used, rank, not a.gateway, not a.hardware, a.metric
 
         found = [(kind_of(a) or ("virtual" if a.ip in self._used else ""), a) for a in self._ways or ()]
         return sorted((way for way in found if way[0]), key=order)
 
+    def _rank(self, kind, a):
+        return LONELY if kind == "ethernet" and not a.gateway and a.ip not in self._used else RANK[kind]
+
+    def likely(self):
+        """The kinds of networks in which phones can be."""
+        return [kind for kind, a in self.known() if self._rank(kind, a) < LONELY]
+
     def endpoints(self, port):
         """The ways as rows for the pairing window."""
         return [{"kind": kind, "label": label(kind, a), "interface": a.name, "ip": a.ip, "url": f"http://{a.ip}:{port}",
-                 "priority": RANK[kind]} for kind, a in self.ways()]
+                 "priority": self._rank(kind, a)} for kind, a in self.ways()]
 
     def link(self, port, bound=True):
         """How a phone gets to this port: "ready", "no_network", "blocked" by Windows, or "down" if nobody listens there for phones."""

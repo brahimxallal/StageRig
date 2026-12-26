@@ -113,16 +113,31 @@ If your PC and the phone use Tailscale, turn on MagicDNS and HTTPS Certificates 
 
 | Connection | Setup |
 | :--- | :--- |
-| Bluetooth | Pair the phone, turn on its Bluetooth tethering or Personal Hotspot, then choose **Connect using > Access point** in Windows. |
-| Hotspot | Use the PC's Mobile Hotspot or the phone's. Internet access isn't needed. |
-| USB | Turn on USB tethering. |
-| Wi-Fi | Join the same private network as the PC. |
+| Wi-Fi | Phone and PC are in the same private network. |
+| Wi-Fi of the PC | For places without one. Click **Make a Wi-Fi for phones** in the Third Hand window. |
+| Hotspot of a phone | Turn it on and connect the PC to it. |
+| USB | Turn on USB tethering, on an iPhone Personal Hotspot. |
+| Bluetooth | The slowest way. Turn on Bluetooth tethering, on an iPhone Personal Hotspot, and pair the phone with the PC. In Windows 11, open the phone in the Bluetooth settings, click **Join** next to Personal Area Network and choose **Access point**. In Windows 10, click the phone with the right mouse button under Devices and Printers and choose **Connect using**, then **Access point**. |
+
+### No Wi-Fi where you play
+
+Then the PC opens a small Wi-Fi of its own. It needs no internet, no router and no phone plan, and several phones can be in it.
+
+1. Click **Make a Wi-Fi for phones** in the Third Hand window. If the PC already has another network, the button is under **Other ways to connect, and repairs**.
+2. Scan the first code with your phone and join the Wi-Fi. It is called Third Hand and two more characters.
+3. As soon as the phone is in, the window shows the second code. Scan it too, and Third Hand opens.
+
+The Wi-Fi has no internet. If the phone asks about that, stay connected. If the page doesn't open, turn off mobile data on the phone, because some phones prefer it to a Wi-Fi without internet. Your saved songs work, and a new one needs internet on the PC.
+
+From then on it is there without a click. Where the PC finds no other network with a router or a phone, it opens the same Wi-Fi again after about 20 seconds, and a phone that was in it once can join by itself. A mixer or an audio interface on a cable doesn't stop it. Back in another network it goes by itself, as long as nobody has played in it for ten minutes. **Turn off this Wi-Fi** in the window ends all that. **Forget paired devices** gives it a new name and password.
+
+The PC needs a Wi-Fi card that can do this, and Wi-Fi has to be turned on in Windows. Not every card can. The window says so then, and the hotspot of your phone is the other way. The hotspot of Windows can't be on at the same time.
 
 **No QR scanner?** In the Third Hand window on the PC, open **Can't scan? Connect manually**. Type the address in the phone's browser and enter the PIN. The PIN changes each time Third Hand starts, and works while that window is open and for 5 minutes after.
 
-**"No internet connection" bar on Android:** Chrome shows this bar when the phone has no internet, and Third Hand can't hide it. Turning on mobile data should remove it.
+**"No internet connection" bar on Android:** Chrome shows this bar when the phone has no internet, and Third Hand can't hide it. Turning on mobile data should remove it, but in the Wi-Fi of the PC some phones then lose the page.
 
-The controller QR code and PIN give full control, so keep them private. **Forget paired devices** in the pairing window disconnects every phone and makes new codes. The connection is not encrypted.
+The controller QR code and PIN give full control, so keep them private. **Forget paired devices** in the pairing window disconnects every phone and makes new codes. The connection is not encrypted by Third Hand. In the Wi-Fi of the PC and in a private Wi-Fi with a password, the Wi-Fi itself encrypts it.
 
 ## Your saved rig
 

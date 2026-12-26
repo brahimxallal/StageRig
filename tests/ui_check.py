@@ -5472,6 +5472,93 @@ def new_version(page, base):
     page.unroute_all()
 
 
+def own_wifi(page, base):
+    """Where no Wi-Fi is, one click makes one, and two codes bring a phone in. The second one comes by itself."""
+    off = {"on": False, "starting": False, "name": "", "password": "", "phones": 0, "reason": "", "why": ""}
+    on = {**off, "on": True, "name": "Third Hand K7", "password": "abcdefgh2345"}
+    own = {"kind": "hotspot", "label": "Wi-Fi of this PC", "ip": "192.168.137.1", "url": "http://192.168.137.1:8765", "priority": 1}
+    home = {"kind": "wifi", "label": "Wi-Fi", "ip": "192.168.1.20", "url": "http://192.168.1.20:8765", "priority": 0}
+    told, asked, answers = {"endpoints": [], "link": "no_network", "wifi": off}, [], []
+
+    def click(route):
+        asked.append(route.request.url.rsplit("/", 1)[-1])
+        status, change = answers.pop(0)
+        told.update(change)
+        route.fulfill(status=status, json={"ok": status == 200, "error": {"code": "refused", "message": told["wifi"]["why"]}})
+
+    page.route("**/api/network", lambda route: route.fulfill(json=dict(route.fetch().json(), **told)))
+    page.route("**/api/health", lambda route: route.fulfill(json=dict(route.fetch().json(), demo=False, platform="Windows")))
+    page.route("**/api/local/wifi-*", click)
+    page.route("**/api/qr.svg*", lambda route: route.fulfill(body=server.qr_svg(route.request.url), content_type="image/svg+xml"))
+    page.set_viewport_size({"width": 964, "height": 721})
+    page.goto(base + "/connect")
+    page.get_by_text("No Wi-Fi here?").wait_for()
+    check(page, "wifi-offer", 964, 721)
+    check(page, "wifi-offer-narrow")
+    # A mixer on a cable is no way for a phone. Whoever knows better gets the code with one more click.
+    cable = {"kind": "ethernet", "label": "Cable", "ip": "10.0.0.5", "url": "http://10.0.0.5:8765", "priority": 4}
+    told.update(endpoints=[cable], link="ready")
+    page.evaluate("refresh()")
+    page.locator("#next", has_text="Show the code for Cable").wait_for()
+    assert page.locator("#wifiOn").is_visible() and page.locator("#code").is_hidden()
+    check(page, "wifi-cable", 964, 721)
+    check(page, "wifi-cable-narrow")
+    page.click("#next")
+    page.get_by_text("Scan with your phone").wait_for()
+    assert page.locator("#code").is_visible() and page.locator("#wifiOn").is_hidden()
+    told.update(endpoints=[], link="no_network")
+    page.evaluate("refresh()")
+    page.get_by_text("No Wi-Fi here?").wait_for()
+    why = "Wi-Fi is turned off on this PC. Turn it on, then try again."
+    answers.append((409, {"wifi": {**off, "reason": "off", "why": why}}))
+    page.click("#wifiOn")
+    page.locator("#wifiOn", has_text="Try again").wait_for()
+    assert page.locator("body").inner_text().count(why) == 1, "The same reason is shown twice."
+    check(page, "wifi-reason", 964, 721)
+    page.set_viewport_size({"width": 964, "height": 721})
+    answers.append((200, {"wifi": on}))
+    page.click("#wifiOn")
+    page.get_by_text("Step 1 of 2: join the Wi-Fi").wait_for()
+    assert "role=wifi" in page.locator("#code").get_attribute("src") and page.locator("#next").is_hidden()
+    told.update(endpoints=[own], link="ready")
+    page.locator("#next", has_text="Already joined").wait_for(timeout=3000)
+    check(page, "wifi-join", 964, 721)
+    check(page, "wifi-join-narrow")
+    page.click("#manual summary")
+    assert page.locator("#pin").inner_text() == on["password"] and page.locator("#address").is_hidden()
+    check(page, "wifi-by-hand", 964, 721)
+    check(page, "wifi-by-hand-narrow")
+    page.click("#manual summary")
+    told["wifi"] = {**on, "phones": 1}
+    page.get_by_text("Step 2 of 2: open Third Hand").wait_for(timeout=3000)  # Nobody has to click for it.
+    assert "role=control" in page.locator("#code").get_attribute("src")
+    check(page, "wifi-open", 964, 721)
+    page.click("#next")
+    page.get_by_text("Step 1 of 2: join the Wi-Fi").wait_for()
+    page.click("#next")
+    page.click("#band")
+    page.get_by_text("Step 1 of 2: join the Wi-Fi").wait_for()
+    page.click("#next")
+    page.get_by_text("Step 2 of 2: open the band view").wait_for()
+    answers.append((200, {"wifi": off, "endpoints": [home]}))
+    page.click("#wifiOff")
+    page.get_by_text("Share with your band").wait_for()
+    assert page.locator("#wifiText").is_hidden() and page.locator("#next").is_hidden()
+    page.click("#control")
+    # A Wi-Fi that keeps the devices apart: the same button is under the other ways.
+    page.get_by_text("Other ways to connect").click()
+    check(page, "wifi-other-ways", 964, 1100)
+    answers.append((200, {"wifi": on, "endpoints": [home, own]}))
+    page.set_viewport_size({"width": 964, "height": 721})
+    page.click("#wifiOnToo")
+    page.get_by_text("Step 1 of 2: join the Wi-Fi").wait_for()
+    assert page.evaluate("scrollY") == 0, "The code is out of sight."
+    page.select_option("#network", home["url"])
+    page.get_by_text("Scan with your phone").wait_for()
+    assert page.locator("#next").is_hidden() and asked == ["wifi-on", "wifi-on", "wifi-off", "wifi-on"], asked
+    page.unroute_all()
+
+
 def one_error(page, base):
     """A waiting AbletonOSC update is explained once, also after Check again."""
     message = "Close Ableton Live to finish the update of AbletonOSC. Then open it again."
@@ -5756,6 +5843,7 @@ def main():
         dead_link(browser, port, server.http_srv.pairing)
         pairing(page, base)
         new_version(page, base)
+        own_wifi(page, base)
         band_after_update(browser, base)
         double_taps(page, base)
         in_sight(page, base)

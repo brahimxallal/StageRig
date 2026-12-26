@@ -42,6 +42,8 @@ from hardware import HardwareProfiler
 from jobs import JobStore
 from library import atomic_write_json, own_folder
 from new_version import ALONE, BUSY, CLOSED, IDLE, NewVersion
+from own_wifi import WHY as WIFI_WHY
+from own_wifi import OwnWifi
 from performance import Performance
 from qr_svg import qr_svg
 from song import Songs
@@ -104,7 +106,7 @@ def known_codes() -> list:
     """Everything that lets a phone in."""
     web, camera = http_srv, rig and rig.camera
     codes = [*web.pairing.values(), *web.pins.values()] if web else []
-    return [code for code in (*codes, getattr(camera, "code", "")) if isinstance(code, str) and code]
+    return [code for code in (*codes, getattr(camera, "code", ""), own_wifi.password) if isinstance(code, str) and code]
 
 
 def for_log(value, room=300):
@@ -895,10 +897,11 @@ class RigController:
         with self.lock:
             return self.songs.now(role)
 
-    def subscribe(self, songs=False, band=False) -> queue.Queue:
-        """A new phone's queue of events. The full picture is first, and every later event builds on it."""
+    def subscribe(self, songs=False, band=False, here="") -> queue.Queue:
+        """A new phone's queue of events. The full picture is first, and every later event builds on it. here: the address of
+        this PC that the phone came to."""
         q = queue.Queue(maxsize=PHONE_QUEUE)
-        q.songs, q.band = songs, band
+        q.songs, q.band, q.here = songs, band, here
         with self.sse_lock:
             self._put(q, self._whole(q, self._publish()))
             self.sse_clients.add(q)
@@ -2008,6 +2011,19 @@ def may_go_online():
 network = ConnectivityMonitor(obs.log, network_changed, may_go_online, note=Path(RUNTIME_DIR, "firewall-asked"))
 
 
+def plays_in_own_wifi() -> bool:
+    """Whether a phone plays or films, and is in the Wi-Fi that this PC opened."""
+    if not rig:
+        return False
+    own = {a.ip for kind, a in network.known() if kind == "hotspot"}
+    with rig.sse_lock:
+        plays = any(q.here in own for q in rig.sse_clients)
+    return plays or bool(rig.camera and rig.camera.here() and rig.camera.at in own)
+
+
+own_wifi = OwnWifi(Path(RUNTIME_DIR, "own-wifi.json"), obs.log, lambda: network.likely(), lambda: plays_in_own_wifi())
+
+
 def way_to_songs() -> str:
     """A download failed. YouTube is asked again at once, and this is what stood in the way when it was asked the last time."""
     network.ask_again()
@@ -2174,7 +2190,8 @@ once = api.Once()
 live_says = api.LiveAnswers()
 # How a proxy says that it asks for somebody else: the standard, the usual names, and the one in the example of nginx.
 PROXY = re.compile("via|forwarded|x-forwarded-.+|x-real-ip", re.I)
-OPENS = {"bt-pan": ["control.exe", "printers"], "bt-settings": "ms-settings:bluetooth", "hotspot-settings": "ms-settings:network-mobilehotspot"}
+OPENS = {"bt-pan": ["control.exe", "printers"], "bt-settings": "ms-settings:bluetooth", "hotspot-settings": "ms-settings:network-mobilehotspot",
+         "wifi-settings": "ms-settings:network-wifi"}
 
 
 # The rest of /api/health names folders of the PC, other devices, and what went wrong where.
@@ -2697,7 +2714,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def _events(self, songs=False, band=False, gone=lambda: False):
         """What one phone hears, until it is unpaired or gone. The stream and the WebSocket say the same."""
-        q = rig.subscribe(songs, band)
+        q = rig.subscribe(songs, band, self.connection.getsockname()[0])
         allowed = ("control", "band") if band else ("control",)
         try:
             while self._role() in allowed and not gone():
@@ -2882,12 +2899,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "pins": self.server.show_pins(),
                 "versions": rig.versions and rig.versions.page(),
                 "camera": film,
+                "wifi": None if DEMO else own_wifi.page(),
             })
             return
         if path == "/api/qr.svg":
             qs = urllib.parse.parse_qs(parsed.query)
             base = qs.get("text", [""])[0]
             role = qs.get("role", ["control"])[0]
+            if role == "wifi":
+                if own_wifi.state == "on":
+                    self._send_bytes(qr_svg(own_wifi.code()).encode("utf-8"), "image/svg+xml; charset=utf-8")
+                else:
+                    self._refuse("The Wi-Fi of this PC is off.", 404)
+                return
             if role == "camera" and rig.camera and base in camera_addresses():
                 self._send_bytes(qr_svg(f"https://{base}:{camera_port()}/pair/{rig.camera.code}").encode("utf-8"),
                                  "image/svg+xml; charset=utf-8")
@@ -3085,6 +3109,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if action == "versions-now":
                 self._done(rig.versions.now())
                 return
+            if action == "wifi-on":
+                ensure_firewall(by_hand=True)  # First, because the question of Windows darkens the screen, and then come the codes.
+                why = own_wifi.open()
+                if why:
+                    raise Refused(WIFI_WHY[why], status=409, reason=why)
+                self._send_json({"ok": True})
+                return
+            if action == "wifi-off":
+                own_wifi.shut()
+                self._send_json({"ok": True})
+                return
             if action == "camera-on":
                 ensure_firewall(by_hand=True)  # First, because Windows asks by itself when somebody listens without a rule.
                 self._done(camera_on(), 500)
@@ -3100,6 +3135,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 obs.log("phones-forgotten", reason="asked in the window")
                 rig.tell_songs("forget")
                 self.server.rotate_pairing()
+                own_wifi.forget()
                 if rig.camera:
                     rig.camera.forget()
                 self._send_json({"ok": True})
@@ -3326,7 +3362,7 @@ class CameraHandler(Handler):
                 if not isinstance(body, dict):
                     raise ValueError("Expected an object")
                 if path == "/api/camera":
-                    self._send_json(camera.talk(body))
+                    self._send_json(camera.talk(body, self.connection.getsockname()[0]))
                     return
                 answer = camera.done(body) if path == "/api/done" else None
         except (ValueError, TypeError) as e:
@@ -3465,6 +3501,7 @@ def quit_now(by_player: bool = False) -> None:
     obs.log("quit", reason="the player" if by_player else "Setup")
     rig.tell_songs("close")
     jobs.close()
+    own_wifi.close()
     try:
         if by_player and rig.versions and not ableton_setup.live_running():
             rig.versions.leave()
@@ -3508,6 +3545,7 @@ def run_server(port: int = HTTP_PORT) -> None:
     threading.Thread(target=hardware.look, name="hardware", daemon=True).start()
     if not DEMO:  # The file belongs to one Third Hand at a time. Another one can hold it for a second.
         threading.Thread(target=jobs.open, name="jobs-open", daemon=True).start()
+        own_wifi.start()
     if not DEMO and Camera.was_on(Path(RUNTIME_DIR, "camera")):
         # By itself, because it reads the takes that are still on the disk.
         threading.Thread(target=camera_on, name="camera-start", daemon=True).start()
@@ -3517,6 +3555,7 @@ def run_server(port: int = HTTP_PORT) -> None:
     finally:
         rig.tell_songs("close")
         jobs.close()
+        own_wifi.close()
         network.close()
         obs.flush()
 

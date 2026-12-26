@@ -938,7 +938,7 @@
           {
             "name": "text",
             "in": "query",
-            "description": "A url of /api/network, or for the camera an address alone",
+            "description": "A url of /api/network, for the camera an address alone, and for the Wi-Fi of this PC its name",
             "required": true,
             "schema": {"type": "string"}
           },
@@ -946,7 +946,7 @@
             "name": "role",
             "in": "query",
             "description": "Who scans it",
-            "schema": {"type": "string", "enum": ["control", "band", "camera"], "default": "control"}
+            "schema": {"type": "string", "enum": ["control", "band", "camera", "wifi"], "default": "control"}
           }
         ],
         "responses": {
@@ -1036,6 +1036,30 @@
           },
           "default": {"$ref": "#/components/responses/refused"}
         }
+      }
+    },
+    "/api/local/wifi-on": {
+      "post": {
+        "summary": "Opens a Wi-Fi of this PC, so that phones need no other network",
+        "x-pc-only": true,
+        "requestBody": {"$ref": "#/components/requestBodies/nothing"},
+        "responses": {"200": {"$ref": "#/components/responses/done"}, "default": {"$ref": "#/components/responses/refused"}}
+      }
+    },
+    "/api/local/wifi-off": {
+      "post": {
+        "summary": "Ends the Wi-Fi of this PC",
+        "x-pc-only": true,
+        "requestBody": {"$ref": "#/components/requestBodies/nothing"},
+        "responses": {"200": {"$ref": "#/components/responses/done"}, "default": {"$ref": "#/components/responses/refused"}}
+      }
+    },
+    "/api/local/wifi-settings": {
+      "post": {
+        "summary": "Opens the Wi-Fi settings of Windows",
+        "x-pc-only": true,
+        "requestBody": {"$ref": "#/components/requestBodies/nothing"},
+        "responses": {"200": {"$ref": "#/components/responses/done"}, "default": {"$ref": "#/components/responses/refused"}}
       }
     },
     "/api/local/camera-on": {
@@ -1427,13 +1451,27 @@
                 "label": {"type": "string"},
                 "ip": {"type": "string"},
                 "url": {"type": "string"},
-                "priority": {"type": "integer", "description": "The lowest is shown first"}
+                "priority": {"type": "integer", "description": "The lowest is shown first. From 4 on a phone is seldom there: a cable without a router, a VPN"}
               }
             }
           },
           "link": {"$ref": "#/components/schemas/Link"},
           "ask": {"type": "boolean", "description": "The window may let Windows ask now"},
-          "pins": {"type": "object"}
+          "pins": {"type": "object"},
+          "wifi": {
+            "type": ["object", "null"],
+            "description": "The Wi-Fi that this PC can open itself. null: it has no Wi-Fi card, or this is the demo",
+            "required": ["on", "starting", "name", "password", "phones", "reason", "why"],
+            "properties": {
+              "on": {"type": "boolean"},
+              "starting": {"type": "boolean"},
+              "name": {"type": "string"},
+              "password": {"type": "string", "description": "Only this PC gets it, and only while the Wi-Fi is on"},
+              "phones": {"type": "integer", "description": "How many are in it now"},
+              "reason": {"type": "string", "enum": ["", "none", "off", "busy", "failed", "missing"]},
+              "why": {"type": "string", "description": "The same as a sentence for the player"}
+            }
+          }
         }
       },
       "Link": {"type": "string", "enum": ["ready", "no_network", "blocked", "down"], "description": "How phones get in"},

@@ -133,7 +133,7 @@ class Phone(unittest.TestCase):
         return made
 
     def say(self, page="one", phone="p", **more):
-        return self.camera.talk({"page": page, "phone": phone, "state": "ready", **more})
+        return self.camera.talk({"page": page, "phone": phone, "state": "ready", **more}, "192.168.1.20")
 
     def film(self, title="Blue Moon", **more):
         """A film whose first picture is there."""
