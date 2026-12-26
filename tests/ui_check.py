@@ -3996,6 +3996,10 @@ def press(page, name):
     return lift
 
 
+# The channel of a track. A song that an earlier check left in the set stands before all of them.
+STRIP = "(index => Array.from(document.querySelectorAll('.ch-strip')).find(e => e.getAttribute('aria-label').indexOf(app.state.tracks[index].name + ',') === 0))"
+
+
 def faders_together(browser, base):
     """Hold the name of a track, tap others, and one finger moves all their faders. Their balance stays, also through silence."""
     rig = server.rig
@@ -4012,7 +4016,7 @@ def faders_together(browser, base):
     def same(*wanted):
         """The rig, the news of it and the faders on the page agree."""
         assert all(abs(level(index) - value) < .002 for index, value in enumerate(wanted)), (rig.raw_tracks, wanted)
-        shown = """() => Array.from(document.querySelectorAll('.v-fader')).slice(0, 4).map((e, i) => [app.state.tracks[i].volume, +e.getAttribute('aria-valuenow')])"""
+        shown = f"() => [0, 1, 2, 3].map(i => [app.state.tracks[i].volume, +{STRIP}(i).querySelector('.v-fader').getAttribute('aria-valuenow')])"
         for _ in range(60):
             now = page.evaluate(shown)
             if all(abs(here - value) < .003 for value, pair in zip(wanted, now) for here in pair):
@@ -4083,7 +4087,7 @@ def faders_together(browser, base):
     page.evaluate("document.querySelector('.ch-pick[aria-label^=\"Grand Piano\"]').click()")
     assert page.evaluate(picked) == ["Suitcase", "Dirty Clav"], "The group changed under a finger."
     held = level(0)
-    page.evaluate("""() => { const fader = document.querySelectorAll('.v-fader')[2], box = fader.getBoundingClientRect(), y = v => box.top + 12 + (1 - v) * (box.height - 24);
+    page.evaluate(f"() => {{ const fader = {STRIP}(2).querySelector('.v-fader');" + """ const box = fader.getBoundingClientRect(), y = v => box.top + 12 + (1 - v) * (box.height - 24);
         fader.setPointerCapture = () => {};
         const send = (kind, v) => fader.dispatchEvent(new PointerEvent(kind, {pointerId:77, button:0, clientX:box.left + 5, clientY:y(v), bubbles:true}));
         send('pointerdown', +fader.getAttribute('aria-valuenow')); send('pointermove', .5); send('pointerup', .5); }""")
@@ -4143,11 +4147,11 @@ def sends_in_channel(browser, base):
     knobs = [strip.get_by_role("slider", name=f"Suitcase send {name}") for name in ("Reverb", "Delay")]
     assert strip.locator(".knob").all_inner_texts() == ["Reverb", "Delay"], strip.locator(".knob").all_inner_texts()
     # Upright they stand above the fader, sideways beside it. A finger hits each of them, and all faders stay level.
-    inside = """() => { const box = e => e.getBoundingClientRect(), strips = Array.from(document.querySelectorAll('.ch-strip'));
+    inside = f"() => {{ const strip = {STRIP}(0);" + """ const box = e => e.getBoundingClientRect(), strips = Array.from(document.querySelectorAll('.ch-strip'));
         return {tops: new Set(strips.map(s => box(s.querySelector('.v-track')).top)).size, ends: new Set(strips.map(s => box(s.querySelector('.v-track')).bottom)).size,
-            knobs: Array.from(strips[0].querySelectorAll('.knob'), k => [box(k).width, box(k).height].map(Math.round)),
-            above: box(strips[0].querySelector('.ch-sends')).bottom <= box(strips[0].querySelector('.v-fader')).top + 1,
-            beside: box(strips[0].querySelector('.ch-sends')).left >= box(strips[0].querySelector('.v-fader')).right - 1}; }"""
+            knobs: Array.from(strip.querySelectorAll('.knob'), k => [box(k).width, box(k).height].map(Math.round)),
+            above: box(strip.querySelector('.ch-sends')).bottom <= box(strip.querySelector('.v-fader')).top + 1,
+            beside: box(strip.querySelector('.ch-sends')).left >= box(strip.querySelector('.v-fader')).right - 1}; }"""
     for width, height, place in ((390, 844, "above"), (320, 568, "above"), (844, 390, "beside"), (568, 320, "beside"), (1050, 640, "above")):
         page.set_viewport_size({"width": width, "height": height})
         drawn(page)
@@ -4227,7 +4231,7 @@ def sends_in_channel(browser, base):
 
 
 # How much of each bar of a meter is lit, where its peak stands and which colour that has, all from 0 at the bottom to 1.
-LIT = """index => { const strip = document.querySelectorAll('.ch-strip')[index], box = strip.querySelector('.meter').getBoundingClientRect(),
+LIT = f"index => {{ const strip = {STRIP}(index)," + """ box = strip.querySelector('.meter').getBoundingClientRect(),
     part = e => Math.round(100 * (box.bottom - e.getBoundingClientRect().bottom) / box.height) / 100, peaks = strip.querySelectorAll('.meter-peak');
     return Array.from(strip.querySelectorAll('.meter-rest'), (rest, side) => [part(rest), part(peaks[side]), peaks[side].dataset.zone || '']); }"""
 
@@ -4252,19 +4256,20 @@ def meters(browser, base):
                                arg=[index, bars])
 
     with patch.object(rig.demo_live, "levels", lambda: dict(now)):
+        until(lambda: not levels.eyes, 9)  # A page that an earlier check closed in silence is missed at the second ping.
         page.goto(base + "/")
         page.wait_for_selector(".pad")
         page.wait_for_timeout(300)
         assert not levels.eyes, "The Stage asks for levels that it doesn't show."
         page.click("#tabMix")
         until(lambda: levels.eyes == 1 or page.evaluate("0"))
-        assert page.locator(".meter").count() == page.locator(".v-fader").count() == 8
+        assert page.locator(".meter").count() == page.locator(".v-fader").count() >= 8
         # 0 dB of the meter is at the height of 0 dB of the fader. Each side has its own bar, and the colours say how near the end is.
         sounds({0: [0.0, -5.0], 1: [-6.5, -24.0], 2: [6.0, -70.0]})
         shows(0, [.85, .85, "over"], [.725, .725, "loud"])
         shows(1, [.69, .69, ""], [.35, .35, ""])
         shows(2, [1, 1, "over"], [0, 0, ""])
-        assert page.evaluate("""() => { const strip = document.querySelector('.ch-strip'), box = e => e.getBoundingClientRect(), line = box(strip.querySelector('.v-unity'));
+        assert page.evaluate(f"() => {{ const strip = {STRIP}(0);" + """ const box = e => e.getBoundingClientRect(), line = box(strip.querySelector('.v-unity'));
             const rest = box(strip.querySelector('.meter-rest')), track = box(strip.querySelector('.v-track')), bar = box(strip.querySelector('.meter'));
             return Math.abs(line.bottom - rest.bottom) < 4 && Math.abs(track.top - bar.top) < 1 && Math.abs(track.bottom - bar.bottom) < 1; }"""), "Fader and meter have different scales."
         page.wait_for_timeout(200)
@@ -4293,16 +4298,18 @@ def meters(browser, base):
         sounds({})
         shows(1, [0, 0, ""], [0, 0, ""])
         lift = drag(page, "Suitcase volume", 20)
-        before = page.evaluate("document.querySelector('.v-fader').getBoundingClientRect().toJSON()")
+        place = f"{STRIP}(0).querySelector('.v-fader').getBoundingClientRect().toJSON()"
+        before = page.evaluate(place)
         sounds({0: [-12.0, -12.0]})
         shows(0, [.55, .55, ""], [.55, .55, ""])
-        assert page.evaluate("document.querySelector('.v-fader').getBoundingClientRect().toJSON()") == before
+        assert page.evaluate(place) == before
         lift()
         page.wait_for_function("!app.dragging")
         assert page.evaluate(f"(render(), ({LIT})(0)[0][0])") > .5, "A new drawing of the Mixer starts its meters at the bottom."
         # No level costs the page a layout, and a channel that stands still costs nothing at all.
-        page.evaluate("""() => { window.moves = 0; new MutationObserver(list => { moves += list.length; }).observe(document.querySelectorAll('.meter')[1],
-            {attributes: true, subtree: true}); }""")
+        moves = lambda index: page.evaluate(f"""() => {{ window.moves = 0; new MutationObserver(list => {{ moves += list.length; }}).observe({STRIP}({index}).querySelector('.meter'),
+            {{attributes: true, subtree: true}}); }}""")  # noqa: E731
+        moves(1)
         tools = page.context.new_cdp_session(page)
         tools.send("Performance.enable")
         layouts = lambda: next(m["value"] for m in tools.send("Performance.getMetrics")["metrics"] if m["name"] == "LayoutCount")  # noqa: E731
@@ -4314,8 +4321,7 @@ def meters(browser, base):
         assert cost < 10 and page.evaluate("moves") == 0, (cost, page.evaluate("moves"))
         sounds({0: [-12.0, -12.0]})
         # What nobody can see is not drawn, and it is right as soon as it comes into sight.
-        page.evaluate("""() => { window.moves = 0; new MutationObserver(list => { moves += list.length; }).observe(Array.from(document.querySelectorAll('.meter')).pop(),
-            {attributes: true, subtree: true}); }""")
+        moves(7)
         sounds({0: [-12.0, -12.0], 7: [-12.0, -12.0]})
         shows(0, [.55, .55, ""], [.55, .55, ""])
         page.wait_for_timeout(200)
@@ -4324,9 +4330,10 @@ def meters(browser, base):
         shows(7, [.55, .55, ""], [.55, .55, ""])
         page.evaluate("document.querySelector('.channels').scrollLeft = 0")
         # The meter of a muted track steps back.
-        assert page.evaluate("getComputedStyle(document.querySelector('.meter')).opacity") == "1"
+        dimmed = f"getComputedStyle({STRIP}(0).querySelector('.meter')).opacity"
+        assert page.evaluate(dimmed) == "1"
         page.evaluate(f"({NEWS})(s => {{ s.tracks.concat(s.mix_tracks).forEach(t => {{ t.mute = t.index === 0; }}); }})")
-        page.wait_for_function("+getComputedStyle(document.querySelector('.meter')).opacity < .5")
+        page.wait_for_function(f"+{dimmed} < .5")
         # Main is locked until somebody unlocks it. Its fader steps back for that, its meter doesn't.
         page.evaluate(f"({NEWS})(s => {{ s.mix_tracks.push({{index: -1, role: 'main', name: 'Main', raw_name: 'Main', identity: 'main', volume: .85, color: '#888'}}); }})")
         page.wait_for_selector("[data-role=main] .meter", state="attached")
@@ -4353,8 +4360,8 @@ def meters(browser, base):
         page.goto(base + "/")
         page.click("#tabMix")
         shows(0, [.55, .55, ""], [.55, .55, ""])
-        page.evaluate("""() => { window.moves = 0; new MutationObserver(list => { moves += list.length; }).observe(document.querySelector('.meter-rest'),
-            {attributes: true, attributeFilter: ['style']}); }""")
+        page.evaluate(f"""() => {{ window.moves = 0; new MutationObserver(list => {{ moves += list.length; }}).observe({STRIP}(0).querySelector('.meter-rest'),
+            {{attributes: true, attributeFilter: ['style']}}); }}""")
         began = time.monotonic()
         for step in range(50):
             sounds({0: [-20.0 + step % 7, -20.0]})
